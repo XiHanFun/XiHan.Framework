@@ -2,7 +2,7 @@
 
 # Python SDK
 
-[framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) 是 [XiHan Spec](https://github.com/XiHanFun/framework-spec) 的 Python 实现：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。语义与线上编码以规范为准，行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）一致（结果取决于平台内部的地方由 ADR-0236 写死在规范里）；规范以 submodule 放在 SDK 仓库的 `spec/`，一致性由规范仓库的向量验证。用它写的进程外插件怎样接进 .NET 宿主见[进程外插件](/plugins/out-of-process)，规范、一致性档与各语言 SDK 的关系见[规范与多语言](/appendix/spec)。
+[framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) 是 [XiHan Spec](/appendix/spec) 的 Python 实现：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。规范以 submodule 放在 SDK 仓库的 `spec/`，一致性由规范仓库的向量与黑盒运行器验证；参考实现是 .NET（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)），规范写到的行为与 .NET 宿主一致。宿主一侧怎样加载插件见[进程外插件](/plugins/out-of-process)。
 
 ## 安装
 
@@ -19,11 +19,11 @@ pip install "xihan-framework==<版本>"
 | 包 | 内容 | 规范 |
 | --- | --- | --- |
 | `primitives` | `Error` / 错误码、`Result[T]`、`Maybe[T]`、`TypedId[V]`、`LifecycleState`、`PipelineStage`、`Stability`、Baggage 键、消息键与模板、`Catalog`、`FrameworkError` | RFC-0001、RFC-0010、`conventions/` |
-| `manifest` | `xihan.manifest.json` 的模型（冻结的 dataclass，构造时校验各字段，`validate()` 核对字段之间的约束）、按规范顺序的读取与逐字相同的写出，能力声明与依赖文本 | RFC-0002、`manifest/manifest.schema.json` |
-| `invocation` | 不可变的 `Context`：截止时间、可跨线程触发的 `Cancellation`、W3C 追踪（`traceparent` 只认版本 `00` 与小写十六进制、不合法的当作没给，采样只看标志的最低位，写出只带采样位 `00` / `01`，没有上游时写 `01`）、已登记的 Baggage（已登记键的值非空、按 UTF-16 码元计最多 256、不含控制字符，由一组 Baggage 构造上下文时丢弃不合的成员，`with_baggage` 给出不合的值则抛 `ValueError`，幂等键两种情形都例外）、类型化键的对象袋；`Context.run(call)` 进入时截止时间已过即返回 `KERNEL_TIMEOUT_001` + `kernel.invocation.deadline_before_start`（不核对取消），之后把一个派生的上下文交给 `call`，它的信号在调用方取消或到达截止时间时触发；取消与截止时间只经信号通知，不取消 `call` 的任务，`call` 抛出 `CancelledError` 或写下取消结果时翻译为 `KERNEL_TIMEOUT_001` / `KERNEL_CANCELLED_001`，照常返回的结果原样交回 | RFC-0003 |
-| `pipeline` | 固定阶段的 `Builder`：`use` / `use_at` / `use_named_instance`、`before` / `after`（按类型名或实例名）、阶段可写成清单里的名字、`extend` 接上另一个构建器；命名实例只按实例名引用、默认实例按类型名引用；重复登记、未知阶段与约束主体未登记或有歧义在登记时报，约束目标的问题与成环在排序时报（逐个阶段处理），消息是各语言逐字相同的英文原文，命名实例写成 `类型名[名字]`，成环时列出全部卡住的中间件；`describe` / `dump`、`build`；排序规则与错误码 `KERNEL_PIPELINE_00x` | RFC-0004 |
-| `operation` | `Contract`、`Schema`、异步处理器、容量 10000 的 `Registry`、经完整管道执行的 `Invoker`（XGI：JSON 请求与响应，带三个内置步骤）与类型化入口 `invoke_typed` | RFC-0011 |
-| `plugin` | 进程外插件运行时（协议 `xihan.plugin.v1`）：`Plugin` 在监听之前核对清单与声明，读宿主下发的环境变量，在本机端点上以 `grpc.aio` 提供 `Plugin` 服务并写握手行；每个 RPC 先按常数时间核对会话令牌；按 lifecycle.md §7 处理调用次序、配置（含类型化读取）、就绪、健康、停止，以及 stdin 关闭或 SIGTERM 的收尾（最多 3 秒）；调用经 SDK 的 `Invoker` 与完整管道执行，事件按（主题，订阅方式，类型）依次交给处理器；宿主回调客户端 `Host`（`invoke` 与批量的 `publish`，端点取 `XIHAN_PLUGIN_HOST_ADDRESS` 里第一个 grpcio 能连的项，发出前在本地核对权限与租户）；stderr 上的 JSON 日志；运行时的消息目录（10 种区域，供本地渲染，不随握手发送）。协议代码在 `plugin.v1`，由 `spec/plugin/plugin.proto` 生成。依赖 grpcio 与 protobuf，装 extra：`pip install "xihan-framework[plugin]==<版本>"` | RFC-0017、`spec/plugin/` |
+| `manifest` | `xihan.manifest.json` 的模型（冻结的 dataclass，构造时校验各字段，`validate()` 核对字段之间的约束）、读取与写出，能力声明与依赖文本 | RFC-0002、`manifest/manifest.schema.json` |
+| `invocation` | 不可变的 `Context`：截止时间、可跨线程触发的 `Cancellation`、W3C 追踪、已登记的 Baggage、类型化键的对象袋与按派生携带的值 | RFC-0003 |
+| `pipeline` | 固定阶段的 `Builder`：`use` / `use_at` / `use_named_instance`、`before` / `after`、`extend`、`describe` / `dump`、`build` | RFC-0004 |
+| `operation` | `Contract`、`Schema`、异步处理器、容量 10000 的 `Registry`、经完整管道执行的 `Invoker`（XGI：JSON 请求与响应）与类型化入口 `invoke_typed` | RFC-0011 |
+| `plugin` | 进程外插件运行时 `Plugin`（协议 `xihan.plugin.v1`，基于 `grpc.aio`）、宿主回调客户端 `Host`、stderr 上的 JSON 日志、运行时的消息目录；协议代码在 `plugin.v1`。依赖 grpcio 与 protobuf，装 extra `plugin` | RFC-0017、`plugin/` |
 
 ## 快速开始
 
@@ -64,7 +64,7 @@ async def observe(ctx: Context, next_step: pipeline.Step) -> Result[Unit]:
 async def main() -> None:
     registry = operation.Registry()
     registry.add(
-        operation.Contract("orders.create", stability=Stability.EXPERIMENTAL, expose=(operation.EXPOSE_HTTP,)),
+        operation.Contract("orders.create", stability=Stability.EXPERIMENTAL, expose=(operation.Expose.HTTP,)),
         create_order,
         request_type=CreateOrder,
         response_type=OrderCreated,
@@ -80,15 +80,19 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-1. 可恢复失败返回 `fail(Error...)`，不抛异常；错误码按 `<领域大写>_<KIND>_<NNN>`，文案用消息键（最长 128 个字符）+ 参数，`Error.message` 先经 `set_default_messages(Catalog(...), locale)` 安装的目录解析，再找 SDK 自带的内核错误英文模板（`BUILT_IN_CATALOG`，含清单读取的错误，与规范向量 kernel-messages 逐字相同，如 `Operation 'orders.create' is not registered.`），都解析不了时是 `键 (参数)`。配置与编程错误（非法参数、清单字段不合格式、管道约束成环、操作重复登记）抛 `FrameworkError`，它是 `ValueError` 的子类，带错误码；操作重复登记与登记表已满的 `FrameworkError` 经 `to_error()` 交回带消息键与参数的错误（`kernel.operation.duplicate` / `kernel.operation.registry_full`）。
-2. 模板按 RFC-0010「模板」：`{name}` / `{0}`，<span v-pre>`{{` `}}`</span> 转义。值先归到值模型（空、布尔、字符串、64 位整数、双精度浮点、数组、对象）：浮点在 1e-4 ≤ |x| < 1e17 时写最短往返的定点形式（整数值不带小数点，`2.0` 写 `2`），范围外写 `1E+17`、`9.9E-05` 这样的形式，负零写 `-0`，非数与无穷写 `NaN`、`Infinity`、`-Infinity`；数组与对象写成紧凑的 JSON，对象成员按名字的 UTF-16 码元序排列，超过 64 层的容器写 `null`。说明符只认 `D`、`X` / `x`、`F`、`N` 加至多两位精度（`F02` 即 `F2`），`D` 与 `X` 只用于整数（`X` 只用于非负整数），`F` 与 `N` 用于整数与浮点，按精确值舍入、正好一半取偶（`{n:F2}` 取 0.125 得 `0.12`）；其余说明符（`E2`、`0.00`、`yyyy-MM-dd`、printf 风格的 `%05d`）与不适用的场合一律按无格式写出。`format_message` / `try_format_message` / `format_argument` 可带 `locale`，`Catalog.resolve` 按请求的区域格式化：区域只改变小数点与分组符（de-DE、es-ES、pt-BR 是 `,` 与 `.`，fr-FR 是 `,` 与 U+202F，ru-RU 是 `,` 与 U+00A0，区域名不区分大小写，其余区域与不给区域都是 `.` 与 `,`），小数点用于无格式的浮点与 `F`、`N`，分组符只用于 `N`，`D`、`X` 与数组、对象里的数字不受区域影响。`describe` 不随区域变化，参数按名字的 UTF-16 码元序排列。`format_message` 是宽松格式化（缺值的占位符原样保留），`try_format_message` 与 `Catalog` 是严格格式化（缺值即失败，退回描述）。
-3. 请求与响应是 dataclass（也可以是原语、`list` / `tuple` / 键为 `str` 的 `dict`、枚举、`X | None`、`Maybe[T]`、`TypedId` 子类，或自带 `from_json_value` / `to_json_value` 的类型），用标准库编解码；成员名用 `field(metadata=operation.json_field("ttlMs"))` 改写。载荷按 RFC-0011 规则 2 解码，不合法返回 `KERNEL_VALIDATION_001`，`reason` 只写 JSON 路径：先过共同的 JSON 读取检查（语法错误、只有空白、BOM、嵌套超过 64 层、非法 UTF-8、孤立的代理项都写 `$`，任何一层有重复成员时写第一处重复的路径，先于一切类型问题）；再按请求类型解码：成员名区分大小写，未知成员忽略，数字不从字符串读，整数不接受 `1.0` 与 `1e2`，超出范围即不符，浮点接受整数写法、`1e400` 为无穷；按文本顺序报第一处类型不符的路径（`$.lines[1].quantity`，成员名含 `.`、空格、引号、括号、`/`、`\` 或几个空白控制字符时写 `$['unit price']`），必填成员缺少时在所在对象结束时报该对象的路径（`$`、`$.inner`）；`null` 载荷与不是对象的载荷写 `$`。空载荷等价于 `{}`。载荷的文本按 JSON 值比较，空白、转义与数字的写法不是契约；`JsonValue` / `Any` 类型的成员原样保留读到的值，数字读成保留原文的 `primitives.JsonNumber`（`float` 的子类，`text` 是原文），写回时与读到的 JSON 值相等：`1e400` 不变成 `null` 或无穷，超出双精度的整数保持精确，`2.0` 与 `2` 的区别保留。
-4. 处理器与中间件都是 `async def`。`Invoker` 带三个内置步骤，位置按 RFC-0011 规则 10：都按归属 `xihan.kernel.core` 放在所在阶段的 `Beginning`，与同位置的其他中间件按归属的序数序排序，`invoker.dump()` 打印实际执行的管道。Observe 阶段的 `ObserveMiddleware` 把排在它之后的中间件与处理器抛出的异常（`Exception`）翻译为 `KERNEL_UNEXPECTED_001` + `kernel.invocation.unhandled_exception`，上线的错误不带异常文本，完整异常经 `logging` 的 `xihan_framework.operation` 记下；排在它之前的（Ingress 阶段，或 Observe 阶段 `Beginning` 上归属排在 `xihan.kernel.core` 之前的，如归属 `app`）抛出的异常原样交给调用方。Resilience 阶段的 `DeadlineMiddleware` 就是 `Context.run`：进入时截止时间已过即 `deadline_before_start`；之后的中间件与处理器拿到的上下文在截止时间到了或 `ctx.cancellation.cancel()`（可以在任何线程调用）时触发信号。取消与截止时间只经信号通知（RFC-0003 规则 1）：调用器不取消处理器的任务，处理器读 `ctx.is_cancelled`、`await ctx.cancellation.wait()` 或调用 `ctx.cancellation.raise_if_cancelled()` 自己停下；抛出取消或写下 `KERNEL_CANCELLED_001` 时，截止时间已到即 `KERNEL_TIMEOUT_001`，否则 `KERNEL_CANCELLED_001`；信号触发后照常返回的结果就是调用的结果；任务被别处取消时 `CancelledError` 照常传播。Validate 阶段的 `ValidationMiddleware` 解码原始调用的载荷（解码好的请求经 `operation.decoded_request_of(ctx)` 取），类型化调用跳过。进入管道之前只核对未登记（`KERNEL_NOTFOUND_001`）与类型化调用的类型不符（`KERNEL_VALIDATION_002`，参数只有 `id`）。中间件以成功短路、`handle` 没有执行时，`invoke` 与 `invoke_typed` 都返回 `KERNEL_UNEXPECTED_001` + `kernel.operation.no_response`（规则 9）。XGI 入口在管道结束之后才把响应编码成载荷，管道里的中间件经 `operation.response_of(ctx)` 看到编码之前的对象；写不出时（类型化的浮点是 NaN 或无穷，或编码不了的值）返回 `KERNEL_UNEXPECTED_001` + `kernel.invocation.unhandled_exception`，框架异常的错误放进 `inner`，不抛给调用方，没有载荷，NaN 不写成 `null` 或字符串。
-5. 清单：`manifest.read(data)` / `manifest.read_file(path)` 返回 `Result[Manifest]`，失败都是 `KERNEL_CAPABILITY_006`，按 RFC-0002 解析规则 2 的顺序只报第一处问题：不是 JSON 为 `kernel.manifest.invalid_json`（`reason` 为 `$` 或第一处重复成员的路径，`read` 不跳过 BOM，`read_file` 按 UTF-8 读并跳过开头的 UTF-8 BOM），根是 `null` 为 `kernel.manifest.empty`，不合 Schema 为 `kernel.manifest.invalid`（`reason` 是第一处问题的路径：成员按文本顺序，每个成员依次查 Schema 之外的成员、`null`、类型、取值，对象查完后按 `required` 的顺序报缺少的成员），字段之间的约束保留 `primitives.manifest.*` 的键与 `id` 参数（`Manifest.validate()` 的同一组错误，码换成 `KERNEL_CAPABILITY_006`），文件不存在为 `kernel.manifest.file_missing`（`path`）；`message` 是这些键的英文模板格式化后的句子，与 kernel-messages 向量相同。接口版本是不带前导零的正整数，不超过 2147483647。插件声明了 `contributes.pipeline` 时只有 Wasm 插件的中间件生效，由宿主在发现插件时核对，读取不拒绝。`manifest.write(m)` 按 RFC-0002「写出」输出：两个空格缩进、LF、末尾不换行，成员顺序固定，列表总写（空列表 `[]`），`role` 缺省写 `provider`，`activation` 缺省写 `["onStartup"]`，字符串只转义 `"`、`\`、控制字符与孤立的代理项。
+1. 可恢复失败返回 `fail(Error...)`，不抛异常；错误码按 `<领域大写>_<KIND>_<NNN>`，文案用消息键 + 参数。`Error.message` 先经 `set_default_messages(Catalog(...), locale)` 安装的目录解析，再找 SDK 自带的内核错误英文模板（`BUILT_IN_CATALOG`），都解析不了时是 `键 (参数)`。`result.match(on_ok, on_failed)` 按成功或失败求值；必须成功才能继续的地方（启动、配置）用 `result.raise_if_failed()`。
+2. 配置与编程错误（非法参数、清单字段不合格式、管道约束成环、操作重复登记）抛 `FrameworkError`，它是 `ValueError` 的子类，带错误码；操作重复登记与登记表已满的经 `to_error()` 交回带消息键与参数的错误。
+3. 契约的 `expose` 是 `operation.Expose` 成员的元组（`EXPOSE_HTTP` 等常量是成员的别名），缺省为空，即不对外发布；五个协议之外的名字在构造时被拒绝。
+4. 请求与响应是 dataclass（成员怎样对应 JSON 见[语言映射](#语言映射)），成员名用 `field(metadata=operation.json_field("ttlMs"))` 改写。
+5. 处理器与中间件都是 `async def`，`invoker.dump()` 打印实际执行的管道（含三个内置步骤）。排在 `ObserveMiddleware` 之后抛出的异常（`Exception`）翻译为 `KERNEL_UNEXPECTED_001`，完整异常经 `logging` 的 `xihan_framework.operation` 记下；排在它之前的原样交给调用方。
+6. 取消与截止时间只经信号通知：`ctx.cancellation.cancel()` 可以在任何线程调用，调用器不取消处理器的任务，处理器读 `ctx.is_cancelled`、`await ctx.cancellation.wait()` 或调用 `ctx.cancellation.raise_if_cancelled()` 自己停下；任务被别处取消时 `CancelledError` 照常传播。
+7. 每次调用的操作描述、请求与响应随派生的上下文携带（`Context.with_value` / `find_value`），处理器或中间件里再调另一个操作、或在同一个上下文上并发调用互不覆盖。中间件用 `operation.current(ctx)`、`request_of`、`decoded_request_of`（Validate 阶段解码好的请求）与 `response_of`（编码之前的响应对象）读它们。
+8. 模板：`format_message` 是宽松格式化（缺值的占位符原样保留），`try_format_message` 与 `Catalog` 是严格格式化（缺值即失败，退回描述）；它们与 `format_argument` 可带 `locale`。区域名按 RFC-0010 的文法校验并归一（`validate_locale_name`：`zh-cn` 即 `zh-CN`），查找不区分大小写。
+9. 清单：`manifest.read(data)` / `manifest.read_file(path)` 返回 `Result[Manifest]`，失败都是 `KERNEL_CAPABILITY_006`；`read` 不跳过 BOM，`read_file` 按 UTF-8 读并跳过开头的 BOM。`manifest.write(m)` 按规范的排版写出。
 
 ## 写一个插件
 
-这一节是插件一侧的写法；宿主怎样发现、启动与降级插件，见[进程外插件](/plugins/out-of-process)。
+这一节是插件一侧用 Python 的写法；宿主怎样发现、启动与降级插件，见[进程外插件](/plugins/out-of-process)。
 
 ```bash
 pip install "xihan-framework[plugin]==<版本>"
@@ -151,8 +155,8 @@ sys.exit(run(build))
 }
 ```
 
-1. 清单与启动前的核对：`kind` 为 `plugin`、`isolation` 为 `out-of-process`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件），`primitives` 是本 SDK 实现的原语层大版本 `1`；登记的每个操作都要列在 `contributes.operations`，健康项列在 `contributes.health`，配置节写在 `contributes.config.section`（宿主还要授予 `config:<配置节>`）；回调宿主要在 `permissions` 里声明 `capability:kernel.pipeline`（`Host.invoke`）与 `capability:messaging.queue`（`Host.publish`）。`Plugin` 构造时核对这些，以及订阅（同一（主题，类型）只声明一次）与消息目录（含 `en-US`，不能用运行时目录的名字 `plugins.protocol`），不合即抛出 `FrameworkError`。进程入口 `run(build)` 构造插件，构造失败时不监听、不写握手行，在 stderr 记一条 `error` 日志后以退出码 1 结束，宿主看到的是进程在握手之前退出（handshake.md §1）。握手交给宿主的是 `Plugin` 收到的清单文本去掉开头的 BOM（省略时读工作目录里的文件），必须与插件目录里的文件一致。
-2. 启动脚本：`entry` 是相对插件目录的可执行文件。宿主只继承 `PATH`、用户目录、临时目录等少数环境变量（handshake.md §1），所以脚本里写解释器与插件脚本的绝对路径，不依赖 `VIRTUAL_ENV`。Unix 上是带 shebang 的 sh 脚本，并 `chmod +x`；Windows 上是 `.cmd`，`entry` 写 `echo.cmd`（没有扩展名时宿主补的是 `.exe`）。
+1. 清单与启动前的核对：`kind` 为 `plugin`、`isolation` 为 `out-of-process`，`primitives` 是本 SDK 实现的原语层大版本 `1`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件）；登记的每个操作都要列在 `contributes.operations`，健康项列在 `contributes.health`，配置节写在 `contributes.config.section`。`Plugin` 构造时核对这些，以及订阅（同一（主题，类型）只声明一次）与消息目录（含 `en-US`），不合即抛出 `FrameworkError`。进程入口 `run(build)` 在构造失败时不监听、不写握手行，在 stderr 记一条 `error` 日志后以退出码 1 结束。握手交给宿主的清单必须与插件目录里的文件一致；`Plugin` 的清单参数省略时读工作目录里的文件。
+2. 启动脚本：`entry` 是相对插件目录的可执行文件。宿主只继承 `PATH`、用户目录、临时目录等少数环境变量，所以脚本里写解释器与插件脚本的绝对路径，不依赖 `VIRTUAL_ENV`。Unix 上是带 shebang 的 sh 脚本，并 `chmod +x`；Windows 上是 `.cmd`，`entry` 写 `echo.cmd`（没有扩展名时宿主补的是 `.exe`）。
 
    ```sh
    #!/bin/sh
@@ -164,16 +168,14 @@ sys.exit(run(build))
    "C:\path\to\.venv\Scripts\python.exe" "C:\path\to\echo\echo.py" %*
    ```
 
-3. 插件端点：默认是 Unix 域套接字，Linux、macOS 与 Windows 都用它（Windows 10 1803 起支持 AF_UNIX，grpcio 在 Windows 上同样能监听 `unix:` 地址）。套接字放在本进程新建的私有目录里（`mkdtemp`：名字随机、权限 `0700`、只新建不复用），套接字文件 `0600`，停止后删除；Windows 上 `chmod` 只管只读位，私有目录在当前用户的临时目录下，靠目录的访问控制。握手行的地址不能有空白（handshake.md §2 的空白集合），临时目录的路径带空白（如带空格的用户名）时改为监听回环 TCP。`Plugin(network=Network.TCP)` 只绑定 `127.0.0.1` 的随机端口，握手行写 `127.0.0.1:<端口>`，同机的其他用户连得上，隔离只靠会话令牌。grpcio 不支持 Windows 命名管道，插件不监听 `npipe`，命名管道的访问控制因此不涉及本 SDK。
-4. 回调端点：`XIHAN_PLUGIN_HOST_ADDRESS` 是宿主按偏好排好、以 `;` 分隔的端点列表（handshake.md §4），任何一项不合法整个值就不合法。SDK 按顺序取第一个 `unix` 或 `tcp` 项（grpcio 连不了命名管道），之后不换；宿主总把回环 TCP 放在最后，所以 Windows 上的 .NET 宿主（`npipe \\.\pipe\…;tcp 127.0.0.1:…`）经回环 TCP 回调，其他系统经 Unix 域套接字回调。变量缺失、不合法或没有能连的项时插件照常服务，启动时在 stderr 记一条 `warning`，每次回调都以 `PLUGINS_UNAVAILABLE_001` + `plugins.host.unavailable`（`reason` 为 `no supported callback endpoint`）失败、不发请求。
-5. 次序、配置与就绪（lifecycle.md §7.1–§7.3）：每个 RPC 先按常数时间核对元数据 `xihan-plugin-session`，必须恰好一个值，缺失、两个及以上（即使其中一个对）或不对都以 `Unauthenticated` 拒绝，先于次序核对与读流的第一帧。`Handshake` 只在 `Declared` 接受，`Configure` 只在 `Resolved`，`Start` 只在 `Configured`，`Stop` 在握手之前、停止中与停止之后不接受；不在次序表里的调用以 `FailedPrecondition` 拒绝，状态不变。`Handshake` 选宿主列表里最高的共同版本（没有即 `FailedPrecondition`），交出清单、只有一元操作的声明（契约与 JSON Schema）、按声明顺序且 `mode` 总写 `competing` 或 `broadcast` 的订阅，以及作者自己的消息目录。`Configure` 的配置节为空等同 `{}`；不是 JSON 对象（含通不过共同的 JSON 读取检查）时不调 `Hooks.configure`，以 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 为 `configure`，`reason` 为 `the configuration is not a JSON object`）进入 `Failed`。配置节原样交给作者（宿主写出的叶子都是字符串），`Configuration.decode(T)` 按类型读：成员名按 ASCII 不区分大小写匹配，字符串叶子按 JSON 数字文法读成 `int` / `float`，`true` / `false`（ASCII 不区分大小写）读成 `bool`，读不出时抛出带 JSON 路径的 `FrameworkError`。`Start` 在启动回调成功后进入 `Started`，有健康回调时立即求一次，按结果进入 `Ready`、`Degraded` 或 `Failed`（报其他状态的按 `Ready`，抛出的按 `Degraded`）之后才应答；只有 `Ready` 与 `Degraded` 可服务，其余状态下的调用与投递以 `PLUGINS_UNAVAILABLE_001` + `plugins.process.unavailable`（`state` 是状态名，如 `Configured`）失败。
-6. 健康（lifecycle.md §7.4）：`Health` 与 `WatchHealth` 任何状态都可以调用；`Start` 之前报本地状态（`Declared`、`Resolved`、`Configured`），没有健康项、不调回调。可服务期间每次 `Health` 都求一次 `Hooks.health`：报 `Ready`、`Degraded`、`Failed` 的照办（`Failed` 之后不再回来），报其他状态的不改变状态；名字不在 `contributes.health` 里的健康项丢掉，同一个名字只记一条 `warning`；回调抛出时这一次报 `Degraded`，`error` 为 `plugins.process.failed`（`phase` 为 `health`），没有健康项，状态与回调报了 `Degraded` 一样迁过去，之后的结果照常决定状态。`WatchHealth` 先推当前状态，之后状态、健康项或 `error` 变化时推送，可服务期间每 10 秒重新求一次回调，进入 `Draining` 时推一次，应答 `Stop` 之后结束流。
-7. 停止与收尾（lifecycle.md §7.5–§7.7）：启动回调没有成功过时 `Stop` 不调 `Hooks.stop`，应答 `ok` 后以退出码 0 退出。启动成功过的进入 `Draining`（之后进入 `Failed` 的不迁移），新的调用与投递返回 `PLUGINS_UNAVAILABLE_001`，在途调用最长等到宽限期（`grace_seconds` 为 0 按 5 秒），到时触发它们的取消信号、不再等，然后调 `Hooks.stop(reason, grace)`（进程里最多一次），应答后以退出码 0 退出；停止回调失败或抛出写进 `StopResponse.status`，照常退出。stdin 读到结尾或收到 SIGTERM 时，可服务的插件进入 `Draining`，立即触发全部在途调用的取消信号并等它们结束，启动成功过而停止回调还没调过的调一次 `Hooks.stop("shutdown", …)`；从收到起最多 3 秒（短于宿主发出终止信号后再等的 5 秒），进行中的 `Stop` 同样受这个时限，`run` 到时不论是否完成都以退出码 0 结束进程。生命周期与健康回调抛出时，交给宿主的 `reason` 只是异常的简单类型名（如 `ValueError`），异常文本可能含路径或连接串，只写进 stderr。
-8. 调用与事件（invocation.md §1、§2、§4）：`Invoke` 依次核对会话令牌、操作是否声明（否则 `Unimplemented`）、是否可服务，再从元数据还原上下文：`trace_parent` 按 RFC-0003 的文法取，不合即没有父 Span；`trace_state` 不进上下文；Baggage 只留已登记的键（`xihan.principal` 原样交给作者）；`deadline` 按规范的严格文法读（`2026-11-18 03:25:00Z` 这类写法不算），读不出当作没有，生效的截止时间取它与 gRPC 截止时间中较早的一个。然后经 `Invoker` 与完整管道执行，`payload` 为空等同 `{}`。调用方取消或截止时间到了只触发信号，不取消处理器的任务（RFC-0003 规则 1）。本 SDK 不提供流式操作：`InvokeStream` 读第一帧，流在第一帧之前结束或第一帧不是 `start` 时为 `InvalidArgument`，是 `start` 时为 `Unimplemented`，不论操作是否声明、插件是否就绪。`HandleEvent` 依次核对：没有信封或 `mode` 不是空、`competing`、`broadcast` 为 `InvalidArgument`；按（主题，方式，类型）找订阅，一个也没有即 `KERNEL_NOTFOUND_001` + `plugins.event.unsubscribed`（`id`、`topic`、`type`、`mode`，空方式写 `competing`）；不可服务为 `PLUGINS_UNAVAILABLE_001`；之后匹配的订阅按声明顺序依次执行，第一个失败即投递结果，处理器抛出为 `KERNEL_UNEXPECTED_001` + `kernel.invocation.unhandled_exception`。
-9. 回调（invocation.md §5）：`host_of(ctx)` 取宿主客户端（运行时建的每个调用与投递的上下文里都有，别的上下文抛出 `FrameworkError`），`await host.invoke(ctx, "orders.create", payload)` 与 `await host.publish(ctx, envelopes)`（批量，逐项结果）。发出之前按宿主的顺序在本地核对，不合不发：所需权限既在清单 `permissions` 里、也在 `Configure` 授予的权限里，否则 `PLUGINS_DENIED_002` + `plugins.callback.denied`；上下文的 `xihan.tenant` 必须是插件正在处理的某个调用或投递的租户，否则 `plugins.callback.tenant_denied`；`publish` 的这两项都是整批的结果；最后，上下文的截止时间已过或已被取消时也不发请求，结果与映射表相应的一行相同（截止时间已过按 `DeadlineExceeded`，已被取消按调用方已取消的 `Cancelled`）。端点排在这些核对之前。信封的 `xihantenant` 不在本地核对，交给宿主逐项判定。请求带会话令牌，`metadata` 取自上下文：当前 Span 的 traceparent、UTC 七位小数加 `+00:00` 写法的 `deadline`（gRPC 截止时间与它相同）、已登记的 Baggage，`trace_state` 为空。调用方取消即取消途中的回调；截止时间到了（含管道里 `Context.run` 在截止时间触发的信号）不在本地取消，由 grpcio 按同一个截止时间以 `DeadlineExceeded` 结束。gRPC 失败只按规范的表映射，不另按时钟或令牌改写（grpcio 按截止时间中止的调用报的就是 `DeadlineExceeded`）：`Unauthenticated` 为 `plugins.callback.session_invalid`，`PermissionDenied` 为 `plugins.callback.denied`，`DeadlineExceeded` 为 `KERNEL_TIMEOUT_001`，调用方已取消的 `Cancelled` 为 `KERNEL_CANCELLED_001`，其余 `Cancelled`、`Unavailable` 与连接失败为 `plugins.host.unavailable`（`reason` 为 `<状态名>: <说明>`），`Host.invoke` 的 `Unimplemented` 与 `InvalidArgument` 为 `kernel.operation.unknown` 与 `kernel.operation.invalid_payload`，其他为 `plugins.process.failed`；`publish` 的 RPC 失败时每一项同一个错误，宿主返回的结果数与信封数不同时每一项都是 `plugins.process.failed`。宿主写来的 `Status` 按 invocation.md §3 读：错误码不合文法时整个错误换成 `plugins.process.failed`（`phase` 一律为 `invoke`，`Host.publish` 的结果也一样，原来的 `inner` 丢掉）；带键的错误不取 `text`，消息键不合文法的成为自由文本错误（`text` 为空或只有空白时取 `code`）；`details` 为空、只有空白、是空对象、通不过共同的 JSON 读取检查、不是对象，或任何一层有超出双精度的数时没有细节（下溢的数读成 0，超出 64 位的整数读成双精度）；`ok` 为假却没有 `error`、或整个 `status` 缺失时为 `plugins.process.failed`（`phase` 为操作 ID 或 `publish`，`reason` 为 `the host reported a failure without an error`）。
-10. 错误、消息键与日志（invocation.md §3、§6、§8）：业务失败走 `Status.error`，gRPC 状态只表示传输失败。带消息键的错误写出时 `text` 留空，由宿主按目录翻译成调用方的语言；只有 `Error.literal` 的自由文本错误写 `text`；`details` 是参数的 JSON 对象文本，没有时为空，`inner` 照写。运行时与宿主共用的键是 `plugins.process.unavailable`、`plugins.process.failed`、`plugins.event.unsubscribed`、`plugins.host.unavailable`、`plugins.callback.denied`、`plugins.callback.tenant_denied` 与 `plugins.callback.session_invalid`，错误的 `details` 就是它们的参数。宿主有这些键的目录，SDK 不随握手发送它们；`plugin.CATALOG`（目录名 `plugins.protocol`，10 种区域，文案与参考实现相同）供本地渲染，运行时用它写 stderr 日志里的错误文案。`run` 与 `Plugin.run()` 在根日志没有处理器时接上 `JsonLogHandler`：stderr 一行一个 JSON 对象，`level` 为 `trace` / `debug` / `information` / `warning` / `error` / `critical`，另有 `message` 与其余作用域属性。
+3. 监听端点：默认是 Unix 域套接字，Linux、macOS 与 Windows 都用它（grpcio 在 Windows 上同样能监听 `unix:` 地址）。套接字放在本进程新建的私有目录里（`mkdtemp`，权限 `0700`，套接字 `0600`，停止后删除）；临时目录的路径带空白（如带空格的用户名）时改为监听回环 TCP。`Plugin(network=Network.TCP)` 只绑定 `127.0.0.1` 的随机端口，隔离只靠会话令牌。grpcio 不支持 Windows 命名管道，插件不监听 `npipe`。
+4. 生命周期与配置：`Plugin(hooks=Hooks(configure=…, start=…, stop=…, health=…))` 接入回调，前三个是异步的，`health` 是同步的、应当只读状态。配置节原样交给作者，`Configuration.decode(T)` 按类型读：成员名按 ASCII 不区分大小写，字符串叶子按 JSON 数字的文法读成 `int` / `float`，`true` / `false` 读成 `bool`，读不出时抛出带 JSON 路径的 `FrameworkError`。回调抛出时，交给宿主的 `reason` 只是异常的简单类型名（如 `ValueError`），文本只写进 stderr。`Configuration.bindings` 是清单声明并获批的资源绑定，每个 `Binding` 带 `name`、`type`、主值 `value` 与只读的属性映射 `properties`：属性名区分大小写、原样交出，没有属性时是空映射，只给了属性的绑定 `value` 为空串。主值与属性值可能是凭据，不要写进日志；`Binding` 的 `repr` 与 `repr(binding.properties)` 只带绑定名、类型与属性名（值写成 `...`），`json.dumps(binding.properties)`、`dict(binding.properties)` 与 `dataclasses.asdict(binding)` 是自己取值，照样带出值。`Binding.properties` 与 `Envelope.extensions` 是 SDK 自己的只读映射（禁写的 `dict` 子类，对外声明为 `Mapping[str, str]`）：`Binding`、`Configuration` 与 `Envelope` 可以 `copy.deepcopy`、`pickle`、`dataclasses.asdict`（结果里是普通 `dict`），`Binding` 与 `Envelope` 还可以哈希。清单里的绑定缺省必需（`required` 缺省 `true`），部署里没有它时宿主不配置插件；可以没有的写 `"required": false`，这时 `bindings` 里可能没有它。
+5. 回调宿主：`host_of(ctx)` 取宿主客户端（不是运行时建的上下文上抛出 `FrameworkError`；在运行时之外也要能跑的处理器用 `find_host(ctx)`，没有时是 `None`），`await host.invoke(ctx, "orders.create", payload)` 与 `await host.publish(ctx, envelopes)`（批量，逐项结果）。`Envelope.time` 是带时区的 `datetime`（`None` 为没有）：发布时换算成 UTC 写成 RFC 3339，以 `Z` 结尾，秒的小数去掉末尾的 0（全为 0 不写小数点），最多六位，如 `2026-11-25T03:25:00.5Z`。不带时区的 `datetime` 构造 `Envelope` 时抛 `FrameworkError`，不猜时区；年份范围不在本地核对，换算成 UTC 后落到 0001 年之前或 9999 年之后的照写，宿主以 `messaging.envelope.invalid_time` 拒绝那一项。收到的信封里 `time` 是 UTC 的 `datetime`，宿主写来的文本按 RFC-0003 规则 8 读，比微秒更细的小数截断；读不出时运行时以 gRPC `InvalidArgument` 拒绝这次投递。`Envelope.data_schema` 是 CloudEvents 的 `dataschema`（`None` 为没有），收到与发布都原样。清单 `permissions` 要声明 `capability:kernel.pipeline`（`Host.invoke`）或 `capability:messaging.queue`（`Host.publish`）并由宿主授予；权限、租户与截止时间在发出之前先在本地核对，不合不发请求。
+6. 回调端点：SDK 按顺序取 `XIHAN_PLUGIN_HOST_ADDRESS` 里第一个 `unix` 或 `tcp` 项（grpcio 连不了命名管道），之后不换；宿主总把回环 TCP 放在最后，所以 Windows 上的 .NET 宿主经回环 TCP 回调，其他系统经 Unix 域套接字回调。没有能连的项时插件照常服务，回调以 `PLUGINS_UNAVAILABLE_001` + `plugins.host.unavailable` 失败。
+7. 取消与退出：调用方取消或截止时间到了只触发信号，不取消处理器的任务。`Stop`、stdin 关闭与 SIGTERM 按规范的时限收尾，`run` 以退出码 0 结束进程。
+8. 日志与消息键：`run` 与 `Plugin.run()` 在根日志没有处理器时接上 `JsonLogHandler`，stderr 一行一个 JSON 对象；写 `extra` 时，`Binding.properties` 在任何一层都只写按升序排列的属性名。运行时与宿主共用的消息键由宿主的目录翻译，SDK 不随握手发送它们；`plugin.CATALOG`（目录名 `plugins.protocol`，10 种区域）供本地渲染。插件自己的目录用 `load_catalog(目录)` 从 `<区域>.json` 读，以 `Plugin(catalogs={名字: 目录})` 交给运行时，名字不能是 `plugins.protocol`。
 
-用黑盒运行器验证（在 SDK 仓库检出的 `spec/conformance` 里运行，需要 Go，版本见 `spec/conformance/go.mod`）：
+用黑盒运行器验证（在 SDK 仓库检出的 `spec/conformance` 里运行，需要 Go）：
 
 ```bash
 cd spec/conformance
@@ -184,35 +186,89 @@ go run ./cmd/xihan-conformance plugin --dir <插件目录> --exclude echoes.cras
 
 ## 与宿主共用的行为
 
-`Result`、`Error`、`Maybe` 的 JSON 编码按 RFC-0001「Result」：有值成功 `{"ok":true,"value":…}`，无值成功（`success()`）只写 `{"ok":true}`，失败 `{"ok":false,"error":{…}}`。读取分三种：`Result.from_json_value`（有值，`value` 必填且不能是 `null`）、`Result.unit_from_json_value`（无值，带了 `value` 即拒绝，`{}` 与 `null` 也算）、`Result.maybe_from_json_value`（值是 `Maybe`，`null` 即无值）；`Error` 的 `message` 必填，不能为空也不能只有空白，可选成员写成 `null` 不合法，未知成员忽略；从文本读取时先过共同的 JSON 读取检查，任何一层出现重复的成员名即不合法，含 `value`、`details` 与 `inner` 的内部。数字按值模型往返：64 位范围内的整数原样（9007199254740993 不会变成 9007199254740992），整数值的浮点写成 `2.0`、`-0.0`、`1E+17`，读回来仍是浮点；非有限的浮点写成字符串 `NaN`、`Infinity`、`-Infinity`。
+线上编码、文法、次序与时限的唯一出处是规范，各语言与 .NET 宿主相同，这一页不复述。规范怎样组织见[规范与多语言](/appendix/spec)，插件一侧规则的摘要见[进程外插件](/plugins/out-of-process#插件一侧的规则)。
 
-这些规则与生命周期迁移表、管道阶段顺序、错误码、Baggage 键与能力依赖的文法都由 `spec/conformance/vectors` 验证。插件协议的握手行、版本协商、回调端点列表、截止时间、回调失败的映射与运行时的消息键由 `spec/conformance/vectors/plugin/` 验证；握手、会话令牌、调用次序、生命周期、未知操作、声明的操作、未就绪时的调用与投递、事件投递、找不到订阅、流式调用的第一帧、配置节不是对象、启动之前的停止与 stdin 关闭即退出由规范仓库的黑盒运行器验证（见[写一个插件](#写一个插件)）。
+| 行为 | 规范 |
+| --- | --- |
+| `Result`、`Error`、`Maybe` 的线上编码，JSON 文本的共同读取检查，空白字符 | [RFC-0001](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0001-primitives.md) |
+| 清单的读取顺序、错误与写出的排版 | [RFC-0002](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0002-manifest.md) |
+| 追踪、Baggage、截止时间与取消的归因 | [RFC-0003](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0003-invocation-context.md) |
+| 管道的阶段、排序规则与配置错误 | [RFC-0004](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0004-pipeline-stages.md) |
+| 消息键、模板、格式说明符与区域 | [RFC-0010](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0010-localization.md) |
+| 载荷解码、调用器的内置步骤、内核错误 | [RFC-0011](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0011-operations.md) |
+| 握手行、环境变量、回调端点列表 | [`plugin/handshake.md`](https://github.com/XiHanFun/framework-spec/blob/main/plugin/handshake.md) |
+| 调用次序、配置、就绪、健康、停止与收尾 | [`plugin/lifecycle.md`](https://github.com/XiHanFun/framework-spec/blob/main/plugin/lifecycle.md) |
+| 调用、事件投递、错误的写出与读入、回调与映射表、日志、运行时的消息键 | [`plugin/invocation.md`](https://github.com/XiHanFun/framework-spec/blob/main/plugin/invocation.md) |
+
+Python 的写法与差异：
+
+- **`Result` 的读取**分三种：`Result.from_json_value`（有值，`value` 必填且不能是 `null`）、`Result.unit_from_json_value`（无值，带了 `value` 即拒绝）、`Result.maybe_from_json_value`（值是 `Maybe`，`null` 即无值）。无值成功是 `success()`，只写 `{"ok":true}`。`Result` 可散列。
+- **JSON 读取**：不用 `json.loads`（它接受 `NaN`、孤立的代理项、重复成员与很深的嵌套），由 SDK 自己按 RFC 8259 读；`str` 里的代理项码点按不合法的 Unicode 处理。
+- **调用器**：进入 Resilience 阶段的 `DeadlineMiddleware` 就是 `Context.run`；`ctx.run(call)` 把一个派生的上下文交给 `call`，它的信号在调用方取消或到达截止时间时触发。响应里有 NaN 或无穷，或者字符串（值、成员名与映射的键）里有代理项码点时，调用以未处理失败结束（`KERNEL_UNEXPECTED_001` + `kernel.invocation.unhandled_exception`，不带 `inner`），不写成 `null`、字符串或 `\ud800` 这样的转义；`str` 里成对的两个代理项码点也不是一个字符，同样写不出（ADR-0318）。写出的整段文本还要过 JSON 文本的共同检查（写完之后用读取一侧的检查核对）：嵌套超过 64 层（从响应的根算起）或任何一层有重复的成员名（如 `to_json_value` 交出 `items()` 带同名成员的映射）同样写不出，不带 `inner`。`int` 的子类按十进制值写出，不取它覆写的 `__str__` / `__repr__`（ADR-0319）。
+- **插件运行时**：调用与事件处理器在 `grpc.aio` 的同一个事件循环里执行。grpcio 按截止时间中止的回调报的就是 `DeadlineExceeded`，映射之外不另按时钟改写。
+- **回调的载荷**：`Host.invoke` 的载荷是 `bytes | str`：`bytes` 原样发出，由宿主核对；`str` 在发出之前严格编码成 UTF-8，里面的代理项码点（成对的两个也一样）编码不成，即不发请求，结果为 `KERNEL_VALIDATION_001` + `kernel.operation.invalid_payload`（`id` 为操作 ID，`reason` 为 `$`），与宿主读到不是 JSON 的载荷相同；这一项排在回调端点、权限、租户、截止时间与取消以及元数据的核对之后（`plugin/invocation.md` §5，ADR-0312）。发布的信封 `data` 只收 `bytes`，处理器也没有以 `str` 交回应答的接口，§1 与 §5 的 `data` 一条（ADR-0315）对它们不适用。
+- **回调的元数据**：写进 `metadata.baggage` 的值（上下文里已登记的键，实际只有幂等键可能带这样的值）有代理项码点（U+D800–U+DFFF，成对出现的两个也算：`str` 里它们不是一个字符）即不发请求，结果是 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 为操作 ID，`Host.publish` 里为 `publish`；`reason` 为 `baggage '<键>' has a lone surrogate and cannot be encoded as UTF-8`，只点名键、不带值，与宿主一侧逐字相同），`Host.publish` 的每一项都是这个错误；平面以外的字符是一个码点，照常发出。它排在回调端点、权限、租户、截止时间与取消之后，`str` 载荷的编码之前，客户端已关闭时也报它。原先 upb 写元数据时抛出 `UnicodeEncodeError`，从回调里漏给作者（`plugin/invocation.md` §5，ADR-0347）。
+- **回调客户端关闭之后**：运行时收尾时关闭回调客户端（`Host.close()`，可以调用多次），之后的回调不发请求、不重新连接，结果是 `PLUGINS_UNAVAILABLE_001` + `plugins.host.unavailable`（`reason` 为 `Unavailable: the host client is closed`），`publish` 的每一项都是这个错误；它排在本地核对与载荷的编码之后，`str` 载荷编不成的照旧是 `kernel.operation.invalid_payload`。进行中的回调被关闭切断时按映射表的 `Cancelled` 一行。原先关闭之后的回调由 `grpc.aio` 抛 `UsageError` 给作者（`plugin/invocation.md` §5，ADR-0328）。
+- **写给宿主的错误细节**：插件交回或回调里写出的 `Error.details` 写不出（字符串里有代理项码点，或写出的文本超过 64 层）时，这个错误不带细节、其余字段照写，内部错误的细节各自核对（`plugin/invocation.md` §3，ADR-0320）。
+- **写给宿主的错误文案**：自由文本错误的文案（含内部错误的）里每个代理项码点（U+D800–U+DFFF，成对出现的两个也各算一个）换成一个 U+FFFD 写出；原先 protobuf 抛 `UnicodeEncodeError`，整个错误写不出（`plugin/invocation.md` §3「写出 `Error` 的文案」，ADR-0339）。这条替换由 `plugin/error-text-writing.json` 的 `codePoints` 与 `utf16` 两组回放（ADR-0346）。
 
 ## 语言映射
 
 规范把一部分写法交给各语言自己声明，Python 的写法如下。
 
+- **请求与响应的类型**：dataclass，也可以是原语、`list` / `tuple` / 键为 `str` 的 `dict`、枚举、`X | None`、`Maybe[T]`、`TypedId` 子类，或自带 `from_json_value` / `to_json_value` 的类型，用 SDK 自己的编解码。dataclass 的两个字段写进 JSON 是同一个成员名（区分大小写，含 `json_field` 改名撞上别的字段）时，编码与注册操作都抛 `TypeError`：请求与响应类型在注册时就报出，沿注解嵌套在内的 dataclass（字段、`list` / `tuple` 的元素、映射的值、`Maybe`、`Result`、联合类型、`Annotated` 与类型别名里的）同样（ADR-0319、ADR-0340）。注解里看不到的（`Any` / `JsonValue` 成员里放的 dataclass，注解解析不了的那一层以下）在写出时核对，响应写不出、调用以 `KERNEL_UNEXPECTED_001` 结束。
 - **请求类型的必填与可选**：dataclass 里没有缺省值的字段是必填的（`Maybe` 字段例外，没写时为无值）；有缺省值的字段（`= 0`、`= None`、`field(default_factory=list)`）是可选的，缺少时取缺省值。必填只要求成员出现，值为 `null` 也算出现。
-- **接受 `null` 的成员**：只有 `X | None`、`Maybe[X]`、`JsonValue` / `Any` 接受 `null`，`null` 即没有值（`None`）。规范里接受 `null` 的字符串、数组与对象在 Python 里写成 `str | None`、`list[X] | None`、`Inner | None`，数组项要接受 `null` 时写 `list[str | None]`；写成 `str`、`list[str]` 的成员遇到 `null` 按类型不符报出。整数、浮点、布尔不写 `| None`，`null` 即类型不符，与规范一致。
-- **数字类型**：`int` 是 64 位有符号整数；Python 没有更窄的整数类型，32 位整数写成 `Annotated[int, operation.Int32]`，其他范围用 `operation.IntRange(最小, 最大)`，超出范围即类型不符。`float` 是双精度浮点，也接受整数写法，解码出普通的 `float`；`bool` 不是数字。`JsonValue` / `Any` 成员里的数字是 `JsonNumber`（64 位范围内的整数仍是 `int`）。
-- **模板的值模型**：`None`、`bool`、`str`（含 `StrEnum` 等 `str` 的子类）、`int`（含 `IntEnum`；超出 64 位的是浮点）、`float`；`Decimal`、`Fraction` 等其他实数换成最接近的双精度浮点；`Mapping` 是对象（键取它的文本），`list`、`tuple` 与其他序列、`set` / `frozenset`、`bytes` 是数组。模型之外的值取 `str(value)`：`datetime(2026, 11, 16, 8, 30)` 写 `2026-11-16 08:30:00`，`UUID` 写带连字符的小写形式，普通 `Enum` 写 `Color.RED`；它们不跨语言，插件要跨语言格式化时先转成字符串。
-- **线上编码的值**：Result 的值与错误细节里，超出 64 位的 `int` 按值模型写成浮点（精度随之丢失），`float('nan')` 与无穷写成字符串；操作的响应里非有限的浮点写不出（见[快速开始](#快速开始)第 4 条），`JsonNumber` 写回原文。
-- **JSON 文本与文法**：读取不用 `json.loads`（它接受 `NaN`、孤立的代理项、重复成员与很深的嵌套），由 SDK 自己按 RFC 8259 读；`str` 里的代理项码点按不合法的 Unicode 处理。规范的正则一律 `re.fullmatch`，结尾的换行不会被放过。
-- **空白**：空白指 RFC-0001「空白字符」写死的 25 个码位（U+0009–U+000D、U+0020、U+0085、U+00A0、U+1680、U+2000–U+200A、U+2028、U+2029、U+202F、U+205F、U+3000），不用 `str.isspace`，它另把 U+001C–U+001F 算作空白；握手行与 `Error` 的 `message`、自由文本共用这张表（`xihan_framework.plugin.is_whitespace`）。`Error.literal` 与 `with_text` 的文案为空或只有空白时抛出 `FrameworkError`（`PRIMITIVES_VALIDATION_001`）。
+- **接受 `null` 的成员**：只有 `X | None`、`Maybe[X]`、`JsonValue` / `Any` 接受 `null`，`null` 即没有值（`None`）。规范里接受 `null` 的字符串、数组与对象在 Python 里写成 `str | None`、`list[X] | None`、`Inner | None`，数组项要接受 `null` 时写 `list[str | None]`；写成 `str`、`list[str]` 的成员遇到 `null` 按类型不符报出。
+- **数字类型**：`int` 是 64 位有符号整数；32 位整数写成 `Annotated[int, operation.Int32]`，其他范围用 `operation.IntRange(最小, 最大)`，超出范围即类型不符。`float` 是双精度浮点，也接受整数写法；`bool` 不是数字。`JsonValue` / `Any` 成员里的数字是保留原文的 `JsonNumber`（`float` 的子类，`text` 是原文；64 位范围内的整数仍是 `int`），写回时与读到的 JSON 值相等。
+- **模板的值模型**：`None`、`bool`、`str`（含 `StrEnum`）、`int`（含 `IntEnum`；超出 64 位的是浮点）、`float`；`Decimal`、`Fraction` 等其他实数换成最接近的双精度浮点；`Mapping` 是对象，`list`、`tuple` 与其他序列、`set` / `frozenset`、`bytes` 是数组。模型之外的值取 `str(value)`：`datetime(2026, 11, 16, 8, 30)` 写 `2026-11-16 08:30:00`，普通 `Enum` 写 `Color.RED`；它们不跨语言，插件要跨语言格式化时先转成字符串。
+- **线上编码的值**：Result 的值与错误细节里，超出 64 位的 `int` 按值模型写成浮点，`float('nan')` 与无穷写成字符串；`JsonNumber` 写回原文。`Result.to_json` 与 `Error.to_json` 写出严格（RFC-0001「写出与转交」，ADR-0320）：字符串（文案、细节与成功值里的成员名与值）有代理项码点、从结果或错误的根算起嵌套超过 64 层（成功值的最外层是第 2 层），或 `Result` 的任何一层有重复的成员名时抛 `ValueError`、不交出文本，不写成 `\ud800` 这样对方读不进的转义。
+- **Baggage 的值**：`str` 以码点存放，成对的代理项已经合成平面以外的一个字符，剩下的代理项码点都是孤立的：`is_baggage_value_acceptable` 拒收任何 U+D800–U+DFFF 码点，建上下文时丢弃这个成员，`with_baggage` 抛 `FrameworkError`；幂等键照旧不按这条丢弃（ADR-0321）。
+- **文法与空白**：规范的正则一律 `re.fullmatch`，结尾的换行不会被放过。空白指 RFC-0001 写死的 25 个码位，不用 `str.isspace`（它另把 U+001C–U+001F 算作空白），握手行与 `Error` 的文案共用这张表（`xihan_framework.plugin.is_whitespace`）。`Error.literal` 与 `with_text` 的文案为空或只有空白时抛出 `FrameworkError`。
 
 ## 设计取舍
 
-面向 Python 应用、脚本型插件与 AI 工具链：Python 3.12+，处理器与中间件基于 asyncio，核心五块运行时零依赖。进程外插件运行时基于 `grpc.aio`，与处理器在同一个事件循环里；grpcio 与 protobuf 只在 extra `plugin` 里。
+- 面向 Python 应用、脚本型插件与 AI 工具链：Python 3.12+，处理器与中间件基于 asyncio，核心五块运行时零依赖。
+- 进程外插件运行时基于 `grpc.aio`，与处理器在同一个事件循环里；grpcio 与 protobuf 只在 extra `plugin` 里。协议代码 `plugin.v1` 由 `spec/plugin/plugin.proto` 生成并提交。
+- 取消只是通知：调用器与运行时不取消处理器的任务，处理器自己看信号；`Cancellation` 可以从任何线程触发。
+- 清单与契约是冻结的 dataclass，构造时校验；配置与编程错误抛 `FrameworkError`，可恢复失败走 `Result`。
 
 ## 一致性
 
-- 现状：`primitives`、`manifest`、`invocation`、`pipeline`、`operation` 与进程外插件运行时 `plugin`（`xihan.plugin.v1`，基于 `grpc.aio`，以 extra `xihan-framework[plugin]` 引入 grpcio 与 protobuf）可用，示例插件 echo 通过规范黑盒运行器的全部用例。远程 Provider 的操作集（如 `caching.distributed@1`）仍未提供；Wasm 载体不在本 SDK 范围。
-- 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交。
-- 认领的档（RFC-0024）：`core` 与 `plugin`。
+- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 echo 通过规范黑盒运行器的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
+- 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
+- 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交。
 - 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
-- 怎样验证：单元测试直接读取 `spec/conformance/vectors/` 下的向量回放；SDK 仓库的 `tests/test_vectors.py` 按档表 `spec/conformance/profiles.json` 核对认领的档要求的每个向量要么有测试回放、要么列为缺口并写明理由；示例插件 echo 由规范的黑盒运行器跑全部用例。CI 在 Linux 与 Windows 上都跑这些测试。
+- 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
+- 怎样验证：单元测试直接读取 `spec/conformance/vectors/` 下的向量回放；`tests/test_vectors.py` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；示例插件 echo 由规范的黑盒运行器跑全部用例。CI 在 Linux 与 Windows 上都跑。
+- 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的微秒一列（ADR-0310）。写出的文本与 `text.microseconds` 逐字相同，读出的时刻与 `utc.microseconds` 相等（比微秒更细的小数截断），`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
+- Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`，按 RFC-0012「一致性」组成字符串回放（成对的代理项合成一个码点，孤立的留作代理项码点）：前一组照收，后一组 `is_baggage_value_acceptable` 为假（ADR-0321）。
+- 错误文案：回放 `plugin/error-text-writing.json` 的 `codePoints` 与 `utf16` 两组（ADR-0346）。`codePoints` 逐个码点组成 `str`（成对出现的两个代理项码点各算一个），`utf16` 按 RFC-0012「一致性」组成 `str`（成对的代理项合成一个码点），作为自由文本错误经 `to_proto_error` 写出，编码成字节再解回来，顶层与内部错误的 `text` 都等于期望值；`bytes` 一组由以字节存放字符串的实现回放。
 
 ## 破坏性改动与迁移
 
-还没有登记的破坏性改动。
+首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+
+- `Contract` 的 `expose` 在构造时校验并存成 `operation.Expose` 成员：五个协议之外的名字、单个字符串都抛 `FrameworkError`，原先不校验 → 写成元组 `(Expose.HTTP,)`，去掉不认识的名字；`EXPOSE_*` 常量照常可用。
+- 区域名按 RFC-0010 校验并归一：`set_default_messages` 与 `Catalog` 遇到不合文法的区域名、只差大小写的两个区域名抛 `FrameworkError`，原先接受 → 区域名写成 `zh-CN` 这样的 BCP 47 形式。
+- 区域名的查找不区分大小写：请求 `zh-cn` 命中 `zh-CN` 的模板，原先落回 `en-US` → 不用改；按旧文案断言的测试更新期望。
+- 调用状态按调用隔离：处理器或中间件里再调另一个操作、或在同一个上下文上并发调用时，`operation.current` 等读到的是自己这次调用，原先互相覆盖 → 不用改。
+- `operation.is_id`、`Contract(...)`、`Manifest(...)` 与 `manifest.read` 不再接受超过 128 个字符的操作 ID（抛 `FrameworkError`，读清单为 `kernel.manifest.invalid`），原先不设上限；新增常量 `operation.MAX_ID_LENGTH` → 把 ID 缩到 128 个字符以内。
+- 清单 `activation` 里 `onEvent:` 的模式可以带下划线（如 `onEvent:order_events.*`），原先读不出 → 不用改。
+- `plugin.Binding` 多了字段 `properties`（只读映射，第四个位置参数，缺省为空，ADR-0285），`repr` 不再带 `value` → 读绑定与三个位置参数的构造不用改；要把值写出来的直接读 `binding.value`。
+- `Envelope.extensions` 由 `MappingProxyType` 换成 SDK 自己的只读映射（禁写的 `dict` 子类，`Binding.properties` 同样），`isinstance(..., MappingProxyType)` 不再成立、`isinstance(..., dict)` 为真；`Envelope` 因此可以 `copy.deepcopy`、`pickle`、`dataclasses.asdict` 与哈希 → 判断只读映射改用 `collections.abc.Mapping`。
+- `Envelope.time` 由 `str | None` 改为带时区的 `datetime | None`（ADR-0306）；不带时区的抛 `FrameworkError`，给字符串抛 `TypeError` → 改传 `datetime`（如 `datetime.now(UTC)`、`datetime.fromisoformat(text)`），要文本时自己 `isoformat()`。
+- 宿主写来的 `time` 读不出时投递以 `InvalidArgument` 拒绝，原先原样交给处理器 → 不用改。
+- 新增 `Envelope.data_schema`（关键字参数，缺省 `None`，ADR-0305）→ 不用改。
+- `JsonLogHandler` 写 `extra` 里的 `Binding.properties` 时只写属性名，原先写出值（ADR-0306）→ 确实要值的自己取 `dict(binding.properties)`。
+- 类型化响应的字符串（值、成员名、映射的键、数组元素）带代理项码点时，调用器与插件 `Invoke` 都以 `KERNEL_UNEXPECTED_001` + `kernel.invocation.unhandled_exception` 结束，没有参数、不带 `inner`、没有载荷；原先写成 `\ud800` 这样的转义照常成功，插件交回之后由宿主以 `PLUGINS_UNEXPECTED_001` 拒绝（ADR-0318）→ 响应里不要放代理项码点；从 UTF-16 解码来的文本用严格解码，不带 `surrogatepass`。
+- 类型化响应写出的文本嵌套超过 64 层或有重复的成员名时，调用器与插件 `Invoke` 都以 `KERNEL_UNEXPECTED_001` + `kernel.invocation.unhandled_exception` 结束，没有参数、不带 `inner`、没有载荷；原先照常写出，插件交回之后由宿主以 `PLUGINS_UNEXPECTED_001` 拒绝（ADR-0319）→ 响应不要超过 64 层，`to_json_value` 不要交出同名成员。
+- `Result.to_json` 与 `Error.to_json` 遇到字符串里的代理项码点、从根算起嵌套超过 64 层或重复成员时抛 `ValueError`、不写出文本，原先写成 `\ud800` 这样的转义或照写（ADR-0320）→ 写出之前去掉这类值。
+- 已登记 Baggage 键的值有代理项码点时，建上下文丢弃这个成员、`with_baggage` 抛 `FrameworkError`，原先照收（ADR-0321）→ 从外部输入拼值之前先去掉。
+- dataclass 有两个字段写进 JSON 是同一个成员名（含 `json_field` 改名撞上别的字段）时，编码与以它（含嵌套在内的类型）为请求或响应类型注册操作抛 `TypeError`，原先后一个覆盖前一个（ADR-0319、ADR-0340）→ 改掉其中一个名字。
+- `int` 的子类按十进制值写进 JSON，不再取它覆写的 `__str__`（ADR-0319）→ 不用改；要写别的文本的改成显式转换。
+- 插件写给宿主的错误细节有代理项码点或超过 64 层时这个错误不带细节、其余照写（ADR-0320）→ 不用改。
+- `Host.invoke` 的载荷也收 `str`，严格编码成 UTF-8，有代理项码点时不发请求、在本地以 `KERNEL_VALIDATION_001` 失败（ADR-0312）→ 不用改。
+- 回调客户端关闭之后，`Host.invoke` 与 `Host.publish` 在本地核对与载荷编码之后以 `plugins.host.unavailable` 结束、不发请求，原先 `grpc.aio` 抛 `UsageError`（ADR-0328）→ 接 `UsageError` 的地方改看结果。
+- 插件写给宿主的错误文案（含内部错误的）有代理项码点时各换成 U+FFFD 写出，原先 protobuf 抛 `UnicodeEncodeError`、整个错误写不出（ADR-0339）→ 不用改。
+- 上下文的幂等键有代理项码点时，`Host.invoke` 与 `Host.publish` 在本地以 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed` 失败、不发请求，不再从回调里抛出 `UnicodeEncodeError`（ADR-0347）→ 接 `UnicodeEncodeError` 的地方改看结果；设幂等键之前去掉代理项码点。

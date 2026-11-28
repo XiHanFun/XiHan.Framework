@@ -4,6 +4,402 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
+## v5.0.0-rc.8（2026-11-29）
+
+::: warning 候选版须知
+- 这是候选版，安装要带 `--prerelease`
+- `IMessageHandler.HandleAsync`、`ICredentialHandler.AuthenticateAsync`、`ITenantResolver.ResolveAsync`、`IInvocationAuthenticationFilter.AuthenticatedAsync` 不再收 `CancellationToken`：实现删掉最后一个参数，令牌改读 `context.CancellationToken`
+- 三处改名，查找替换：`IAuthenticationHandler` → `ICredentialHandler`（三个实现改成 `ApiKeyCredentialHandler` / `JwtCredentialHandler` / `OpenIdConnectCredentialHandler`），内核 `AuthorizationResult` → `AuthorizationDecision`，内核插件的 `PermissionGrant` → `PluginPermissions`（`Security.Abstractions` 的 `PermissionGrant` 不变）
+- 仓储与工作单元的异步方法返回 `ValueTask`：自写的仓储、工作单元与测试替身把 `Task` 换成 `ValueTask`；把返回值交给 `Task.WhenAll`、`Func<Task>` 形参或要等待多次的调用加 `.AsTask()`
+- `BlobSignedUrl`、`BindingValue`、`MiddlewareDescriptor`、`SecurityContext`、`TenantContext`、`PermissionGrant`、`AuthorizationRequirement` 的位置构造、构造重载与解构删除：改用对象初始化器（`new SecurityContext { Principal = p, Tenant = t }`、`new TenantContext { Id = id }`、`new PermissionGrant { Subject = s, Permission = p, TenantId = t }`、`new AuthorizationRequirement { Policy = policy, Resource = resource }`），解构改成读属性
+- `SecurityContext.Tenant` 是必填成员：没写 `Tenant` 的 `new SecurityContext { Principal = p }` 编译报 CS9035，新建的无租户上下文补 `Tenant = null`，换主体的写 `Tenant = existing.Tenant` 或改用 `existing with { Principal = p }`
+- `JsonText.Check(utf8)` 改成 `JsonText.FindProblem(utf8)`，返回 `Maybe<JsonTextProblem>`：`is { } problem` 改成 `.TryGetValue(out var problem)`，`is null` 改成 `!….HasValue`；`JsonTextProblem` 改成记录类，`IsSyntax` 换成 `Kind`（`!IsSyntax` 即 `Kind == JsonTextProblemKind.DuplicateMember`），位置构造与解构删除
+- 对象存储：`BlobStores.RemoveAsync(name, ct)` 改成 `(await RemoveAsync([name], ct))[0]`；`new S3BlobStore(…)` 改为装配特性并向容器注册 `IAmazonS3`，或经 `BlobStores` 按定义建；自写的分片上传 Provider 改实现批量的 `AbortAsync(uploads)`；命名实例超过 64 个的应用配 `XiHan:ObjectStorage:StoreMaxCount`
+- 调度：`RunsAsync` → `ListRunsAsync`，`StatusesAsync` → `FindStatusesAsync`，`StatusAsync` → `FindStatusAsync`；自写的 `IJobStore` 六个读取改名为 `List…Async`
+- 缓存键长度按 UTF-8 字节计（不超过 512 字节）：`CacheKey.MaxLength` → `MaxBytes`、`GenerationCache<T>.MaxRegionLength` → `MaxRegionBytes`，与它们比较的 `text.Length` 换成 `Encoding.UTF8.GetByteCount(text)`；含非 ASCII 字符的长键按字节重新核对
+- `GetOrCreateAsync` 合并同键并发，被合并的调用拿到先到那次的结果：缓存键里带上租户这类区分数据的维度；自写的 `ICache` 用 `InFlightLoadTable` 跟上
+- `xihan-deadline` 只认 `2026-11-18T03:25:00Z` 或带 `±HH:MM` 偏移的写法（必须有 `T`、秒与偏移），其余写法读不出、静默当作没有截止时间：自己写这个头的调用方逐个核对，.NET 用 `DeadlineText.Format`
+- 下发给插件的绑定按字面比配置键的大小写：写成 `XiHan__Bindings__<绑定名>__value` / `__type`，不要全大写
+- 指标 `xihan.invocations`、`xihan.invocation.duration` 多了 `xihan.operation` 维度：按结果取单条序列的看板与告警查询加 `sum`
+- 发件箱表里已有死信的部署，升级后健康项 `messaging.outbox.backlog` 降级：重投或删除死信，或调大 `XiHan:Messaging:Outbox:HealthMaxDeadLettered`
+- 继承 `MessageBrokerConformance` 或 `MessageStreamConformance` 的测试类实现 `ReadDeadLettersAsync`
+- `ISecretStore.GetAsync(names)` 返回与入参同序的 `Result<SecretValue>` 列表，`SecretLookup` 已删除：自写的密钥库改返回类型，读 `lookups[i].Result` 的地方改成 `lookups[i]`
+- `MapXiHanHealth()`、`MapXiHanBlobs()` 返回 `IEndpointConventionBuilder`：把别的 `Map*` 链在它们后面的写法拆成两条语句
+- 配置里写成空串的键不再当作没写，枚举键不再接受数字写法：启动时报 `ArgumentException` 并带完整配置键，按提示改配置
+- 对象键、查询前缀与保存的文件名的长度按 UTF-8 字节计（键与前缀不超过 1024 字节，文件名不超过 255 字节）：`BlobKey.MaxLength` → `MaxBytes`、`BlobUrlRequest.MaxDownloadFileNameLength` → `MaxDownloadFileNameBytes`，与它们比较的 `text.Length` 换成 `Encoding.UTF8.GetByteCount(text)`；含非 ASCII 字符的长键与长文件名按字节重新核对
+- S3 的写入与分片上传的发起遇到 AWS SDK 写不出原值的内容类型（`text/plain;` 这类空参数，`text/plain;charset=utf-8` 这类 `;` 两侧空格与 `; ` 不同的，`text/plain;  charset=utf-8` 这类多了连续空格的）返回 `OBJECTSTORAGE_VALIDATION_007`，不发请求：改成 `text/plain; charset=utf-8` 这种写法
+- 以空格结尾的内容类型（`text/plain; `、`text/plain; charset=utf-8 `）不再合法，构造 `BlobPutOptions` 或 `BlobUrlRequest.ForUpload` 抛 `ArgumentException`：去掉结尾的空格；文件系统存储里已有的这类内容类型照旧读出，写回之前先去掉结尾的空格
+- 宿主代收的上传只把首尾的空格与制表符当空白去掉，只有不换行空格等别的空白的 `Content-Type` 回 400（`OBJECTSTORAGE_VALIDATION_006`），不再存成缺省类型：客户端改发合法的值，或不带这个头
+- S3 命名实例的设置里配了代理（`ProxyHost` 等）的，由运营方在配置节写 `XiHan:ObjectStorage:S3:NamedInstancesAllowProxy: true`，否则登记失败（`OBJECTSTORAGE_VALIDATION_003`）
+- S3 缺省实例只给 `AccessKey` 或 `SecretKey` 其中一项时启动失败（以前悄悄走默认凭据链）：两项都给，或两项都删
+- S3 的 `ServiceUrl`（配置节或命名实例的设置）与绑定 `objectstorage` 的主值带用户信息时，缺省实例启动失败、命名实例登记失败（`OBJECTSTORAGE_VALIDATION_003`）：去掉 `user:pass@`，凭据写进 `AccessKey` / `SecretKey`（绑定写属性 `accessKey` / `secretKey`）
+- 消息信封的 `time` 与 binary 模式的 `ce-time` 只认带 `T`、秒与偏移的 RFC 3339 时刻（`2026-01-02T03:04:05Z`、`…+08:00`），空格代替 `T`、没有偏移、没有秒、只有日期、`+0800`、首尾空白、HTTP 日期都是信封不合法：自己写结构化 JSON 或 `ce-time` 的发送方逐个核对
+- 信封里重复的成员（含 `data` 内部）、`data` 与 `data_base64` 同时出现、值为对象或数组的扩展属性现在是信封不合法，竞争订阅进死信、广播订阅丢弃：升级前带这类信封的队列先排空
+- 读出的 `MessageEnvelope.Time` 一律是 UTC（`Offset` 为零），值为 `null` 的扩展属性读成没有这个扩展：取 `Offset` 的处理器改为按时刻使用，扩展的有无用 `Extension(name)` 判断
+- `CloudEventsFormat.Encode` 对带重复成员或孤立代理项的 JSON 数据、字符串属性（含扩展属性）有孤立代理项的信封抛出 `MESSAGING_VALIDATION_002`：发布之前改正数据与属性
+- 名为 `id`、`source`、`type`、`time`、`subject`、`data`、`data_base64`、`specversion`、`datacontenttype`、`dataschema` 的扩展属性，构造信封或 `WithExtension` 时就抛 `ArgumentException`：改名（如加 `xihan` 前缀）
+- 下发给插件的绑定有属性名不在 `[A-Za-z0-9._-]` 之内（1–253 个字符、不以 `.` 开头）、属性多于 64 个或名与值合计超过 256 KiB 时，这个插件配置失败：把多余的文件挪出绑定目录或改属性名
+- 绑定目录里单个文件超过 512 KiB、或一个绑定目录的文件合计超过 1 MiB 时应用启动失败（`KERNEL_HOSTING_005`）：把不属于绑定的文件移出绑定目录
+- 插件清单声明的绑定没写 `required`（缺省必需）、部署里又没给或只给了类型时，进程外与 Wasm 插件配置失败，进程内插件加载失败：补上绑定，或在清单写 `"required": false`
+- 来源声明的绑定类型与插件清单不同时插件配置或加载失败（以前下发来源的类型）：改正或去掉来源的 `type`
+- 特性声明的必需绑定只给了类型，或可选绑定给了内容而 `type` 与清单不同时，应用启动失败（`KERNEL_HOSTING_001`）：补上主值或属性，改正或去掉 `type`；按消息文本匹配的改认 `Feature '<清单 ID>' is not configured: <reason>.`
+- 一个绑定目录多于 128 个文件（以 `.` 开头的不计），或绑定根目录下多于 128 个绑定（以 `.` 开头的子目录不计）时应用启动失败（`KERNEL_HOSTING_005`），插件的绑定多于 128 个文件时插件配置或加载失败：挪走不属于绑定的文件与目录，或改正 `SERVICE_BINDING_ROOT`
+- 用了 `UseServiceBindingRoot` 又用进程内插件的，把同一个值作 `InProcessPluginHost` 的第三个参数；插件里 `BindingResolver.Resolve(context.Configuration)` 改成 `Resolve(context.Configuration, context.ServiceBindingRoot)`
+- 绑定根目录下以 `.` 开头的子目录不再读成绑定：放在这类目录里的绑定改成不以 `.` 开头的名字
+- 插件发布的信封 `time` 只认带秒与偏移的 RFC 3339，不合的那一项以 `messaging.envelope.invalid_time` 不发布：插件作者改用 `2026-11-25T03:25:00Z` 或带 `±HH:MM` 偏移的写法
+- Wasm 插件写来的消息有非法的 UTF-8 字节序列时，响应按崩溃处理（`PLUGINS_UNEXPECTED_001`）、导入函数的请求以 `PLUGINS_VALIDATION_005` 应答，不再换成 U+FFFD 读入：自己拼消息的插件改写合法的 UTF-8，按 SDK 写的不受影响
+- 不经 SDK 手写的进程外与 Wasm 插件，交回的操作应答必须是合法的 JSON 文本（无重复成员、合法 UTF-8、不超过 64 层），否则这次调用是 `PLUGINS_UNEXPECTED_001`：修插件的输出
+- 把整个 stderr 当一行 JSON 解析的命令行脚本，调用弃用的操作且失败时会多读到一行提示，取最后一行；按行匹配 `.proto` 里以分号结束的 `rpc` 的脚本要认带花括号的形式（只影响已声明弃用的操作）
+- 照抄 `Caching.Remote` 消息目录的远程缓存插件，把 `caching.remote.key_invalid` 改成宿主的新模板（不含空白、控制字符与孤立的代理项、按 UTF-8 编码后不超过 512 字节，10 个区域），否则与宿主的目录冲突（`LOCALIZATION_CONFLICT_001`）（ADR-0274、ADR-0321）
+- Nacos 文档里展平后同一个键出现两次（含只差大小写的）整份文档不合法（`CONFIGURATION_VALIDATION_001`）：升级前在 Nacos 里把重复的键删到只剩一个
+- cron 表达式只按空格与制表符分段，结尾的换行、夹在中间的不换行空格等不再照收：从配置或文件读表达式的地方先 `Trim()`
+- cron 步长不能超过这一段的最大值（秒、分 59，时 23，日 31，月 12，周 7，年 2099）：`*/60` 这类表达式改写成起点本身（`*/n` 改成段的最小值，`a/n`、`a-b/n` 改成 `a`）；`Scheduling.Database` 里已持久化的，先在旧版本上改写
+- `JobSchedule.FromCron` 只收 IANA 时区名，`China Standard Time`、`UTC+12` 这类 Windows ID 抛 `ArgumentException`：改用 `Asia/Shanghai`、`Etc/GMT-12`；数据库里已经存了 Windows ID 的行，直接改 `Schedule` 列
+- `JobSchedule.Parse` / `TryParse` 只收 `ToString()` 写出的形状（时刻另按 RFC 3339 读）：自己拼计划文本的地方改用工厂方法加 `ToString()`
+- `FixedWindowChunkingStrategy` 的窗口与重叠改按 Unicode 码位计，含表情等平面以外字符的文本块边界会变：要按新边界切的旧文档重新摄入
+- 工作流表达式里数字的文本只取决于数值：`1.50` 写 `1.5`、`1.5 + 1.5` 写 `3`（模板、拼接、`toString`、`WorkflowValues.AsString`）；要固定小数位数的展示改用 `format(x, n)`
+- `now()` 与 `date()` 返回字符串 `2026-01-02T03:04:05.0000000+00:00`，进程内读结果改用 `WorkflowValues.TryConvert<DateTimeOffset>`；`date()` 与比较只认 `YYYY-MM-DD` 或再加 `T` / 空格与 `HH:MM[:SS[.小数]][偏移]`，`01/02/2026`、`Jan 2, 2026`、`12:30` 不再是时间
+- 工作流表达式里数组与对象的文本改为成员按名字排序的紧凑 JSON，非 ASCII 字符原样、数字写规范文本：按文本匹配容器的条件照新写法改
+- 工作流表达式的成员名与变量名一律区分大小写，不随 `JsonObject` 的选项：靠大小写不敏感取成员的表达式改成准确的名字
+- 工作流表达式一次求值（一次渲染的全部占位合计）的工作量上限是 16777216，超过是 `WORKFLOW_VALIDATION_003`（`workflow.expression.budget_exceeded`）：整个渲染几十万个值的变量、在很大的数组里 `contains`、比两个很大的容器，这类写法改在活动里处理
+- 工作流表达式读数字按它的写法的长度计入工作量，反复读几十万位以上数字的表达式可能以 `budget_exceeded` 失败：这类数据改在活动里处理
+- 工作流表达式的 `len` 读字符串按长度计入工作量，一次求值里对百万码元的字符串求十几次、对四百万码元的求四次就以 `budget_exceeded` 失败：这类数据改在活动里处理，或只取需要的部分
+- 工作流表达式的 `upper('ı')` 是 `I`、`lower('İ')` 是 `i`（与关键字的折叠同一份 Unicode 简单大小写映射）：要保留这两个字符原样的在流程之外处理
+- 列表查询关键字的折叠改成逐个码位的 Unicode 简单小写映射（`İ` 折成 `i`，平面以外的字母同样折叠）：`Workflow.Database` 的应用升级之后为平台与每个租户调用一次 `DatabaseWorkflowBackfill.RunAsync` 重新算出已有行的查询列，`Busy` 不为零时再跑一次
+- `Delay.Until`、`UserTask.DueAt` 与 `WorkflowValues.TryConvert<DateTimeOffset>` / `<DateTime>` 只认表达式的时间文法，`12:30`、`01/02/2026`、`Jan 2, 2026` 不再被接受：写成 `2026-01-02T12:30` 这类完整的时刻；读出的时刻是 UTC，任务视图的 `DueAt` 不再保留属性里写的偏移
+- `Security.InMemory` 的 API Key 不能有孤立的代理项，有这种 key 的配置装载时报 `ArgumentException`：换成合法的 key
+- JWT 的 `Secret` 与 `XiHan:ObjectStorage:SignedUrls:Secret` 按严格的 UTF-8 计长与编码，有孤立代理项的密钥启动时报 `ArgumentException`：换成合法的密钥
+- `BlobKey`、`BlobQuery.Prefix`、`BlobUrlRequest.ForDownload` 的文件名、`BlobMultipartUpload` 的上传标识与 `CacheKey` 不再收孤立的代理项（构造抛 `ArgumentException`，`IsValid*` 为假）：从用户输入拼键的代码先用 `IsValid` 判断；以前经 S3、Redis 或远程缓存写下的这类键实际存成了 U+FFFD，改用 U+FFFD 的键读写
+- 幂等键或主体 ID 含孤立的代理项时，幂等调用返回 `CACHING_VALIDATION_001`、不执行处理器：客户端改发合法的幂等键
+- S3 条件写入探测的发起拿到缺上传标识的应答时，重试从 `HealthProbeIntervalSeconds` 起加倍、最长 1 小时，其间写入不就地探测；累计 10 次后不再探测、缺省实例健康项 Failed，修好服务后要重启：给 `HealthBucket` 配放弃未完成分片上传的生命周期规则
+- CloudEvents Webhook 以 binary（缺省）发布时，信封的字符串属性有孤立的代理项即抛出 `MESSAGING_VALIDATION_002`、不发请求，`CloudEventsHttpBinding.EncodeHeaderValue` 遇孤立的代理项抛 `ArgumentException`：发布之前改正属性
+- 操作的响应里有孤立的代理项时，经 HTTP、gRPC、MCP、命令行、AI 工具与插件回调的调用以 `KERNEL_UNEXPECTED_001` 失败、没有载荷（HTTP 500），不再写成 U+FFFD 照常成功：修处理器，别让响应里出现孤立的代理项；类型化入口不变
+- 扩展数据与属性同名、字典键按命名策略撞名、转换器或原样嵌入的文本里有重复成员、放宽 `MaxDepth` 写出超过 64 层的响应，以前照常成功，现在以 `KERNEL_UNEXPECTED_001`（HTTP 500）失败：改正响应类型或嵌入的文本（ADR-0319）
+- 转换器以 `WriteRawValue` 原样写出、或预先编码成 `JsonEncodedText` 的 `�` 转义，经 XGI 入口写出时同样算写不出：原样写的文本里不要带这个转义（ADR-0318）
+- `McpStdioTransport.RunAsync` 的输入由 `TextReader` 改为 stdin 的字节流 `Stream`：传 `Console.In` 的改传 `Console.OpenStandardInput()`，传 `StringReader` 的改传 `new MemoryStream(Encoding.UTF8.GetBytes(text))`，流由调用方释放（ADR-0320）
+- 直接调 `OperationDescriptor.EncodeResponse` 的代码改接 `ArgumentException`：超过写出深度时原来的 `JsonException` 在 `InnerException` 里（ADR-0320）
+- `ResultJson.Write` / `WriteMaybe` / `WriteError` 遇到孤立的代理项、超过 64 层（从结果的根算起）、重复成员或超过序列化上下文的深度上限时抛 `ArgumentException`，以前写成 U+FFFD 或照写对方读不进的文本：写出之前改正结果（ADR-0320）
+- 已登记 Baggage 键的值有孤立的代理项时进上下文被丢弃、`WithBaggage` 抛出，`HttpInvocation.FormatBaggage` 遇到这样的值抛 `ArgumentException`：从外部输入拼值之前先用 `UnicodeText.HasLoneSurrogate` 判断（ADR-0321）
+- `ResourceName` 的 ID 段、`AddAuditDetail` 的键有孤立的代理项时抛 `ArgumentException`（ADR-0321）
+- 工作流的关联 ID（启动、信号、实例查询）有孤立的代理项时返回 `WORKFLOW_VALIDATION_002`（ADR-0321）
+- 知识库的文档 ID 有孤立的代理项时，摄入与删除返回 `AI_VALIDATION_001`，`RetrievalFilter` 构造时抛出（ADR-0321）
+- 运行时登记的作业与触发器的说明或数据有孤立的代理项时返回 `SCHEDULING_VALIDATION_001`：改正定义（ADR-0321）
+- 下发给插件的绑定的主值或属性值有孤立的代理项时，插件配置失败：改正绑定（ADR-0321）
+- 以下配置有孤立的代理项时启动失败，去掉即可：Redis 缓存与 Redis 消息的 `KeyPrefix`、`XiHan:Messaging:DeadLetterSuffix`、Kafka 的 `TopicPrefix` 与 `ConsumerGroup`、RabbitMQ 的 `QueuePrefix` 与 `Exchange`、远程配置的命名空间、Nacos 的 `Group` 与 `Tenant`（ADR-0321）
+- 自定义元数据的值有孤立的代理项时构造 `BlobPutOptions` 抛 `ArgumentException`（以前文件系统存储收下、读回 U+FFFD）：写入之前先清理这类值（ADR-0322）
+- CloudEvents 入站 binary 的 `ce-*` 头值按百分号解码严格读，不合法的 UTF-8 序列（`%ED%A0%80`、结尾的 `%C3`）、`%` 后不是两位十六进制数字、空的 `ce-dataschema` 头都回 400 `MESSAGING_VALIDATION_002`：发送方改正头值（`%` 写成 `%25`），不带空头（ADR-0323）
+- CloudEvents 入站 binary 声明为 JSON 的数据（含没有 `Content-Type` 的）有重复成员、超过 63 层、不是 JSON 或字符串不是合法的 Unicode 时回 400 `MESSAGING_VALIDATION_002`：发送方发合法的 JSON，或给出不是 JSON 的 `Content-Type`（ADR-0323）
+- `CloudEventsHttpBinding.DecodeHeaderValue` 返回 `Maybe<string>`：改用 `.TryGetValue(out var value)`，没有值即这个头读不出（ADR-0323）
+- 定义目录的 `UpdateAsync`、`PublishAsync`、`DisableAsync`、`ArchiveAsync`、`DeleteAsync` 改写已有定义时取定义 ID 的锁、持有到调用结束：同时改同一份定义的调用，后到的那一项等 `XiHan:Workflow:LockTimeoutSeconds` 后以 `WORKFLOW_TIMEOUT_001` 失败，按等锁超时处理或重试（ADR-0326）
+- `Plugins.Conformance` 的 `SampleRequests` 有孤立的代理项时用例以 `InvalidOperationException` 失败，以前照发 U+FFFD：改正样例（ADR-0327）
+- `DataSourceRegistry.DisposeAsync` 等进行中的后台探测结束才释放数据源并返回：Provider 的探测不响应取消时，释放随之变慢（ADR-0327）
+- `ResourceName` 的 ID 段有控制字符（U+0000–U+001F、U+007F–U+009F）时构造抛 `ArgumentException`、`TryParse` 为假：从外部输入拼 ID 段的代码先去掉或编码这些字符（ADR-0330）
+- `mcp` 命令的 stdin 一行超过 4 MiB 时答复解析错误（-32700）、这一行不执行：要收更长的消息，配大 `XiHan:Protocols:Mcp:MaxStdioLineBytes`（ADR-0331）
+- MCP 消息里任何一层的重复成员、`arguments` 里的孤立代理项或重复成员答复解析错误（-32700，HTTP 400），以前取最后一个照常执行或成为 `isError` 结果：客户端发合法的 JSON（ADR-0331）
+- CloudEvents Webhook 以 binary（缺省）发布时，头值里的空格与双引号写成 `%20` / `%22`：不按 CloudEvents 解码头值的接收方改成解码（ADR-0332）
+- CloudEvents 入站 binary 先解开双引号括起的头值，引号不配对、引号里有控制字符或反斜杠在末尾的头值回 400 `MESSAGING_VALIDATION_002`：发送方改正头值（ADR-0332）
+- binary 的空 `ce-subject` / `ce-time` 头与 structured / batch 的 `"subject": ""` 回 400 `MESSAGING_VALIDATION_002`：发送方不带空头，没有 `subject` 就省略（ADR-0332）
+- `MessageEnvelope { Subject = "" }` 抛 `ArgumentException`：领域事件的 `subject` 选择器改为返回 `null`（ADR-0332）
+- 升级前写进发件箱的 `"subject": ""` 行升级后直接进死信（`LastError` 是 `MESSAGING_VALIDATION_002`，原因带 `The subject must not be empty.`）：先在旧版本上改掉产生空 `subject` 的代码，等 `OutboxMessage` 里这类未投递的行投递完再升级；来不及的按[领域事件与发件箱](/messaging/domain-events#升级前写进的空-subject)的语句删掉 `Payload` 里顶层的 `,"subject":""`，再用 `OutboxDeadLetters.RedriveManyAsync` 重投（ADR-0332）
+- RabbitMQ、Kafka、Redis 里升级前写进的 `"subject": ""` 消息升级后读不出（消息体是结构化 JSON，没有单独的 `subject` 头）：竞争订阅原样转进死信（队列、主题或流名加 `DeadLetterSuffix`，缺省 `.dlq`），广播订阅确认丢弃；升级前先把这类消息消费完，已进死信的照发件箱的做法删掉这一成员后自行重新发布（ADR-0332）
+- 别的客户端以 UTF-8 以外的字符集写进 RFC 2047 encoded-word 的 S3 元数据，经 S3 Provider 读取与 `Head` 返回 `OBJECTSTORAGE_UNAVAILABLE_001`（列举与删除不受影响）：把这类对象的元数据改用 UTF-8 重写（ADR-0333）
+- S3 整读的流没读到末尾就释放时不再抛 `FrameworkException`、只记 Warning：要拿到「内容对不上 `ETag`」的报告就读到读返回 0（`ReadToEnd`、`CopyTo`）（ADR-0333）
+- 上下文的幂等键有孤立的代理项时，调用进程外与 Wasm 插件、投递给插件与经过 Wasm 中间件以 `PLUGINS_UNEXPECTED_001` 结束，以前 gRPC 写成 U+FFFD 照常调用：拼幂等键的代码先用 `UnicodeText.HasLoneSurrogate` 判断（ADR-0334）
+- 工作流启动与实例查询的发起人有孤立的代理项时返回 `WORKFLOW_VALIDATION_002`（`workflow.instance.starter_invalid`）：从外部输入拼发起人的先用 `UnicodeText.HasLoneSurrogate` 判断（ADR-0334）
+- `XiHan:Workflow:Database:HolderId`、`XiHan:Observability:OpenTelemetry:ServiceName` 有孤立的代理项时启动失败，`SetAuditAction` 的动作有控制字符或孤立的代理项时抛 `ArgumentException`：去掉这些字符（ADR-0334）
+- 代码登记的作业说明或数据有孤立的代理项、触发器名重复时 `AddJob` 抛 `ArgumentException`，触发器引用的日历没登记时调度特性启动失败：按消息里的作业名改定义，或补 `AddJobCalendar`（ADR-0335）
+- Wasm 插件启动阶段失败后按退避重建实例，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`，以前是下一次调用按需再试：改正配置之后等下一次退避结束即恢复，不靠调用带起来（ADR-0337）
+- 按 `xihan.outcome` 算成功率的看板与告警，会把写不出响应的 XGI 调用（gRPC、MCP、命令行 `invoke`、AI 工具、插件回调）算作失败；这类调用的 Span 与耗时包括编码响应（ADR-0341）
+- S3 的写入与分片上传的发起遇到整个是 RFC 2047 encoded-word 形状的 ASCII 元数据值（如 `=?UTF-8?B?5Lit?=`）时返回 `OBJECTSTORAGE_VALIDATION_009`（参数 `name`），不发请求：把这类值先解开再写，或换一个值；文件系统存储不受影响（ADR-0343）
+- Wasm 插件写来的消息有重复成员或嵌套超过 64 层时按读不出的消息处理，应答是 `PLUGINS_UNEXPECTED_001` 并重建实例，回调与发布以 `PLUGINS_VALIDATION_005` 应答，以前后一个覆盖前一个、照常读入：自己拼消息的插件改正输出（ADR-0345）
+- `XiHan:Scheduling:NodeId` 与 `XiHan:Scheduling:Kubernetes:Holder` 有孤立的代理项时启动失败（以前节点 ID 照收，数据库实现上作业一次也不运行；Kubernetes 的持有者写成 U+FFFD）：去掉这些字符（ADR-0348）
+- 应用自己的宿主服务（含 `BackgroundService`）改在特性就绪之后启动、特性停止之前停止：`StartAsync` 里有特性启动时要用的准备工作的，改成登记在 `AddXiHan` 之前的 `IHostedLifecycleService.StartingAsync`，或做成特性（ADR-0353）
+:::
+
+### 版本与兼容
+
+- **调整** 框架钉在规范 `v1.0.0-rc.4` 上
+- **调整** 收调用上下文的四个处理器契约不再另收 `CancellationToken`：`IMessageHandler.HandleAsync`、`ICredentialHandler.AuthenticateAsync`、`ITenantResolver.ResolveAsync`、`IInvocationAuthenticationFilter.AuthenticatedAsync` 删掉最后一个参数，取消与截止时间只看 `context.CancellationToken`（ADR-0263）
+
+### 内核与原语
+
+- **新增** `ConfigurationValues`：从配置逐键读秒数、整数、布尔与枚举，写了却不合法时抛带完整配置键的 `ArgumentException`；框架各包的选项类都改用它（ADR-0255）
+- **调整** 配置里的整数接受两侧空白与前导 `+`；秒数写成 `Infinity`、`NaN` 或超出 `TimeSpan` 范围时报带配置键的错误，以前是不带配置键的 `OverflowException`（ADR-0255）
+- **修复** 操作 ID 结尾带换行的操作在编译时报 XHG003，以前到启动才失败（ADR-0254）
+- **调整** `BindingValue`、`MiddlewareDescriptor` 改为 `required` 初始化成员，位置构造与解构删除（ADR-0267）
+- **新增** `DeadlineText`：截止时间文本的解析与写出，HTTP 的 `xihan-deadline` 与插件协议共用（ADR-0278）
+- **调整** 清单 `activation` 的 `onEvent:` 模式可以带下划线，文法收成 `ActivationEvent.IsValid`（ADR-0276、ADR-0278）
+- **新增** `FeatureContext.ServiceBindingRoot`：应用指定的 Service Binding 根目录，装配之后还要解析绑定的特性用它（ADR-0268）
+- **新增** `TimestampText`：RFC 3339 时间戳文本的解析，截止时间的文本与消息信封的 `time` 共用（ADR-0283）
+- **新增** 内核的 `JsonText`（`FindProblem`）、`JsonTextProblem` 与 `JsonTextProblemKind` 公开（Stable）：读取 JSON 文本的共同检查，操作载荷、清单与消息信封共用，问题带种类（语法、嵌套过深、非法 UTF-8、孤立代理项、重复成员）（ADR-0283、ADR-0291）
+- **新增** 绑定目录的文件大小上限 `BindingResolver.MaxFileBytes`（512 KiB）与 `MaxBindingBytes`（1 MiB）：读到上限即停，超限以 `KERNEL_HOSTING_005`（`KernelErrors.BindingTooLarge`）启动失败（ADR-0292）
+- **新增** `BindingRules`（`Kernel.Hosting`，Preview）：插件宿主共用的绑定核对（ADR-0292、ADR-0311）
+- **调整** 装配特性时的绑定核对改用 `BindingRules`，与插件宿主同一套规则：只给了类型的必需绑定算没给，可选绑定也核对类型，`KERNEL_HOSTING_001` 的消息改为 `Feature '<清单 ID>' is not configured: <reason>.`（ADR-0301）
+- **新增** 绑定目录的条目数上限 `BindingResolver.MaxBindingFiles`（一个绑定 128 个文件）与 `MaxBindings`（根目录下 128 个绑定）：先数后读，超限以 `KERNEL_HOSTING_005` 启动失败（ADR-0301）
+- **新增** `PluginContext.ServiceBindingRoot`：宿主解析绑定所用的根目录，进程内插件读绑定时交给 `BindingResolver.Resolve`（ADR-0301）
+- **新增** `UnreadableDeadlineLog`（Preview）：调用方给的截止时间读不出时的限频告警，内核登记为单例，自写载体读不出截止时间时经它报告（ADR-0279）
+- **调整** `BindingValue.ToString()` 的 `Properties` 只列属性名，属性值不打印（ADR-0285）
+- **调整** 绑定根目录下以 `.` 开头的子目录不是绑定，解析全部与点名都不读、不计入 128 个；Kubernetes 把 projected volume 直接挂到根目录时的 `..data` 与带时间戳的目录不再出现在解析结果里（ADR-0311）
+- **调整** XGI 入口把响应写成载荷时，字符串（成员名、值、字典的键）有孤立的代理项即写不出，以 `KERNEL_UNEXPECTED_001` 结束、没有载荷，不再写成 U+FFFD；类型化入口不经 JSON，不受影响（ADR-0318）
+- **调整** XGI 入口写出的响应文本过 JSON 文本的共同检查，嵌套超过 64 层（从响应的根算起）或任何一层有重复成员即以 `KERNEL_UNEXPECTED_001` 结束；序列化上下文放宽 `MaxDepth` 也只写到 64 层（ADR-0319）
+- **修复** 64 层、最里层有值的响应经 XGI 入口照常写出，以前写不出、请求却读得进同样层数的文本（ADR-0319）
+- **优化** `JsonText.FindProblem` 少分配（约 1 MB 的文本由 5.1 MB 降到 1.1 MB），结果不变
+- **调整** `OperationDescriptor.EncodeResponse` 写不出只抛 `ArgumentException`，超过写出深度时 System.Text.Json 的 `JsonException` 放进 `InnerException`；经 XGI 入口的结果不变（ADR-0320）
+- **调整** `ResultJson.Write` / `WriteMaybe` / `WriteError` 写出严格：字符串有孤立的代理项、整段文本没过 JSON 文本的共同检查（64 层从结果的根算起、重复成员）时抛 `ArgumentException`，不再写成 U+FFFD（ADR-0320）
+- **修复** 带 Schema 的操作经类型化入口调用、请求里有孤立的代理项时以 `KERNEL_VALIDATION_001`（`reason` 为 `$`）结束，不再校验换成 U+FFFD 的请求；没有 Schema 的类型化调用不再把请求编成 JSON（ADR-0320）
+- **新增** 原语 `UnicodeText.HasLoneSurrogate`（Stable）：孤立代理项的判定，标识、Baggage 的值与运营方配置的前缀后缀都用它（ADR-0321）
+- **调整** `BaggageKeys.IsAcceptableValue` 拒收孤立的代理项，已登记键的这类值进上下文时丢弃（幂等键照留），`WithBaggage` 抛出；`HttpInvocation.FormatBaggage` 遇到这样的值抛 `ArgumentException`，不再写成 `%EF%BF%BD`（ADR-0321）
+- **修复** 只差在孤立代理项上的 Baggage 值、资源名、审计细节的键、关联 ID、文档 ID、插件绑定值、作业定义与配置的前缀后缀，不再在下游撞成同一个（ADR-0321）
+- **修复** 带 Schema 的类型化调用，请求里的浮点是 NaN 或无穷、或超过序列化上下文的深度上限时返回 `KERNEL_VALIDATION_001`（`reason` 为 `$`），不再是 `KERNEL_UNEXPECTED_001`；64 层、最里层有值的请求照常执行（ADR-0329）
+- **修复** 序列化上下文走源生成快速路径时，64 层、最里层是可空值的响应照常写出；更深的 `EncodeResponse` 只抛 `ArgumentException`，不再抛 `InvalidOperationException`（ADR-0329）
+- **新增** XGI 入口写不出响应时记一条 Error 日志（类别 `OperationInvoker`，带操作 ID、Trace ID 与错误码，不带响应内容）（ADR-0329）
+- **调整** 内核的清单读取不再经源生成反序列化，内核程序集小约 43 KB，读出的清单不变（ADR-0329）
+- **修复** 只生成快速路径（`GenerationMode = Serialization`）的序列化上下文用作响应或带 Schema 的请求时恢复能写，不用再去掉这个设置；64 层、最里层是可空值或更深的仍写不出（ADR-0342）
+- **优化** 响应与带 Schema 的请求先走源生成快速路径写出，只在 64 层、最里层是可空值或更深时按元数据再写一遍，写出的字节与写不出时的异常不变，正常的响应少分配（基准里每次少 312 B，ADR-0342）
+- **调整** 内核在宿主的 `StartingAsync` 里执行启动核对并启动特性、`StoppedAsync` 里停止：应用的宿主服务可以直接写成 `BackgroundService`，开始时特性已就绪，启动核对不过时不会开始（ADR-0353）
+
+### 宿主、协议与插件
+
+- **调整** `MapXiHanHealth()` 与 `MapXiHanBlobs()` 返回约定构建器，可以给探针与对象端点加 `RequireHost`、限流豁免等端点约定（ADR-0256）
+- **新增** `HttpInvocation.ReadBodyAsync` 限长读取请求体，HTTP、MCP 与 CloudEvents 入口共用（ADR-0254）
+- **修复** MCP 与 CloudEvents 入口的请求体超过服务器自己的上限时答复各自的错误，以前是不带错误体的 413（ADR-0254）
+- **调整** `McpStdioTransport.RunAsync` 改收 stdin 的字节流 `Stream`，按 LF、CR 或 CR LF 分行、逐行严格解码成 UTF-8，与控制台代码页无关；命令行工具的 `mcp` 命令不再按 BOM 改用别的编码（ADR-0254、ADR-0320）
+- **修复** `XiHan:Protocols:Http:MaxRequestBodyBytes` 写成 `0` 时的报错带上配置键（ADR-0254）
+- **修复** Wasm 宿主拒收不是 Wasm 插件的清单时文案不再说「不是进程外插件」，消息键改为 `plugins.module.not_wasm`（ADR-0254）
+- **修复** 运行期加载或卸载插件时，正在进行的事件投递与健康检查不再抛出「集合已修改」；投递途中被卸载的插件跳过，不再投给正在停止的插件（ADR-0260）
+- **调整** `xihan-deadline` 只认一种写法（HTTP、gRPC 元数据、MCP 的 Streamable HTTP 与认证方案 `XiHan` 同时生效）：必须有 `T`、秒与 `Z` 或 `±HH:MM` 偏移，空格代替 `T`、没有偏移、没有秒、只有日期、`+0800`、首尾空白、HTTP 日期都读不出；读不出当作没有这个头、不报错，`grpc-timeout` 照常生效（ADR-0276、ADR-0278）
+- **调整** `xihan-deadline` 比 100 纳秒细的小数截断、不再四舍五入，`9999-12-31T23:59:59.999999999Z` 不再因进位溢出读不出（ADR-0278）
+- **新增** OpenAPI 给 `Stability.Deprecated` 的操作写标准的 `deprecated: true`（ADR-0273）
+- **调整** 内核插件的 `PermissionGrant` 改名 `PluginPermissions`，`Security.Abstractions` 的 `PermissionGrant` 不变（ADR-0264）
+- **修复** 只经 Service Binding 目录给出的绑定现在能下发给进程外与 Wasm 插件（清单声明且授予 `binding:<绑定名>`）；每次配置插件时重新解析，重启与运行期加载的插件拿到那一刻的值（ADR-0268）
+- **调整** 下发给插件的绑定里，配置来源的绑定名与 `type` / `value` 子键按字面比：绑定名大小写不同的（`XiHan:Bindings:Db`）不下发，子键大小写写错的（`XiHan:Bindings:db:VALUE`）只是一个属性、主值为空；`type` 写成空串时取清单声明的类型（ADR-0268、ADR-0285）
+- **新增** `OutOfProcessPluginHost`、`WasmPluginHost` 的构造新增可选参数 `serviceBindingRoot`（ADR-0268）
+- **修复** 只挂属性文件、没有 `uri` 的绑定现在能下发给进程外与 Wasm 插件：绑定连同全部属性随 `Configure` 下发，主值为空；带主值的绑定里另放的凭据属性也一并到达（ADR-0285）
+- **调整** 下发给插件的绑定的属性名须是 1–253 个 ASCII 字母、数字、`.`、`_`、`-` 且不以 `.` 开头，一个绑定最多 64 个属性、名与值合计不超过 256 KiB，不合时这个插件配置失败、不少发不截断；宿主进程里的特性不受影响（ADR-0285）
+- **新增** `xihan-deadline`、`grpc-timeout` 与插件回调的 `deadline` 不为空而读不出时记一条 Warning（类别 `XiHan.Framework.Kernel.Diagnostics.UnreadableDeadlineLog`）：不带原值，请求头与插件回调各 1 分钟最多一条并带被压掉的条数；调用结果不变（ADR-0279）
+- **新增** `/operations.proto` 里弃用操作的 `rpc` 带 `option deprecated = true;`，重新生成的客户端会给对应方法加弃用标记（ADR-0280）
+- **新增** 命令行调用弃用的操作时 stderr 多一行本地化提示（`hosting.commandline.operation_deprecated`），stdout 与退出码不变；`<resource> <verb> --help` 指向弃用的操作时帮助末尾多一句（ADR-0280）
+- **调整** 插件宿主在下发或加载之前按清单核对绑定：必需的绑定没有内容、来源声明的类型与清单不同即配置或加载失败，下发的 `type` 总是清单的；进程内宿主也核对（ADR-0292）
+- **调整** 进程外与 Wasm 插件的 `Configure` 请求按 protobuf 编码超过 2 MiB 时配置失败，`reason` 写明是整个请求，不再失败在传输层（ADR-0292）
+- **调整** 插件发布的信封 `time` 与消息信封同一条文法，读不出的那一项是 `messaging.envelope.invalid_time`（参数 `time` 是原文），以前没有偏移的按 UTC 读（ADR-0293）
+- **新增** `InProcessPluginHost` 构造的可选参数 `serviceBindingRoot`：加载前按它解析绑定，插件经 `PluginContext.ServiceBindingRoot` 拿到同一个值，不给时取环境变量（ADR-0301）
+- **调整** 插件的绑定目录多于 128 个文件时配置失败，`reason` 为 `binding '<绑定名>' has more than 128 files`（ADR-0301）
+- **修复** 插件写来的错误细节里有孤立代理项时当作没有细节，不再换成 U+FFFD（ADR-0301）
+- **修复** 宿主写给插件的错误细节有孤立的代理项或没过 JSON 文本检查时不带细节，其余照写，不再写成 U+FFFD（ADR-0320）
+- **新增** 规范的 `plugin` 档新增向量 `plugin/sdk-envelope-times.json`（SDK 按四种时间类型精度读写信封 `time` 的期望值），`plugin/envelope-times.json` 也进 `plugin` 档；框架不认领 `plugin` 档，行为不变（ADR-0310）
+- **调整** Wasm 宿主按严格的 UTF-8 解码客体写来的消息：有非法字节序列的响应按崩溃处理，导入函数的请求以 `PLUGINS_VALIDATION_005` 应答，不再换成 U+FFFD（ADR-0312）
+- **调整** `invoke --json` 的文本有孤立代理项时是用法错误（退出码 64），不再换成 U+FFFD 照常调用（ADR-0312）
+- **修复** `mcp` 命令 stdin 的一行里有非法的 UTF-8（含编码成 UTF-8 的代理项）时答复解析错误（-32700）、接着读下一行，不再换成 U+FFFD 执行（ADR-0312、ADR-0320）
+- **修复** `xihan setup` 要合并的配置不是合法的 UTF-8 时报 `CLI_VALIDATION_006`、一个文件都不写，不再换成 U+FFFD 后改写用户文件（ADR-0312）
+- **调整** 进程外与 Wasm 插件交回的操作应答载荷不为空时先过 JSON 文本的共同检查，没过时这次调用是 `PLUGINS_UNEXPECTED_001`（`reason` 带路径），不再原样交给调用方；不按崩溃处理（ADR-0315）
+- **调整** `invoke` 的字段选项名字或值有孤立代理项时是用法错误（退出码 64），不再写成 U+FFFD 照常调用（ADR-0315）
+- **调整** 插件配置节的键或值有孤立代理项时插件配置失败，不再写成 U+FFFD 下发（ADR-0315）
+- **调整** CloudEvents Webhook 的 binary 模式写任何头之前核对字符串属性，有孤立的代理项即抛出 `MESSAGING_VALIDATION_002`（消息带属性名），与 structured 相同；`EncodeHeaderValue` 遇孤立的代理项抛 `ArgumentException`，不再编成 `%EF%BF%BD`（ADR-0318）
+- **调整** `invoke` 的字段选项有孤立代理项时，用法错误的文案换成说字段选项的一句，新增消息键 `hosting.commandline.invoke_field_invalid`（`CommandLineMessages.InvokeFieldInvalid`），错误码与退出码不变（ADR-0318）
+- **调整** 下发给插件的绑定的主值或属性值有孤立的代理项时插件配置失败，`reason` 为 `binding '<绑定名>' has a lone surrogate and cannot be encoded as UTF-8`，不再写成 U+FFFD 下发（ADR-0321）
+- **调整** CloudEvents 入站 binary 的头值按百分号解码严格读，读不出是 400 `MESSAGING_VALIDATION_002`（新消息键 `protocols.cloudevents.header_invalid`）；空的 `ce-dataschema` 头不合法；声明为 JSON 的数据照 structured 读同一个事件核对（ADR-0323）
+- **调整** `CloudEventsHttpBinding.DecodeHeaderValue` 返回 `Maybe<string>`，读不出时无值（ADR-0323）
+- **调整** CloudEvents Webhook 以 binary（缺省）发布时，structured 写不出的 JSON 数据在发出之前抛 `MESSAGING_VALIDATION_002`，与 structured 相同（ADR-0323）
+- **修复** 命令行没有发起调用就返回的失败（用法错误、未暴露的操作、未知命令、`mcp` 的会话选项）的 stderr `detail` 也按 `--locale` 翻译，以前总是默认区域；新增 `CommandLineFailure.WriteAsync(CommandContext, Error, int?)`（ADR-0325）
+- **调整** 进程外插件回调的会话令牌按 SHA-256 查找，再常数时间比较（ADR-0325）
+- **新增** `McpProtocolOptions.MaxStdioLineBytes`（`XiHan:Protocols:Mcp:MaxStdioLineBytes`，缺省 4 MiB）：stdio 一行的字节上限，超过的一行读到行尾丢弃、答复解析错误、会话继续（ADR-0331）
+- **调整** MCP 两种传输的每条消息先过 JSON 文本的共同检查，重复成员、孤立代理项、非法 UTF-8 都答复解析错误（-32700，HTTP 400），不执行 tool（ADR-0331）
+- **修复** MCP Streamable HTTP 正文字符串里的非法 UTF-8、`method` / `id` 里的孤立代理项由 500 改为 400 解析错误；stdio 不再因此结束会话（ADR-0331）
+- **修复** `McpStdioTransport.RunAsync` 每读一块之前核对取消，读一行的中途取消即抛 `OperationCanceledException`（ADR-0331）
+- **调整** CloudEvents binary 的头值照 HTTP 绑定 1.0.2 编解码：出站编码空格与双引号，入站先解开双引号括起的部分再做一轮百分号解码，坏的双引号字符串是 `header_invalid`（ADR-0332）
+- **调整** CloudEvents 入站的空 `ce-subject` 头与 `"subject": ""`、空 `ce-time` 头是信封不合法（ADR-0332）
+- **调整** 宿主写给插件的元数据里已登记 Baggage 的值有孤立的代理项时，这一次调用、投递或 Wasm 中间件钩子不交给插件，以 `PLUGINS_UNEXPECTED_001` 结束，插件照常服务（ADR-0334）
+- **调整** Wasm 插件启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`）后按退避重建实例、计入重启次数，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`，与进程外插件一致（ADR-0337）
+- **修复** 宿主写给 Wasm 插件的错误文案有孤立代理项时换成 U+FFFD 照写，回调的插件不再陷阱，中间件 `after` 阶段的调用不再以 `KERNEL_UNEXPECTED_001` 结束（ADR-0339）
+- **调整** Wasm 宿主读客体写来的每条消息整条过 JSON 文本的共同检查（孤立代理项的转义、任何一层的重复成员、64 层，未知字段里的也算），没过与有非法 UTF-8 的消息同一处置（ADR-0345）
+- **新增** 规范的 `plugin` 档新增向量 `plugin/error-text-writing.json`（写进插件协议的 `Error` 文案按最大子部分换成 U+FFFD，UTF-16、码点、字节三组输入），.NET 回放，行为不变（ADR-0346）
+- **调整** 规范写明 SDK 回调宿主之前核对写进元数据的 Baggage，有孤立的代理项即本地以 `PLUGINS_UNEXPECTED_001` 结束、不发请求，`reason` 与宿主一侧相同；.NET 宿主不变，各语言 SDK 跟进（ADR-0347）
+
+### 配置
+
+- **调整** `ISecretStore.GetAsync(names)` 返回同序、等长的 `Result<SecretValue>` 列表，删除 `SecretLookup`（ADR-0257）
+- **调整** Nacos 文档展平后重复的键（含只差大小写的）与空的键是文档不合法（`CONFIGURATION_VALIDATION_001`），不再悄悄取最后一个（ADR-0286）
+- **修复** Nacos 文档里落单的代理项转义与空的键返回 `CONFIGURATION_VALIDATION_001`，不再以异常漏出、被记成远端不可达；properties 键为空的原因不再带出配置的值（ADR-0286）
+- **调整** 远程配置的命名空间有孤立的代理项时 `RemoteConfigurationOptions` 构造抛出，Nacos 的 `Group` 与 `Tenant` 有孤立的代理项时启动失败（ADR-0321）
+
+### 安全
+
+- **调整** `IAuthenticationHandler` 改名 `ICredentialHandler`，三个实现改名 `ApiKeyCredentialHandler` / `JwtCredentialHandler` / `OpenIdConnectCredentialHandler`（ADR-0264）
+- **调整** 内核 `AuthorizationResult` 改名 `AuthorizationDecision`（ADR-0264）
+- **调整** `SecurityContext`、`TenantContext`、`PermissionGrant`、`AuthorizationRequirement` 改为初始化成员（`Principal`、`Id`、`Subject` 与 `Permission`、`Policy` 标 `required`），位置构造、构造重载与解构删除；原先只读的成员可以经 `with` 换，校验异常的 `ParamName` 变成 `value`（ADR-0288）
+- **调整** `SecurityContext.Tenant` 是必填成员，可为 `null`（ADR-0290）
+- **修复** `Security.WebAuthn` 的 `WebAuthnAttestationResponse.Transports` 与 `WebAuthnAssertionResponse.UserHandle` 的构造参数缺省为 `null`，严格绑定也接受省略它们的 JSON（ADR-0289）
+- **修复** `Security.InMemory` 按严格的 UTF-8 字节比较 API Key，两个只差在孤立代理项上的 key 不再被当成同一个
+- **修复** JWT 的 `Secret` 按严格的 UTF-8 计长与编码，几个孤立代理项不再换成 U+FFFD 凑够 32 字节
+- **调整** `ResourceName` 的 ID 段拒收孤立的代理项（构造抛出、`TryParse` 为假），规范新增向量 `security/resource-names.json`（ADR-0321）
+- **调整** `ResourceName` 的 ID 段拒收控制字符（U+0000–U+001F 与 U+007F–U+009F），构造抛出、`TryParse` 为假，规范向量补用例（ADR-0330）
+- **调整** `SetAuditAction` 的动作有控制字符或孤立的代理项时抛 `ArgumentException`（ADR-0334）
+
+### 持久化与消息
+
+- **新增** `UnitOfWorkScope.RunAsync`：管道之外（单例存储、后台循环、健康探针）在新作用域里开工作单元，成功提交、失败或抛出回滚；带 `fault` 的重载把异常映射成自己的错误，带 `prepare` 的重载在取工作单元之前绑定租户分片（ADR-0259）
+- **修复** 数据库断开时回滚与释放作用域再抛出的异常不再盖掉原结果：租户目录、授予、审计、调度与工作流的租约读写、发件箱投递循环（ADR-0259）
+- **调整** 调度与工作流「存储不可达」错误的 `reason` 不再带数据库驱动的异常消息，只写异常类型全名或框架错误码，完整异常记日志（ADR-0259）
+- **调整** 驱动把命令超时报告成取消时，审计查询、调度租约释放与工作流租约返回各自的存储不可达错误，以前抛出 `OperationCanceledException`（ADR-0259）
+- **调整** `IRepository<TEntity, TKey>` 除 `FindAsync` 之外的九个方法与 `IUnitOfWork` 的 `BeginAsync` / `CommitAsync` / `RollbackAsync` 改返回 `ValueTask`：直接 `await` 的代码重新编译即可，自写的实现与要转成 `Task` 的调用见升级须知（ADR-0265）
+- **调整** `RepositoryConformance.RunAsync` 的动作改为返回 `ValueTask<Result>`，`MessageTranslationStore.ListAsync` 改返回 `ValueTask`（ADR-0265）
+- **新增** `MessageDeliveryAttempt.RunAsync`：代理一侧的一次投递尝试，给出确认、重投、进死信、丢弃或放弃的结论；自写 `IMessageBroker` 的 Provider 可以改用它，四个内置代理已改用（ADR-0261）
+- **修复** 应用停止时被取消的处理器不再被记成一次失败：内存代理不再把它送进死信或丢弃，Kafka 不再原位重试到上限后写死信并提交位点，RabbitMQ 不再记不实的死信日志（ADR-0261）
+- **修复** Kafka 与 Redis 在应用排空期间不再原位重试把尝试次数用完后进死信（ADR-0261）
+- **修复** 内存代理停止时，已从队列取出、还在等应用进入服务状态的投递放回队列，以前丢失（ADR-0261）
+- **调整** 派发抛出的异常转成的 `MESSAGING_UNEXPECTED_001` 里 `reason` 不再带异常消息，只写异常类型全名或框架错误码，另记一条带完整异常的 Warning（ADR-0261）
+- **修复** 应用开始排空的那一刻被管道以 `KERNEL_HOSTING_004` 拒绝的派发不再计一次尝试：赶上最后一次尝试时竞争投递不再进死信、广播投递不再被丢弃（ADR-0275）
+- **新增** `MessageDeliveryAttempt.Undecodable`：无法解码的消息的结论，自写的代理按它的 `Disposition` 了结；三个代理的竞争订阅日志统一成 `it was dead-lettered`（ADR-0275）
+- **新增** 发件箱健康项 `messaging.outbox.backlog` 与四个阈值 `XiHan:Messaging:Outbox:Health*`：积压超限以 `MESSAGING_UNAVAILABLE_004` 降级，死信超限（缺省有死信就算）以 `MESSAGING_UNAVAILABLE_005` 降级（ADR-0272）
+- **新增** `OutboxDeadLetters.RedriveManyAsync(ids)`：批量重投发件箱死信，逐项结果与入参同序，尝试次数归零；不存在的行是 `MESSAGING_NOTFOUND_001`，不在死信里的行是 `MESSAGING_CONFLICT_001`（ADR-0272）
+- **调整** 消息信封的读取收紧：`time`（含 binary 模式的 `ce-time`）只认 RFC 3339 时刻并读成 UTC，任何一层重复的成员、`data` 与 `data_base64` 同时出现、值为对象或数组的扩展属性是信封不合法（新消息键 `messaging.envelope.data_conflict`、`messaging.envelope.invalid_extension_value`），`invalid_json` 的 `reason` 改为出错的路径（ADR-0283）
+- **调整** `CloudEventsFormat.Encode` 写不出读得回来的文档时抛出 `MESSAGING_VALIDATION_002`：JSON 数据里重复的成员或孤立的代理项、超过 64 层的文档（ADR-0283）
+- **修复** 文档带 `data_base64` 而不写 `datacontenttype` 时读成 `application/octet-stream`，读出的信封写得回去（ADR-0283）
+- **修复** 发件箱的退避对任何尝试次数都饱和在 `MaxRetryDelay`；以前上限大于间隔的 2 的 30 次方倍时到不了上限（ADR-0283）
+- **修复** Redis 上被停止打断的投递不计尝试：重启后仍是原来的尝试号，最后一次尝试上被打断的消息不再不经处理就进死信（ADR-0284）
+- **新增** `EnvelopeExtensions.ReservedNames`：扩展属性名不能是 CloudEvents 的规范属性名与结构化 JSON 的成员名，构造信封时就拒绝，四个代理一致（ADR-0298）
+- **调整** binary 的 `ce-data` 头是信封不合法，以前读成同名的扩展属性（ADR-0298）
+- **优化** Redis 收到停止信号后不再读取新条目，没读走的留在流里，由别的实例直接读到（ADR-0298）
+- **优化** Redis 上被停止打断的条目，别的实例下一次维护就接手，不用等满 `ClaimIdleTimeSeconds`（ADR-0298）
+- **新增** `MessageEnvelope.DataSchema` 承载 CloudEvents 的 `dataschema`：structured 的成员、binary 的 `ce-dataschema` 头、插件协议的 `Envelope.data_schema` 原样收发，空串或只有空白抛 `ArgumentException`（ADR-0305）
+- **调整** 结构化 JSON 里 `dataschema` 为空串、只有空白或不是字符串时信封不合法（`MESSAGING_VALIDATION_002`）（ADR-0305）
+- **调整** `CloudEventsFormat.Encode` 在规范属性或扩展属性的字符串值有孤立代理项时抛出 `MESSAGING_VALIDATION_002`（消息带属性名），RabbitMQ、Kafka、Redis、发件箱与 CloudEvents 的 structured / batch 写出在发布时即拒绝（ADR-0315）
+- **修复** `CloudEventsFormat.Encode` 遇 JSON 数据字符串里不合法的 UTF-8 字节抛 `MESSAGING_VALIDATION_002`，不再写成 U+FFFD（ADR-0323）
+- **新增** `services.AddMessageDataSchema(type, dataSchema)` 与 `MessageDataSchemas`（Preview）：领域事件、调度与工作流发布的信封按 `type` 带上 `dataschema`，不登记与以前相同（ADR-0323）
+- **调整** Redis 消息的 `KeyPrefix`、死信后缀、Kafka 的 `TopicPrefix` 与 `ConsumerGroup`、RabbitMQ 的 `QueuePrefix` 与 `Exchange` 有孤立的代理项时启动失败（ADR-0321）
+- **调整** `DataSourceRegistry.DisposeAsync` 先取消并等进行中的后台探测结束，再释放数据源，返回之后不再有它开的连接留在库上（ADR-0327）
+- **新增** 配置节 `XiHan:Messaging:DataSchemas`（数组，每项 `Type` / `DataSchema`，对应 `MessagingOptions.DataSchemas`）登记框架事件的数据模式，与代码登记的同一个 `type` 值不同时启动失败（ADR-0332）
+- **调整** `MessageEnvelope.Subject` 不收空串（抛 `ArgumentException`），只有空白的照收（ADR-0332）
+
+### 缓存
+
+- **调整** 缓存键与键前缀的长度按 UTF-8 字节计（不超过 512 字节），`CacheKey.MaxLength` 改名 `MaxBytes`；含非 ASCII 字符的长键比原来更早被拒绝，全是汉字的键由 512 个字降到 170 个（ADR-0274）
+- **调整** `GenerationCache<T>` 的区名与直接写出的范围、条目各按 128 字节计，`MaxRegionLength` 改名 `MaxRegionBytes`；含非 ASCII 字符且超过 128 字节的范围或条目改用摘要，滚动升级期间新旧实例对这类范围的失效不互通，最长一个存活时间（ADR-0274）
+- **新增** `ICache.GetOrCreateAsync` 合并同键并发：同一个缓存实例上同一个键、同一种结果类型的并发未命中只回源一次，热点键过期时不再一起回源；新增 `InFlightLoadTable` 与 `InFlightLoad` 供自写的 `ICache` 使用（ADR-0271）
+- **调整** 两级缓存自己合并同键并发，对 L2 改为分开读写，不再调用 L2 的 `GetOrCreateAsync`；L1 同时未命中只读一次 L2（ADR-0271）
+- **调整** `GetOrCreateAsync` 的过期选项改在回源之前校验，令牌已取消且未命中时不再执行工厂（ADR-0271）
+- **调整** 远程缓存的 `caching.remote.key_invalid` 文案改为「不含空白、控制字符与孤立的代理项、按 UTF-8 编码后不超过 512 字节」（10 个区域），与 Go SDK `examples/cache` 的目录逐字一致（ADR-0274、ADR-0321）
+- **调整** 缓存键与键前缀拒收孤立的代理项，成对的照常合法（ADR-0316）
+- **调整** 远程缓存的适配器写出请求之前严格编码键，绕过文法的键按编程错误抛 `ArgumentException`、不发请求（ADR-0316）
+- **修复** `GenerationCache<T>` 散列含孤立代理项的范围与条目时按 WTF-8 取字节，只差在孤立代理项上的范围不再撞成一个键；合法文本的键不变（ADR-0316）
+- **修复** 开了幂等的插件操作交回空载荷时照常记录并回放空载荷，不再以 `KERNEL_UNEXPECTED_001` 失败、留下「处理中」标记（ADR-0318）
+- **调整** `caching.idempotency.invalid_key`、`caching.inspector.prefix_invalid` 的模板补上孤立的代理项（10 个区域）；Redis 缓存的 `KeyPrefix` 有孤立的代理项时启动失败（ADR-0321）
+- **修复** 开了幂等的操作调用响应写不出（NaN、孤立的代理项、超过 64 层、重复成员）时，记下 `KERNEL_UNEXPECTED_001` 并在 `TimeToLive` 内回放、不再执行；以前 60 秒内的重试得 `CACHING_CONFLICT_002`，之后会再执行一次（ADR-0324）
+- **新增** 幂等记录写不出响应时首次调用记一条 Error 日志（类别 `IdempotencyMiddleware`），重试回放时不再记（ADR-0329）
+
+### 调度
+
+- **调整** `IJobScheduler.RunsAsync` 改名 `ListRunsAsync`，`StatusesAsync(names)` 改名 `FindStatusesAsync`，扩展方法 `StatusAsync(name)` 改名 `FindStatusAsync`（ADR-0270）
+- **调整** `IJobStore` 的六个读取改名为 `ListTriggersAsync`、`ListRunsAsync`、`ListRunningRunsAsync`、`ListLastRunsAsync`、`ListCancelRequestedRunsAsync`、`ListNodesAsync`，`JobSchedulerConformance.StatusAsync` 改名 `GetStatusAsync`（ADR-0270）
+- **调整** cron 只按空格与制表符分段，别的空白出现即不合法；下一次触发与起点相差超过 1830 天一律无值，以前多收最多一个月（ADR-0286）
+- **调整** cron 步长不超过这一段能写的最大值，与 Quartz、cronie 一致，超过即不合法；以前收到 2147483647，很大的步长让 `TryParse` 抛 `IndexOutOfRangeException`（ADR-0286、ADR-0297）
+- **调整** 计划文本的读法与写法相同：只认单个空格，间隔是 `[d.]hh:mm:ss[.fffffff]`，次数不带前导 0，选项按 `tz=`、`start=`、`end=`、`calendar=` 的次序且不重复，时刻按 RFC 3339 读（ADR-0297）
+- **修复** `JobSchedule.FromCron` 只收 IANA 时区名，不再写出读不回来的 `tz=China Standard Time`（ADR-0297）
+- **修复** 跟在 cron 以外的计划后面的 `tz=` 读成不合法，不再悄悄丢掉（ADR-0297）
+- **调整** 作业与触发器的说明与数据有孤立的代理项是 `SCHEDULING_VALIDATION_001`（ADR-0321）
+- **调整** 代码登记的作业不合法即失败：孤立的代理项、触发器名重复在 `AddJob` 时抛 `ArgumentException`，日历未登记在调度器启动时以 `SCHEDULING_VALIDATION_001` 失败，不再每个周期记日志重试、挡住排在后面的代码作业（ADR-0335）
+- **调整** 节点 ID（`XiHan:Scheduling:NodeId`）与 Kubernetes 配置的持有者（`XiHan:Scheduling:Kubernetes:Holder`）拒收孤立的代理项，构造选项或从配置读取即抛 `ArgumentException`、启动失败；按 Pod 约定解析出的持有者不核对（ADR-0348）
+
+### 工作流
+
+- **修复** 表达式的结果放不下、`round` 的位数越界、下标超出整数范围返回 `WORKFLOW_VALIDATION_003`（新消息键 `workflow.expression.number_out_of_range`），不再抛出异常（ADR-0287）
+- **调整** 表达式的二元运算符与函数先求值全部操作数再核对：`'x' / 0` 报操作数不是数字而不是除以零（ADR-0287）
+- **调整** 模板渲染出的文本不超过 4194304 个字符，超过是 `workflow.expression.string_too_long`；表达式错误里带出的文本一律最多 200 个码元（ADR-0287）
+- **新增** 表达式小语言的规则逐条写进规范 RFC-0021「表达式」，`workflow` 档新增五个表达式向量文件（ADR-0287）
+- **新增** 表达式内置函数 `format(x, n)`：数字按 `round` 舍入后写成恰好 `n` 位小数的字符串（`format(19.9, 2)` 是 `19.90`），不随区域（ADR-0296）
+- **调整** 表达式一次求值的工作量上限 16777216，超过是 `workflow.expression.budget_exceeded`（新消息键）（ADR-0296）
+- **调整** 列表关键字的折叠改成逐个码位的 Unicode 简单小写映射，`İ` 与平面以外的大写字母也折叠（ADR-0296）
+- **调整** `Delay.Until`、`UserTask.DueAt` 与按时间读的值改用表达式的时间文法、读成 UTC，不再随机器的日子与时区变（ADR-0296）
+- **调整** 表达式的 `upper` / `lower` 改用与关键字折叠同一份的 Unicode 简单大小写映射，`İ` 与 `ı` 也转换（ADR-0303）
+- **调整** 表达式读数字按它的写法的长度计入工作量，`len` 读数字也计入（ADR-0303）
+- **调整** 表达式的 `len` 读字符串也按长度计入工作量，`isNullOrEmpty` 只读到能判定为止（非空的字符串记 1，空串、数字、布尔与容器不读）（ADR-0309）
+- **调整** 表达式算出的数字写进变量时不再带结尾的零（`1.5 + 1.5` 存成 `3`），数值不变（ADR-0303）
+- **新增** `DatabaseWorkflowBackfill`、`DatabaseWorkflowBackfillReport`（Preview）：按分区分批回填已有行的查询列，可以重复运行、与引擎互斥（ADR-0304）
+- **优化** 表达式里读字符串的运算（`len`、`upper` 等文本函数、拼接、比较、相等、算术、下标与渲染）只取一次文本，从 JSON 读来的长字符串求值更快，结果与工作量不变
+- **优化** 表达式里数组与对象作文本实参、`contains` 在数组里找时每个字符串只取一次文本，从 JSON 读来的长字符串少解码一到两遍（ADR-0326）
+- **调整** 启动与信号的关联 ID 有孤立的代理项时返回 `WORKFLOW_VALIDATION_002`（新消息键 `workflow.instance.correlation_invalid`），实例查询的关联 ID 同样拒收，`workflow.instance.query_correlations_invalid` 的模板补上这一条（10 个区域，ADR-0321）
+- **调整** 定义目录改写已有定义的五个操作取定义 ID 的锁、持有到调用结束，同时改同一份定义的调用由此串行，后提交的不再悄悄覆盖先提交的（ADR-0326）
+- **修复** `Workflow.Database` 的查询列回填改写定义行也在定义 ID 的锁内，与同时进行的定义编辑不再有窗口，可以在有人编辑定义时运行，`Busy` 计入锁被占用的定义（ADR-0326）
+- **调整** 启动与实例查询的发起人有孤立的代理项时返回 `WORKFLOW_VALIDATION_002`（新消息键 `workflow.instance.starter_invalid`，10 个区域）；`Workflow.Database` 的 `HolderId` 有孤立的代理项时启动失败（ADR-0334）
+- **调整** `WORKFLOW_TIMEOUT_001` 的文案改成「工作流的锁」，不再说实例：按文案匹配的改按错误码判断（ADR-0336）
+- **优化** 表达式里两个容器比较、`contains` 找容器时，字符串只解码一次（ADR-0336）
+
+### AI
+
+- **调整** `FixedWindowChunkingStrategy` 的窗口与重叠按 Unicode 码位计，不再切出半个字符；含平面以外字符的文本块边界与块数会变（ADR-0286）
+- **调整** 知识库的文档 ID 有孤立的代理项时摄入逐篇、删除整批返回 `AI_VALIDATION_001`，`RetrievalFilter` 构造抛出（ADR-0321）
+
+### 对象存储
+
+- **新增** `BlobMultipart.ValidateParts`：完成清单非空、编号严格升序的校验，自写分片上传的 Provider 在访问存储前调用（ADR-0254）
+- **修复** S3 存储的完成清单里有 `null` 时抛 `ArgumentException`，以前是 `NullReferenceException`（ADR-0254）
+- **调整** 文件系统存储先查完成清单、再看上传是否存在：上传不存在且清单为空或乱序时返回 `OBJECTSTORAGE_VALIDATION_002`，与 S3 一致（ADR-0254）
+- **调整** `BlobStores.RemoveAsync` 改为批量，逐项返回是否存在过，单条重载删除；移除的实例释放失败只记 Warning，不再抛给调用方（ADR-0266）
+- **新增** 命名存储实例的登记数上限 `XiHan:ObjectStorage:StoreMaxCount`（缺省 64，1–1024），满了再登记新名字返回 `OBJECTSTORAGE_UNAVAILABLE_005`（ADR-0266）
+- **移除** `S3BlobStore` 的公开构造，S3 包的公开面不再有 AWS SDK 的类型：缺省实例由特性建出，命名实例经 `BlobStores` 按定义建（ADR-0266）
+- **调整** `IBlobMultipartStore.AbortAsync` 改为批量，逐项返回 `Result`；单条成了扩展方法，调用点不用改，自写的 Provider 改实现批量方法并用新增的 `BlobMultipart.ValidateUploads` 核对入参（ADR-0266）
+- **调整** `BlobSignedUrl` 改为 `required` 初始化成员，位置构造与解构删除（ADR-0266）
+- **新增** S3 的会话令牌、请求超时、尝试次数与 HTTP 代理做成配置：`SessionToken`、`RequestTimeoutSeconds`、`MaxAttempts`、`ProxyHost` / `ProxyPort` / `ProxyUserName` / `ProxyPassword`，配置节与命名实例都能写，绑定新增 `sessionToken`；不写时与以前相同（ADR-0281）
+- **修复** S3 SDK 请求超时抛的 `TimeoutException` 归为存储故障 `OBJECTSTORAGE_UNAVAILABLE_001`（ADR-0281）
+- **调整** 对象键、查询前缀与保存的文件名的长度按 UTF-8 字节计，`BlobKey.MaxLength` 改名 `MaxBytes`、`BlobUrlRequest.MaxDownloadFileNameLength` 改名 `MaxDownloadFileNameBytes`；全是汉字的键由 1024 个字降到 341 个，文件名由 255 个降到 85 个（ADR-0282）
+- **新增** 错误码 `OBJECTSTORAGE_VALIDATION_007`：存储写不出原值的内容类型，S3 的写入与分片上传的发起在发请求之前返回它，不再在请求发出一半时抛 `FormatException`（ADR-0295）
+- **新增** 运营方开关 `XiHan:ObjectStorage:S3:NamedInstancesAllowProxy`（缺省 `false`）：打开之后 S3 命名实例才能在设置里配代理（ADR-0294）
+- **调整** S3 的 `AccessKey` 与 `SecretKey` 必须成对，缺省实例只给一项时启动失败，不再悄悄走默认凭据链（ADR-0294）
+- **修复** S3 的 `ServiceUrl` 与绑定主值不合法时，报错不再带原值（ADR-0294）
+- **新增** `xihan pack` 的 `bindings.example.yaml` 为 `blob` 绑定列出 `sessionToken`（ADR-0294）
+- **调整** S3 的 `ServiceUrl` 与绑定 `objectstorage` 的主值不再收用户信息，凭据只走密钥配置，报错只写键名（ADR-0302）
+- **修复** S3 发起分片上传时服务回成功却没有可用的上传标识，返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不再抛异常（ADR-0302）
+- **新增** 命令行工具的配置索引收进 S3 的两个运营方开关，MCP tool `xihan_framework_config` 查得到，由 Provider 读取的键带 `readBy`（ADR-0302）
+- **调整** 内容类型不能以空格结尾（`text/plain; `、`text/plain; charset=utf-8 ` 不合法，`text/plain ;` 照收），对所有存储生效；`BlobPutOptions.ContentType` 与 `BlobUrlRequest.ForUpload` 的异常消息写明这一条（ADR-0308）
+- **修复** S3 上传分片的应答没有可用的 `ETag`、列出分片的应答里分片没有可用的编号或 `ETag`、长度为负时返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不再抛异常（ADR-0308）
+- **修复** S3 列出分片的应答截断却不给能前进的续页标记、或同一编号出现两次时返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不再循环不止或交出重复的分片（ADR-0313、ADR-0322）
+- **修复** S3 列举的应答截断却没有新的续页标记、或对象缺 `ETag`、修改时间或长度时返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不再交出看似列完的一页或长度 0（ADR-0313、ADR-0322）
+- **修复** S3 批量删除的应答有认不出键的错误项时，这一批要删的项各报 `OBJECTSTORAGE_UNAVAILABLE_001`，不再抛 `ArgumentNullException`（ADR-0313）
+- **修复** S3 读取与 `Head` 的应答缺 `ETag`、修改时间或 `Content-Length`，写入的应答缺 `ETag` 时返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不再填空串、最小时刻与 0（ADR-0313、ADR-0322）
+- **修复** S3 条件写入探测拿到没有上传标识的发起应答时按尚未确认处理、`reason` 写明这一步，不再发出不带标识的上传分片（ADR-0313）
+- **调整** 宿主代收的上传先去掉 `Content-Type` 首尾的空格与制表符再与签名比较、核对与写入，测试服务器与 Kestrel 结果一致；只有不换行空格等别的空白的值回 400（ADR-0314）
+- **修复** 预签名地址的 `XiHan:ObjectStorage:SignedUrls:Secret` 按严格的 UTF-8 读取，几个孤立代理项不再换成 U+FFFD 凑够 32 字节
+- **调整** 对象键、查询前缀、保存的文件名与上传标识拒收孤立的代理项，成对的照常合法（ADR-0316）
+- **调整** 宿主代签的预签名把规范串严格编码成 UTF-8，绕过文法的值按编程错误抛 `ArgumentException`，不再换成 U+FFFD 签出打开另一个对象的地址（ADR-0316）
+- **修复** S3 整读的应答里 `ETag` 不是十六进制时返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不再抛出 SDK 的 `ArgumentOutOfRangeException` / `FormatException`（ADR-0317）
+- **调整** S3 条件写入探测的发起拿到缺上传标识的应答时单独退避（从 `HealthProbeIntervalSeconds` 起加倍、最长 1 小时，其间写入不就地探测），累计 10 次后不再探测、缺省实例健康项 Failed（ADR-0317）
+- **调整** 自定义元数据的值拒收孤立的代理项，成对的照常合法，对所有存储生效（ADR-0322）
+- **修复** S3 应答里的值 SDK 解析不了（`Last-Modified`、`Content-Length`、`x-amz-mp-parts-count` 等写错）时各步返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不再抛 `FormatException` / `OverflowException`（ADR-0322）
+- **修复** S3 整读的内容对不上 `ETag` 时，读内容的流抛携带 `OBJECTSTORAGE_UNAVAILABLE_001` 的 `FrameworkException`，不再抛 SDK 的 `AmazonClientException`；`ETag` 不是十六进制的识别不再依赖调用栈（ADR-0322）
+- **修复** S3 条件写入探测里上传分片缺 `ETag` 时按尚未确认处理并放弃上传，不再发出带条件的完成（ADR-0322）
+- **修复** S3 的自定义元数据值能写进非 ASCII 字符与首尾空格：写不出原样的值照 RFC 2047 编码写入、读回时解码，解不了的 encoded-word 返回 `OBJECTSTORAGE_UNAVAILABLE_001`（ADR-0333）
+- **修复** S3 批量删除在 SDK 抛 `DeleteObjectsException` 时逐项报告，只有出错的那几项失败，不再整批报存储故障（ADR-0333）
+- **修复** S3 应答体不是良构的 XML、放弃分片上传与建桶的应答解析不了、列出分片交出不比起点大的编号时返回 `OBJECTSTORAGE_UNAVAILABLE_001`；发起分片上传时建桶失败不再抛出 SDK 的异常（ADR-0333）
+- **调整** S3 整读的流没读到末尾就释放时不再抛 `FrameworkException`，只记 Warning；读到末尾的那次读照旧抛出（ADR-0333）
+- **新增** 错误码 `OBJECTSTORAGE_VALIDATION_008`（存储按自己的计法拒收合上限的自定义元数据）与 `OBJECTSTORAGE_VALIDATION_009`（存储会把元数据的值存成另一个值，参数 `name`）（ADR-0343）
+- **调整** S3 被服务以 `MetadataTooLarge` 拒收元数据时，返回校验错误 `OBJECTSTORAGE_VALIDATION_008`，不再按存储故障返回 `OBJECTSTORAGE_UNAVAILABLE_001`（ADR-0343）
+- **调整** S3 的写入与分片上传的发起遇到整个是 encoded-word 形状的只有 ASCII 的元数据值时返回 `OBJECTSTORAGE_VALIDATION_009`、不发请求，以 `=?` 开头且以 `?=` 结尾的其余值照旧编码写出（ADR-0343）
+- **修复** S3 读回别的写入方原样写进头的 UTF-8 元数据，交出原值而不是 Latin-1 乱码；解不出的返回 `OBJECTSTORAGE_UNAVAILABLE_001`（ADR-0343）
+- **修复** S3 批量删除的错误项没有错误码时，那一项的 `reason` 是固定文字，不再为空（ADR-0344）
+
+### 可观测
+
+- **新增** Span `xihan.plugin.invoke`：宿主调用插件的操作与向插件投递事件各记一条，是 `xihan.invoke` 的子 Span，写给插件的 `traceparent` 以它为父级（ADR-0269）
+- **调整** 操作调用的 `xihan.invoke`、`xihan.invocations`、`xihan.invocation.duration` 新增标签 `xihan.operation`（操作 ID），两个指标的序列按操作分开；不是操作调用时不带这个标签（ADR-0269）
+- **修复** Linux 上的系统运行时长按十进制读，不再差一个计时单位；带符号、指数的 `/proc/uptime` 读成空（ADR-0286）
+- **调整** `OpenTelemetryOptions.ServiceName` 有孤立的代理项时装配失败（ADR-0334）
+- **修复** 经完整管道的 XGI 入口（gRPC、MCP、命令行 `invoke`、AI 工具、插件回调）写不出响应时，`xihan.invoke` 状态为 Error，`xihan.outcome` 与 `xihan.invocations`、`xihan.invocation.duration` 记 `failure`，以前记 `success`（ADR-0341）
+- **调整** OpenTelemetry 的提供者在内核的启动核对里建出，特性启动期间的 Span 与指标照常收到；导出器配置有误时以启动核对失败终止启动（ADR-0353）
+
+### 测试
+
+- **新增** `XiHan.Framework.Testing` 的 `ScriptedUnitOfWork` 与 `ScriptedRepository<TEntity, TKey>`：按脚本失败的工作单元与仓储替身，测管道外的代码在数据库故障时的收尾（ADR-0259）
+- **新增** `XiHan.Framework.Testing` 的 `LogCapture`：把日志收进内存的日志工厂，按级别、类别、消息与异常断言组件写了哪条日志（ADR-0262）
+- **新增** `XiHan.Framework.Testing` 的 `SpanCapture` / `SpanSamplingRequest` 与 `MetricCapture` / `MetricCaptureEntry`：按源名与 Meter 名收集 Span、采样询问与测量值，有条数上限，可按 trace-id 或异步流只取本用例的（ADR-0289）
+- **新增** `MessageBrokerConformance.ReadDeadLettersAsync`（抽象，继承代理套件的测试类要实现）与两条用例：用完尝试次数进死信、停止打断的投递不进死信（ADR-0275）
+- **新增** 消息一致性套件的用例「最后一次尝试被停止打断，重新开始消费后再处理一次」与 `DeliveryLog.BlockingAttempts`：靠代理一侧的计数得出尝试号的自写 Provider 要在放弃时退回这一次（ADR-0284）
+- **新增** `MessageLocalizerConformance` 的用例：取文案先按区域、再按目录，先按目录查的自写本地化器过不了（ADR-0286）
+- **新增** `BlobStoreConformance` 的用例「内容类型原样存取」：写不出原值的存储要在写入之前以 `OBJECTSTORAGE_VALIDATION_007` 拒绝；空格之后还有字符的 `text/plain ;`、`text/plain; charset=utf-8 ;` 同样核对（ADR-0295、ADR-0308）
+- **新增** 一致性套件的用例：`BlobStoreConformance` 的批量放弃、`OutboxConformance` 的死信重投、`CacheStoreConformance` 的恰好 512 字节的多字节键（给键加前缀的夹具覆写 `KeyPrefixBytes`）（ADR-0266、ADR-0272、ADR-0274）
+- **新增** `Workflow.Conformance` 引擎套件用例 43：目录改写定义时持有定义 ID 的锁到调用结束、回滚后释放（ADR-0326）
+- **新增** `Plugins.Conformance` 的 `EnvelopeOperation` 与用例 `HandleEvent_HandsTheDataSchemaToTheHandler`；`unsubscribed` 另核对读不出的信封 `time` 以 `InvalidArgument` 拒绝；`SampleRequests` 严格编码成 UTF-8（ADR-0327）
+- **新增** `BlobStoreConformance` 用例 16：非 ASCII 的自定义元数据值往返，自写的 Provider 要能原样存取这类值（ADR-0344）
+
 ## v5.0.0-rc.7（2026-11-23）
 
 ::: warning 候选版须知

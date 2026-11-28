@@ -15,7 +15,7 @@
 | 服务 | 方法 | 用途 |
 | --- | --- | --- |
 | `Plugin`（宿主调插件） | `Handshake` | 协商协议版本、核对原语层大版本与清单，交换操作声明（契约与 JSON Schema）、订阅与消息目录 |
-| | `Configure` / `Start` / `Stop` | 生命周期；`Configure` 下发清单声明的配置节与绑定 |
+| | `Configure` / `Start` / `Stop` | 生命周期；`Configure` 下发清单声明的配置节与绑定（名字、类型、主值与属性） |
 | | `Health` / `WatchHealth` | 健康轮询与推送 |
 | | `Invoke` / `InvokeStream` | 调用插件声明的操作；.NET 宿主暂不发布流式操作 |
 | | `HandleEvent` | 投递插件订阅的消息 |
@@ -71,11 +71,12 @@
 不管用哪个 SDK 还是直接手写 gRPC 服务端（`samples/EchoPlugin`），插件对宿主调用的处理都按规范的同一套规则（`plugin/lifecycle.md` §7、`plugin/invocation.md` §1、§4，ADR-0237），黑盒套件逐条核对：
 
 - **调用次序**：`Handshake` 只在 `Declared`、`Configure` 只在 `Resolved`、`Start` 只在 `Configured` 时接受，`Stop` 在 `Declared`、`Draining`、`Stopped` 之外都接受；其余组合（重复握手、没握手就配置、配置两次、没配置就启动、启动两次、没握手就停止、停止中再停止）以 gRPC `FailedPrecondition` 拒绝、什么都不做。会话令牌先于次序核对，元数据里必须恰好一个 `xihan-plugin-session` 值。
-- **配置**：`configuration` 为空等同 `{}`；不是 JSON 对象（或通不过共同的 JSON 读取检查）时插件进入 `Failed`，`ConfigureResponse.status` 是 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 为 `configure`）。
+- **配置**：`configuration` 为空等同 `{}`；不是 JSON 对象（或通不过共同的 JSON 读取检查）时插件进入 `Failed`，`ConfigureResponse.status` 是 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 为 `configure`）。`bindings` 里每个绑定带 `name`、`type`、主值 `value` 与属性表 `properties`：属性名区分大小写、原样交给作者，没有属性时是空表，只给了属性的绑定 `value` 为空，`type` 总是清单声明的类型；清单标为必需（`required` 缺省 `true`）的绑定一定在请求里，没有它宿主不会发 `Configure`。SDK 不把主值与属性值写进日志、错误与诊断输出，交给作者的绑定类型的调试输出只带绑定名、类型与属性名。gRPC 服务端的接收上限不得小于 4194304 字节（各 gRPC 库的缺省值），宿主保证 `ConfigureRequest` 不超过 2097152 字节。
 - **就绪与健康**：启动回调成功后立即求一次健康，按结果进入 `Ready`、`Degraded` 或 `Failed` 再应答 `Start`（健康回调报其他状态的按 `Ready`，抛出的按 `Degraded`）；只有 `Ready` 与 `Degraded` 可服务。`Start` 之前的 `Health` 报本地状态（`Declared`、`Resolved`、`Configured`），没有健康项。可服务期间每次 `Health` 都求一次健康回调，报 `Ready`、`Degraded`、`Failed` 的照办、报其他状态的不改变状态；回调抛出时这一次是 `Degraded`（`error` 为 `plugins.process.failed`，`phase` 为 `health`，没有健康项），状态也迁到 `Degraded`。健康项名不在清单 `contributes.health` 里的丢掉；静态声明的健康项名在启动前就核对。
-- **调用与投递**：`Invoke` 先看操作是否声明（否则 gRPC `Unimplemented`），再看是否可服务（否则 `PLUGINS_UNAVAILABLE_001` + `plugins.process.unavailable`）。`HandleEvent` 没有信封或 `mode` 不是空、`competing`、`broadcast` 时为 gRPC `InvalidArgument`；找不到（主题，方式，类型）的订阅为 `KERNEL_NOTFOUND_001` + `plugins.event.unsubscribed`；匹配多个订阅时按声明顺序依次交给处理器，第一个失败即为结果。`InvokeStream` 在流式契约之前一律不实现：第一帧不是 `start` 为 `InvalidArgument`，是 `start` 为 `Unimplemented`。
-- **错误的写出**：带消息键的错误 `text` 留空，由宿主按目录翻译成调用方的语言；运行时自己的消息键（`plugins.process.*`、`plugins.event.unsubscribed`、`plugins.host.unavailable`、`plugins.callback.*`）由宿主的目录提供，SDK 不随握手发送。
-- **回调客户端**：发出之前依次核对：有没有可用的回调端点（没有为 `plugins.host.unavailable`）、权限（清单声明且已授予，否则 `plugins.callback.denied`）、上下文的租户（否则 `plugins.callback.tenant_denied`），最后回调上下文的截止时间已过或已被取消时也不发请求，结果分别按 `DeadlineExceeded` 与「调用方已取消的 `Cancelled`」映射。gRPC 库按截止时间在本端中止调用时报的状态（如 tonic 的 `Cancelled: Timeout expired`）按 `DeadlineExceeded`，映射之外不再按时钟或令牌改写结果。
+- **调用与投递**：`Invoke` 先看操作是否声明（否则 gRPC `Unimplemented`），再看是否可服务（否则 `PLUGINS_UNAVAILABLE_001` + `plugins.process.unavailable`）。`HandleEvent` 没有信封、`mode` 不是空、`competing`、`broadcast`，或信封的 `time` 不是空串却读不出（SDK 按 RFC-0003 规则 8 读成该语言的时间类型）时为 gRPC `InvalidArgument`；找不到（主题，方式，类型）的订阅为 `KERNEL_NOTFOUND_001` + `plugins.event.unsubscribed`；匹配多个订阅时按声明顺序依次交给处理器，第一个失败即为结果。`InvokeStream` 在流式契约之前一律不实现：第一帧不是 `start` 为 `InvalidArgument`，是 `start` 为 `Unimplemented`。
+- **写出应答**：应答写不出时 `Status.error` 为 `KERNEL_UNEXPECTED_001` + `kernel.invocation.unhandled_exception`（没有参数、不带 `inner`），`payload` 为空，在插件一侧本地失败（`plugin/invocation.md` §1，RFC-0011 规则 10）。类型化的响应由 SDK 的调用器写成 JSON：字符串（成员名与值，含字典的键）有孤立的代理项，或在以字节存放字符串的语言（Go、PHP）里不是合法的 UTF-8，即写不出，与浮点成员是 NaN 相同；不写成 U+FFFD，也不写成 `\ud800` 这样的转义交给宿主（ADR-0318）。写出的整段文本还要过 JSON 文本的共同检查：嵌套超过 64 层（原样嵌进去的 JSON 文本也算，层数从响应的根算起）或任何一层有重复的成员名（`toJSON`、`MarshalJSON` 这类自定义写法与 `RawValue` 一类原样嵌进去的文本都可能写出），同样在插件一侧写不出，不交给宿主去拒绝；写完之后核对或边写边核对由各 SDK 自定。Python 的 `str` 里任何代理项码点（U+D800–U+DFFF）都写不出，成对的两个也一样（ADR-0319）。处理器以字符串交回的应答载荷，写进 `InvokeResponse.payload` 之前严格编码成 UTF-8，编码不成同样写不出（ADR-0315）。以字节交回的应答原样写出，由宿主核对，见下文「代理操作经完整管道」。
+- **错误的写出**：带消息键的错误 `text` 留空，由宿主按目录翻译成调用方的语言；运行时自己的消息键（`plugins.process.*`、`plugins.event.unsubscribed`、`plugins.host.unavailable`、`plugins.callback.*`）由宿主的目录提供，SDK 不随握手发送。自由文本错误的 `text`（含内部错误的）里编不成合法 UTF-8 的部分按 Unicode 的「最大子部分」换成 U+FFFD 写出，`code`、`message_key`、`details` 与 `inner` 照写，不因文案让整个应答、回调或发布写不出，也不换成 `?`（`plugin/invocation.md` §3「写出 `Error` 的文案」，ADR-0339）：以 UTF-16 存放字符串的语言（Java、TypeScript）每个孤立的代理项换一个；Python 的 `str` 里每个代理项码点换一个，成对的两个也各换一个；以字节存放字符串的语言（Go、PHP）从不能解码的位置起，能成为合法 UTF-8 序列开头的最长前缀换一个、不能的一个字节换一个（与 PHP 设了 `mb_substitute_character(0xFFFD)` 的 `mb_scrub` 相同，Go 的 `strings.ToValidUTF8` 与 `for range` 都不是）；Rust 的 `String` 总是合法的 UTF-8，不用替换。这条替换有共同向量 `plugin/error-text-writing.json`（`plugin` 档）：UTF-16 码元、码点、字节三组输入与替换之后的期望值（由 .NET 算出），各语言回放与自己存放字符串的方式相同的那一组（ADR-0346）。
+- **回调客户端**：发出之前依次核对：有没有可用的回调端点（没有为 `plugins.host.unavailable`）、权限（清单声明且已授予，否则 `plugins.callback.denied`）、上下文的租户（否则 `plugins.callback.tenant_denied`），然后回调上下文的截止时间已过或已被取消时也不发请求，结果分别按 `DeadlineExceeded` 与「调用方已取消的 `Cancelled`」映射；接着核对写进 `metadata.baggage` 的值（上下文里已登记的键，实际只有幂等键可能出问题），有孤立的代理项即不发请求（以字节存放字符串的语言里是不合法的 UTF-8，Python 的 `str` 里任何代理项码点都算，Rust 不用核对），结果是 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 为操作 ID，`Host.Publish` 为 `publish`；`reason` 为 `baggage '<键>' has a lone surrogate and cannot be encoded as UTF-8`，与宿主写给插件的元数据逐字相同），`Host.Publish` 的每一项都是这个错误，不换成 U+FFFD 或 `?` 照发（§5，ADR-0347）；`Host.Invoke` 的载荷以字符串给出时最后还要严格编码成 UTF-8，有孤立的代理项即不发请求，结果是 `KERNEL_VALIDATION_001` + `kernel.operation.invalid_payload`（`id` 为操作 ID，`reason` 为 `$`），与宿主读到不是 JSON 的载荷相同，不换成 U+FFFD 或 `?` 照发（`plugin/invocation.md` §5，ADR-0312）。以字节给出的载荷原样发出，由宿主核对；六个 SDK 里收字符串载荷的是 TypeScript 的 `Host.invoke` 与 Java 的 `OperationRequest.of(String, String)`。`Host.Publish` 的信封 `data` 以字符串给出时同样严格编码：编码不成的那一项不发出，结果是 `MESSAGING_VALIDATION_002` + `messaging.envelope.invalid`（`reason` 为 `the data has a lone surrogate and cannot be encoded as UTF-8`），与宿主转换不了信封时相同；这一步排在整批的核对（端点、权限、租户、截止时间、元数据）之后，其余各项照常组成一次请求发出、结果放回各自原来的位置，每一项都编码不成时不发请求（§5，ADR-0315）。gRPC 库按截止时间在本端中止调用时报的状态（如 tonic 的 `Cancelled: Timeout expired`）按 `DeadlineExceeded`，映射之外不再按时钟或令牌改写结果。
 - **停止与收尾**：启动回调没成功过时 `Stop` 不调停止回调、应答后以退出码 0 退出；启动过的进入 `Draining`、等在途调用最长到宽限期（`0` 按 5 秒）再调停止回调。stdin 读到结尾与 SIGTERM 都是收尾请求：立即取消在途调用，最多 3 秒后以退出码 0 退出。
 
 ## 最小示例
@@ -167,7 +168,7 @@ go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@
 xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 ```
 
-第四步，在宿主的 `XiHan:Plugins:OutOfProcess:Directories` 里指向 `bin`（宿主装配见[隔离级别与清单](/plugins/overview)）。启动后 `POST /echoes` 带 `{"text":"hi"}` 得到带租户的回声，`/health/ready` 里出现 `plugins.xihan.contoso.echo`。
+第四步，在宿主的 `XiHan:Plugins:OutOfProcess:Directories` 里指向 `bin`（宿主装配见[隔离级别与清单](/plugins/overview)）。启动后 `POST /echoes` 带 `{"text":"hi"}` 得到带租户的回声，健康详情端点（`MapXiHanHealthDetails()` 映射的 `/health/details`）里出现 `plugins.xihan.contoso.echo`。
 
 更完整的写法见 SDK 的 `examples/echo`（仓库里的 `samples/EchoGoPlugin` 就是它在 .NET 宿主里的端到端运行）：订阅、生命周期回调与健康项经 `plugin.Options` 的 `Subscriptions`、`Hooks`、`Catalogs` 接入；`Hooks.Configure` 里用 `configuration.Decode(&settings)` 读清单声明的配置节；操作里用 `plugin.HostOf(ctx)` 取回调客户端；业务失败返回 `primitives.Fail`，文案只带消息键。SDK 不提供流式操作，不覆盖 Wasm 载体。用 .NET 写进程外插件不引用任何 XiHan 包，只需 protobuf 与 gRPC 从 `plugin.proto` 生成桩，见 `samples/EchoPlugin`。
 
@@ -175,7 +176,11 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 
 握手声明的每个操作在宿主的 `OperationRegistry` 里登记为代理操作，归属是插件清单 ID，契约（`stability`、`expose`、权限码或策略）与 Schema 取自声明。代理操作和本地[操作契约](/web/operations)没有区别：协议适配器按 `expose` 发布，调用经宿主完整[管道](/startup/pipeline)，Authorize 阶段按契约判定，Handle 阶段把 JSON 载荷与上下文发给插件。
 
-上下文平铺为元数据：`traceparent` / `tracestate`、截止时间（同时设为 gRPC 调用的截止时间）、只含已登记 `xihan.*` 键的 Baggage；`Items` 与服务不传播。插件返回的业务失败原样成为调用结果，宿主用握手时拿到的消息目录翻译消息键（[全球化和本地化](/common/localization)）。读入插件写来的 `Error` 时（宿主读插件、插件读宿主同一规则，ADR-0237）：错误码不合文法的整个换成 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 一律为 `invoke`，原来的 `inner` 丢掉）；带消息键的错误不取 `text`；`details` 为空、只有空白、是空对象、通不过共同的 JSON 读取检查、不是对象，或任何一层有读成双精度会溢出的数时当作没有细节；`ok` 为假却没有 `error`（或整个 `status` 缺失）是 `plugins.process.failed`。传输层失败按下表映射：
+上下文平铺为元数据：`traceparent` / `tracestate`、截止时间（同时设为 gRPC 调用的截止时间）、只含已登记 `xihan.*` 键的 Baggage；`Items` 与服务不传播。写元数据之前宿主核对已登记的 Baggage 值（调用操作与投递事件都核对）：有孤立的代理项即这一次不交给插件，在启动进程之前以 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed` 结束（`phase` 为操作 ID 或 `event`，`reason` 为 `baggage '<键>' has a lone surrogate and cannot be encoded as UTF-8`），插件照常服务、不计入重启，不再经 protobuf 写成 U+FFFD 照常调用（`plugin/invocation.md` §2，ADR-0334）。上下文里只有幂等键可能带着这样的值，而且只能来自进程内的代码（`App.CreateContext` 的选项、`WithBaggage`）；有 Idempotency 阶段的宿主先在那里以 `CACHING_VALIDATION_001` 拒绝。宿主为每次调用插件的操作与每次事件投递记一条 Span `xihan.plugin.invoke`（种类 Client，是这次调用的 `xihan.invoke` 的子 Span，标签 `xihan.plugin.id`，操作调用另带 `xihan.operation`），写给插件的 `traceparent` 以它为父级，插件一侧的 Span 与回调都挂在它下面，见[日志与可观测性](/common/observability#内核发出什么)。插件返回的业务失败原样成为调用结果，宿主用握手时拿到的消息目录翻译消息键（[全球化和本地化](/common/localization)）。读入插件写来的 `Error` 时（宿主读插件、插件读宿主同一规则，ADR-0237）：错误码不合文法的整个换成 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 一律为 `invoke`，原来的 `inner` 丢掉）；带消息键的错误不取 `text`；`details` 为空、只有空白、是空对象、文本里有孤立的代理项（严格编码成 UTF-8 不成，ADR-0301）、通不过共同的 JSON 读取检查、不是对象，或任何一层有读成双精度会溢出的数时当作没有细节；`ok` 为假却没有 `error`（或整个 `status` 缺失）是 `plugins.process.failed`。
+
+插件交回的成功应答载荷不为空时，宿主先过 JSON 文本的共同检查（语法、64 层、合法的 UTF-8 与 Unicode、任何一层的重复成员）再交给协议适配器（`plugin/invocation.md` §1，ADR-0315）。没过即这次调用失败，载荷不交给调用方：`PLUGINS_UNEXPECTED_001` + `plugins.process.failed`（`phase` 为操作 ID，`reason` 为 `the response payload is not valid JSON text at '<路径>'`，语法错误的路径是 `$`，重复成员是第一处重复的路径），`xihan.plugin.invoke` 的 Span 状态是 Error。这是插件写来的内容不合规，与错误码不合文法同一类：进程照常服务，不按崩溃处理、不计入重启次数；错误的 KIND 是 `UNEXPECTED`，操作开了熔断时计入失败。空的载荷表示没有响应体，不做这道检查，原样交回，协议适配器按没有响应体处理；开了幂等的调用记下没有响应体、回放出同样的空载荷（ADR-0318）。只有空白的载荷不为空，照样检查，没过即上面的失败。幂等回放还原记录的应答时做同一道检查，没过即解码失败（`CACHING_CONFLICT_003`）。按 SDK 写的插件交回的都是合法的 JSON；手写的插件要保证应答是合法的 JSON 文本，否则调用失败。
+
+传输层失败按下表映射：
 
 | 插件侧 | 宿主错误码 |
 | --- | --- |
@@ -197,9 +202,11 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 | 回调 | RPC | 权限（须在清单声明且已授予） | 语义 |
 | --- | --- | --- | --- |
 | 调用操作 | `Host.Invoke` | `capability:kernel.pipeline` | 以新的调用经宿主完整管道执行操作，未登记的操作为 `KERNEL_NOTFOUND_001` |
-| 发布消息 | `Host.Publish` | `capability:messaging.queue` | 以元数据建调用上下文（主体同样是插件），在这个上下文里按主题分组批量经宿主消息发布器发布：信封缺的租户、主体、关联 ID、区域与追踪由发布器从上下文补齐，与进程内的发布一致；逐项返回结果，逐项依次核对发布器（没有时 `PLUGINS_UNAVAILABLE_001`）、主题、信封的 `xihantenant` 与转换 |
+| 发布消息 | `Host.Publish` | `capability:messaging.queue` | 以元数据建调用上下文（主体同样是插件），在这个上下文里按主题分组批量经宿主消息发布器发布：信封缺的租户、主体、关联 ID、区域与追踪由发布器从上下文补齐，与进程内的发布一致；逐项返回结果，逐项依次核对发布器（没有时 `PLUGINS_UNAVAILABLE_001`）、主题、信封的 `xihantenant` 与转换；信封的 `time` 是空串（没有时间）或带秒与偏移的 RFC 3339 时刻（`2026-11-25T03:25:00Z`、`2026-11-25T11:25:00.123+08:00`，与消息信封、截止时间同一条文法，读成 UTC），不合文法的那一项以 `MESSAGING_VALIDATION_002` + `messaging.envelope.invalid_time`（参数 `time` 是原文）不发布；`data_schema`（字段 11）是信封的 `dataschema`，发布与投递两个方向都原样传递，空串表示没有，只有空白的那一项以 `messaging.envelope.invalid` 不发布。同一协议版本里新增的字段，较早规范的宿主不认它，插件发布到那样的宿主上时丢掉 `dataschema`、其余照常 |
 
-回调必须恰好带一个 `xihan-plugin-session` 元数据值，令牌缺失、不匹配或带了两个值为 gRPC `Unauthenticated`（`PLUGINS_DENIED_002`）；令牌只对本次进程有效，宿主的各个回调端点认同一套令牌。回调的截止时间取元数据 `deadline`（按规范的文法严格读，读不出当作没有）与 gRPC 调用自身截止时间中较早的一个。反方向同样：宿主调用插件的每一次 RPC（含 `Handshake`）都带这个令牌，插件必须按常数时间比较校验，缺失或不匹配以 `Unauthenticated` 拒绝，本机别的进程连上插件端点也冒充不了宿主（ADR-0202；.NET 写法见 `samples/EchoPlugin/SessionGuard.cs`，六个语言 SDK 的插件运行时都已内置这项校验）。两端的 Unix 域套接字都放在新建的私有目录里（`0700`，名字随机，已存在即不用），套接字文件 `0600`；宿主的命名管道只允许当前用户并拒绝远程客户端；插件的命名管道应同样如此，运行时给不了访问控制表或拒绝远程客户端的标志时（Node 的 libuv 两样都给不了，不用 unsafe 的 Rust 只能拒绝远程客户端）用系统缺省的安全描述符，其他用户只能以只读打开、发不出请求，需要只接受本机连接的改用回环 TCP；TCP 只绑定回环地址，那里的隔离只靠令牌。权限未声明或未授予为 gRPC `PermissionDenied`，尾部元数据 `xihan-error-code: PLUGINS_DENIED_002`。回调以插件身份执行（主体 ID 是清单 ID、认证方案 `Plugin`），元数据里的 `xihan.principal` 被忽略，其余已登记的 Baggage 照常采用。回调与发布只能带宿主交给插件的租户：宿主调用插件时元数据里的 `xihan.tenant` 是这次调用的租户（Tenant 阶段裁定过时取裁定结果），回调元数据的 `xihan.tenant` 与发布信封的 `xihantenant` 必须是宿主此刻交给该插件处理的某个调用的租户，否则为 `PLUGINS_DENIED_002`（`Host.Publish` 的元数据越界时整批不发布，每一项都是这个错误）；不带租户的回调是无租户调用（ADR-0195）。插件并发处理多个租户的调用时，回调可以带其中任何一个；原样转发收到的元数据即可。Authorize 阶段按目标操作的契约判定，所以插件主体还要在[授权与权限](/security/authorization)里被授予相应权限码。
+回调必须恰好带一个 `xihan-plugin-session` 元数据值，令牌缺失、不匹配或带了两个值为 gRPC `Unauthenticated`（`PLUGINS_DENIED_002`）；令牌只对本次进程有效，宿主的各个回调端点认同一套令牌；宿主按令牌的 SHA-256 找会话、再与签发的令牌做常数时间比较，令牌本身不作字典的键（ADR-0325）。回调的截止时间取元数据 `deadline`（按规范的文法严格读，读不出当作没有）与 gRPC 调用自身截止时间中较早的一个；`deadline` 不为空而读不出时回调照常执行，宿主记一条带插件清单 ID 与原文长度的 Warning（不带原文，插件回调这一类 1 分钟最多一条，与请求头的告警分开计）。反方向同样：宿主调用插件的每一次 RPC（含 `Handshake`）都带这个令牌，插件必须按常数时间比较校验，缺失或不匹配以 `Unauthenticated` 拒绝，本机别的进程连上插件端点也冒充不了宿主（ADR-0202；.NET 写法见 `samples/EchoPlugin/SessionGuard.cs`，六个语言 SDK 的插件运行时都已内置这项校验）。两端的 Unix 域套接字都放在新建的私有目录里（`0700`，名字随机，已存在即不用），套接字文件 `0600`；宿主的命名管道只允许当前用户并拒绝远程客户端；插件的命名管道应同样如此，运行时给不了访问控制表或拒绝远程客户端的标志时（Node 的 libuv 两样都给不了，不用 unsafe 的 Rust 只能拒绝远程客户端）用系统缺省的安全描述符，其他用户只能以只读打开、发不出请求，需要只接受本机连接的改用回环 TCP；TCP 只绑定回环地址，那里的隔离只靠令牌。权限未声明或未授予为 gRPC `PermissionDenied`，尾部元数据 `xihan-error-code: PLUGINS_DENIED_002`。回调以插件身份执行（主体 ID 是清单 ID、认证方案 `Plugin`），元数据里的 `xihan.principal` 被忽略，其余已登记的 Baggage 照常采用。回调与发布只能带宿主交给插件的租户：宿主调用插件时元数据里的 `xihan.tenant` 是这次调用的租户（Tenant 阶段裁定过时取裁定结果），回调元数据的 `xihan.tenant` 与发布信封的 `xihantenant` 必须是宿主此刻交给该插件处理的某个调用的租户，否则为 `PLUGINS_DENIED_002`（`Host.Publish` 的元数据越界时整批不发布，每一项都是这个错误）；不带租户的回调是无租户调用（ADR-0195）。插件并发处理多个租户的调用时，回调可以带其中任何一个；原样转发收到的元数据即可。Authorize 阶段按目标操作的契约判定，所以插件主体还要在[授权与权限](/security/authorization)里被授予相应权限码。
+
+宿主交回给插件的错误（回调与发布的结果）带的细节严格写出：细节里的字符串有孤立的代理项，或写出的文本没过 JSON 文本的共同检查（嵌套过深、重复成员），这个错误不带细节，错误码、消息键与 `inner` 照写，不写成 U+FFFD；与宿主读插件写来的不合法细节当作没有是同一条（`plugin/invocation.md` §3，ADR-0320）。自由文本错误的文案（`text`，含内部错误的）不同：其中的孤立代理项各换成一个 U+FFFD 照写，进程内的 `Error` 与日志里仍是原文（ADR-0339）。
 
 ## 失败降级
 
@@ -209,6 +216,7 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 | --- | --- | --- |
 | 进程异常退出 | `Failed`（`PLUGINS_UNEXPECTED_002`），按退避重启 | 在途调用 `PLUGINS_UNAVAILABLE_001` |
 | 调用超过截止时间 | 不变 | `KERNEL_TIMEOUT_001` |
+| 交回的应答载荷不是合法的 JSON 文本 | 不变，不重启 | 这次调用 `PLUGINS_UNEXPECTED_001` |
 | 健康探测连续失败 | 进程被终止，按崩溃处理 | 重启前 `PLUGINS_UNAVAILABLE_001` |
 | 重启次数超过上限 | 保持 `Failed` | `PLUGINS_UNAVAILABLE_001` |
 
@@ -238,22 +246,9 @@ builder.AddXiHan(xihan => xihan
 
 ## 配置节
 
-配置节 `XiHan:Plugins:OutOfProcess`（`OutOfProcessPluginOptions.ConfigurationSection`）：
+配置节 `XiHan:Plugins:OutOfProcess`（`OutOfProcessPluginOptions.ConfigurationSection`）里最常用的是两项：`Directories` 列出启动时装载的插件目录（一个目录一个插件，相对路径相对当前目录），`Grants:<清单 ID>` 授予该插件的权限，清单声明的权限必须全部授予才能加载，清单要读的宿主配置节与绑定也在这里授予（`config:<配置节>`、`binding:<绑定名>`）。握手与启停时限、健康轮询、重启上限与工作目录等其余键见[包参考](/packages/plugins-outofprocess#配置)。
 
-| 键 | 类型 | 缺省 | 说明 |
-| --- | --- | --- | --- |
-| `Directories` | 字符串数组 | 空 | 启动时装载的插件目录，一个目录一个插件；相对路径相对当前目录 |
-| `Grants:<清单 ID>` | 字符串数组 | 空授予 | 授予该插件的权限；清单声明的权限必须全部授予才能加载。清单要读的宿主配置节与绑定也在这里授予：`config:<配置节>`、`binding:<绑定名>`，没有授予即拒绝加载 |
-| `HandshakeTimeoutSeconds` | 正数 | 10 | 读到握手行并完成 `Handshake` 的时限 |
-| `StartTimeoutSeconds` | 正数 | 30 | `Configure` 与 `Start` 各自的时限 |
-| `StopGraceSeconds` | 正数 | 取 `XiHan:Kernel:StopTimeoutSeconds` | 停止宽限 |
-| `HealthIntervalSeconds` | 正数 | 10 | 健康推送断开后的轮询间隔 |
-| `HealthFailures` | 正整数 | 3 | 连续多少次健康轮询失败视为进程失效 |
-| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重启多少次 |
-| `RestartWindowSeconds` | 正数 | 600 | 统计重启次数的时间窗 |
-| `WorkDirectory` | 字符串 | 临时目录下的 `xihan-plugins` | 插件工作目录的根，每个插件一个子目录 |
-
-取值不合类型与范围时，`OutOfProcessPluginOptions.FromConfiguration` 以带配置键的 `ArgumentException` 拒绝启动。插件自己的配置节由插件清单 `contributes.config.section` 决定，宿主在 `Configure` 时把它序列化为 JSON 对象下发。
+取值不合类型与范围时，`OutOfProcessPluginOptions.FromConfiguration` 以带配置键的 `ArgumentException` 拒绝启动。插件自己的配置节由插件清单 `contributes.config.section` 决定，宿主在 `Configure` 时把它序列化为 JSON 对象下发；配置节的键或值里有孤立的代理项时不发 `Configure`，这个插件配置失败（`PLUGINS_UNEXPECTED_001` + `plugins.process.failed`，`phase` 为 `configure`，`reason` 为 `the configuration has a lone surrogate and cannot be encoded as UTF-8`，不带键与值），进入 `Failed` 并按重启策略重试，宿主照常启动，不再写成 U+FFFD 下发；这一步排在绑定的核对之前，运营方改正配置之后，插件在下一次重试时自己起来（`plugin/lifecycle.md` §2，ADR-0315）。清单声明并授予的资源绑定随同一个请求下发：来源与宿主自己的特性相同（Service Binding 目录与 `XiHan:Bindings`），每次配置插件时重新解析，带名字、清单声明的类型、主值与全部属性（只挂属性文件、没有主值的绑定照常下发、主值为空）。下发之前宿主按清单核对：必需（`required` 缺省 `true`）的绑定没给或只给了类型、来源声明的类型与清单不同、属性名或大小不合下发的上限、主值或属性值有孤立的代理项（`reason` 为 `binding '<绑定名>' has a lone surrogate and cannot be encoded as UTF-8`，不带属性名与值，ADR-0321）、绑定目录多于 128 个文件（`reason` 为 `binding '<绑定名>' has more than 128 files`）、整个请求按 protobuf 编码超过 2 MiB，这个插件都配置失败、进入 `Failed` 并按重启策略重试；可以没有的绑定在清单写 `"required": false`。规则与 `reason` 见[资源绑定](/configuration/bindings#下发给插件的绑定)。
 
 ## 常见问题
 
@@ -261,17 +256,9 @@ builder.AddXiHan(xihan => xihan
 
 宿主要在 `HandshakeTimeoutSeconds` 内读到 stdout 的握手行并完成 `Handshake`。stdout 与 stderr 的一行最多 16384 个字符，超过的部分被丢弃，握手行超过即握手失败（ADR-0185）。常见原因：日志写到了 stdout（只能走 stderr）、`tcp` 地址不是回环地址、握手发回的清单与目录里的文件不一致。`xihan-conformance plugin --dir <目录>` 的 `handshake` 用例能直接定位。
 
-### 插件崩溃后多久恢复，一直崩会怎样
-
-从 1 秒起翻倍退避重启，上限 60 秒；`RestartWindowSeconds` 内超过 `RestartLimit` 次就保持 `Failed`，调用方一直得到 `PLUGINS_UNAVAILABLE_001`，直到 `UnloadAsync` 再 `LoadAsync`。
-
 ### 插件的操作能不能像本地操作一样出现在 OpenAPI 与 MCP 里
 
 能。HTTP 路由、OpenAPI 文档与 MCP tool 跟随操作登记表（ADR-0251），配置阶段发现的与运行期 `LoadAsync` 的插件一样：登记之后就有路由、进文档、是 tool，卸载之后随之消失（[规范化接口文档](/web/openapi)、[MCP](/protocols/mcp)）。要给插件单独一份分组文档，应用登记一个 `IOpenApiGroupSource`，按插件的清单 ID 给出分组。gRPC 方法与 AI 工具目录只在启动时建成，运行期加载的插件不在其中。
-
-### 能用 gRPC 流式操作吗
-
-协议定义了 `InvokeStream`，但 .NET 宿主暂不发布流式操作，Go SDK 也不提供。需要流式结果时拆成多次一元调用或经消息投递。
 
 ## 相关包与下一步
 

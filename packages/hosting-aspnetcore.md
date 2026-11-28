@@ -31,28 +31,17 @@ ASP.NET Core 宿主适配：把 HTTP 请求翻译成调用上下文并经内核�
 dotnet add package XiHan.Framework.Hosting.AspNetCore --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
-```csharp
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Standard;
-
-var builder = WebApplication.CreateBuilder(args);
-builder.AddXiHan(xihan => xihan.UseStandardProfile());
-
-var app = builder.Build();
-app.UseXiHan();          // 放在路由之后、端点之前
-app.MapXiHanHealth();
-app.Run();
-```
+`builder.AddXiHan(...)` 装配，`app.UseXiHan()`（放在路由之后、端点之前）把请求接进内核管道，`app.MapXiHanHealth()` 映射探针；完整的 `Program.cs` 见[第一个应用](/getting-started/first-app)。
 
 ## 配置
 
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| 环境变量 `XIHAN_CONFIG_PATH` | 目录 | 无 | 挂载的配置目录：`appsettings.json` 最先，其余顶层 `*.json` 按文件名序数随后，紧接 `appsettings.{环境}.json` 插入（覆盖 appsettings，环境变量与命令行参数覆盖它），可重载 |
+| 环境变量 `XIHAN_CONFIG_PATH` | 目录 | 无 | 挂载的配置目录，可重载；文件的装载顺序与配置源的优先级见[配置目录与热更新](/configuration/config-directory) |
 | `XiHan:Security:RoleClaim` | string | `role` | 方案 `XiHan` 转出的 `ClaimsPrincipal` 的角色声明类型 |
-| `XiHan:ObjectStorage:SignedUrls:Secret` | string | 无，必填 | 预签名地址的 HMAC-SHA256 密钥，至少 32 字节 UTF-8，多实例须一致 |
+| `XiHan:ObjectStorage:SignedUrls:Secret` | string | 无，必填 | 预签名地址的 HMAC-SHA256 密钥，按严格的 UTF-8 编码后至少 32 字节、不能有孤立的代理项，多实例须一致 |
 | `XiHan:ObjectStorage:SignedUrls:BaseUrl` | string | `/blobs` | 预签名地址的基址 |
 
 后两项只在装配 `HostedBlobUrlFeature` 时读取。`AddXiHan` 还按 `XiHan:Kernel:Banner:Enabled` 登记[启动 Banner](/startup/bootstrap#启动-banner) 的选项，应用版本取自入口程序集的 `AssemblyInformationalVersion`（去掉 `+` 之后的提交哈希）。
@@ -75,17 +64,17 @@ app.Run();
 | 类型 | 说明 |
 | --- | --- |
 | `WebApplicationBuilderExtensions` | `AddXiHan(configure)`：装载挂载的配置目录，再交给内核装配应用 |
-| `ApplicationBuilderExtensions` | `UseXiHan()`：请求桥接进内核管道；`MapXiHanHealth(prefix)`：`{prefix}/startup`、`/ready`、`/live`，只给状态；`MapXiHanHealthDetails(pattern)`：各特性与健康条目的详情，经管道、能加访问要求（ADR-0209） |
-| `Endpoints.HttpInvocation` | `FindXiHanContext()` 取当前调用上下文；`CreateContext(httpContext)` / `CreateContext(httpContext, services)` 按 HTTP 载体映射建上下文；`AcceptedLocales`、`ParseBaggage`、`FormatBaggage`；常量 `DeadlineHeader`、`GrpcTimeoutHeader` |
+| `ApplicationBuilderExtensions` | `UseXiHan()`：请求桥接进内核管道；`MapXiHanHealth(prefix)`：`{prefix}/startup`、`/ready`、`/live`，只给状态，返回的约定构建器作用于这三个探针（如 `RequireHost`、限流豁免）；`MapXiHanHealthDetails(pattern)`：各特性与健康条目的详情，经管道、能加访问要求（ADR-0209） |
+| `Endpoints.HttpInvocation` | `FindXiHanContext()` 取当前调用上下文；`CreateContext(httpContext)` / `CreateContext(httpContext, services)` 按 HTTP 载体映射建上下文；`AcceptedLocales`、`ParseBaggage`、`FormatBaggage`；`ReadBodyAsync(httpContext, maxBytes, cancellationToken)` 限长读请求体（超过时无值，服务器报的 413 同样算超过），协议适配器共用；常量 `DeadlineHeader`、`GrpcTimeoutHeader` |
 | `Endpoints.EndpointConventionBuilderExtensions` | `RequireXiHanAuthentication()`、`RequireXiHanPermission(code, resource)`、`RequireXiHanPolicy(name, resource)`；引用的权限码与策略在宿主建请求管道时核对，不存在即启动失败 |
 | `Endpoints.PipelineBypassMetadata` | 端点元数据：带它的端点不经内核管道；`BypassXiHanPipeline(builder)` 标注 |
-| `Endpoints.OperationPayloadBinder` | 协议适配器挂在端点上的载荷绑定委托，`UseXiHan()` 在进管道前调用 |
+| `Endpoints.OperationPayloadBinder` | 协议适配器挂在端点上的载荷绑定委托；`UseXiHan()` 只把它作为载荷来源放进上下文，Validate 阶段才调用（ADR-0176） |
 | `Endpoints.OperationResponseWriter` | 协议适配器挂在端点上的成功响应写出委托（状态码、内容类型与正文）；幂等回放时端点不执行，`UseXiHan()` 在管道成功结束、响应未开始而上下文里有响应对象时用它写出 |
 | `ProblemResponse` | Problem Details 响应体；`FromError`、`StatusCodeFor`、`IsAuthenticationFailure`、`FieldErrorsOf`、`ScalarDetailsOf`、`WriteTo` |
 | `Health.HealthResponse`、`Health.FeatureHealth` | 探针与健康详情的响应体；探针不写 `features` 与 `contributions` |
 | `Authentication.InvocationAuthenticationBuilderExtensions` | `AddXiHan(configure)`：登记 ASP.NET Core 认证方案 `XiHan` |
 | `Authentication.InvocationAuthenticationOptions` | `QueryTokenPaths`：接受查询串 `access_token` 的路径前缀 |
-| `Authentication.IInvocationAuthenticationFilter` | 方案 `XiHan` 认证成功后的挂点（会话门禁） |
+| `Authentication.IInvocationAuthenticationFilter` | 方案 `XiHan` 认证成功后的挂点（会话门禁）：`AuthenticatedAsync(principal, context)`，取消看 `context.CancellationToken` |
 | `Authentication.InvocationAuthenticationDefaults` | 常量：方案名 `XiHan`、参数名 `access_token`、令牌方案 `Bearer` |
 | `Blobs.HostedBlobUrlFeature`、`Blobs.HostedBlobUrlSigner`、`Blobs.BlobEndpointRouteBuilderExtensions` | 托管的预签名地址：特性、签名器（`ForStore(name)` 给命名实例签）、`MapXiHanBlobs()`（响应带 `nosniff`，内容除 PDF 外进沙箱，ADR-0125） |
 
@@ -120,15 +109,15 @@ SignalR Hub 的认证与在 Hub 里调用操作见[实时通信](/web/realtime)�
 
 - `UseXiHan()` 要在路由之后、端点之前；`WebApplication` 自动加的路由在管道开头，直接调用即可。需要真实客户端地址时，在它之前调用 `UseForwardedHeaders()`。
 - 成功的调用不改动响应；失败时只有响应尚未开始写出才写 Problem Details，端点已写正文时保留端点的内容。
-- `baggage` 只保留已登记的键，其中 `xihan.tenant` 与 `xihan.principal` 不收（ADR-0121），`HttpInvocation.FormatBaggage` 出站也只写已登记的键（RFC-0003 规则 3）；`traceparent` 的采样标志进 `TraceFlags`，缺失或不合法时并入 ASP.NET Core 当前的请求 Activity（同一 trace-id），也没有时生成新的 trace-id；`xihan-deadline` 解析失败视为没有截止时间。
+- `baggage` 只保留已登记的键，其中 `xihan.tenant` 与 `xihan.principal` 不收（ADR-0121），`HttpInvocation.FormatBaggage` 出站也只写已登记的键（RFC-0003 规则 3），值按 UTF-8 百分号编码，有孤立的代理项时抛 `ArgumentException`，不写成 `%EF%BF%BD`，两个只差在孤立代理项上的幂等键不会到了下游被当成同一个（ADR-0321）；`traceparent` 的采样标志进 `TraceFlags`，缺失或不合法时并入 ASP.NET Core 当前的请求 Activity（同一 trace-id），也没有时生成新的 trace-id；`xihan-deadline` 经原语 `DeadlineText.TryParse` 按 RFC-0003 规则 8 的文法读：如 `2026-11-18T03:25:00Z`、`2026-11-18T11:25:00.5+08:00`，必须有 `T`、秒与偏移，小数一到九位、比 100 纳秒细的部分截断；单值头，按整串匹配、不裁剪。读不出（不合文法、越界、空值、出现多次）当作没有这个头、不报错，这时 `grpc-timeout` 照常生效；`grpc-timeout` 自己读不出或出现多次同样当作没有。gRPC 元数据、MCP 的 Streamable HTTP 与认证方案 `XiHan` 共用这一个读取点。出站写这个头用 `DeadlineText.Format`（ADR-0278）。
+- 截止时间的头不为空而读不出时，经内核的 `UnreadableDeadlineLog` 记一条 Warning（类别 `XiHan.Framework.Kernel.Diagnostics.UnreadableDeadlineLog`）：只带头名、原值的字符数与端点上的操作 ID（没有匹配到操作时没有这一段），不带原值；`xihan-deadline` 读不出就报它，哪怕 `grpc-timeout` 接着生效，没有给 `xihan-deadline` 时才报读不出的 `grpc-timeout`。请求头这一类 1 分钟最多一条，下一条带上被压掉的条数；同一个请求建几次上下文只报一次；值为空不报；容器里没有这个服务（不是经 `AddXiHan` 装配的服务提供器）时不记。调用的结果不变（ADR-0279）。
 - 查询串令牌只在 `QueryTokenPaths` 登记的前缀下接受，前缀不能为空或 `/`；方案 `XiHan` 只认带 `PipelineBypassMetadata` 的端点。
 - 调用来源 `InvocationOrigin` 记 `http`、方法与路径（含 PathBase，不含查询串）、连接对端地址、`User-Agent` 与 `Referer`，以及匹配到的端点的路由模板（`Route`）与名字（`EndpointName`，即 `WithName`），普通端点据此在 Observe 阶段被识别（ADR-0048）。
-- 健康探针的响应体含各特性状态与 `IHealthContributor` 条目（如每个进程外插件）的状态；条目另带 `description`、`checkedAt`、`durationMs` 与 `data`，有才写（ADR-0054）。
-- 预签名端点 `GET <BaseUrl>/{container}/{**key}` 下载（单个 `Range` 区间回 206，不可满足回 416，可带保存文件名），`PUT` 上传整个对象或分片的一片（响应 `ETag`）；上传解除请求体大小上限，单对象上限由存储把关；端点经内核管道、不要求凭据。命名实例用 `HostedBlobUrlSigner.ForStore(name)` 签，地址带 `x-store=<name>`，实例名在签名里，实例不存在回 404（`OBJECTSTORAGE_NOTFOUND_003`，ADR-0050）。存储能自己签名（S3）时不要装本特性。
+- 健康探针的响应体只有 `status` 与 `state`；各特性状态与 `IHealthContributor` 条目（如每个进程外插件）的状态由健康详情端点 `/health/details` 给出，条目另带 `description`、`checkedAt`、`durationMs` 与 `data`，有才写（ADR-0054、ADR-0209）。
+- 预签名端点 `GET <BaseUrl>/{container}/{**key}` 下载（单个 `Range` 区间回 206，不可满足回 416，可带保存文件名），`PUT` 上传整个对象或分片的一片（响应 `ETag`）；上传解除请求体大小上限，单对象上限由存储把关；端点经内核管道、不要求凭据。命名实例用 `HostedBlobUrlSigner.ForStore(name)` 签，地址带 `x-store=<name>`，实例名在签名里，实例不存在回 404（`OBJECTSTORAGE_NOTFOUND_003`，ADR-0050）。签名的规范串严格编码成 UTF-8：键、文件名与上传标识在构造时已拒收孤立的代理项，编不成只会出在绕过文法核对的值上，`HostedBlobUrlSigner` 按编程错误抛 `ArgumentException`（内层是 `EncoderFallbackException`），不换成 U+FFFD 再签；验签走同一个计算，查询串里编成 UTF-8 的代理项与截断的序列解码出来不是孤立的代理项，结果是签名不符（403）而不是 500（ADR-0316）。存储能自己签名（S3）时不要装本特性。
 - 在绕过管道的端点（SignalR Hub、Server-Sent Events）里发起内核调用用 `HttpInvocation.CreateContext(httpContext, services)`：`Authorization` 头经 `SetCredential` 带上，经管道时重新认证。
 - `Accept-Language` 在调用方没有显式 `xihan.locale` Baggage 时按权重协商进该 Baggage（装配了本地化时协商到启用的区域，否则取第一个合法值）；Problem Details 的 `Content-Language` 是实际命中的区域（可能是回退链上的区域），`code` 不变。
 - VALIDATION 种类的 Problem Details 带 `errors`（字段键 → 消息数组），所有错误按白名单带 `details`：`Error.Details` 里的字符串、布尔、数值、`Guid`、时间等标量，集合与对象不输出（ADR-0024）。
-- 挂载目录与用户机密的次序：配置源从低到高依次是 `appsettings.json`、`appsettings.{环境}.json`、`XIHAN_CONFIG_PATH` 挂载目录、用户机密（仅开发环境）、环境变量、命令行参数、应用自己添加的配置源；构建器没有 appsettings 文件源时挂载目录追加在末尾。`xihan pack` 生成的清单同时设 `DOTNET_USE_POLLING_FILE_WATCHER=1`（ConfigMap 以符号链接切换更新）。
 - Problem Details 由 `ProblemResponse.WriteTo` 手写、探针由源生成上下文序列化，不经反射。
 
 | 情形 | 状态码 | 错误码 |
@@ -139,13 +128,14 @@ SignalR Hub 的认证与在 Hub 里调用操作见[实时通信](/web/realtime)�
 | 未认证 / 凭据无效 | 401，带 `WWW-Authenticate` | `SECURITY_DENIED_001` / `SECURITY_DENIED_003` |
 | 策略拒绝 / 缺少权限 | 403 | `SECURITY_DENIED_002` / `SECURITY_DENIED_004` |
 | 预签名地址无效或已过期 | 403 | `OBJECTSTORAGE_DENIED_001` |
-| 直传请求的内容类型不合文法（签名没有限定内容类型时） | 400 | `OBJECTSTORAGE_VALIDATION_006` |
+| 直传请求的内容类型不合文法（签名没有限定内容类型时；端点先去掉 `Content-Type` 首尾的空格与制表符再核对，各宿主结果一致，不换行空格等别的空白留在值里） | 400 | `OBJECTSTORAGE_VALIDATION_006` |
+| 直传请求的内容类型合文法，但背后的存储写不出原值（S3） | 400 | `OBJECTSTORAGE_VALIDATION_007` |
 
-状态码按错误码 KIND 的完整映射见 [HTTP 与 OpenAPI](/web/routing)。
+状态码按错误码 KIND 的完整映射见[结果与错误处理](/web/errors#错误码)，401 的质询规则见 [HTTP 路由与载荷](/web/routing#状态码与错误映射)。
 
 ## 相关
 
-- [宿主与 Web 应用](/web/hosting)、[实时通信](/web/realtime)、[对象存储](/object-storage/basics)
+- [ASP.NET Core 宿主](/web/hosting)、[实时通信](/web/realtime)、[对象存储](/object-storage/basics)
 - [Protocols.Http](./protocols-http)、[Protocols.Grpc](./protocols-grpc)、[Protocols.Mcp](./protocols-mcp)、[Protocols.CloudEvents](./protocols-cloudevents)
 - [Hosting.CommandLine](./hosting-commandline)、[Kernel](./kernel)
 - 规范：`spec/protocol/http.md`《HTTP 载体》、RFC-0003《调用上下文与传播》、RFC-0008《认证与授权》、RFC-0010《本地化》

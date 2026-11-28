@@ -23,12 +23,10 @@
 
 Redis Provider 不会因为装了 `Caching.Redis` 或连得上 Redis 就自动启用：它和另两个一样要显式 `UseFeature`，连不上时启动失败，不退回内存代理。两个显式 Provider 同时提供 `messaging.queue` 时能力求解报 `KERNEL_CAPABILITY_004`，用 `XiHan:Providers:messaging.queue` 写清单 ID（`xihan.messaging.rabbitmq`、`xihan.messaging.kafka`、`xihan.messaging.redis`）指定一个，规则见[能力图谱与 Provider](/startup/capabilities)。
 
-```csharp
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Messaging.RabbitMQ;
-using XiHan.Framework.Profiles.Standard;
+以 RabbitMQ 为例，接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的 `Program.cs` 上，`AddXiHan` 里只多一行：
 
-var builder = WebApplication.CreateBuilder(args);
+```csharp
+using XiHan.Framework.Messaging.RabbitMQ;
 
 // RabbitMQ 顶替内存代理；订阅与发布的代码不变
 builder.AddXiHan(xihan => xihan
@@ -47,11 +45,12 @@ builder.AddXiHan(xihan => xihan
 | `Id` | 必填，事件 ID，与 `Source` 一起唯一 |
 | `Source` | 必填，来源 URI 引用（如 `/orders`） |
 | `Type` | 必填，事件类型（如 `orders.placed`） |
-| `Time` | 可选，发生时间 |
-| `Subject` | 可选，事件所涉的对象（如 `order/42`） |
+| `Time` | 可选，发生时间；从线上读出的一律是 UTC 时刻（`Offset` 为零），按时刻使用，要别的时区自己换算 |
+| `Subject` | 可选，事件所涉的对象（如 `order/42`），`null` 是没有；给了就不能是空串（CloudEvents 规定出现时必须非空，否则抛 `ArgumentException`），只有空白的照收（ADR-0332） |
+| `DataSchema` | 可选，CloudEvents 的 `dataschema`：数据遵循的模式（如 `https://example.com/schemas/order.json`），`null` 是没有；给了就不能是空串或只有空白（否则抛 `ArgumentException`），与 `Source` 一样不核对 URI 语法，框架也不按它取模式、校验数据。四个代理、CloudEvents 协议绑定与插件协议都原样收发，binary 模式的空 `ce-dataschema` 头与结构化 JSON 的空串一样不合法。领域事件、调度与工作流发布的信封按 `type` 带上应用用 `AddMessageDataSchema(type, dataSchema)` 登记的模式（ADR-0323，见[领域事件](/messaging/domain-events#事件到信封的映射)） |
 | `DataContentType` | 数据内容类型，缺省 `application/json` |
 | `Data` | 数据字节 |
-| `Extensions` | 扩展属性，名称只含小写字母与数字、1 到 20 个字符；用 `WithExtension(name, value)` 派生、`Extension(name)` 读取 |
+| `Extensions` | 扩展属性，名称只含小写字母与数字、1 到 20 个字符，且不是保留名（`EnvelopeExtensions.ReservedNames`：CloudEvents 的规范属性名与结构化 JSON 的成员名 `specversion`、`id`、`source`、`type`、`datacontenttype`、`dataschema`、`subject`、`time`、`data`、`data_base64`，按整串比较，`ids` 照常合法）；不合的在构造信封、`WithExtension` 时就抛 `ArgumentException`，四个代理一致。用 `WithExtension(name, value)` 派生、`Extension(name)` 读取，有无用 `Extension(name)` 判断 |
 
 框架约定的扩展属性（常量在 `EnvelopeExtensions`）：
 
@@ -66,7 +65,17 @@ builder.AddXiHan(xihan => xihan
 
 幂等键 `xihan.idempotency-key` 不进入消息：派发不写幂等键，带上它会让同一请求发出的几条消息与同一条消息的重试被幂等中间件当成同一次调用。
 
-主题名满足 `^[a-z0-9][a-z0-9._-]{0,127}$`（`TopicName.IsValid` / `Validate`）；死信目标是主题名加 `DeadLetterSuffix`（缺省 `.dlq`）。线上编码是 CloudEvents 结构化 JSON（`CloudEventsFormat`，`application/cloudevents+json`）。
+主题名满足 `^[a-z0-9][a-z0-9._-]{0,127}$`（`TopicName.IsValid` / `Validate`）；死信目标是主题名加 `DeadLetterSuffix`（缺省 `.dlq`，不能有孤立的代理项，否则启动失败，ADR-0321）。线上编码是 CloudEvents 结构化 JSON（`CloudEventsFormat`，`application/cloudevents+json`）。
+
+`CloudEventsFormat.Decode` 读线上的文档先过 JSON 文本的共同检查（任何一层都不能有重复的成员，含 `data` 内部），再按 RFC-0009「信封」读：
+
+- `time` 只认带 `T`、秒与偏移的 RFC 3339 时刻（`2026-01-02T03:04:05Z`、`2026-01-02T11:04:05.5+08:00`），与 `xihan-deadline` 同一条文法；空格代替 `T`、没有偏移、没有秒、只有日期、`+0800`、首尾空白都不合法。
+- `data` 与 `data_base64` 不能同时出现；文档带 `data_base64` 而不写 `datacontenttype` 时，内容类型是 `application/octet-stream`。
+- 扩展属性的值是字符串、数字或布尔，数字与布尔保留 JSON 原文；值为 `null` 视为没有这个扩展，对象与数组不合法。
+- `dataschema` 是规范属性，读成 `DataSchema`、不进扩展属性，写出时有则写成同名的字符串成员、没有则不写；它是空串或只有空白（`messaging.envelope.invalid`）、不是字符串（`messaging.envelope.invalid_json`，`reason` 为 `$.dataschema`）时信封不合法。
+- 规范属性之外的顶层成员是扩展属性，名字要合上表的规则。
+
+不合这些的信封是 `MESSAGING_VALIDATION_002`，按无法解码的消息处理：竞争订阅原样进死信，广播订阅丢弃。自己写结构化 JSON 或 `ce-time` 头的发送方用带偏移的写法：JavaScript 的 `Date.prototype.toISOString()`、Go 的 `time.RFC3339Nano`、Java 的 `Instant.toString()`、.NET 带偏移的 `ToString("O")` 都合文法。`Encode` 写完之后自己再过一遍读取的检查，写不出读得回来的文档（JSON 数据里有重复的成员或孤立的代理项转义、数据嵌套得让文档超过 64 层，或 JSON 数据的字符串里有不合法的 UTF-8 字节）时抛出携带 `MESSAGING_VALIDATION_002` 的 `FrameworkException`，发布的调用方当场得到，不写成 U+FFFD（ADR-0323）。规范属性（`id`、`source`、`type`、`subject`、`dataschema`、`datacontenttype`）与扩展属性的字符串值里有孤立的代理项时，`Encode` 在写出之前同样抛出这个异常，消息带属性名，不再照 JSON 写出器的缺省写成 U+FFFD（RFC-0001「写出与转交」，ADR-0315）；CloudEvents Webhook 以 binary 模式（缺省）发布时写头之前做同样的属性核对，声明为 JSON 且不空的数据也先经 `Encode` 核对，写不出即抛出、不发请求，与 structured 相同，见 [CloudEvents](/protocols/cloudevents)（ADR-0318、ADR-0323）。内存代理不经线上编码，这类数据在它上面照样能发，换成别的代理或接上发件箱时在发布处抛出。
 
 ## 最小示例
 
@@ -123,7 +132,7 @@ public sealed class ShipmentNotifier(IMessagePublisher publisher, TimeProvider c
 
 public sealed class OrderShippedHandler(ILogger<OrderShippedHandler> logger) : IMessageHandler
 {
-    public ValueTask<Result> HandleAsync(MessageDelivery delivery, InvocationContext context, CancellationToken cancellationToken)
+    public ValueTask<Result> HandleAsync(MessageDelivery delivery, InvocationContext context)
     {
         if (JsonSerializer.Deserialize(delivery.Envelope.Data.Span, ShippingJsonContext.Default.OrderShipped) is not { } shipped)
         {
@@ -141,7 +150,7 @@ public sealed class ShippingFeature : IFeature
 {
     public Manifest Manifest { get; } = new()
     {
-        Id = "acme.shipping",
+        Id = "xihan.acme.shipping",
         Package = "Acme.Shipping",
         Version = "1.0.0",
         Primitives = 1,
@@ -184,7 +193,7 @@ public sealed class ShippingFeature : IFeature
 
 ## 订阅与处理
 
-处理器实现 `IMessageHandler`，用 `AddMessageHandler<THandler>(topic)` 订阅；处理器注册为作用域服务，每条消息在新作用域里解析。`MessageDelivery` 带主题（`Topic`）、信封（`Envelope`）、第几次尝试（`Attempt`，从 1 起）与订阅方式（`Mode`）。派发器 `MessageDispatcher` 为每条消息开新的作用域，用信封的扩展属性构造调用上下文（四个 `xihan*` 扩展进 Baggage，`traceparent` 给出追踪 ID、父跨度与采样标志，调用来源的协议是 `InvocationProtocols.Messaging`、目标是主题），然后经[执行管道](/startup/pipeline)的全部阶段执行，按订阅顺序依次执行该主题、与投递同一订阅方式的处理器，第一个失败即为调用结果。
+处理器实现 `IMessageHandler`，用 `AddMessageHandler<THandler>(topic)` 订阅；处理器注册为作用域服务，每条消息在新作用域里解析。`HandleAsync(delivery, context)` 不另收取消令牌：取消与截止时间在 `context.CancellationToken` 上，与操作的处理器一样，把它传给每一个下游调用。`MessageDelivery` 带主题（`Topic`）、信封（`Envelope`）、第几次尝试（`Attempt`，从 1 起）与订阅方式（`Mode`）。派发器 `MessageDispatcher` 为每条消息开新的作用域，用信封的扩展属性构造调用上下文（四个 `xihan*` 扩展进 Baggage，`traceparent` 给出追踪 ID、父跨度与采样标志，调用来源的协议是 `InvocationProtocols.Messaging`、目标是主题），然后经[执行管道](/startup/pipeline)的全部阶段执行，按订阅顺序依次执行该主题、与投递同一订阅方式的处理器，第一个失败即为调用结果。
 
 所以处理器里能用的东西与操作处理器一样：装配了多租户的 Provider 时 `context.GetSecurity().Tenant` 是信封带来的租户，仓储自动按租户过滤；Transaction 阶段开着工作单元，处理器里的写入与发布的消息随它提交或回滚。中间件里可以用 `MessageDispatcher.FindDelivery(context)` 取当前投递。代理在应用进入服务状态之前不派发。消息没有凭据，Authenticate 阶段得到的是匿名主体；派发不写幂等键，Idempotency 阶段直接放行。
 
@@ -221,52 +230,21 @@ context.Services.AddMessageHandler<SessionRevokedHandler>("sessions.revoked", Su
 
 处理器返回失败或抛出异常都算投递失败。代理重试到 `XiHan:Messaging:MaxAttempts`（缺省 3，含首次），竞争订阅仍失败就进死信，广播订阅丢弃并记日志；重试之间不等待。内存代理把失败的消息以下一次尝试号重新入队到队尾，死信进该主题的有界列表 `DeadLetters(topic)`；RabbitMQ、Kafka 与 Redis 的重试与死信队列、死信主题、死信流见[队列与流](/messaging/streams)。
 
+应用停止时被取消的处理器不算一次失败：这条消息不计尝试、不进死信，留给代理在下次启动或由别的实例重新投递。应用开始排空的那一刻正要派发的投递同样不计：管道以 `KERNEL_HOSTING_004` 拒绝这次派发、处理器没有执行，投递回到等待，应用再进入服务状态时以原尝试号重新派发，停止信号到来即放弃。处理器自己返回的 `KERNEL_HOSTING_004` 失败照常算一次失败。
+
 ::: warning 处理器必须能承受重复投递
-投递是至少一次：重试、重放、代理重投与发件箱的崩溃恢复都会让同一条消息再到达处理器。派发不经过幂等键，去重由处理器按信封的 `Id` + `Source` 自理。
+投递是至少一次：重试、重放、代理重投与发件箱的崩溃恢复都会让同一条消息再到达处理器。派发不经过幂等键，去重由处理器自理：按信封的 `Id` + `Source` 记录已处理的消息，或把处理逻辑写成天然幂等的（按主键 upsert、状态机转移）。
 :::
 
 ## 配置
 
-| 键 | 类型 | 缺省 | 说明 |
-| --- | --- | --- | --- |
-| `XiHan:Messaging:MaxAttempts` | 正整数 | 3 | 一条消息最多投递次数（含首次） |
-| `XiHan:Messaging:DeadLetterSuffix` | 字符串 | `.dlq` | 死信主题 / 队列后缀 |
-| `XiHan:Messaging:InstanceId` | 字符串 | 不写，每次启动生成 | 本实例在代理上的标识，广播订阅用；见[队列与流](/messaging/streams) |
-| `XiHan:Messaging:InMemory:MaxQueuedMessages` | 正整数 | 10000 | 内存代理每个主题（及其死信列表）的条目上限 |
-
-非法值在装配时抛 `ArgumentException`。发件箱的 `XiHan:Messaging:Outbox:*` 见[领域事件与发件箱](/messaging/domain-events)，RabbitMQ、Kafka 与 Redis 的配置节见[队列与流](/messaging/streams)。
+公共的三个键 `XiHan:Messaging:MaxAttempts`、`DeadLetterSuffix` 与 `InstanceId` 见 [Messaging.Abstractions](/packages/messaging-abstractions#配置)，内存代理的 `XiHan:Messaging:InMemory:MaxQueuedMessages`（每个主题及其死信列表的条目上限）见 [Messaging.InMemory](/packages/messaging-inmemory#配置)。发件箱的 `XiHan:Messaging:Outbox:*` 见[领域事件与发件箱](/messaging/domain-events)，RabbitMQ、Kafka 与 Redis 的配置节见[队列与流](/messaging/streams)。
 
 ## 健康项与错误码
 
-内存代理的健康项 `messaging.inmemory.capacity` 在任一主题的队列排满时转为 Degraded（`MESSAGING_UNAVAILABLE_002`）；RabbitMQ、Kafka 与 Redis 的连接健康项见[队列与流](/messaging/streams)。
+内存代理的健康项 `messaging.inmemory.capacity` 在任一主题的队列排满时转为 Degraded（`MESSAGING_UNAVAILABLE_002`）；RabbitMQ、Kafka 与 Redis 的连接健康项见[队列与流](/messaging/streams)；装配了发件箱时另有 `messaging.outbox.backlog`，报告积压与死信，见[领域事件与发件箱](/messaging/domain-events#积压、死信与重投)。
 
-| 错误码 | 含义 |
-| --- | --- |
-| `MESSAGING_VALIDATION_001` | 主题不合法，发布者逐项返回 |
-| `MESSAGING_VALIDATION_002` | 信封不合法或无法解码 |
-| `MESSAGING_VALIDATION_003` | 领域事件类型没有用 `AddDomainEvent` 登记 |
-| `MESSAGING_VALIDATION_004` | 领域事件类型重复登记或登记表已满（装配时抛出） |
-| `MESSAGING_UNAVAILABLE_001` | 代理不可达或操作失败；发布时以 `FrameworkException` 抛出，重放时作为失败结果返回 |
-| `MESSAGING_UNAVAILABLE_002` | 内存代理的主题队列已满 |
-| `MESSAGING_UNEXPECTED_001` | 处理器抛出未处理异常，代理记为一次失败的投递 |
-
-## 常见问题
-
-### 发布到没人订阅的主题会报错吗
-
-不会，发布成功。内存代理、RabbitMQ 与 Redis 丢弃消息并记 Debug 日志，Kafka 把消息留在主题里直到保留期结束。框架自己的调度、工作流事件就是这样发出的，应用订阅与否都行。
-
-### 没装 RabbitMQ 时框架会自动用 Redis 当消息代理吗
-
-不会。Provider 由能力图谱按装配的特性选出，不按「连得上什么」挑选，也不自动降级：只装了 `Caching.Redis` 时消息仍走内存代理，只在本进程内流转。要用 Redis 跨进程收发消息就显式 `UseFeature<RedisMessagingFeature>()` 并配置 `XiHan:Messaging:Redis:Configuration`。它和缓存各自建连接、各读各的配置节与绑定，可以指向同一台 Redis；缓存 Redis 常用的 `allkeys-lru` 淘汰策略会删掉流，消息用的 Redis 要配 `noeviction` 或 `volatile-*`，见 [Messaging.Redis](/packages/messaging-redis)。
-
-### 处理器一定要幂等吗
-
-要。至少一次投递意味着重试、重放、代理重投都会让同一条消息再到达，而消息派发不经过幂等键。按信封的 `Id` + `Source` 记录已处理的消息，或把处理逻辑写成天然幂等的（按主键 upsert、状态机转移）。
-
-### 为什么消息不带幂等键
-
-一个请求可能发出多条消息，一条消息又可能被重试多次，如果幂等键跟着消息走，这些调用都会被当成同一次调用而被去重或回放。所以派发不写幂等键，去重交给处理器。
+处理器抛出的未处理异常由代理记为一次失败的投递（`MESSAGING_UNEXPECTED_001`），无法解码的信封是 `MESSAGING_VALIDATION_002`；消息子系统的全部错误码见 [Messaging.Abstractions](/packages/messaging-abstractions#错误码)。
 
 ## 相关包与下一步
 

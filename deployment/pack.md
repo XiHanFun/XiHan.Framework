@@ -178,7 +178,7 @@ Compose 用于本地联调：`stop_grace_period` 取 `shutdown.graceSeconds`，�
 | `stream` | `stream` | `Messaging.Kafka` |
 | `nacos` | `configuration:remote` | `Configuration.Nacos` |
 
-`bindings.example.yaml` 只是 Secret 的样板，真实连接串由部署方另行创建，不进仓库；样板以注释列出各类型可单独给出的凭据键（`cache`、`queue`、`nacos` 的 `username` / `password`，`blob` 的 `accessKey` / `secretKey`，`stream` 的 SASL 四个键），写进 Secret 就覆盖应用配置节里的同类键，凭据可以不放进连接串。
+`bindings.example.yaml` 只是 Secret 的样板，真实连接串由部署方另行创建，不进仓库；样板以注释列出各类型可单独给出的凭据键（`cache`、`queue`、`nacos` 的 `username` / `password`，`blob` 的 `accessKey` / `secretKey` / `sessionToken`，`stream` 的 SASL 四个键），写进 Secret 就覆盖应用配置节里的同类键，凭据可以不放进连接串。
 
 ## 消息代理
 
@@ -213,10 +213,6 @@ dotnet publish framework/samples/SimpleApp/SimpleApp.csproj --configuration Rele
 ### 改了清单之后要手改 deploy/ 里的文件吗
 
 不要。重新执行 `xihan pack`，产物整份覆盖。需要环境差异（副本数、镜像标签、额外的 env）时用 Kustomize 的 overlay 叠在生成的 base 上，或用 Compose 的 override 文件，生成的文件保持原样。仓库示例的 `deploy/` 由测试保证与清单不漂移。
-
-### 为什么 Kustomize 里没有数据库和 Redis
-
-生成器给不出通用的正确答案：副本数、存储类、备份与升级策略都因环境而异。Kustomize 只出 Secret 样板 `bindings.example.yaml`，依赖服务由部署方用 Helm Chart、Operator 或托管服务提供。单节点的本地联调形态用 Compose 或 Aspire。
 
 ### 应用在 Compose 里读得到连接串，在集群里读不到
 

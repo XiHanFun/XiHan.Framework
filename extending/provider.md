@@ -46,16 +46,17 @@ public sealed class FileGrantStore(IReadOnlyList<PermissionGrant> grants) : IPer
     {
         using var stream = File.OpenRead(path);
         var entries = JsonSerializer.Deserialize(stream, GrantFileJsonContext.Default.ListGrantEntry) ?? [];
-        return new FileGrantStore(entries.Select(static e => new PermissionGrant(new GrantSubject(e.Kind, e.Subject), e.Permission, e.Tenant)).ToList());
+        return new FileGrantStore(entries.Select(static e => new PermissionGrant { Subject = new GrantSubject(e.Kind, e.Subject), Permission = e.Permission, TenantId = e.Tenant }).ToList());
     }
 
     public ValueTask<Result<IReadOnlyList<IReadOnlyCollection<string>>>> GetManyAsync(IReadOnlyList<GrantSubject> subjects, string? tenantId, CancellationToken cancellationToken)
     {
         // 结果与 subjects 等长、顺序一致；按 PermissionGrant.VisibleScopes(tenantId) 取范围：平台授予只对不带租户的调用生效，每个租户的授予（*）与该租户的授予只对带租户的调用生效。
         // 文件在启动时已读进内存，这里不会失败。读外部存储的实现一次查完整批，故障时整批返回 SECURITY_UNAVAILABLE_001，不能返回空集合
+        var scopes = PermissionGrant.VisibleScopes(tenantId);
         IReadOnlyList<IReadOnlyCollection<string>> permissions = subjects
             .Select(subject => (IReadOnlyCollection<string>)grants
-                .Where(g => g.Subject == subject && (g.TenantId is null || (tenantId is not null && g.TenantId == tenantId)))
+                .Where(g => g.Subject == subject && scopes.Contains(g.TenantId))
                 .Select(static g => g.Permission)
                 .ToHashSet(StringComparer.Ordinal))
             .ToList();
@@ -180,16 +181,16 @@ public sealed class FileSecurityFeature : IHostedFeature
 | `Kind` / `Role` | `Provider` / `Provider` | 让内核在能力求解时把它排在默认实现之前 |
 | `Provides` | 能力 ID 加接口版本 | 依赖按能力 ID 声明，不按包名；只提供真正实现了的能力，`Security.Database` 就只提供授权、不提供认证 |
 | `Requires` | 用到的能力 | 缺失报 `KERNEL_CAPABILITY_001`，循环报 `KERNEL_CAPABILITY_002`；可选依赖写 `new CapabilityRequirement(id, version) { Optional = true }` |
-| `Contributes.Pipeline` | 中间件类型全名与阶段 | 与 `AddMiddleware` 的阶段一致，`xihan graph` / `pipeline` 据此展示 |
+| `Contributes.Pipeline` | 中间件类型全名与阶段 | 与 `AddMiddleware` 的阶段一致，供读清单的工具核对；启动日志打印的管道取自实际登记，不读它 |
 | `Contributes.Config` | `XiHan:<领域>` 或其子节 | 写特性在本领域里读取的配置的最近公共节：只读自己子节写子节（如 `XiHan:Caching:Hybrid`），同时读领域公共选项写领域节（本例还读 `SecurityOptions`，所以写 `XiHan:Security`） |
 | `Contributes.Health` | 条目名 `<领域>.<机制>.<对象>` | 声明的条目必须由同一个包以 `IHealthContributor` 实现，反之亦然 |
 
-`context.Node.IsSelectedFor(...)` 是关键：同一能力的多个实现都可能被引用，只有被选中的那个注册服务与中间件。有与能力选择无关的服务要登记（如命名实例的 Provider）时实现 `IShadowAwareFeature`，被顶替时内核改调 `ConfigureShadowed`。
+`context.Node.IsSelectedFor(...)` 是关键：同一能力的多个实现都可能被引用，只有被选中的那个注册服务与中间件；一个包提供多个能力时，每个能力各自判断。包名、清单 ID、错误码与健康项的命名规则见[能力包与中间件](/extending/feature#命名规则)。有与能力选择无关的服务要登记（如命名实例的 Provider）时实现 `IShadowAwareFeature`，被顶替时内核改调 `ConfigureShadowed`。
 
 ## 消息目录、健康与 AOT
 
 - 文案不写在代码里（规范 RFC-0010）：错误只携带消息键常量与参数。Provider 用的是子系统已有的错误码时，注册子系统的目录（如 `SecurityMessages.Catalog`）；有自己的错误码时，定义 `<领域>Messages` 常量类，在包里放 10 种区域的 `Localization/<区域>.json`（`en-US` 必须有），以 `LogicalName="Localization/%(Filename)%(Extension)"` 嵌入，用 `MessageCatalog.FromEmbeddedResources(name, typeof(...))` 建目录并 `AddMessageCatalog`。配置错误与编程错误（如上面缺少 `Path`）抛 `FrameworkException`，消息用英文、不本地化（[全球化和本地化](/common/localization)）。
-- 连接类 Provider（数据库、缓存、消息代理、对象存储）用 `PeriodicHealthContributor(name, probe, interval, clock, loggerFactory, description)`：启动时同步探一次，之后按间隔重探，探针失败或抛出记 `KERNEL_UNAVAILABLE_005` 并报 Degraded，恢复后报 Ready，应用只从 Ready 压成 Degraded 而不退出。容量类实现（内存存储、队列）同步上报，达到容量即 Degraded。间隔的配置键按惯例叫 `HealthProbeIntervalSeconds`，缺省 15（[生命周期与健康](/startup/lifecycle)）。
+- 连接类 Provider（数据库、缓存、消息代理、对象存储）用 `PeriodicHealthContributor(name, probe, interval, clock, loggerFactory, description)`：启动时同步探一次，之后按间隔重探，探针返回的失败结果原样作为条目的错误，抛出或超时记 `KERNEL_UNAVAILABLE_005`，两种情况都报 Degraded，恢复后报 Ready，应用只从 Ready 压成 Degraded 而不退出。容量类实现（内存存储、队列）同步上报，达到容量即 Degraded。间隔的配置键按惯例叫 `HealthProbeIntervalSeconds`，缺省 15（[生命周期与健康](/startup/lifecycle)）。
 - 外部资源的连接串经绑定取得：清单 `Bindings` 声明绑定名与类型，`Configure` 里用 `context.GetBinding(name)` / `FindBinding(name)` 读值，同一个 Provider 在 Compose 里读环境变量、在 Kubernetes 里读 Secret（[资源绑定](/configuration/bindings)）。
 - AOT：包缺省按 AOT 兼容写（`<IsAotCompatible>true</IsAotCompatible>`，序列化走源生成）。依赖的第三方库不兼容时设为 `false` 并在 README 写明；必须用反射的入口标 `RequiresDynamicCode` / `RequiresUnreferencedCode`，把警告交给调用方。
 - 资源有界：缓存、队列、注册表不能无界增长，容量、过期、清理与并发语义都要有测试；不加静默兜底与无限重试。
@@ -262,20 +263,11 @@ public sealed class FileSecurityFeatureTests
 
 ## 让应用使用
 
+应用的 `Program.cs`（骨架见[第一个应用](/getting-started/first-app)）只多一行 `UseFeature`：
+
 ```csharp
-using Contoso.Security.Files;
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Standard;
-
-var builder = WebApplication.CreateBuilder(args);
-
 // 认证仍由 Standard 的内存默认实现提供，授权由文件 Provider 顶替
 builder.AddXiHan(xihan => xihan.UseStandardProfile().UseFeature<FileSecurityFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.MapXiHanHealth();
-app.Run();
 ```
 
 ```json
@@ -288,7 +280,7 @@ app.Run();
 }
 ```
 
-启动后 `xihan graph` 能看到 `security.authorization@1` 由 `xihan.security.files` 提供；`/health/ready` 里多出条目 `security.files.grants`，把 `grants.json` 改成不可读，下一次探测后条目变 Degraded，应用仍在服务。
+启动日志的能力图谱（`Capability graph:`）里能看到 `security.authorization@1` 由 `xihan.security.files` 提供。再映射 `app.MapXiHanHealthDetails()`，`/health/details` 的 `contributions` 里多出条目 `security.files.grants`（探针 `/health/ready` 只给 `status` 与 `state`）；把 `grants.json` 改成不可读，下一次探测后条目变 Degraded，应用仍在服务。
 
 ## 远程 Provider
 
@@ -299,18 +291,6 @@ app.Run();
 ### Provider 装配了，解析出来的还是内存实现
 
 三个检查点：清单 `Provides` 的能力 ID 与版本是否与抽象包的常量一致（`SecurityCapabilities.Authorization`、`SecurityCapabilities.Version`）；`Configure` 里是否在 `IsSelectedFor` 为真时用 `TryAddSingleton` 登记，而默认实现又先登记了（Provider 的特性配置顺序由能力图谱决定，被顶替的默认实现不会登记）；有没有在 `XiHan:Providers:<能力 ID>` 里把别的实现钉死。
-
-### 同一领域的多个能力要不要放一个包
-
-只提供真正实现了的能力：`Security.Database` 只提供授权不提供认证，认证仍由默认实现负责。一个包提供多个能力时，每个能力各自判断 `IsSelectedFor`。
-
-### 配置应该抛异常还是返回 Result
-
-配置缺失、格式错误是编程错误，启动时抛 `FrameworkException` 让应用立刻失败；运行期的外部资源故障是可恢复失败，返回带领域错误码的 `Result`，由健康条目报 Degraded。
-
-### 包名和清单 ID 怎么取
-
-包按机制或技术命名（`Security.Files`、`Caching.Redis`），`Default` 不进包名；清单 ID `xihan.<领域>.<名字>`；错误码 `<领域大写>_<KIND>_<序号>`；健康项 `<领域>.<机制>.<对象>`。完整规则见[能力包与中间件](/extending/feature)。
 
 ## 相关包与下一步
 

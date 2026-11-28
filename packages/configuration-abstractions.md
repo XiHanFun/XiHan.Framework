@@ -36,7 +36,7 @@
 dotnet add package XiHan.Framework.Configuration.Abstractions --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。`Profiles.Full` 引用了本包。
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 引用了本包。
 
 本包没有特性。配置源加在 `builder.Configuration` 上，并且要在 `AddXiHan` 之前，框架在 `AddXiHan` 里读取各包选项与绑定。应用自己实现的 Provider 要让错误按调用方语言翻译时，注册本包的消息目录：
 
@@ -52,7 +52,7 @@ builder.Services.AddMessageCatalog(ConfigurationMessages.Catalog);
 
 | 属性 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| `Namespace` | `string` | 构造参数，不能为空白 | 远程命名空间 |
+| `Namespace` | `string` | 构造参数，不能为空白或有孤立的代理项（ADR-0321） | 远程命名空间 |
 | `Prefix` | `string?` | `null` | 把文档挂到的配置节，为空时挂在根 |
 | `PollInterval` | `TimeSpan?` | 30 秒 | 轮询周期，`null` 关闭，必须为正 |
 | `Clock` | `TimeProvider` | 系统时钟 | 轮询计时用的时钟，不能为空；测试换成可推进的时钟 |
@@ -80,10 +80,9 @@ builder.Services.AddMessageCatalog(ConfigurationMessages.Catalog);
 | `Remote.RemoteConfigurationOptions` | 远程配置源的选项 |
 | `Remote.RemoteConfigurationBuilderExtensions` | `AddXiHanRemoteConfiguration(client, options)`：客户端由调用方持有，配置根释放时不释放它；`AddXiHanRemoteConfiguration(clientFactory, options)`：每次构建 Provider 按工厂新建一个客户端，随 Provider 释放 |
 | `Remote.RemoteConfigurationSource` | 传入现成客户端时对应的 `IConfigurationSource` |
-| `Secrets.ISecretStore` | `GetAsync(names, cancellationToken)` 批量逐项返回 `SecretLookup`，顺序与入参一致 |
+| `Secrets.ISecretStore` | `GetAsync(names, cancellationToken)` 批量返回逐项结果 `Result<SecretValue>` 的列表，与入参同序、等长；单条用扩展方法 `GetAsync(name, cancellationToken)` |
 | `Secrets.SecretName` | 密钥名，`^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$`，不含 `..`、`//`，不以 `/` 结尾，大小写敏感；从 `string` 显式转换 |
 | `Secrets.SecretValue` | 值与可选版本；`ToString()` 返回 `Redacted`（`***`） |
-| `Secrets.SecretLookup` | 一项结果：`Name` 与 `Result<SecretValue>` |
 | `Secrets.SecretStoreExtensions` | 单条读取 `GetAsync(store, name, cancellationToken)`，转调批量方法 |
 | `Secrets.SecretsConfigurationOptions` / `SecretsConfigurationBuilderExtensions` / `SecretsConfigurationSource` | 密钥配置源的选项、`AddXiHanSecrets(store, options)` 与配置源 |
 | `ConfigurationCapabilities` | 能力 ID 常量 `Remote`、`Secrets` 与接口版本 `Version` |
@@ -112,7 +111,7 @@ builder.Configuration
     }));
 ```
 
-`DirectorySecretStore` 的完整实现见[配置与选项](/configuration/options)。自己实现的密钥库用一致性套件验证，测试项目引用 `XiHan.Framework.Configuration.Conformance`：
+`DirectorySecretStore` 的完整实现见[远程配置与密钥](/configuration/remote#密钥)。自己实现的密钥库用一致性套件验证，测试项目引用 `XiHan.Framework.Configuration.Conformance`：
 
 ```csharp
 using XiHan.Framework.Configuration.Abstractions.Secrets;

@@ -38,25 +38,21 @@
 dotnet add package XiHan.Framework.Scheduling.InMemory --prerelease
 ```
 
+接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多两处：`builder.Build()` 之前登记作业，特性链上多一行 `UseFeature`。
+
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Scheduling.Abstractions;
 using XiHan.Framework.Scheduling.Abstractions.Jobs;
 using XiHan.Framework.Scheduling.Abstractions.Schedules;
 using XiHan.Framework.Scheduling.InMemory;
 
-var builder = WebApplication.CreateBuilder(args);
-
 // 最简写法：一个 cron 触发器，名为 default
 builder.Services.AddJob<CleanupJob>(new JobName("cleanup.nightly"), JobSchedule.FromCron("0 3 * * *", "Asia/Shanghai"));
 
-builder.AddXiHan(xihan => xihan.UseFeature<InMemorySchedulingFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.Run();
+builder.AddXiHan(xihan => xihan
+    .UseMinimalProfile()
+    .UseFeature<InMemorySchedulingFeature>());   // 只多这一行
 
 public sealed class CleanupJob : IJob
 {
@@ -98,7 +94,7 @@ public sealed class NightlyReportJob(IReportService reports) : IJob
 | `AddJobType<TJob>()` / `AddJobType<TJob>(key)` | 只登记作业类型（键缺省为类型全名），供运行时用 `ScheduleAsync` 新建的作业引用 |
 | `AddJobCalendar(name, calendar)` | 按名登记排除日历，触发器的计划用 `Calendar` 引用 |
 
-同名重复 `AddJob` 是编程错误，启动时抛出。代码登记的作业在引擎首个周期写入存储，来源记为 `Code`。完整定义的写法：
+同名重复 `AddJob` 是编程错误，启动时抛出。代码登记的作业不合法也是编程错误，启动即失败，不留到运行时每个周期重试（ADR-0335）：说明与数据有孤立的代理项、触发器名重复，`AddJob` 当场抛 `ArgumentException`（消息 `Job '<作业名>' is invalid: <原因>.`），作业不进登记表；触发器引用的日历没有登记（`AddJobCalendar` 可以写在 `AddJob` 之后，登记时判定不了）在调度的实现包特性启动时以 `SCHEDULING_VALIDATION_001` 失败（消息 `Code-defined job '<作业名>' is invalid: <原因>.`，内核包成 `KERNEL_HOSTING_002`），默认的失败策略下应用不启动。登记之后才改坏的数据同样在启动时拦下。按消息里的作业名改定义，或补上 `AddJobCalendar`。代码登记的作业在引擎首个周期写入存储，来源记为 `Code`；存储不可用时记日志、下个周期重试。完整定义的写法：
 
 ```csharp
 using System.Text.Json.Nodes;
@@ -135,7 +131,7 @@ builder.Services.AddJob<NightlyReportJob>(new JobDefinition("reports.nightly", t
 | 属性 | 缺省 | 说明 |
 | --- | --- | --- |
 | `Triggers` | 空 | 空为只能手动触发；同一作业内触发器名重复是 `SCHEDULING_VALIDATION_001` |
-| `Data` | 空 | 传给作业的数据，被触发器与手动触发的数据逐层覆盖同名键 |
+| `Data` | 空 | 传给作业的数据，被触发器与手动触发的数据逐层覆盖同名键；作业与触发器的说明、数据（逐层的成员名与字符串值）有孤立的代理项是 `SCHEDULING_VALIDATION_001`（`reason` 为 `the definition has a lone surrogate in a description or the data`）：运行时登记直接返回它（ADR-0321），代码登记的作业在 `AddJob` 时就抛 `ArgumentException`（ADR-0335） |
 | `AllowConcurrent` | `false` | `false` 时整个集群同一作业同一时刻最多一次运行 |
 | `RunOnEveryInstance` | `false` | `true` 时每个实例按自己的时钟各自运行，不经存储抢占 |
 | `RequestsRecovery` | `false` | 运行所在节点失联时由领导者重新入队一次（`JobTrigger.Recovery`） |
@@ -155,20 +151,35 @@ builder.Services.AddJob<NightlyReportJob>(new JobDefinition("reports.nightly", t
 | --- | --- |
 | `JobSchedule.Manual` | 只手动触发 |
 | `JobSchedule.Every(interval, repeatCount)` | 固定延迟：上一次运行完成后再等一个间隔；`repeatCount` 是总运行次数，空为无限 |
-| `JobSchedule.FromCron(expression, timeZoneId)` | cron 表达式；时区是 `TimeZoneInfo` 的 ID（IANA 或 Windows 均可），空为 UTC，找不到的时区抛 `ArgumentException` |
+| `JobSchedule.FromCron(expression, timeZoneId)` | cron 表达式；时区是 IANA tz 数据库的名字（`Asia/Shanghai`、`UTC`），空为 UTC；不合时区名的文法、本机的时区库里找不到，或是 `China Standard Time`、`UTC+12` 这类 Windows 的时区 ID，抛 `ArgumentException`（Windows ID 可用 `TimeZoneInfo.TryConvertWindowsIdToIanaId` 换成 IANA 名） |
 | `JobSchedule.Once(at)` | 在 `at` 运行一次 |
 
-每种计划都可以用 `with` 加三个窗口条件：`StartAt`（之前不运行，间隔计划的首次落在 `StartAt + 间隔`）、`EndAt`（之后没有下一次，触发器转为 `Complete`）与 `Calendar`（排除日历名）。计划能和文本互相转换：`ToString()` 产生 `every 00:10:00 x5`、`cron 0 0 9 * * MON-FRI tz=Asia/Shanghai` 这样的文本，尾部可带 `start=`、`end=`、`calendar=`；`JobSchedule.Parse` / `TryParse` 读回。存储以这段文本持久化，管理界面可以直接让用户填它。
+每种计划都可以用 `with` 加三个窗口条件：`StartAt`（之前不运行，间隔计划的首次落在 `StartAt + 间隔`）、`EndAt`（之后没有下一次，触发器转为 `Complete`）与 `Calendar`（排除日历名）。计划能和文本互相转换：`ToString()` 写出，`JobSchedule.Parse` / `TryParse` 读回，存储以这段文本持久化。读法与写法相同（规范 RFC-0013「计划的文本形式」）：
+
+| 部分 | 写法 |
+| --- | --- |
+| 分隔 | 各部分之间正好一个空格，开头与结尾没有空格；连着的空格、制表符、换行等别的空白出现在任何位置都不合法，cron 的各段之间在这里同样只是一个空格 |
+| 种类 | `manual`；`every <间隔>`、`every <间隔> x<次数>`；`cron <表达式>`；`once <时刻>`。种类、选项名与 `x` 区分大小写 |
+| 间隔 | `[d.]hh:mm:ss[.fffffff]`：天数不带前导 0、不足一天不写，时 00–23、分秒 00–59 各两位，不足一秒的部分正好七位、为 0 时不写（`00:10:00`、`1.02:03:04.0050000`）；大于 0 |
+| 次数 | 1 到 2147483647，不带前导 0 |
+| 时刻 | 读按 RFC 3339（必须有 `T`、秒与偏移，与截止时间同一条文法）；写出换算成 UTC、七位小数、`+00:00` |
+| 选项 | `tz=`（只跟在 cron 的表达式后面）、`start=`、`end=`、`calendar=`，按这个次序、每个至多一次；`=` 之后不能为空，日历名是作业名的文法，时区是本机时区库里查得到的 IANA 名 |
+
+例如 `every 00:10:00 x5`、`cron 0 0 9 * * MON-FRI tz=Asia/Shanghai start=2026-10-23T10:30:00.0000000+00:00`。框架写出的文本都读得回来；不合上表的（`00:10` 这样的间隔、`x05`、不带偏移的时刻、次序不对或重复的选项、跟在 cron 以外的种类后面的 `tz=`、Windows 的时区 ID）读不出，自己拼计划文本的地方改用工厂方法加 `ToString()`。时区在本机的时区库里查不到时整段文本读不出，读到这一行的存储操作随之失败，见下文「时区来自本机的时区库」。
 
 ### cron 文法
 
-`CronExpression` 精确到秒，采用 Quartz 风格的文法：5 段是 `分 时 日 月 周`（秒为 0），6 段是 `秒 分 时 日 月 周`，7 段再加 `年`（1970 到 2099）。每段支持 `*`、数值、列表 `a,b`、范围 `a-b`、步长 `*/n`、`a/n` 与 `a-b/n`；日与周可写 `?`（等同 `*`）；月可写 `JAN` 到 `DEC`，周可写 `SUN` 到 `SAT`，不区分大小写。日段另有 `L`（当月最后一天）、`L-n`、`nW`（离 n 日最近的工作日，不跨月）、`LW`；周段另有 `nL` / `FRIL`（当月最后一个周 n）与 `n#k` / `FRI#2`（当月第 k 个周 n，k 为 1 到 5）。日和周同时限定时任一匹配即可。
+`CronExpression` 精确到秒，采用 Quartz 风格的文法：5 段是 `分 时 日 月 周`（秒为 0），6 段是 `秒 分 时 日 月 周`，7 段再加 `年`（1970 到 2099，写 `*` 也只到 2099 年）。各段之间只用空格与制表符分隔，连着的算一个，两端的不计；换行、不换行空格等别的空白出现在表达式里即不合法，从配置或文件读来的表达式先 `Trim()`。每段支持 `*`、数值（可带前导 0）、列表 `a,b`、范围 `a-b`、步长 `*/n`、`a/n` 与 `a-b/n`：步长是 1 到这一段能写的最大值（秒、分 59，时 23，日 31，月 12，周 7，年 2099，与 Quartz、cronie 一致；`*/60` 写在分上不合法，要每小时一次写 `0`），单个值带步长（`5/15`）从该值取到这一段的最大值，范围不回绕；日与周可写 `?`（等同 `*`），整段正好是 `*` 或 `?` 才算不限定；月可写 `JAN` 到 `DEC`，周可写 `SUN` 到 `SAT`，名字与 `L`、`W` 不区分 ASCII 字母的大小写。日段另有 `L`（当月最后一天）、`L-n`（n 为 0 到 30）、`nW`（离 n 日最近的工作日，不跨月）、`LW`；周段另有 `nL` / `FRIL`（当月最后一个周 n）与 `n#k` / `FRI#2`（当月第 k 个周 n，k 为 1 到 5），周段的范围与步长在 0 到 7 里数、再把 7 归到 0。日和周同时限定时任一匹配即可。
 
 ::: warning 不是 Quartz 文法的超集
 `0` 与 `7` 都是周日，`1` 是周一。Quartz 的 `1` 是周日、`7` 是周六，从 Quartz 照搬带星期数字的表达式会错一天，而且不会报错；写成 `MON`、`FRI` 这类名字可以避开。另外周段单独的 `L` 与反向范围（`FRI-MON`、`22-2`）这里不支持，解析报错。
 :::
 
-带时区的 cron 按该时区的墙上时间匹配：夏令时跳过的时刻不运行，重复出现的时刻只运行第一次。向前最多搜索 5 年，找不到匹配即没有下一次。
+带时区的 cron 按该时区的墙上时间匹配：夏令时跳过的时刻不运行，重复出现的时刻只运行第一次。搜索有上限：下一次的墙上时间与起点的墙上时间（去掉秒以下）相差超过 1830 天即没有下一次，年份段与多年一遇的日期组合可能因此没有下一次。
+
+::: warning 时区来自本机的时区库
+框架不自带时区数据，时区名经 .NET 的 `TimeZoneInfo` 在本机的时区库里查：Linux 上读系统的 tz 数据库（`/usr/share/zoneinfo`），Windows 用系统自带的数据。精简的 Linux 容器镜像（Alpine、distroless 一类）可能不带它，这时 `JobSchedule.FromCron` 给了时区就抛 `ArgumentException`，存储里带 `tz=` 的计划文本读不出，读到这一行的调度器与存储操作随之失败；不带时区（UTC）的计划不受影响。在镜像里装上 `tzdata`（Debian / Ubuntu 是 `apt-get install -y tzdata`，Alpine 是 `apk add tzdata`），或换用带时区数据的镜像变体。时区规则随时区库的版本更新，集群里各节点的版本宜保持一致。
+:::
 
 ### 排除日历
 
@@ -228,7 +239,7 @@ builder.Services.AddJob<NightlyReportJob>(new JobDefinition("reports.nightly", t
 
 ### 作业登记了却一直不运行
 
-按顺序查：是否装配了 `InMemorySchedulingFeature` 或 `DatabaseSchedulingFeature`（只引用抽象包不运行作业）；应用是否已进入服务状态；cron 的时区是否写对（空为 UTC）；多实例且只装配内存实现时，看的是否不是领导者。用下一页的 `StatusAsync` 看触发器的 `NextFireAt` 与状态最直接。
+按顺序查：是否装配了 `InMemorySchedulingFeature` 或 `DatabaseSchedulingFeature`（只引用抽象包不运行作业）；应用是否已进入服务状态；cron 的时区是否写对（空为 UTC），Linux 容器里有没有装 `tzdata`；多实例且只装配内存实现时，看的是否不是领导者。用下一页的 `FindStatusAsync` 看触发器的 `NextFireAt` 与状态最直接。
 
 ### 用 `JobSchedule.Every` 的作业为什么节奏越来越慢
 

@@ -38,12 +38,12 @@
 2. 为每条 `Requires` 选出唯一的提供者（规则见「选择 Provider」）；没有被任何特性依赖的能力也按同一规则选出提供者。
 3. 把选择结果回填到图谱节点：每个节点知道自己被选中提供哪些能力（`ResolvedNode.SelectedCapabilities`）。声明了能力却一个都没被选中的节点标为 shadowed，不装配、不启动；实现了 `IShadowAwareFeature` 的特性改调 `ConfigureShadowed`。节点还区分每项选中是不是被要求的（`IsRequestedFor`）：有特性依赖这项能力，或 `XiHan:Providers` / `UseProvider` 指定了提供者，是被要求的；没人依赖也没人指定、只在第 2 步兜底选出的不是。兜底选出照样算选中，图谱不变，特性可据此只为被要求的能力承担跨能力的约束。
 4. 拓扑排序：被依赖者在前，`UseFeature` 的顺序只决定同一层次内的次序。
-5. 解析资源绑定，校验每个特性的必需绑定（缺失报 `KERNEL_HOSTING_001`）。
+5. 解析资源绑定，按清单的顺序核对每个装配的特性声明的全部绑定：必需的没给或只给了类型、来源声明的类型与清单不同（可选的也核对类型）都报 `KERNEL_HOSTING_001`；被顶替的节点不核对。
 6. 按拓扑顺序调用各特性的 `Configure`，再把 `App`、内置中间件、权限表、操作登记表与宿主服务注册进容器。
 
 ## 可选依赖与 Degraded
 
-`CapabilityRequirement` 的第三个参数 `optional` 为 `true` 时，这条依赖缺失不阻止启动：特性照常 `Configure` 与启动，但状态是 `Degraded` 而不是 `Ready`，图谱里这条依赖的去向打印为 `(missing, optional)`，健康端点的 `features` 里也能看到。特性在 `Configure` 里用 `context.Node.IsDegraded` 与 `context.Node.MissingOptional` 判断缺了什么，据此跳过相关注册。可选依赖适合「有则增强、无则照常」的关系，比如有消息能力就发事件，没有就只写库。
+`CapabilityRequirement` 的构造只有 `(id, version)`，可选依赖用初始化器写 `{ Optional = true }`。这条依赖缺失不阻止启动：特性照常 `Configure` 与启动，但状态是 `Degraded` 而不是 `Ready`，图谱里可选依赖的版本后带 `?`、缺失时去向打印为 `(missing, optional)`，健康详情端点的 `features` 里也能看到。特性在 `Configure` 里用 `context.Node.IsDegraded` 与 `context.Node.MissingOptional` 判断缺了什么，据此跳过相关注册。可选依赖适合「有则增强、无则照常」的关系，比如有消息能力就发事件，没有就只写库。
 
 ## 最小示例
 
@@ -86,22 +86,13 @@ public sealed class NotificationsFeature : IFeature
 }
 ```
 
+`Program.cs` 沿用[第一个应用](/getting-started/first-app)的写法，回调里只装配 Minimal 组合与这个特性：
+
 ```csharp
-using Shop.Notifications;
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Minimal;
-
-var builder = WebApplication.CreateBuilder(args);
-
 // Minimal 组合没有消息子系统，messaging.queue@1 无人提供
 builder.AddXiHan(xihan => xihan
     .UseMinimalProfile()
     .UseFeature<NotificationsFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.MapXiHanHealth();
-app.Run();
 ```
 
 启动日志里这个节点的依赖去向：
@@ -109,7 +100,7 @@ app.Run();
 ```text
 xihan.shop.notifications 1.0.0
   requires kernel.hosting@1 -> xihan.kernel.core
-  requires messaging.queue@1 -> (missing, optional)
+  requires messaging.queue@1? -> (missing, optional)
 ```
 
 `curl -s localhost:5000/health/ready` 返回 200，应用仍在服务，但状态是 `Degraded`；健康详情端点（`MapXiHanHealthDetails()`）里看得到是哪个特性：
@@ -140,13 +131,6 @@ xihan.shop.notifications 1.0.0
 因此加入一个 Provider 就会顶替同一能力的默认实现，不需要移除组合包里的 `UseFeature`：
 
 ```csharp
-using XiHan.Framework.Caching.Redis;
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Standard;
-using XiHan.Framework.Protocols.Http;
-
-var builder = WebApplication.CreateBuilder(args);
-
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()                // 含 Caching.InMemory（default），提供 caching.local 与 caching.distributed
     .UseFeature<RedisCachingFeature>()   // Provider：caching.distributed 改由 Redis 提供
@@ -201,7 +185,7 @@ builder.AddXiHan(xihan => xihan
 | `KERNEL_CAPABILITY_004` | 同一能力有多个候选且没有指定 | 用 `UseProvider` 或 `XiHan:Providers` 指定 |
 | `KERNEL_CAPABILITY_005` | 清单 ID 重复 | 同一特性加入了两次，或两个特性用了同一个 ID |
 
-同一阶段还可能遇到 `KERNEL_HOSTING_001`（必需的资源绑定缺失）与 `KERNEL_VALIDATION_005`（操作契约引用了未登记的权限码），它们不是求解错误，但同样在 `Build()` 里抛出。
+同一阶段还可能遇到 `KERNEL_HOSTING_001`（清单声明的资源绑定缺失或类型不符）、`KERNEL_HOSTING_005`（绑定目录超过大小或条目数的上限）与 `KERNEL_VALIDATION_005`（操作契约引用了未登记的权限码），它们不是求解错误，但同样在 `Build()` 里抛出。
 
 ## 查看图谱
 
@@ -231,10 +215,6 @@ dotnet run --project framework/samples/SimpleCli -- graph
 ```
 
 ## 常见问题
-
-### 我只想换掉一个子系统的实现，要动组合包吗
-
-不用。保留 `UseStandardProfile()`，再 `UseFeature<某个 Provider 特性>()` 即可：Provider 的 `Role` 是 `Provider`，默认实现的 `Role` 是 `Default`，前者自动胜出。这也是组合包能保持简单的原因。
 
 ### 两个 Provider 都想保留，分别服务不同用途怎么办
 

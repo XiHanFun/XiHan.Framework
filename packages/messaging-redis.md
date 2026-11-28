@@ -24,14 +24,14 @@
 - 流只由订阅方建立：订阅方启动时建消费组（带 `MKSTREAM`，从 `$` 开始）与自己的消费者，发布用 `NOMKSTREAM`。所以订阅方第一次启动之前发布的消息不投递；之后订阅方离线期间的消息留在流里。
 - 发布：`XADD ... NOMKSTREAM MAXLEN ~ <MaxLength>`，Redis 应答了条目 ID 才算成功。流不存在（没有订阅者）时消息丢弃、发布照常成功，记一条 Debug 日志，与内存代理、RabbitMQ 一致。批量发布在一个 `MULTI` / `EXEC` 事务里，一次往返，整批写入或整批不写入，主题内保持入参顺序。
 - 消费：竞争订阅都在消费组 `ConsumerGroup`（缺省 `xihan`）里，组内的实例分摊条目；广播订阅用本实例独占的组 `<ConsumerGroup>@<InstanceId>`。每个订阅（主题加方式）一个消费循环，`XREADGROUP` 每次最多取 `BatchSize` 条，单线程依次派发，成功即 `XACK`。没取到就等 `PollIntervalSeconds` 再取：StackExchange.Redis 的多路复用连接不支持阻塞读，消费是轮询。
-- 重试：处理失败在原位立即重试到 `MaxAttempts`，不重新入流。每次重试前先把条目 `XCLAIM` 给自己，消费组的待确认列表因此记下投递次数，尝试号就是它：实例崩溃后接手的实例接着计数。
-- 死信：竞争订阅到上限时写进死信流（另带字段 `attempt` 与 `error`），写入得到应答后才确认原条目；广播订阅到上限时确认掉并记 Warning，不进死信。无法解码的条目不重试：竞争订阅原样进死信流，广播订阅丢弃。
-- 回收：每个消费循环每过 `min(ClaimIdleTimeSeconds, 10)` 秒维护一次，用 `XAUTOCLAIM` 认领组里空闲超过 `ClaimIdleTimeSeconds` 的条目，按投递次数接着投递，已超过 `MaxAttempts` 的直接进死信。这些条目来自崩溃或停止时没处理完的实例，以及死信写入、确认失败的投递。
+- 重试：处理失败在原位立即重试到 `MaxAttempts`，不重新入流（一条流上挂着全部组，重新写入会让每个组再收一遍）。每次重试前先把条目 `XCLAIM` 给自己，消费组的待确认列表因此记下投递次数，尝试号就是它：实例崩溃后接手的实例接着计数。每次尝试前都等应用进入服务状态，排空期间不接着重试；被停止打断的条目不计尝试，留给回收：放弃时把它的投递次数退回一次，回收之后仍是原来的尝试号，最后一次尝试上被打断的条目照样再处理一次，不会因回收加一而不经处理就进死信。
+- 死信：竞争订阅到上限时写进死信流（另带字段 `attempt` 与 `error`），写入得到应答后才确认原条目；广播订阅到上限时确认掉并记 Warning，不进死信。无法解码的条目不重试：竞争订阅原样进死信流，广播订阅丢弃。没有 `envelope` 字段的条目按空文档解码，同样算无法解码，死信条目的 `envelope` 字段是空串、`error` 字段是 `MESSAGING_VALIDATION_002`。
+- 回收：每个消费循环每过 `min(ClaimIdleTimeSeconds, 10)` 秒维护一次，用 `XAUTOCLAIM` 认领组里空闲超过 `ClaimIdleTimeSeconds` 的条目，按投递次数接着投递（认领让次数加一），已超过 `MaxAttempts` 的直接进死信（不等应用进入服务状态）。这些条目来自崩溃或停止时没处理完的实例，以及死信写入、确认失败的投递；崩溃与被强行终止的实例来不及退回次数，那一次照旧计入，让进程崩溃的消息在上限次之后进死信。
 - 整理与清理：维护时还会做三件事，组与消费者的数量、流的长度都不会无界增长。
   - 删除竞争组里空闲超时、没有待确认条目的消费者：实例标识每次启动不同，重启会留下旧消费者。
   - 删除没有消费者或消费者全部空闲超时的 `<ConsumerGroup>@*` 广播组：实例崩溃会留下旧组。
   - 按全部组的下限 `XTRIM MINID ~`，去掉全部组都确认过的条目，流里只留积压。
-- 停止时取消消费循环。正在处理的条目不确认，留给别的实例回收。之后清理本实例的痕迹：
+- 停止时取消消费循环。收到停止信号之后不再发起新的回收（`XAUTOCLAIM`）与读取（`XREADGROUP`），维护或回收途中收到的也一样：没读走的条目留在流里，别的实例下一次读取就读到、从第 1 次尝试起。正在处理的条目不确认，留给别的实例回收。被打断的那一条、已经发出的读取或认领拿到却还没派发的条目，都把投递次数退回一次：一段 Lua 先核对条目仍在本消费者名下、次数与本实例看到的相同，再以 `XCLAIM … IDLE <max(原来的空闲, ClaimIdleTimeSeconds)> RETRYCOUNT … JUSTID` 设回，归属不变、空闲时间设到回收阈值，别的实例下一次维护（最迟 `min(ClaimIdleTimeSeconds, 10)` 秒，刚启动的实例立即）就回收它们；只有一个实例时，它重启后的第一次维护就回收。条目已被别的实例认领或已确认时不碰。退回不随停止信号取消，失败（Redis 不可达、超时）只记一条 Warning，那一次照旧计入。之后清理本实例的痕迹：
   - 广播订阅删除自己的组，流上不剩组时连流一起删除。
   - 竞争订阅在没有待确认条目时删除自己的消费者。
 
@@ -50,14 +50,10 @@
 dotnet add package XiHan.Framework.Messaging.Redis --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Messaging.Redis;
-using XiHan.Framework.Profiles.Standard;
-
-var builder = WebApplication.CreateBuilder(args);
 
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
@@ -71,16 +67,15 @@ builder.AddXiHan(xihan => xihan
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `XiHan:Messaging:Redis:Configuration` | 字符串 | — | StackExchange.Redis 连接字符串；有绑定 `queue` 时被绑定的主值覆盖，两者都没有时装配失败；绑定的属性 `username` / `password` 覆盖连接字符串里的 `user` / `password`（连接时设置，不改写字符串） |
-| `XiHan:Messaging:Redis:KeyPrefix` | 字符串 | `xihan:messaging:` | 流键的前缀；发布方与订阅方要一致 |
+| `XiHan:Messaging:Redis:KeyPrefix` | 字符串 | `xihan:messaging:` | 流键的前缀；发布方与订阅方要一致；有孤立的代理项时启动失败（ADR-0321） |
 | `XiHan:Messaging:Redis:ConsumerGroup` | 字符串 | `xihan` | 竞争订阅的消费组名，文法同实例标识（字母或数字开头、最多 64 个字符、不含 `@`）；只有订阅方用到，要分摊同一主题的实例要一致 |
 | `XiHan:Messaging:Redis:BatchSize` | 1–1000 | 10 | 每次最多取的条目数 |
 | `XiHan:Messaging:Redis:PollIntervalSeconds` | 正数 | 0.2 | 没取到新条目时再取之前的等待 |
 | `XiHan:Messaging:Redis:ClaimIdleTimeSeconds` | 至少 0.001 | 60 | 待确认条目空闲多久后可被回收，也是清理空闲消费者与遗留广播组的阈值 |
 | `XiHan:Messaging:Redis:MaxLength` | 正整数 | 100000 | 每条流（主题与死信）的近似长度上限 |
 | `XiHan:Messaging:Redis:HealthProbeIntervalSeconds` | 正数 | 15 | 健康项的重探间隔，也是单次探测的超时 |
-| `XiHan:Messaging:MaxAttempts` | 正整数 | 3 | 最多投递次数（含首次） |
-| `XiHan:Messaging:DeadLetterSuffix` | 字符串 | `.dlq` | 死信流后缀 |
-| `XiHan:Messaging:InstanceId` | 字符串 | 不写，每次启动生成 | 消费者名与广播组名里的实例标识；必须每个同时在线的实例唯一，重复时广播静默退化成竞争 |
+
+各 Provider 共用的 `XiHan:Messaging:MaxAttempts`、`DeadLetterSuffix` 与 `InstanceId` 见 [Messaging.Abstractions](./messaging-abstractions#配置)。在本包里，`DeadLetterSuffix` 是死信流键的后缀，`InstanceId` 在消费者名与广播组名里。
 
 ```json
 {

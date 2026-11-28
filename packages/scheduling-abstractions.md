@@ -35,7 +35,7 @@
 dotnet add package XiHan.Framework.Scheduling.Abstractions --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记作业：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记作业接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与作业类：
 
 ```csharp
 using XiHan.Framework.Primitives;
@@ -43,7 +43,6 @@ using XiHan.Framework.Scheduling.Abstractions;
 using XiHan.Framework.Scheduling.Abstractions.Jobs;
 using XiHan.Framework.Scheduling.Abstractions.Schedules;
 
-var builder = WebApplication.CreateBuilder(args);
 // 代码作业：同时登记类型
 builder.Services.AddJob<CleanupJob>(new JobName("cleanup.nightly"), JobSchedule.FromCron("0 3 * * *", "Asia/Shanghai"));
 // 只登记类型：供运行时 ScheduleAsync 新建的作业引用
@@ -69,7 +68,7 @@ public sealed class ArchiveJob : IJob
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `XiHan:Scheduling:PollIntervalSeconds` | 正数 | 1 | 轮询周期 |
-| `XiHan:Scheduling:NodeId` | 字符串 | `机器名:进程 ID:8 位随机` | 节点身份，进程内固定 |
+| `XiHan:Scheduling:NodeId` | 字符串 | `机器名:进程 ID:8 位随机` | 节点身份（心跳与抢占者用它，数据库实现的租约持有者也是它），进程内固定；多节点部署时每个节点唯一；空白视为没配，有孤立的代理项时启动失败（`ArgumentException`，ADR-0348） |
 | `XiHan:Scheduling:MaxConcurrentRuns` | ≥ 1 | 32 | 本节点同时运行的上限 |
 | `XiHan:Scheduling:AcquireBatchSize` | ≥ 1 | 16 | 一个周期最多抢占的触发器数；每周期名额 = `min(AcquireBatchSize, MaxConcurrentRuns − 本节点运行中数量)` |
 | `XiHan:Scheduling:MisfireThresholdSeconds` | ≥ 0 | 60 | misfire 阈值 |
@@ -103,30 +102,30 @@ public sealed class ArchiveJob : IJob
 | `JobDefinition` | 作业定义：`Name`、`JobType`、`Triggers`、`Data`、`AllowConcurrent`、`RunOnEveryInstance`、`RequestsRecovery`、`Retry`、`Timeout`、`Description` |
 | `JobTriggerDefinition` | 触发器：`Name`、`Schedule`、`Data`、`Priority`（缺省 5）、`MisfirePolicy`、`Description` |
 | `JobRetryPolicy`、`JobRetryBackoff` | 重试：`MaxRetries` 1–100、`Delay`、`Fixed` / `Exponential`、`MaxDelay`，等待最长 30 天；`DelayFor(n)` |
-| `JobSchedule`、`JobScheduleKind` | 计划：`Manual`、`Every`、`FromCron`、`Once`，加 `StartAt` / `EndAt` / `Calendar`；`ToString` / `Parse` 文本往返 |
+| `JobSchedule`、`JobScheduleKind` | 计划：`Manual`、`Every`、`FromCron`（时区只收 IANA 名，在本机的时区库里查，精简的 Linux 容器要装 `tzdata`，见[作业与触发器](/scheduling/jobs#cron-文法)）、`Once`，加 `StartAt` / `EndAt` / `Calendar`；`ToString` / `Parse` 文本往返，读法与写法相同：单个空格分隔，间隔 `[d.]hh:mm:ss[.fffffff]`，次数不带前导 0，选项按 `tz=`、`start=`、`end=`、`calendar=` 的次序且不重复，时刻按 RFC 3339 读，见[作业与触发器](/scheduling/jobs#计划) |
 | `CronExpression` | 秒精度 cron：5 / 6 / 7 段、`?`、`L`、`W`、`#`、名字、时区与夏令时；星期 0/7 = 周日 |
 | `MisfirePolicy` | `RunOnce`（缺省）、`Skip`、`RunAll` |
 | `IJobCalendar`、`HolidayCalendar`、`WeeklyCalendar`、`DailyCalendar`、`CronCalendar`、`CompositeCalendar`、`JobCalendars` | 排除日历；按日历推算下一次由引擎完成 |
 | `JobRun`、`JobTrigger` | 一次运行（`Id`、`Name`、`TriggerName`、`ScheduledAt`、`Trigger`、`Attempt`、`RetryOf`、`Data`）；触发来源 `Schedule` / `Manual` / `Recovery` / `Retry` |
 | `JobDispatcher` | 经管道执行一次运行；`FindRun(context)` 在管道内取当前运行 |
-| `IJobScheduler`、`JobSchedulerExtensions` | 运行时管理：登记、删除、暂停、恢复、触发、入队、取消、状态、历史、计数、恢复为代码定义；全部批量，单条是扩展方法 |
+| `IJobScheduler`、`JobSchedulerExtensions` | 运行时管理：登记、删除、暂停、恢复、触发、入队、取消、状态（`FindStatusesAsync(names)` 按名取、未登记为无值，`ListStatusesAsync(query)` 分页列出）、历史（`ListRunsAsync`）、计数（`CountRunsAsync`）、恢复为代码定义；全部批量，单条是扩展方法（按名取一个状态是 `FindStatusAsync`） |
 | `JobTriggerRequest` | 手动触发的请求（名字与数据），批量触发返回与请求同序的 `Result` |
 | `JobStatus`、`JobView`、`JobTriggerStatus`、`JobOutcome` | 作业状态（含作业的只读视图 `Job`、`NextRun`、`Paused`、`IsRunning`、`Last`）、触发器状态、一次运行的结果；都经初始化器构造 |
 | `JobStatusQuery`、`JobStatusPage` | `ListStatusesAsync` 的分页查询（`PageSize` 1～1000、缺省 100，续页令牌；越界为 `SCHEDULING_VALIDATION_003`）与一页 |
-| `JobRunView`、`JobRunRecord`、`JobRunQuery`、`JobRunState` | 运行历史的只读视图（`RunsAsync` 返回）、存储记录（只给 `IJobStore`）、查询（`Take` 缺省 100、最大 1000；越界由 `RunsAsync` 返回 `SCHEDULING_VALIDATION_002`）、状态 `Running` / `Succeeded` / `Failed` / `Canceled` / `Lost` |
+| `JobRunView`、`JobRunRecord`、`JobRunQuery`、`JobRunState` | 运行历史的只读视图（`ListRunsAsync` 返回）、存储记录（只给 `IJobStore`）、查询（`Take` 缺省 100、最大 1000；越界由 `ListRunsAsync` 返回 `SCHEDULING_VALIDATION_002`）、状态 `Running` / `Succeeded` / `Failed` / `Canceled` / `Lost` |
 | `JobSource` | 作业来源：`Code`、`Runtime`、`Overridden` |
 | `JobRegistry`、`JobTypeRegistry` | 代码作业登记表；作业类型登记表（`Keys` 列出可选类型） |
 | `JobSchedulerEngine`、`SchedulerOptions` | 引擎（同时是 `IJobScheduler`）与选项；`NodeId`、`IsLeader`、`IsRunning`、`RunningCount`、`PollOnceAsync`（测试与一致性套件用：执行一个轮询周期，并等本周期起的运行连同收尾结束） |
-| `IJobStore`、`JobRecord`、`TriggerRecord`、`TriggerState`、`SchedulerNodeRecord` | Provider 契约与存储形态 |
+| `IJobStore`、`JobRecord`、`TriggerRecord`、`TriggerState`、`SchedulerNodeRecord` | Provider 契约与存储形态；按查询或过滤项列出的六个读取都以 `List` 开头：`ListTriggersAsync`、`ListRunsAsync`、`ListRunningRunsAsync`、`ListLastRunsAsync`、`ListCancelRequestedRunsAsync`、`ListNodesAsync`（ADR-0270） |
 | `ILeaderElection`、`LeaderLease` | 租约式领导选举 |
-| `SchedulingTopics`、`SchedulingEventData` | `scheduling.job.*` / `scheduling.run.*` 事件 |
+| `SchedulingTopics`、`SchedulingEventData` | `scheduling.job.*` / `scheduling.run.*` 事件；`AddMessageDataSchema(SchedulingTopics.…, dataSchema)` 或配置节 `XiHan:Messaging:DataSchemas`（ADR-0332）登记了数据模式的主题，发布的信封带上 `dataschema`（ADR-0323） |
 | `SchedulingErrors`、`SchedulingMessages`、`SchedulingCapabilities` | 错误码、消息键（目录 `scheduling`）、能力 ID |
 
 `SchedulingServiceCollectionExtensions` 提供 `AddJob<TJob>`（两个重载）、`AddJobType<TJob>`（两个重载）、`AddJobCalendar`、`GetJobRegistry`、`GetJobTypeRegistry`、`GetJobCalendars`，以及给 Provider 用的 `AddJobSchedulerEngine(options)`。
 
 ## 使用示例
 
-带两个触发器、数据与重试的作业：
+带两个触发器、数据与重试的作业（登记的两句同样写在 `Program.cs` 里）：
 
 ```csharp
 using System.Text.Json.Nodes;
@@ -136,7 +135,6 @@ using XiHan.Framework.Scheduling.Abstractions.Calendars;
 using XiHan.Framework.Scheduling.Abstractions.Jobs;
 using XiHan.Framework.Scheduling.Abstractions.Schedules;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddJobCalendar("weekends", new WeeklyCalendar());
 builder.Services.AddJob<ExportJob>(new JobDefinition("exports.daily", typeof(ExportJob))
 {
@@ -185,17 +183,22 @@ public sealed class ExportRunner(IJobScheduler scheduler)
 
 ## 行为与限制
 
-- 名字、计划、策略的取值在构造时校验，越界抛 `ArgumentException` / `ArgumentOutOfRangeException`：作业名最长 128；`Every` 的间隔为正、`repeatCount` 至少 1；`MaxRetries` 1–100；`Delay`、`MaxDelay`、`Timeout` 大于零且不超过 30 天。运行历史查询的分页例外：`JobRunQuery` 的 `Skip` 与 `Take` 不在构造时校验，越界由 `RunsAsync` 返回 `SCHEDULING_VALIDATION_002`（HTTP 400），因为它常由请求绑定而来。
-- cron 向前最多搜索 5 年；排除日历连续排除 10000 个候选时刻即视为没有下一次。
+- 名字、计划、策略的取值在构造时校验，越界抛 `ArgumentException` / `ArgumentOutOfRangeException`：作业名最长 128；`Every` 的间隔为正、`repeatCount` 至少 1；`MaxRetries` 1–100；`Delay`、`MaxDelay`、`Timeout` 大于零且不超过 30 天。运行历史查询的分页例外：`JobRunQuery` 的 `Skip` 与 `Take` 不在构造时校验，越界由 `ListRunsAsync` 返回 `SCHEDULING_VALIDATION_002`（HTTP 400），因为它常由请求绑定而来。
+- cron 的下一次与起点的墙上时间（去掉秒以下）相差超过 1830 天即没有下一次；排除日历连续排除 10000 个候选时刻即视为没有下一次。
+- cron 各段只按空格与制表符分隔，别的空白（换行、不换行空格）出现即不合法，`CronExpression.Parse` 抛出、`TryParse` 返回 `false`；步长是 1 到这一段能写的最大值（秒、分 59，时 23，日 31，月 12，周 7，年 2099），超过即不合法，失败原因是 `step '<文本>' in field '<段>' must be 1-<上限>`。逐条文法见 [作业与触发器](/scheduling/jobs#cron-文法)。
 - 本包不做持久化：运行时登记的作业、历史、节点放在哪里由 `IJobStore` 决定。`IJobStore.IsShared` 为假时，集群唯一的作业只在持有领导租约的实例上按计划运行。
 - 引擎在应用不在服务状态时（进入服务状态之前、开始排空之后）不按计划运行，领导租约也不拿不续，持有就立即释放，另一个实例下一个周期接手（ADR-0091）；停止时等待进行中的运行，宿主停止令牌触发后取消它们并再等它们收尾，最后释放租约。`ILeaderElection` 的 Provider 要保证应用不在服务状态时 `LeaderLease.ReleaseAsync` 照样生效。
 - 执行时限靠取消令牌实现，不响应取消的作业要等它返回才结束。
 - 一次运行用到的数据按「作业数据 ← 触发器数据 ← 手动触发数据」逐键覆盖；超过 `Timeout` 取消令牌，作业返回之前时限已过的运行记为 `SCHEDULING_TIMEOUT_001`。
 - 重试：被取消与失联的运行不重试；重试是新的一次运行，`JobRun.Trigger` 为 `Retry`、`Attempt` 加一、`RetryOf` 指向首次运行。集群唯一的作业把重试写成存储里的一次性触发器，`RunOnEveryInstance` 的作业在本实例进程内等待后重试。
 - cron 是 Quartz 风格的文法（5 / 6 / 7 段、`?`、`L`、`W`、`#`、名字、时区与夏令时），但不是 Quartz 的超集：星期数字按 Unix 约定（0 / 7 = 周日、1 = 周一，Quartz 是 1 = 周日、7 = 周六）；周段单独的 `L`（Quartz 里是周六）与反向范围（如 `FRI-MON`、`22-2`，Quartz 跨界回绕）不支持、解析报错；多了 5 段写法，日与周同时限定时取并集。
+- 代码登记的作业不合法即启动失败（ADR-0335）：说明与数据有孤立的代理项、触发器名重复时 `AddJob` 抛 `ArgumentException`（参数 `definition`，消息 `Job '<作业名>' is invalid: <原因>.`），作业不进登记表；触发器引用的日历没有登记时 `JobSchedulerEngine.StartAsync` 在开始轮询之前抛 `FrameworkException`（`SCHEDULING_VALIDATION_001`，消息 `Code-defined job '<作业名>' is invalid: <原因>.`），实现包的特性随之启动失败（`KERNEL_HOSTING_002`），登记之后才改坏的数据也在这里拦下。原因与运行时 `ScheduleAsync` 返回的 `reason` 同一段文本；运行时登记的照旧返回 `SCHEDULING_VALIDATION_001`。同步写存储失败照旧记日志、下个周期重试。
 - 代码登记的作业被运行时 `ScheduleAsync` 改过后来源是 `Overridden`：启动同步时代码定义没变（指纹 `CodeFingerprint` 相同）就保留运行时的修改，代码改了以代码为准并记警告；`RestoreAsync` 随时恢复为代码定义（ADR-0053）。
-- 每次运行在新作用域、新调用上下文里经完整内核管道执行，`JobDispatcher` 把关联 ID 设为运行 ID。
 - 事件只在装配了消息能力时发布，发布失败只记日志。
+
+## 错误码
+
+`SchedulingErrors` 的全部错误码。文案在消息目录 `scheduling` 里，十种区域都有译文，见[全球化和本地化](/common/localization)。
 
 | 错误码 | 含义 |
 | --- | --- |
@@ -204,17 +207,17 @@ public sealed class ExportRunner(IJobScheduler scheduler)
 | `SCHEDULING_NOTFOUND_003` | 触发器不存在 |
 | `SCHEDULING_NOTFOUND_004` | 运行不存在或已结束 |
 | `SCHEDULING_NOTFOUND_005` | 作业没有代码定义，不能恢复 |
-| `SCHEDULING_VALIDATION_001` | 作业定义不合法（触发器名重复、日历未登记） |
+| `SCHEDULING_VALIDATION_001` | 作业定义不合法（触发器名重复、日历未登记、作业或触发器的说明与数据有孤立的代理项）；代码登记的作业日历未登记时以它让调度器启动失败（ADR-0335） |
 | `SCHEDULING_VALIDATION_002` | 运行历史查询的分页越界（`SchedulingErrors.RunQueryInvalid`，HTTP 400） |
 | `SCHEDULING_VALIDATION_003` | 作业状态列表的查询不合法：每页条数越界或续页令牌不是调度器给出的（HTTP 400） |
 | `SCHEDULING_CONFLICT_001` | 作业正在运行且不允许并发 |
-| `SCHEDULING_CONFLICT_002` | 领导租约被占用 |
+| `SCHEDULING_CONFLICT_002` | 领导租约被其他持有者占用 |
 | `SCHEDULING_CONFLICT_003` | 运行被取消 |
-| `SCHEDULING_UNAVAILABLE_001` | 调度器未运行：本实例的调度器尚未启动或已开始停止，`TriggerAsync` 不起新的运行 |
-| `SCHEDULING_UNAVAILABLE_002` | 领导选举的存储不可达 |
+| `SCHEDULING_UNAVAILABLE_001` | 调度器未运行：本实例的调度器尚未启动或已开始停止，`TriggerAsync` 不起新的运行（HTTP 503） |
+| `SCHEDULING_UNAVAILABLE_002` | 领导选举的存储（数据库、API Server）不可达或超时 |
 | `SCHEDULING_UNAVAILABLE_003` | 作业存储不可达 |
-| `SCHEDULING_UNAVAILABLE_004` | 作业存储容量已满 |
-| `SCHEDULING_TIMEOUT_001` | 运行超过执行时限 |
+| `SCHEDULING_UNAVAILABLE_004` | 作业存储容量已满（内存实现的运行历史全部在运行中） |
+| `SCHEDULING_TIMEOUT_001` | 运行超过作业的执行时限 |
 | `SCHEDULING_UNEXPECTED_001` | 作业抛出未处理异常 |
 
 ## 相关

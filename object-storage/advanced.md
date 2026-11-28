@@ -25,21 +25,18 @@
 
 ## 最小示例
 
-文件系统存储加宿主代收发，签出一个 30 分钟内有效的下载地址，前端拿地址直接下载，不带凭据：
+文件系统存储加宿主代收发，签出一个 30 分钟内有效的下载地址，前端拿地址直接下载，不带凭据。接在[上一页](/object-storage/basics)装配了文件系统存储的 `Program.cs` 上，多装一个 `HostedBlobUrlFeature`，在 `app.UseXiHan()` 之后映射端点：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Hosting.AspNetCore.Blobs;
+using XiHan.Framework.ObjectStorage.Abstractions.Keys;
 using XiHan.Framework.ObjectStorage.Abstractions.Signing;
-using XiHan.Framework.ObjectStorage.FileSystem;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.AddXiHan(xihan => xihan
+    .UseStandardProfile()
     .UseFeature<FileSystemObjectStorageFeature>()
     .UseFeature<HostedBlobUrlFeature>());
 
-var app = builder.Build();
-app.UseXiHan();
 app.MapXiHanBlobs();   // GET / PUT <BaseUrl>/{container}/{**key}
 
 app.MapGet("/invoices/{id}/link", async (string id, IBlobUrlSigner signer, CancellationToken ct) =>
@@ -48,8 +45,6 @@ app.MapGet("/invoices/{id}/link", async (string id, IBlobUrlSigner signer, Cance
     // link.Url 交给前端；link.ExpiresAt 之后失效
     return new { Url = link.Url.ToString(), link.ExpiresAt };
 });
-
-app.Run();
 ```
 
 ```json
@@ -86,23 +81,34 @@ if (opened.TryGetValue(out var part))
 
 长度为空时读到末尾，超出末尾时截断。起点不在对象内（含空对象）返回 `OBJECTSTORAGE_VALIDATION_001`。
 
+S3 上读取与 `Head` 的应答缺 `Content-Length`（或为负）、应答里的值 SDK 解析不了时返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不按 0 交出。整读（不带范围）的内容对不上 `ETag` 时，SDK 读到内容末尾才发现：读内容的流在读到末尾（读返回 0）的那次读里抛出携带 `OBJECTSTORAGE_UNAVAILABLE_001` 的 `FrameworkException`，已经读到的字节要丢弃（ADR-0322）；没读到末尾就释放流（例如只 `ReadExactly` 声明的长度）时释放不抛出，只记一条 Warning，要这个报告就读到返回 0（`ReadToEnd`、`CopyTo`，ADR-0333）。细则见 [ObjectStorage.S3](/packages/objectstorage-s3#行为与限制)。
+
 ## 分片上传
 
 大文件分片上传、断点续传用 `IBlobMultipartStore`（能力 `objectstorage.multipart@1`），限制与 S3 一致：
 
-1. `StartAsync(container, key, options)` 发起上传，得到 `BlobMultipartUpload`（容器、键、上传标识、是否覆盖）。它可以持久化，跨请求、跨进程续传时用同样的值重建。
+1. `StartAsync(container, key, options)` 发起上传，得到 `BlobMultipartUpload`（容器、键、上传标识、是否覆盖）。它可以持久化，跨请求、跨进程续传时用同样的值重建。上传标识对调用方不透明，是 1 到 1024 个不含空白、控制字符与孤立代理项的字符，重建时不合即抛 `ArgumentException`：它进签名的规范串与地址的查询串，孤立的代理项宽松编码后会签成另一个标识。
 2. `UploadPartAsync(upload, partNumber, stream)` 上传编号 1 到 10000 的一片，可乱序、可重传（后一次覆盖），返回该片的 `BlobPart`（编号与 ETag）。
 3. `ListPartsAsync(upload)` 按编号升序列出已上传的分片，续传时据此跳过已完成的片。
 4. `CompleteAsync(upload, parts)` 用编号严格升序、ETag 与已上传一致的清单拼成对象；除最后一片外每片至少 5 MiB（`BlobMultipart.MinPartBytes`）。完成前对象不可见，完成是原子的。
-5. `AbortAsync(upload)` 丢弃上传，上传不存在也成功。
+5. `AbortAsync(uploads)` 批量丢弃上传：按入参顺序逐项执行，返回等长同序的逐项结果；上传不存在或已结束也成功，空集合不访问存储，某一项遇到存储不可达只记在该项上、其余照常。只放弃一个时写 `AbortAsync(upload)`，它是转调批量方法的扩展方法。
 
 | 情况 | 结果 |
 | --- | --- |
 | 清单为空、乱序、含未上传的片、ETag 不符或非末片过小 | `OBJECTSTORAGE_VALIDATION_002`，上传保留，可修正清单后再完成 |
 | 上传不存在或已结束 | `OBJECTSTORAGE_NOTFOUND_002` |
 | `Overwrite = false` 且对象已存在 | 发起与完成都返回 `OBJECTSTORAGE_CONFLICT_001` |
+| 发起时的内容类型存储写不出原值（S3：`text/plain;` 这类空参数、`text/plain;charset=utf-8` 这类 `;` 两侧的空格与 `; ` 不同的写法、`text/plain;  charset=utf-8` 这类多了连续空格的写法） | 发起返回 `OBJECTSTORAGE_VALIDATION_007`，不发请求；与单次写入相同，换成 `text/plain; charset=utf-8` 这种写法 |
+| 发起时的自定义元数据有值整个是 encoded-word 形状、只有 ASCII（S3：如 `=?UTF-8?B?5Lit?=`，Amazon S3 会存成另一个值） | 发起返回 `OBJECTSTORAGE_VALIDATION_009`（参数 `name`），排在内容类型的核对之后，不发请求；与单次写入相同，先解开再写或换一个值 |
+| 服务以 `MetadataTooLarge` 拒收发起时的自定义元数据（S3：Amazon S3 按编码之后的请求头计 2 KB） | 发起返回校验错误 `OBJECTSTORAGE_VALIDATION_008`，不按存储故障报告；与单次写入相同，缩小元数据再发起 |
+| 发起的应答成功却没有可用的上传标识（S3：兼容服务的缺陷或中间的代理改写了响应体） | 发起返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不抛异常、不重发；服务端可能已经建出这个上传，由桶的生命周期规则清理 |
+| 上传分片的应答成功却没有可用的 `ETag`（S3：缺失、为空或去掉引号之后只有空白） | 这一片返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不抛异常、不重发；可以重传同一编号（后一次覆盖） |
+| 列出的分片里有一片没有可用的编号（缺失或不在 1 到 10000）、没有可用的 `ETag` 或长度为负（S3） | 整个列出返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不抛异常，不跳过那一片；长度缺失照旧当作 0 |
+| 列出分片的应答说截断了，续页标记却缺失、不比这一页的起点大或不小于 10000，同一编号出现两次（同一页里或跨页），或这一页交出的编号不比这一页的起点大（S3） | 整个列出返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不交出已列出的部分；标记每页严格增大，一次列出至多请求 10000 页，不会循环不止；重复又不比起点大的按重复报告 |
+| 任一步的应答 SDK 解析不了（S3：`Last-Modified` 不是日期、`Content-Length` 或 `x-amz-mp-parts-count` 不是数，响应体不是良构的 XML 等，含放弃分片上传与建桶） | 这一步返回 `OBJECTSTORAGE_UNAVAILABLE_001`，不把 SDK 的 `FormatException`、`XmlException` 抛给调用方；发起时建桶失败同样返回它 |
+| 完成之后取元数据的应答缺 `ETag` 或修改时间（S3） | 完成返回 `OBJECTSTORAGE_UNAVAILABLE_001`，这时对象已经拼成，不重发；可以 `HeadAsync` 再看 |
 
-文件系统把分片暂存在容器下的 `uploads/<上传标识>/`，暂存的分片不计入配额，超过 `MultipartExpiryHours`（缺省 168 小时）仍未完成的上传在启动扫描时清掉；S3 直接映射原生 multipart。
+文件系统把分片暂存在容器下的 `uploads/<上传标识>/`，暂存的分片计入总配额，超过 `MultipartExpiryHours`（缺省 168 小时）仍未完成的上传即过期，拒绝再传分片与完成并被清掉，细则见 [ObjectStorage.FileSystem](/packages/objectstorage-filesystem)；S3 直接映射原生 multipart，未完成的上传按桶的生命周期规则清理：给桶配放弃未完成分片上传的规则（Amazon S3 的 `AbortIncompleteMultipartUpload`，如 1 天；兼容服务用等价的规则），发起时缺上传标识而放弃不了的上传才会被清掉。条件写入探测用的 `HealthBucket` 同样要配，规则示例见 [ObjectStorage.S3](/packages/objectstorage-s3#条件写入探测)。
 
 ## 预签名地址
 
@@ -110,20 +116,20 @@ if (opened.TryGetValue(out var part))
 
 | 请求 | 方法 | 用途 |
 | --- | --- | --- |
-| `BlobUrlRequest.ForDownload(expiresIn, downloadFileName)` | `GET` | 下载，支持 `Range`；可带保存的文件名（`Content-Disposition`，1 到 255 个字符，不含控制字符） |
+| `BlobUrlRequest.ForDownload(expiresIn, downloadFileName)` | `GET` | 下载，支持 `Range`；可带保存的文件名（`Content-Disposition`，不为空、不全是空白、不含控制字符与孤立的代理项，按 UTF-8 编码后不超过 255 字节：全是汉字的文件名最多 85 个字） |
 | `BlobUrlRequest.ForUpload(expiresIn, contentType)` | `PUT` | 上传整个对象，可限定内容类型（须合 `BlobPutOptions.IsValidContentType`） |
 | `BlobUrlRequest.ForPart(upload, partNumber, expiresIn)` | `PUT` | 上传分片上传的某一片，响应头 `ETag` 就是这一片的 ETag |
 
-有效期缺省 30 分钟（`BlobUrlRequest.DefaultExpiresIn`），范围 1 秒到 7 天，超出时构造请求抛出 `ArgumentOutOfRangeException`。限定的内容类型不合文法、文件名含控制字符或超过 255 个字符时抛出 `ArgumentException`：签名的规范串以换行分隔各限定项，值里不能带换行（ADR-0219）。签出的 `BlobSignedUrl` 带地址、方法、失效时刻与 `Headers`：客户端必须原样发送这些请求头（例如限定的 `Content-Type`），否则验签不过。签名在本地计算，不检查对象是否存在。
+有效期缺省 30 分钟（`BlobUrlRequest.DefaultExpiresIn`），范围 1 秒到 7 天，超出时构造请求抛出 `ArgumentOutOfRangeException`。限定的内容类型不合文法（如带制表符、以空格结尾）、文件名为空白、含控制字符或孤立的代理项、按 UTF-8 编码后超过 255 字节（`BlobUrlRequest.MaxDownloadFileNameBytes`）时抛出 `ArgumentException`：签名的规范串以换行分隔各限定项，值里不能带换行（ADR-0219）；孤立的代理项编不成 UTF-8，宽松编码后会签成另一个文件名（ADR-0316）。签出的 `BlobSignedUrl` 带地址、方法、失效时刻与 `Headers`：客户端必须原样发送这些请求头（例如限定的 `Content-Type`），否则验签不过。签名在本地计算，不检查对象是否存在。有效期按业务取最短可用值（下载几分钟、上传按文件大小估）；地址泄露时，宿主代收发轮换 `Secret` 即让全部已签地址失效，S3 的地址随凭据轮换失效。
 
-S3 由存储自己签名（签名 V4），客户端直连存储。文件系统没有原生签名，由宿主代收发：装配 `HostedBlobUrlFeature` 并映射端点（见最小示例），签名是对方法、容器、键、过期时刻与各限定项的 HMAC-SHA256，无状态，持有同一密钥的多个实例互认。
+S3 由存储自己签名（签名 V4），客户端直连存储。文件系统没有原生签名，由宿主代收发：装配 `HostedBlobUrlFeature` 并映射端点（见最小示例），签名是对方法、容器、键、过期时刻与各限定项的 HMAC-SHA256，无状态，持有同一密钥的多个实例互认。签名的规范串严格编码成 UTF-8：签进去的键、文件名与上传标识都过了文法核对，编不成（只有绕过核对的值才会带孤立的代理项）按编程错误抛 `ArgumentException`，不换成 U+FFFD 再签，以免给一个键签出的地址打开另一个对象（ADR-0316）。
 
 | 键 | 缺省 | 说明 |
 | --- | --- | --- |
 | `XiHan:ObjectStorage:SignedUrls:BaseUrl` | `/blobs` | 签出地址的前缀：以 `/` 开头的路径（相对应用的源）或绝对地址；端点的路由前缀取它的路径部分 |
-| `XiHan:ObjectStorage:SignedUrls:Secret` | 无，必填 | 签名密钥，UTF-8 至少 32 字节；多实例部署必须一致；缺失或过短时装配抛出 `ArgumentException` |
+| `XiHan:ObjectStorage:SignedUrls:Secret` | 无，必填 | 签名密钥，按严格的 UTF-8 编码后至少 32 字节，不能有孤立的代理项；多实例部署必须一致；缺失、过短或有孤立的代理项时装配抛出 `ArgumentException` |
 
-宿主端点 `GET` 支持单个 `Range` 区间（206 与 `Content-Range`，不可满足回 416），`PUT` 写整个对象或一片并在响应头带 `ETag`。端点经内核管道，Observe 照常记录，不要求凭据，签名即授权；上传解除了请求体大小上限，单对象上限由存储把关。签名不符或过期回 403（`OBJECTSTORAGE_DENIED_001`）。签名没有限定内容类型时对象的内容类型取请求的 `Content-Type`，不合文法（媒体类型，最长 255 个字符）回 400（`OBJECTSTORAGE_VALIDATION_006`），不写入。没有装配 `HostedBlobUrlFeature` 就调用 `MapXiHanBlobs()`，调用处抛出 `FrameworkException`（`KERNEL_HOSTING_004`）。
+宿主端点 `GET` 支持单个 `Range` 区间（206 与 `Content-Range`，不可满足回 416），`PUT` 写整个对象或一片并在响应头带 `ETag`。端点经内核管道，Observe 照常记录，不要求凭据，签名即授权；上传解除了请求体大小上限，单对象上限由存储把关。签名不符或过期回 403（`OBJECTSTORAGE_DENIED_001`）。上传端点照 RFC 9110 §5.5 先去掉 `Content-Type` 首尾的空格与制表符再用，Kestrel、进程内的测试服务器与别的宿主收到同一个请求时结果相同（ADR-0314）：签名限定了内容类型时以去掉之后的值与它比较（不区分大小写，不符同样回 403）；没限定时去掉之后为空即当作没给，存成缺省的 `application/octet-stream`，否则以去掉之后的值作对象的内容类型（`text/plain; ` 存成 `text/plain;`，`text/plain;`、`text/plain; charset=utf-8;` 这类空参数照收）。不合文法（媒体类型，最长 255 个字符，`;` 两侧只收空格、不收制表符）回 400（`OBJECTSTORAGE_VALIDATION_006`），不写入；不换行空格等别的空白不是 HTTP 的空白，留在值里照文法判，开头或结尾带它的回 400。端点读的请求头只有上传的 `Content-Type` 与下载的 `Range`，`Range` 由宿主的头解析器去掉首尾空白，签名的各项都在查询串里。没有装配 `HostedBlobUrlFeature` 就调用 `MapXiHanBlobs()`，调用处抛出 `FrameworkException`（`KERNEL_HOSTING_004`）。
 
 端点的响应都带 `X-Content-Type-Options: nosniff`。写出内容时还带沙箱的 `Content-Security-Policy`：用户上传的 HTML、SVG 在这里跑不了脚本，图片、视频和 PDF 照常预览。把这个地址上的 HTML 当网页用的应用，在 `UseXiHan` 之前的中间件里设自己的 `Content-Security-Policy`，端点不覆盖。S3 直传直下的地址不经宿主，不受这一条影响。
 
@@ -219,7 +225,8 @@ var tenantStore = (await stores.GetOrAddAsync(definition, cancellationToken)).Va
 | Provider 未登记或设置不合法 | `OBJECTSTORAGE_VALIDATION_003`，已有的同名实例不受影响 |
 | 后端此刻建不出来（目录无权限、磁盘错误） | `OBJECTSTORAGE_UNAVAILABLE_001`，已有的同名实例不受影响 |
 | 建实例时的探测发现实例不能用（S3 探明服务不认条件写入、探测被拒绝或探测桶不存在） | Provider 给出的错误码（`OBJECTSTORAGE_UNAVAILABLE_003`、`OBJECTSTORAGE_DENIED_002`、`OBJECTSTORAGE_NOTFOUND_001`），不登记，下次取用重新探测，已有的同名实例不受影响；S3 只是暂时连不上时照常建出，后台重试 |
-| `RemoveAsync(name)` | 移除并释放，返回是否存在过；配置里有定义的实例之后再取用会重新建出 |
+| 登记已满（已建的实例数达到 `XiHan:ObjectStorage:StoreMaxCount`，缺省 64，配置定义的实例建出后也算） | 再登记新名字（含首次取用配置定义的实例）返回 `OBJECTSTORAGE_UNAVAILABLE_005`，不建实例、不淘汰已有的；同名同定义照常返回，换定义照常替换，移除腾出名额 |
+| `RemoveAsync(names)` | 批量移除并释放，逐项返回是否存在过（与入参同序，同一批里重复的名字第二次为 `false`，空集合返回空）；某个实例释放失败只记 Warning；配置里有定义的实例之后再取用会重新建出 |
 
 文件系统的命名实例必须给 `RootPath`，否则会与缺省实例落在同一目录。S3 的命名实例各建各的客户端，不读连接绑定，建出时在实例的 `HealthBucket` 里探测服务是否认条件写入，实例被替换、移除或应用停止时停止重试、释放客户端。命名实例的能力随实例本身：S3 实例同时是 `IBlobMultipartStore` 与 `IBlobUrlSigner`；文件系统实例实现分片，预签名经宿主签名器的 `ForStore(name)`，签出的地址带 `x-store=<name>`，实例名在签名里，改成别的实例或去掉都验签不过：
 
@@ -230,7 +237,7 @@ var url = (await signer.SignAsync(new ContainerName("files"), new BlobKey("docs/
 
 每个实例一条健康项 `objectstorage.store.<name>`，按 `XiHan:ObjectStorage:StoreHealthProbeIntervalSeconds`（缺省 15 秒）在后台逐个探测，新实例建出后立即探一次；还没探过为 Started，探测失败为 Degraded，实例仍可取用。文件系统看总配额是否还有余量，S3 对实例的 `HealthBucket` 做 HEAD（没配时列桶），连通之后再看条件写入，尚未确认或不认时 Degraded。健康项的汇总见[生命周期与健康](/startup/lifecycle)。
 
-S3 命名实例的定义可能来自应用的库，端点可能是租户填的，所以它的客户端过[出站地址策略](/security/outbound)，缺省只能连公网地址。自建的 MinIO 等要放行，比如把主机名写进 `XiHan:Security:Outbound:AllowedHosts`。被拒绝与连不上同样处理：建实例时的探测只算尚未确认，读写返回 `OBJECTSTORAGE_UNAVAILABLE_001`，日志里有一条 Warning。缺省实例的端点是运维配的，不过策略。
+S3 命名实例的定义可能来自应用的库，端点可能是租户填的，所以它的客户端过[出站地址策略](/security/outbound)，缺省只能连公网地址。自建的 MinIO 等要放行，比如把主机名写进 `XiHan:Security:Outbound:AllowedHosts`。被拒绝与连不上同样处理：建实例时的探测只算尚未确认，读写返回 `OBJECTSTORAGE_UNAVAILABLE_001`，日志里有一条 Warning。实例的设置里配 HTTP 代理（`ProxyHost`、`ProxyPort`）要运营方在配置节写 `XiHan:ObjectStorage:S3:NamedInstancesAllowProxy: true`（缺省 `false`，实例设置打不开它），没打开时带代理的定义登记失败（`OBJECTSTORAGE_VALIDATION_003`，原因不带代理的取值）：策略放行了一个内网代理时，能填实例设置的人就能经它到达策略本来拒绝的地址。打开之后过策略的是代理的地址，端点由代理去连，要限制经代理能到的目标就在代理上做。缺省实例的端点与代理是运维配的，不过策略，也不受这个开关约束。实例设置里的 `ServiceUrl` 不能带用户信息（`https://user:pass@host`），带了即登记失败（`OBJECTSTORAGE_VALIDATION_003`），凭据写 `AccessKey` / `SecretKey`。S3 命名实例的设置与配置节同名，会话令牌、请求超时、尝试次数与代理也能按实例写，键表见 [ObjectStorage.S3](/packages/objectstorage-s3#配置)。
 
 ::: warning 混装文件系统与 S3 时怎样指定缺省存储
 缺省的 `IBlobStore`、`IBlobMultipartStore`、`IBlobUrlSigner` 必须落在同一存储上，这条规则只约束被要求的契约：有特性在清单里依赖了这项能力，或 `XiHan:Providers` / `UseProvider` 指定了它的提供者。不指定时 S3 是显式 Provider，三项都归 S3，文件系统被顶替，但它的命名实例 Provider 照样登记（被顶替的存储包只登记命名实例，不建缺省实例、不启动）。
@@ -251,28 +258,6 @@ S3 命名实例的定义可能来自应用的库，端点可能是租户填的�
 
 存储包被要求提供分片上传或预签名、却没被选为对象存储时，装配抛出 `OBJECTSTORAGE_VALIDATION_004`，应用启动失败，消息列出被要求的能力与要改的键。选择规则见[能力图谱与 Provider](/startup/capabilities)。
 :::
-
-## 常见问题
-
-### 分片要多大，可以不按顺序传吗
-
-除最后一片外每片至少 5 MiB，编号 1 到 10000，可乱序、可重传，后一次覆盖前一次。完成时清单必须按编号严格升序、ETag 与已上传一致，否则 `OBJECTSTORAGE_VALIDATION_002`，上传保留，修正清单再完成。
-
-### 浏览器刷新了，分片上传怎么续
-
-把 `BlobMultipartUpload` 的容器、键、上传标识存进业务表；续传时用同样的值重建，`ListPartsAsync` 列出已上传的片，跳过它们继续传。未完成的上传在文件系统上保留 `MultipartExpiryHours`，S3 上按桶的生命周期规则。
-
-### 预签名地址泄露了怎么办
-
-地址在 `ExpiresAt` 之后自动失效，有效期最长 7 天，按业务取最短可用值（下载几分钟、上传按文件大小估）。宿主代收发时轮换 `Secret` 即让全部已签地址失效；S3 的地址随凭据轮换失效。
-
-### 用 S3 还要不要 `HostedBlobUrlFeature`
-
-不要。S3 自己签名、客户端直连存储；两者都提供 `objectstorage.presign@1`，同时装配要显式指定一个，否则启动失败。
-
-### 每个租户一个桶，怎样切换
-
-用命名实例：租户的端点与密钥存在应用的库里，取用时构造 `BlobStoreDefinition` 调 `GetOrAddAsync`，同名同定义复用、定义变了自动换新。注意租户填的端点经出站地址策略，内网 MinIO 要先放行。
 
 ## 相关包与下一步
 

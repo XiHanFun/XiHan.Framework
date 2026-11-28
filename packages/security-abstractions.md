@@ -17,9 +17,9 @@
 
 ## 概述
 
-主体、租户、授权请求、策略接口与权限登记这些原语在内核的 `XiHan.Framework.Kernel.Security` 命名空间（`Principal`、`SecurityContext`、`TenantContext`、`AuthorizationRequest`、`AuthorizationResult`、`IPolicy`、`PermissionRegistry`、`PermissionDefinition`、`ResourceName`），本包在其上定义认证与授权的组件。
+主体、租户、授权请求、策略接口与权限登记这些原语在内核的 `XiHan.Framework.Kernel.Security` 命名空间（`Principal`、`SecurityContext`、`TenantContext`、`AuthorizationRequest`、`AuthorizationDecision`、`IPolicy`、`PermissionRegistry`、`PermissionDefinition`、`ResourceName`），本包在其上定义认证与授权的组件。资源名的文法见[授权与权限](/security/authorization#资源名)：ID 段不含 `/`、空白、控制字符（ADR-0330）与孤立的代理项（ADR-0321），构造不合法时抛 `ArgumentException`。
 
-认证：宿主把协议凭据放进调用上下文，`AuthenticationMiddleware` 交给方案匹配的 `IAuthenticationHandler`，成功写入主体，失败以结果返回。授权：调用带 `AuthorizationRequirement` 时，`AuthorizationMiddleware` 按名在 `PolicyCatalog` 取策略判定；`permission:<code>` 在权限码已登记时映射为 `PermissionPolicy`，由 `PermissionChecker` 按用户与角色授予之并集判定，再经授予来源补充、经过滤器收窄。认证与授权失败都以 `Result` 返回，宿主翻译成 401 / 403；处理器内部的基础设施故障抛异常。
+认证：宿主把协议凭据放进调用上下文，`AuthenticationMiddleware` 交给方案匹配的 `ICredentialHandler`，成功写入主体，失败以结果返回。授权：调用带 `AuthorizationRequirement` 时，`AuthorizationMiddleware` 按名在 `PolicyCatalog` 取策略判定；`permission:<code>` 在权限码已登记时映射为 `PermissionPolicy`，由 `PermissionChecker` 按用户与角色授予之并集判定，再经授予来源补充、经过滤器收窄。认证与授权失败都以 `Result` 返回，宿主翻译成 401 / 403；处理器内部的基础设施故障抛异常。
 
 条件引擎（`Conditions`）与 IP 归属地契约（`Network`）不接入任何管道阶段，应用在自己的策略、过滤器或中间件里使用。
 
@@ -35,7 +35,7 @@
 dotnet add package XiHan.Framework.Security.Abstractions --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
 
 ## 配置
 
@@ -44,7 +44,7 @@ dotnet add package XiHan.Framework.Security.Abstractions --prerelease
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `RequireAuthentication` | `bool` | `false` | 为真时匿名调用在 Authenticate 阶段被拒绝（`SECURITY_DENIED_001`） |
-| `RoleClaim` | `string` | `role` | 承载角色的声明类型，不能为空 |
+| `RoleClaim` | `string` | `role` | 承载角色的声明类型，不能为空；RBAC 检查器与 ASP.NET Core 方案 `XiHan` 都读它 |
 
 ```json
 {
@@ -61,15 +61,15 @@ dotnet add package XiHan.Framework.Security.Abstractions --prerelease
 | 类型 | 说明 |
 | --- | --- |
 | `Authentication.AuthenticationCredential` | 凭据：`Scheme`（不区分大小写）与 `Value`；`TryParse("<scheme> <value>")`；`ToString()` 隐藏值 |
-| `Authentication.IAuthenticationHandler` | 某一方案的处理器：`Scheme`、`AuthenticateAsync` → `Result<Principal>` |
+| `Authentication.ICredentialHandler` | 某一方案的处理器：`Scheme`、`AuthenticateAsync(credential, context)` → `Result<Principal>`；取消与截止时间在 `context.CancellationToken` 上，不另收令牌 |
 | `Authentication.AuthenticationMiddleware` | Authenticate 阶段的中间件 |
-| `Authorization.AuthorizationRequirement` | 授权要求：`Policy`、`Resource`；`Authenticated`、`Permission(code, resource?)` |
+| `Authorization.AuthorizationRequirement` | 授权要求，初始化器记录：`Policy`（`required`，不能为空白）、`Resource`（可选，不给即不针对具体资源）；快捷写法 `Authenticated`、`Permission(code, resource?)` |
 | `Authorization.PolicyCatalog` | 策略目录：`Find(name)`、`Names`；策略名重复在构造时抛出 `ArgumentException` |
 | `Authorization.AuthenticatedPolicy` | 策略 `authenticated` |
 | `Authorization.PermissionPolicy` | 权限策略：`Prefix`（`permission:`）、`NameFor(code)`、`CodeOf(name)` |
 | `Authorization.AuthorizationMiddleware` | Authorize 阶段的中间件；策略判定失败以该失败结束调用（ADR-0071） |
 | `Permissions.GrantSubject` | 授予的主体：`ForUser(id)`、`ForRole(name)`，种类常量 `User`、`Role` |
-| `Permissions.PermissionGrant` | 一条授予：主体、权限码（`All` = `*`）、范围（`null` 为平台，`AnyTenant` = `*` 为每个租户，否则为该租户，ADR-0197）；`VisibleScopes(tenantId)` 给出一次调用看得到的范围 |
+| `Permissions.PermissionGrant` | 一条授予，初始化器记录：主体 `Subject` 与权限码 `Permission`（`All` = `*`）是 `required` 成员，范围 `TenantId` 可选（不给或 `null` 为平台，`AnyTenant` = `*` 为每个租户，否则为该租户，ADR-0197）；设值时校验，`with` 走同一校验；`VisibleScopes(tenantId)` 给出一次调用看得到的范围 |
 | `Permissions.IPermissionGrantStore`、`PermissionGrantStoreExtensions` | 授予存储：`GetManyAsync(subjects, tenantId)` → 与入参等长的 `Result<IReadOnlyList<IReadOnlyCollection<string>>>`，单主体写法是扩展方法 `GetGrantsAsync(subject, tenantId)`；每项是该主体对这次调用生效的授予（不带租户是平台授予，带租户是每个租户的授予加该租户的授予，`PermissionGrant.VisibleScopes`）；存储不可达是 `SECURITY_UNAVAILABLE_001`，不是空集合 |
 | `Permissions.IPermissionGrantAdministration`、`PermissionGrantAdministrationExtensions`、`PermissionGrantQuery`、`GrantTenantFilter`、`PermissionGrantPage` | 可选的授予管理：`GrantAsync` / `RevokeAsync` 与入参同序的逐项结果（撤销不存在为 `SECURITY_NOTFOUND_002`），`ListAsync(query)` 按主体与范围过滤（`Any` / `Platform` / `Of(tenantId)`，`Of("*")` 是每个租户的授予）、偏移分页并计数，越界为 `SECURITY_VALIDATION_005`；单条写法是扩展方法 |
 | `Permissions.IPermissionChecker` / `PermissionChecker` | RBAC 检查器：`HasPermissionAsync` → `Result<bool>`，存储、来源、过滤器的失败原样返回 |
@@ -93,14 +93,14 @@ using XiHan.Framework.Primitives;
 using XiHan.Framework.Security.Abstractions;
 using XiHan.Framework.Security.Abstractions.Authentication;
 
-public sealed class ServiceTokenHandler : IAuthenticationHandler
+public sealed class ServiceTokenHandler : ICredentialHandler
 {
     // 开发值；真实令牌从密钥库读取
     private static readonly byte[] _expected = Encoding.UTF8.GetBytes("dev-service-token-0001");
 
     public string Scheme => "Service";
 
-    public ValueTask<Result<Principal>> AuthenticateAsync(AuthenticationCredential credential, InvocationContext context, CancellationToken cancellationToken)
+    public ValueTask<Result<Principal>> AuthenticateAsync(AuthenticationCredential credential, InvocationContext context)
     {
         var presented = Encoding.UTF8.GetBytes(credential.Value);
         // 常量时间比较，耗时不随匹配位置泄露信息
@@ -112,7 +112,7 @@ public sealed class ServiceTokenHandler : IAuthenticationHandler
 }
 ```
 
-在特性里登记 `context.Services.AddSingleton<IAuthenticationHandler, ServiceTokenHandler>()`。认证中间件由认证 Provider 加进管道；方案名不与已有处理器重名时，`Authorization: Service <token>` 就交给它。
+在特性里登记 `context.Services.AddSingleton<ICredentialHandler, ServiceTokenHandler>()`。认证中间件由认证 Provider 加进管道；方案名不与已有处理器重名时，`Authorization: Service <token>` 就交给它。
 
 在 Authorize 阶段之前的中间件里设置授权要求，例如让没有写授权要求的操作至少要求登录：
 
@@ -142,7 +142,7 @@ public sealed class AuthenticatedByDefaultMiddleware : IPipelineMiddleware
 
 在特性里加到 Authorize 之前的阶段：`context.AddMiddleware<AuthenticatedByDefaultMiddleware>(PipelineStage.Tenant)`。
 
-收窄过滤器、授予来源、自定义策略与条件引擎的示例见[授权](/security/authorization)。
+自定义策略的示例见[授权与权限](/security/authorization)，收窄过滤器、授予来源与条件引擎的示例见 [RBAC 授予与条件](/security/grants)。
 
 ## 行为与限制
 
@@ -157,23 +157,37 @@ public sealed class AuthenticatedByDefaultMiddleware : IPipelineMiddleware
 - `IIpRegionResolver.Resolve(IPAddress)` 对回环、私有网段与查不到返回无值；不装 Provider 时容器里没有本服务，调用方把归属地当作取不到。
 - 条件引擎的登记表在首次解析时建好，重名与别名冲突即抛出；`MemoizingConditionAttributeSource` 按单次调用使用，不是线程安全的。
 
-| 错误码 | 含义 |
-| --- | --- |
-| `SECURITY_DENIED_001` | 未认证 |
-| `SECURITY_DENIED_002` | 策略拒绝 |
-| `SECURITY_DENIED_003` | 凭据无效、过期或签名不符 |
-| `SECURITY_DENIED_004` | 缺少权限 |
-| `SECURITY_VALIDATION_001` | 不支持的认证方案 |
-| `SECURITY_VALIDATION_002` | 条件无效（属性未登记、运算符与值种类不搭配、条件值解析不了） |
-| `SECURITY_VALIDATION_003` | 条件属性的值不是登记的值种类 |
-| `SECURITY_VALIDATION_004` | 按名引用的策略不存在：操作契约的 `Policy`（授权能力的启动核对里，不论失败策略；之后登记的在登记时）、端点元数据（`UseXiHan()` 建请求管道时）引用了未注册的策略或未登记的权限码；启动失败 |
-| `SECURITY_NOTFOUND_001` | 调用时才看到的要求（显式写入的、启动之后加进来的端点）引用的策略不存在，或其中 `permission:<code>` 的权限码未登记 |
-| `SECURITY_NOTFOUND_002` | 要撤销的授予不存在 |
-| `SECURITY_NOTFOUND_003` | 取不到条件属性的值 |
-| `SECURITY_UNAVAILABLE_001` | 身份或授予存储不可达：授予存储、授予来源或收窄过滤器读不到数据（HTTP 503，不当作不持有） |
-| `SECURITY_UNAVAILABLE_002` | 身份或授予存储容量已满 |
-| `SECURITY_UNAVAILABLE_003` | 签发者的发现文档或 JWKS 不可达且没有缓存 |
-| `SECURITY_UNAVAILABLE_004` | 条件属性暂不可得 |
+## 错误码
+
+常量在 `SecurityErrors`：
+
+| 错误码 | 含义 | HTTP |
+| --- | --- | --- |
+| `SECURITY_DENIED_001` | 未认证：`RequireAuthentication` 为真时的匿名调用，或权限策略、`authenticated` 策略遇到匿名主体 | 401 |
+| `SECURITY_DENIED_002` | 策略拒绝：策略返回未初始化的结果，或自定义策略以它为原因 | 403 |
+| `SECURITY_DENIED_003` | 凭据无效、过期或签名不符，或令牌缺少主体声明 | 401 |
+| `SECURITY_DENIED_004` | 缺少权限，含被 `IPermissionFilter` 收窄 | 403 |
+| `SECURITY_DENIED_005` | WebAuthn 响应核对不通过（挑战、来源、RP ID、用户在场或验证、凭据、用户句柄或签名不符），参数 `reason` | 403 |
+| `SECURITY_DENIED_006` | WebAuthn 签名计数没有增加，认证器可能被复制；参数 `stored`、`received` | 403 |
+| `SECURITY_VALIDATION_001` | 不支持的认证方案 | 400 |
+| `SECURITY_VALIDATION_002` | 条件无效（属性未登记、运算符与值种类不搭配、条件值解析不了） | — |
+| `SECURITY_VALIDATION_003` | 条件属性的值不是登记的值种类 | — |
+| `SECURITY_VALIDATION_004` | 按名引用的策略不存在：操作契约的 `Policy`（授权能力的启动核对里，不论失败策略；之后登记的在登记时返回，插件登记失败）、端点元数据（`UseXiHan()` 建请求管道时）引用了未注册的策略或未登记的权限码；启动失败 | — |
+| `SECURITY_VALIDATION_005` | 授予列表的分页越界：`PermissionGrantQuery.Skip` 为负或 `Take` 不在 1 到 1000 之间 | 400 |
+| `SECURITY_VALIDATION_006` | WebAuthn 响应解析不了（base64url、JSON、CBOR、认证器数据或字段缺失、类型不对），参数 `reason` | 400 |
+| `SECURITY_VALIDATION_007` | WebAuthn 公钥的算法不支持（只认 ES256、PS256、RS256），参数 `algorithm` | 400 |
+| `SECURITY_VALIDATION_008` | 授权要求挂在不会判定它的端点上：绕过内核管道的端点带了 `RequireXiHan*`，`UseXiHan()` 建请求管道时发现即启动失败（ADR-0175） | — |
+| `SECURITY_NOTFOUND_001` | 调用时才看到的要求（显式写入的、启动之后加进来的端点）引用的策略不存在，或其中 `permission:<code>` 的权限码未登记 | 404 |
+| `SECURITY_NOTFOUND_002` | 要撤销的授予不存在：`IPermissionGrantAdministration.RevokeAsync` 的逐项结果，内存与数据库实现相同 | 404 |
+| `SECURITY_NOTFOUND_003` | 取不到条件属性的值 | — |
+| `SECURITY_UNAVAILABLE_001` | 身份或授予存储不可达：授予存储、授予来源或收窄过滤器读不到数据，不当作不持有 | 503 |
+| `SECURITY_UNAVAILABLE_002` | 身份或授予存储容量已满：内存主体存储（`InMemoryPrincipalStore.Set`）、内存授予存储（`GrantAsync` 的逐项结果）与健康项 `security.inmemory.capacity` | 503 |
+| `SECURITY_UNAVAILABLE_003` | OpenID Connect 签发者的发现文档或 JWKS 不可达且没有缓存 | 503 |
+| `SECURITY_UNAVAILABLE_004` | 条件属性暂不可得 | — |
+
+HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映射（`SECURITY_DENIED_001` 与 `SECURITY_DENIED_003` 是认证失败，为 401），见[结果与错误处理](/web/errors)；逐项结果里的码只在处理器把它作为操作结果返回时才对应这个状态。「—」是启动时抛出的码，以及四个条件相关的码：它们只出现在条件的编译结果与求值说明里，不直接成为调用结果。WebAuthn 四个码的常见原因见[通行密钥](/security/webauthn)。
+
+授权还会遇到内核的码：`KERNEL_SECURITY_001` / `KERNEL_SECURITY_002`（权限码重复 / 权限登记表已满，装配时抛出）、`KERNEL_VALIDATION_005`（操作契约引用了未登记的权限码）与 `KERNEL_VALIDATION_006`（有授权要求却没有判定者），见 [Kernel](/packages/kernel)；数据库授予并发写入的 `PERSISTENCE_CONFLICT_003` 见 [Persistence.Abstractions](/packages/persistence-abstractions#错误码)。
 
 消息键（`security.*`）在本包的 `Localization/<区域>.json` 里有 10 种区域的文案，Provider 装配时注册 `SecurityMessages.Catalog`。
 

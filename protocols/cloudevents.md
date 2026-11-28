@@ -18,7 +18,7 @@ CloudEvents 1.0 是 CNCF 定义的事件信封标准，框架的消息子系统�
 | --- | --- | --- |
 | structured | `Content-Type: application/cloudevents+json` | 请求体是一个结构化 JSON 事件 |
 | batch | `Content-Type: application/cloudevents-batch+json` | 请求体是结构化事件的数组，按顺序处理 |
-| binary | 其他内容类型且有 `ce-specversion` 头 | `ce-id`、`ce-source`、`ce-type` 必填，`ce-time`（RFC 3339）、`ce-subject` 可选，其余 `ce-*` 头是扩展属性，头值按百分号解码；`Content-Type` 是数据内容类型，请求体是数据 |
+| binary | 其他内容类型且有 `ce-specversion` 头 | `ce-id`、`ce-source`、`ce-type` 必填，`ce-time`（带 `T`、秒与偏移的 RFC 3339 时刻，与结构化 JSON 的 `time` 同一条文法，读出 UTC 时刻）、`ce-subject`、`ce-dataschema` 可选（`ce-dataschema` 读成信封的 `DataSchema`，有这个头就交给信封，值为空或只有空白都不合法，与 structured 的 `"dataschema": ""` 相同；空的 `ce-subject` 头与 structured / batch 的 `"subject": ""` 同样不合法，只有空白的照收；空的 `ce-time` 头按文法读，与 `"time": ""` 同一个错误 `messaging.envelope.invalid_time`，ADR-0332），其余 `ce-*` 头是扩展属性（名字是保留名的不合法，`ce-data` 是 400 `MESSAGING_VALIDATION_002`）。头值照 CloudEvents HTTP 绑定 1.0.2 解码：先在整个头值里解开双引号括起的部分（`"order 42"` 读成 `order 42`，`a"b c"d` 读成 `ab cd`，引号里 `\` 与紧跟的一个字符是这个字符本身，引号之外的 `\` 是普通字符；ADR-0332），再做一轮百分号解码，严格读：引号不配对（`a"b`）、引号里有制表符之外的控制字符、`\` 在引号里的末尾，`%` 后不是两位十六进制数字、解出的字节不是合法的 UTF-8（`%ED%A0%80`、结尾的 `%C3`）或值里有孤立的代理项都读不出，不留成引号或百分号文本。`Content-Type` 是数据内容类型，请求体是数据；声明为 JSON 的数据（`application/json`、带参数的、`+json`，以及没有 `Content-Type` 的）照 structured 读同一个事件核对（ADR-0323） |
 
 事件类型查配置 `XiHan:Protocols:CloudEvents:Topics:<事件类型>` 得到主题，没有映射的类型是 400 `PROTOCOLS_VALIDATION_009`。缺省只收映射过的类型：发送方由宿主授权投递某几种事件，没有映射就以类型本身为主题时，它能投进任何有订阅的主题，包括插件订阅的主题（ADR-0200）。发送方可信、想让类型直接当主题时打开 `XiHan:Protocols:CloudEvents:AcceptUnmappedTypes`，此时没有映射的类型本身须满足主题文法（`orders.placed` 可以直接当主题）。扩展属性 `xihantenant`、`xihanprincipal`、`xihancorrelation`、`xihanlocale` 与 `traceparent` 在派发时进入调用上下文，成为租户、主体、关联 ID、区域与追踪。
 
@@ -49,7 +49,7 @@ namespace SimpleApp.Orders;
 
 public sealed class OrderPlacedHandler(OrderEventCounter counter) : IMessageHandler
 {
-    public ValueTask<Result> HandleAsync(MessageDelivery delivery, InvocationContext context, CancellationToken cancellationToken)
+    public ValueTask<Result> HandleAsync(MessageDelivery delivery, InvocationContext context)
     {
         // 这里能看到租户等上下文；返回失败会让消息进入重试与死信流程
         counter.Increment();
@@ -77,29 +77,20 @@ context.AddPermission(new PermissionDefinition("events.deliver", "Deliver events
 }
 ```
 
+`Program.cs` 沿用[第一个应用](/getting-started/first-app)的骨架，装配特性并映射入站端点：
+
 ```csharp
-using SimpleApp.Orders;
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
-using XiHan.Framework.Kernel.Hosting;
-using XiHan.Framework.Profiles.Standard;
 using XiHan.Framework.Protocols.CloudEvents;
 using XiHan.Framework.Protocols.CloudEvents.Inbound;
-
-var builder = WebApplication.CreateBuilder(args);
 
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
     .UseFeature<CloudEventsProtocolFeature>()
     .UseFeature<OrdersFeature>());
 
-var app = builder.Build();
-
-app.UseXiHan();
-// POST /events：框架不给这个端点加任何要求，权限由宿主自己加
+// app.UseXiHan() 之后。POST /events：框架不给这个端点加任何要求，权限由宿主自己加
 app.MapXiHanCloudEvents().RequireXiHanPermission(OrdersFeature.DeliverEventsPermission);
-
-app.Run();
 ```
 
 运行后以 binary 模式推一个事件。SimpleApp 里只有服务账号 `relay`（`dev-relay-key`）持有 `events.deliver`：
@@ -130,15 +121,7 @@ app.MapXiHanCloudEvents().RequireXiHanPermission("events.deliver");
 
 batch 先把每个事件的类型解析成主题，任一事件没有映射时整批 400、一个都不处理；派发模式逐个处理，第一个失败即停止并作为响应；发布模式按主题分组各一次 `PublishManyAsync`，第一个失败的结果作为响应。已处理的事件不回滚，发送方重试整批时，处理器按 `id` + `source` 去重，这是 CloudEvents 规范定义的事件唯一标识。
 
-| 情形 | 状态码 | 错误码 |
-| --- | --- | --- |
-| 不是 CloudEvent（内容类型既不是 structured / batch，也没有 `ce-specversion`） | 400 | `PROTOCOLS_VALIDATION_008` |
-| 信封不合法（规范版本、必填属性、时间、扩展名） | 400 | `MESSAGING_VALIDATION_002` |
-| 事件类型没有映射，类型本身也不是合法主题 | 400 | `PROTOCOLS_VALIDATION_009` |
-| 请求体超过 `MaxRequestBodyBytes`（缺省 1 MiB） | 400 | `PROTOCOLS_VALIDATION_013` |
-| batch 的事件数超过 `MaxBatchSize`（缺省 100） | 400 | `PROTOCOLS_VALIDATION_014` |
-| 派发模式下主题没有处理器 | 404 | `PROTOCOLS_NOTFOUND_003` |
-| 处理器或发布失败 | 按错误 KIND | 处理器或代理返回的错误码 |
+入站的失败都写成 Problem Details。请求本身不合格是 400：不是 CloudEvent（`PROTOCOLS_VALIDATION_008`）、信封不合法（`MESSAGING_VALIDATION_002`：缺必填属性、`time` / `ce-time` 不合文法、任何一层有重复的成员、`data` 与 `data_base64` 同时出现、扩展属性的值是对象或数组，规则同[信封](/messaging/pubsub#信封)；binary 的头值读不出（含引号不配对等坏的双引号字符串，消息键 `protocols.cloudevents.header_invalid`，参数 `header` 是小写的头名）、空的 `ce-dataschema` 头、空的 `ce-subject` 头或 `"subject": ""`、空的 `ce-time` 头（`messaging.envelope.invalid_time`，ADR-0332）、声明为 JSON 的数据有重复成员、嵌进结构化文档之后超过 64 层、不是 JSON 或字符串不是合法的 Unicode（`reason` 是数据在结构化文档里的位置，如 `$.data.order.id`），ADR-0323）、事件类型没有映射且类型本身也不是合法主题（`PROTOCOLS_VALIDATION_009`）、请求体超过 `MaxRequestBodyBytes`（缺省 1 MiB，`PROTOCOLS_VALIDATION_013`）、batch 的事件数超过 `MaxBatchSize`（缺省 100，`PROTOCOLS_VALIDATION_014`）。派发模式下主题没有处理器是 404（`PROTOCOLS_NOTFOUND_003`）；处理器或发布失败按它返回的错误码与 KIND 映射。错误码表与全部配置键见[包参考](/packages/protocols-cloudevents#配置)。
 
 ## 出站 Webhook
 
@@ -151,8 +134,8 @@ using XiHan.Framework.Protocols.CloudEvents.Outbound;
 
 public sealed class OrderWebhookForwarder(CloudEventsWebhookPublisher webhooks) : IMessageHandler
 {
-    public ValueTask<Result> HandleAsync(MessageDelivery delivery, InvocationContext context, CancellationToken cancellationToken)
-        => webhooks.PublishAsync(delivery.Topic, delivery.Envelope, cancellationToken);
+    public ValueTask<Result> HandleAsync(MessageDelivery delivery, InvocationContext context)
+        => webhooks.PublishAsync(delivery.Topic, delivery.Envelope, context.CancellationToken);
 }
 ```
 
@@ -178,16 +161,11 @@ builder.Services.AddHttpClient(CloudEventsWebhookPublisher.HttpClientName, clien
 }
 ```
 
-`Outbound` 为 `Binary`（缺省，`ce-*` 头加数据体，头值按规范百分号编码）或 `Structured`（`application/cloudevents+json` 请求体），不接受 `Batch`。`PublishManyAsync` 一条时沿用这个模式，多条时用 batch 内容模式一次 POST，接收方须支持 `application/cloudevents-batch+json`，一个响应对整批生效。Webhook 地址必须是绝对的 `http` / `https` 地址，`Inbound`、`Outbound` 的值不区分大小写，不合法时读取配置就抛出 `ArgumentException`。
+`Outbound` 为 `Binary`（缺省，`ce-*` 头加数据体，头值照 HTTP 绑定 1.0.2 百分号编码：U+0021–U+007E 之中除 `%` 与 `"` 以外的照原样，空格、双引号、`%` 与其余字符按 UTF-8 字节写成大写的 `%XX`，所以 `order 42` 写成 `order%2042`，ADR-0332；信封有 `DataSchema` 时写 `ce-dataschema`）或 `Structured`（`application/cloudevents+json` 请求体），不接受 `Batch`。`PublishManyAsync` 一条时沿用这个模式，多条时用 batch 内容模式一次 POST，接收方须支持 `application/cloudevents-batch+json`，一个响应对整批生效。`Structured` 与 batch 的请求体经 `CloudEventsFormat.Encode` 写出：信封写不出读得回来的文档（JSON 数据里有重复的成员或嵌套超过 64 层，规范属性与扩展属性的字符串值里有孤立的代理项）时在发布处抛出携带 `MESSAGING_VALIDATION_002` 的 `FrameworkException`，不发请求（ADR-0283、ADR-0315）；`Binary` 把属性写成百分号编码的头，不经 `Encode`，但写任何头之前同样核对字符串属性（`id`、`source`、`type`、`subject`、`dataschema`、`datacontenttype` 与扩展属性的值）：有孤立的代理项即抛出同一个异常，消息与 `Encode` 的相同、带属性名，请求不发出，不编成 U+FFFD 的 `%EF%BF%BD` 照发（ADR-0318）。binary 声明为 JSON 且不空的数据也先经 `Encode` 核对一遍，与 structured 同一套检查：重复的成员、嵌进结构化文档之后超过 64 层、不是 JSON、字符串里有不合法的 UTF-8 字节，都在发出之前抛出同一个异常、一个头也不写（ADR-0323）；不是 JSON 的内容类型与空数据原样作为请求体。`Encode` 遇 JSON 数据字符串里不合法的 UTF-8 字节同样抛出，不再写成 U+FFFD。Webhook 地址必须是绝对的 `http` / `https` 地址，`Inbound`、`Outbound` 的值不区分大小写，不合法时读取配置就抛出 `ArgumentException`。
 
 信封按原样发出，不从当前调用补齐扩展：`xihantenant`、`xihanprincipal`、`xihancorrelation`、`xihanlocale` 与 `traceparent` 都不由框架加上。接收方是第三方，租户、主体、关联是本系统的内部标识，推出去会暴露内部结构与身份，并让第三方依赖本该可变的内部 ID；追踪链要不要跨出组织边界也由调用方决定。要带给接收方的扩展显式写进信封。HTTP 层同理：启用追踪时 .NET 的 `HttpClient` 本会按当前 Activity 在请求头里写 W3C 的 `traceparent`、`tracestate` 与 `baggage`，Webhook 的命名客户端 `xihan.protocols.cloudevents` 缺省不写；确实要把追踪链接到接收方，设 `XiHan:Protocols:CloudEvents:PropagateTraceContext` 为 `true`，它只作用于这个客户端，出站请求的客户端跨度照常记录。
 
-| 情形 | 错误码 |
-| --- | --- |
-| 主题没有配置 Webhook | `PROTOCOLS_NOTFOUND_004` |
-| Webhook 返回非 2xx（`details.status` 是状态码；只看状态码，响应体不读） | `PROTOCOLS_UNAVAILABLE_001` |
-| 连接失败 | `PROTOCOLS_UNAVAILABLE_002`，`reason` 只写异常类型的全名，完整异常进日志 |
-| 地址被[出站地址策略](/security/outbound)拒绝 | `PROTOCOLS_UNAVAILABLE_002`，`reason` 是 `OutboundAddressDeniedException` 的类型全名，不发起连接 |
+失败时：主题没有配置 Webhook 是 `PROTOCOLS_NOTFOUND_004`；Webhook 返回非 2xx 是 `PROTOCOLS_UNAVAILABLE_001`（`details.status` 是状态码；只看状态码，响应体不读）；连接失败与地址被[出站地址策略](/security/outbound)拒绝都是 `PROTOCOLS_UNAVAILABLE_002`，`reason` 只写异常类型的全名（被策略拒绝时是 `OutboundAddressDeniedException`，不发起连接），完整异常进日志。
 
 Webhook 的接收方是第三方，它的 3xx 能把请求引到内网，所以这个命名客户端的连接与重定向都过出站地址策略。接收方在内网时，把它写进 `XiHan:Security:Outbound:AllowedHosts`。发布者自己不重试，重试由调用方决定：像上例那样放在消息处理器里，或经发件箱投递，得到至少一次语义。
 
@@ -209,22 +187,6 @@ CloudEvents 适配器不新造概念，它只是消息子系统在 HTTP 上的�
 ### 发送方不按 CloudEvents 格式推，只给一个普通 JSON
 
 端点只认 CloudEvents。两条路：让发送方在请求头里补 `ce-specversion`、`ce-id`、`ce-source`、`ce-type` 四个头，就是合法的 binary 模式，请求体不用改；做不到就自己写一个最小端点把它包成 `MessageEnvelope` 后发布，写法见[端点里使用框架](/web/endpoints)。
-
-### 同一个事件收到两次怎么办
-
-HTTP 投递是至少一次，重试必然带来重复。处理器按 `id` + `source` 去重（这是规范定义的事件唯一标识），或者把处理写成幂等的。batch 重试时已处理的事件不回滚，所以去重要落在处理器而不是端点。
-
-### 入站事件的租户为什么不按凭据核对
-
-事件来自别的系统，它的租户是事件的属性而不是调用者的属性，中继服务一次可能替多个租户投递。框架因此把判断权交给宿主：端点只开给平台服务账号，服务账号的持有者对事件里的租户负责。不要把投递权限授给租户内的角色。
-
-### 为什么 Webhook 不带 `traceparent`
-
-接收方是第三方，追踪链是否跨出组织由你决定，缺省不带。需要时设 `PropagateTraceContext` 为 `true`；信封里的 `traceparent` 扩展则要显式写进信封。
-
-### Webhook 失败后谁来重试
-
-发布者不重试。放在消息处理器里时由消息子系统按重试策略重投，用尽后进死信；经发件箱投递时由发件箱重试。两种都得到至少一次语义，接收方要能去重。
 
 ## 相关包与下一步
 

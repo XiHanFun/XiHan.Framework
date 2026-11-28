@@ -21,7 +21,7 @@
 | `invoke <操作 ID>` | 调用操作，见下文 |
 | `mcp` | 由 `Protocols.Mcp` 注册：MCP 的 stdio 传输，接受与 `invoke` 相同的上下文选项 |
 
-没有命令时（包括只写了 `--help`）把用法写到 stderr 并返回 64；写了命令再带 `--help` 时把用法写到 stdout 并返回 0。`operations` 列出登记表里的全部操作，包括没有暴露给命令行的，用来核对各协议上的暴露情况。
+没有命令时（包括只写了 `--help`）把用法写到 stderr 并返回 64；写了命令再带 `--help` 时把用法写到 stdout 并返回 0。`operations` 列出登记表里的全部操作，包括没有暴露给命令行的，用来核对各协议上的暴露情况；弃用的操作稳定性一列是 `Deprecated`，这一列就是列表里的弃用标注。帮助不逐个列出操作：带 `--help` 的命令行指向一个弃用的操作（`invoke <操作 ID> --help` 或简写 `<resource> <verb> --help`）时，帮助之后空一行，再写一句弃用提示（默认区域，与帮助的其余文案一样），其余情况的帮助不变。
 
 参数的解析规则：第一个不是选项的记号是命令名，其余是位置参数；`--name value` 与 `--name=value` 等价；后面不跟值的 `--flag` 记为 `"true"`；`--` 之后全是位置参数。标志后面要接位置参数时写 `--flag=true`，或把标志放到最后。
 
@@ -111,13 +111,15 @@ greetings.create	Experimental	Mcp, CommandLine	-
 
 `invoke <操作 ID>` 只接受 `Expose` 含 `CommandLine`、稳定性不是 `Stability.Internal` 的操作，其他操作得到 `HOSTING_NOTFOUND_001`、退出码 3。命令名不是已登记的命令、且与下一个参数能拼成合法操作 ID 时，`<resource> <verb>` 等价于 `invoke <resource>.<verb>`，所以 `greetings create` 就是 `invoke greetings.create`。
 
+契约里 `Stability = Stability.Deprecated` 的操作照常调用，stdout 的输出与退出码都不变；每次调用在建好调用上下文之后、进管道之前，往 stderr 写一行按 `--locale`（没有时是默认区域）翻译的提示，消息键 `hosting.commandline.operation_deprecated`，英文是 `Operation 'orders.archive' is deprecated and will be removed in a future major version.`。调用失败时这一行在失败的那一行 JSON 之前；用法错误与未暴露的操作没有发起调用，不写；`mcp` 命令不经 `invoke`，也不写。
+
 载荷是一个 JSON 对象，按下面的优先顺序取第一个：
 
 | 来源 | 写法 | 说明 |
 | --- | --- | --- |
-| `--json` | `--json '{"name":"Ada","times":2}'` | 必须是 JSON 对象 |
+| `--json` | `--json '{"name":"Ada","times":2}'` | 必须是 JSON 对象；文本严格编码成 UTF-8，有孤立的代理项是用法错误，不换成 U+FFFD 照常调用（只在 Windows 上会遇到：别的系统上命令行参数是字节，.NET 解码时已换掉） |
 | `--data` | `--data request.json` 或 `--data @request.json` | 文件内容必须是 JSON 对象 |
-| 字段选项 | `--name Ada --times 2` | 其余非保留选项拼成对象：值按操作的请求 Schema 写成对应类型，重复的选项成数组，没有字段时为 `{}` |
+| 字段选项 | `--name Ada --times 2` | 其余非保留选项拼成对象：值按操作的请求 Schema 写成对应类型，重复的选项成数组，没有字段时为 `{}`；选项的名字或值有孤立的代理项时是用法错误（错误码与退出码同 `--json`，文案说的是字段选项写不成 JSON 载荷），不写成 U+FFFD 照常调用（同样只在 Windows 上会遇到） |
 
 保留选项不进载荷：`json`、`data`、`authorization`、`tenant`、`correlation`、`locale`、`timeout`、`help`。
 
@@ -138,7 +140,7 @@ greetings.create	Experimental	Mcp, CommandLine	-
 | --- | --- | --- |
 | `--tenant <id>` | Baggage `xihan.tenant` | |
 | `--correlation <id>` | Baggage `xihan.correlation` | |
-| `--locale <区域>` | Baggage `xihan.locale` | 规范化后写入，失败文案据此翻译；格式不合法时忽略 |
+| `--locale <区域>` | Baggage `xihan.locale` | 规范化后写入，失败文案据此翻译（没有发起调用的失败也一样）；格式不合法时忽略 |
 | `--timeout <秒>` | 截止时间 | 正数秒，可带小数，按宿主时钟换算成绝对时间；不是正数时为用法错误 |
 | `--authorization '<方案> <值>'` | 凭据 | 没有选项时取环境变量 `XIHAN_AUTHORIZATION`；原样放入，由 Authenticate 阶段解释；格式不是「方案 空格 值」时为用法错误 |
 
@@ -153,7 +155,7 @@ app orders create --name widget --amount 3 --tenant acme --locale zh-CN --timeou
 
 ## 输出与退出码
 
-成功时把响应 JSON 写一行到 stdout，退出码 0。失败时把一行 JSON 写到 stderr：`{"code":"<错误码>","detail":"<文案>","traceId":"<trace-id>"}`，`detail` 按 `--locale` 或默认区域翻译；还没有建出调用上下文的失败（用法错误、操作未暴露）没有 `traceId`。
+成功时把响应 JSON 写一行到 stdout，退出码 0。失败时把一行 JSON 写到 stderr：`{"code":"<错误码>","detail":"<文案>","traceId":"<trace-id>"}`，`detail` 按 `--locale` 或默认区域翻译：合法的区域名规范化后与调用一样协商出启用的区域（`ja-jp` 协商成 `ja-JP`，`de-AT` 回退到 `de-DE`），没给或不合法时是默认区域。还没有建出调用上下文就返回的失败（用法错误、操作未暴露、未知命令、`mcp` 的会话选项不合法）同样按 `--locale` 翻译，以前总是默认区域（ADR-0325）；它们没有 `traceId`。帮助的文案仍按默认区域。stderr 同时承载日志与弃用提示，读失败的脚本取 stderr 的最后一行再按 JSON 解析，不要把整个 stderr 当一行 JSON。
 
 ```bash
 dotnet run -- invoke greetings.create --json '{"name":"Ada","times":99}'; echo $?
@@ -164,22 +166,9 @@ dotnet run -- invoke greetings.create --json '{"name":"Ada","times":99}'; echo $
 2
 ```
 
-退出码按错误码的 KIND 段决定（`CommandLineExitCodes.For`）：
+退出码按错误码的 KIND 段决定（`CommandLineExitCodes.For`），KIND 到退出码的对照表见[结果与错误处理](/web/errors#错误码)。`CommandLineExitCodes` 的常量与 KIND 同名（`Validation`、`NotFound`、`Denied`、`Conflict`、`Unavailable`、`Timeout`、`Cancelled`），另有 `Success`（0）、`Unexpected`（1，其他 KIND）与 `Usage`（64，用法错误）；Ctrl+C 按 `Cancelled` 返回 8。
 
-| KIND / 情形 | 退出码 | 常量 |
-| --- | --- | --- |
-| 成功 | 0 | `Success` |
-| `VALIDATION` | 2 | `Validation` |
-| `NOTFOUND` | 3 | `NotFound` |
-| `DENIED` | 4 | `Denied` |
-| `CONFLICT` | 5 | `Conflict` |
-| `UNAVAILABLE` | 6 | `Unavailable` |
-| `TIMEOUT` | 7 | `Timeout` |
-| `CANCELLED`、Ctrl+C | 8 | `Cancelled` |
-| 其他（含 `UNEXPECTED`） | 1 | `Unexpected` |
-| 用法错误 | 64 | `Usage` |
-
-用法错误包括：没有命令、未知命令（`HOSTING_NOTFOUND_002`）、`invoke` 缺操作 ID、`--json` 不是 JSON 对象、`--data` 文件不存在、`--timeout` 或 `--authorization` 格式不对（都是 `HOSTING_VALIDATION_001`）。认证失败与缺少权限都是 `DENIED`，退出码 4，不区分 HTTP 上的 401 与 403。错误码与 KIND 的全貌见[结果与错误处理](/web/errors)。
+用法错误包括：没有命令、未知命令（`HOSTING_NOTFOUND_002`）、`invoke` 缺操作 ID、`--json` 不是 JSON 对象或有孤立的代理项、字段选项的名字或值有孤立的代理项（`reason` 为 `the value of option '--<名字>' has a lone surrogate and cannot be encoded as UTF-8`，名字本身坏了时为 `an option name has a lone surrogate and cannot be encoded as UTF-8`，不把坏的名字写进原因；消息键是 `hosting.commandline.invoke_field_invalid`，en-US 为 `The field options cannot be written as a JSON payload: {reason}`，不用 `--json` 的那一句，ADR-0315、ADR-0318）、`--data` 文件不存在、`--timeout` 或 `--authorization` 格式不对（都是 `HOSTING_VALIDATION_001`）。认证失败与缺少权限都是 `DENIED`，退出码 4，不区分 HTTP 上的 401 与 403。错误码与 KIND 的全貌见[结果与错误处理](/web/errors)。
 
 ## 自定义命令
 
@@ -242,18 +231,6 @@ XIHAN_AUTHORIZATION="ApiKey dev-alice-key" dotnet run -- mcp --tenant acme --loc
 ### 同一个可执行文件能既当 Web 服务又当命令行吗
 
 可以，但两个宿主不同：Web 用 `WebApplication.CreateBuilder`，命令行用 `Host.CreateApplicationBuilder`。常见做法是按第一个参数分流，或者把业务能力包放进类库，两个入口项目各自装配。两边 `AddXiHan` 的特性列表相同，操作就同时在 HTTP 与命令行上可用。
-
-### 失败信息能不能也写到 stdout
-
-不能，这是有意的约定：stdout 只有响应 JSON，脚本才能把它直接管道给 `jq`。失败是一行 JSON 写到 stderr，退出码按 KIND 区分；脚本用 `2>` 单独捕获 stderr 或只看退出码。
-
-### 把 `--timeout` 设得很长，命令会一直等吗
-
-`--timeout` 是这次调用的截止时间，管道里的中间件与操作拿到的 `CancellationToken` 到点取消。Ctrl+C 不受它影响，随时取消当前命令并返回 8，宿主照常停止。
-
-### `operations` 里有操作，`invoke` 却说未暴露
-
-`invoke` 只接受 `Expose` 含 `CommandLine` 的操作。`operations` 的第三列就是暴露的协议，少了 `CommandLine` 就在 `[Operation]` 的 `Expose` 里加上；`Stability.Internal` 的操作在任何协议上都不暴露。
 
 ## 相关包与下一步
 

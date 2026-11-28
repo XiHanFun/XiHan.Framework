@@ -19,7 +19,7 @@
 | 到达截止时间 | `KERNEL_TIMEOUT_001` | 504 | `DeadlineExceeded` | 7 |
 | 截止时间到达之前调用方取消（连接断开等） | `KERNEL_CANCELLED_001` | 408 | `Cancelled` | 8 |
 
-截止时间随调用传播：HTTP 用请求头 `xihan-deadline`（RFC 3339，UTC），gRPC 用 `grpc-timeout`，命令行用 `--timeout <秒>`；下游调用的截止时间不晚于上游。操作与仓储只需要把 `context.CancellationToken` 传下去，不必自己计时；`context.RemainingTime(now)` 与 `context.IsExpired(now)` 可读剩余时间。
+截止时间随调用传播：HTTP 用请求头 `xihan-deadline`，gRPC 用 `grpc-timeout`（没有 `xihan-deadline` 或它读不出时生效），命令行用 `--timeout <秒>`；下游调用的截止时间不晚于上游。`xihan-deadline` 的值是带 `T`、秒与偏移的时刻，如 `2026-11-18T03:25:00Z` 或 `2026-11-18T11:25:00+08:00`，.NET 用 `DeadlineText.Format` 写出；其余写法（空格代替 `T`、没有偏移、没有秒、只有日期）读不出，读不出当作没有这个头、不报错，调用照常执行，只是没有截止时间；宿主只记一条不带原值的限频 Warning（类别 `XiHan.Framework.Kernel.Diagnostics.UnreadableDeadlineLog`，1 分钟最多一条），按 Warning 告警的监控据此发现发错写法的调用方。完整规则见 [HTTP 宿主与中间件](/web/hosting#请求如何变成调用上下文)。操作与仓储只需要把 `context.CancellationToken` 传下去，不必自己计时；`context.RemainingTime(now)` 与 `context.IsExpired(now)` 可读剩余时间。
 
 ### 超时与取消的归因
 
@@ -33,7 +33,7 @@
 
 ## 按操作的限制
 
-内核的 `ResilienceMiddleware` 紧随 `DeadlineMiddleware`，只作用于带操作描述的调用；宿主自定义端点、消息派发与作业派发不受它约束。每个操作 ID 各持一份限制实例，判定顺序固定为熔断、限流、并发：
+内核的 `ResilienceMiddleware` 紧随 `DeadlineMiddleware`，只作用于带操作描述的调用；宿主自定义端点、消息派发与作业派发不受它约束（给端点限流用 ASP.NET Core 自己的 `AddRateLimiter`）。每个操作 ID 各持一份限制实例，判定顺序固定为熔断、限流、并发：
 
 | 限制 | 语义 | 拒绝码 |
 | --- | --- | --- |
@@ -89,21 +89,11 @@ done
 }
 ```
 
-再给请求头加 `xihan-deadline`，值是一个已经过去的 UTC 时刻，响应变成 504、`code` 为 `KERNEL_TIMEOUT_001`：截止时间在进入 Handle 之前就到了。
+再给请求头加 `xihan-deadline`，值是一个已经过去的时刻（如 `2020-01-01T00:00:00Z`），响应变成 504、`code` 为 `KERNEL_TIMEOUT_001`：截止时间在进入 Handle 之前就到了。
 
 ## 配置
 
-配置节 `XiHan:Kernel:Resilience`：节本身的键是所有操作的默认策略，`Operations:<操作 ID>` 下的同名键覆盖该操作，缺省的键沿用默认策略。对应的类型是 `ResilienceOptions`（`Defaults` 与 `Operations`，`PolicyFor(operationId)` 取合并后的策略）与 `ResiliencePolicy`。
-
-| 键 | 类型 | 缺省 | 说明 |
-| --- | --- | --- | --- |
-| `PermitLimit` | 正整数 | 不限流 | 每个窗口允许的调用数 |
-| `WindowSeconds` | 正数 | `1` | 限流窗口 |
-| `QueueLimit` | 非负整数 | `0` | 窗口用尽时排队等待的调用数 |
-| `ConcurrencyLimit` | 正整数 | 不限并发 | 同时执行的调用数上限 |
-| `ConcurrencyQueueLimit` | 非负整数 | `0` | 并发用尽时排队等待的调用数 |
-| `FailureThreshold` | 正整数 | 不熔断 | 连续失败多少次后打开熔断器 |
-| `BreakSeconds` | 正数 | `30` | 熔断打开的时长 |
+配置节 `XiHan:Kernel:Resilience`：节本身的键是所有操作的默认策略，`Operations:<操作 ID>` 下的同名键覆盖该操作，缺省的键沿用默认策略。对应的类型是 `ResilienceOptions`（`Defaults` 与 `Operations`，`PolicyFor(operationId)` 取合并后的策略）与 `ResiliencePolicy`。七个键（`PermitLimit`、`WindowSeconds`、`QueueLimit`、`ConcurrencyLimit`、`ConcurrencyQueueLimit`、`FailureThreshold`、`BreakSeconds`）的类型与缺省值见 [Kernel 包参考](/packages/kernel#配置)。
 
 一个限制都没配置的操作直接透传。非法值（非正数、`Operations` 下不合文法的操作 ID）在构建应用时抛出 `ArgumentException`。`XiHan:Kernel:UseBuiltInMiddleware=false` 时两个内置中间件都不登记，配置节不再读取。
 
@@ -176,21 +166,9 @@ HTTP 层面的连接数、请求体大小与反向代理限流仍用 ASP.NET Cor
 
 ## 常见问题
 
-### 怎样区分 504 与 408
-
-看谁先放弃。截止时间到了是 504 / `KERNEL_TIMEOUT_001`，不管调用方是否也取消了；调用方在截止时间之前自己断开或取消是 408 / `KERNEL_CANCELLED_001`。重试逻辑只需要关心 504：副作用可能已发生。
-
-### 为什么我的端点没有被限流
-
-`ResilienceMiddleware` 只作用于带操作描述的调用，即经 `[Operation]` 登记并由协议适配器或调用器发起的调用。`MapGet` 这类宿主自定义端点、消息处理器与作业不经它。给端点限流用 ASP.NET Core 自己的 `AddRateLimiter`。
-
 ### 限流是按实例还是按集群
 
 按进程实例：每个操作 ID 在每个实例里各持一份限制器。多副本部署时实际上限是单实例上限乘以副本数。需要集群级配额用网关或共享存储实现。
-
-### 熔断为什么没有打开
-
-只有 `UNAVAILABLE`、`TIMEOUT`、`UNEXPECTED` 与未处理异常计入失败，而且要连续达到 `FailureThreshold` 次。校验失败、找不到、无权限是调用方的问题，不触发熔断。
 
 ### 怎样给操作加重试
 

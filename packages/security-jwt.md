@@ -17,7 +17,7 @@
 
 ## 概述
 
-`JwtSecurityFeature` 注册 `JwtOptions`、`Bearer` 方案的 `JwtAuthenticationHandler` 与 Authenticate 阶段的 `AuthenticationMiddleware`。处理器用 `JsonWebTokenHandler` 校验令牌，关闭入站声明映射（`MapInboundClaims = false`），声明按 JWT 原始类型名（`sub`、`role`、`tenant`）进入主体，与 ApiKey 处理器的声明形态一致。
+`JwtSecurityFeature` 注册 `JwtOptions`、`Bearer` 方案的 `JwtCredentialHandler` 与 Authenticate 阶段的 `AuthenticationMiddleware`。处理器用 `JsonWebTokenHandler` 校验令牌，关闭入站声明映射（`MapInboundClaims = false`），声明按 JWT 原始类型名（`sub`、`role`、`tenant`）进入主体，与 ApiKey 处理器的声明形态一致。
 
 本包只提供认证。装配后顶替 `Security.InMemory` 的认证部分，授权仍由被选中的授权 Provider 承担（缺省 `Security.InMemory`，或 `Security.Database`）。本包与 `Security.OpenIdConnect` 都提供 `security.authentication@1`，同一时刻只装配其一。
 
@@ -35,30 +35,22 @@
 dotnet add package XiHan.Framework.Security.Jwt --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Standard;
 using XiHan.Framework.Security.Jwt;
-
-var builder = WebApplication.CreateBuilder(args);
 
 // Security.InMemory 让出认证，只保留授权
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
     .UseFeature<JwtSecurityFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.Run();
 ```
 
 ## 配置
 
 | 键（`XiHan:Security:Jwt`） | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| `Secret` | `string` | 必填 | 对称密钥，UTF-8 编码后至少 32 字节（`JwtOptions.MinSecretBytes`）；缺失或过短在装配时抛出 `ArgumentException` |
+| `Secret` | `string` | 必填 | 对称密钥，按严格的 UTF-8 编码后至少 32 字节（`JwtOptions.MinSecretBytes`），不能有孤立的代理项；缺失、过短或有孤立的代理项时在装配时抛出 `ArgumentException` |
 | `Issuer` | `string` | 不校验 | 配置了才校验签发者 |
 | `Audience` | `string` | 不校验 | 配置了才校验受众 |
 | `ClockSkewSeconds` | `double` | 60 | 有效期校验允许的时钟偏移，不能为负 |
@@ -88,7 +80,7 @@ app.Run();
 | --- | --- |
 | `JwtSecurityFeature` | 特性入口 |
 | `JwtOptions` | `Secret`、`Issuer`、`Audience`、`ClockSkew`、`NameClaim`；`FromConfiguration` 读取上表 |
-| `JwtAuthenticationHandler` | `Bearer` 方案的处理器；`SchemeName` = `Bearer` |
+| `JwtCredentialHandler` | `Bearer` 方案的处理器；`SchemeName` = `Bearer` |
 
 ## 使用示例
 
@@ -111,8 +103,10 @@ public static class TokenCheck
 {
     public static async Task<string?> SubjectOfAsync(string token, CancellationToken cancellationToken)
     {
-        var handler = new JwtAuthenticationHandler(new JwtOptions { Secret = "dev-only-signing-key-change-me-0123456789", Audience = "orders-api" });
-        var result = await handler.AuthenticateAsync(new AuthenticationCredential(JwtAuthenticationHandler.SchemeName, token), TestInvocationContext.Create(), cancellationToken);
+        var handler = new JwtCredentialHandler(new JwtOptions { Secret = "dev-only-signing-key-change-me-0123456789", Audience = "orders-api" });
+        // 取消与截止时间在调用上下文的令牌上，处理器不另收令牌
+        var context = TestInvocationContext.Create(cancellationToken: cancellationToken);
+        var result = await handler.AuthenticateAsync(new AuthenticationCredential(JwtCredentialHandler.SchemeName, token), context);
         return result.IsSuccess ? result.ValueOrThrow().Id : null;
     }
 }

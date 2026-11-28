@@ -36,19 +36,12 @@
 dotnet add package XiHan.Framework.Security.WebAuthn --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Standard;
 using XiHan.Framework.Security.WebAuthn;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.AddXiHan(xihan => xihan.UseStandardProfile().UseFeature<WebAuthnSecurityFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.Run();
 ```
 
 ## 配置
@@ -87,7 +80,7 @@ app.Run();
 | `WebAuthnOptions` | 上表的配置；`FromConfiguration` 读取并核对 |
 | `WebAuthnCeremonies` | `CreateRegistrationOptions`、`CreateAuthenticationOptions`、`VerifyRegistration`、`VerifyAuthentication` |
 | `WebAuthnCreationOptions` / `WebAuthnRequestOptions` | 交给浏览器的选项 |
-| `WebAuthnRegistrationResponse` / `WebAuthnAuthenticationResponse` | 浏览器交回的响应 |
+| `WebAuthnRegistrationResponse` / `WebAuthnAuthenticationResponse` | 浏览器交回的响应（`PublicKeyCredential` 的 JSON 形态），认证器的部分是 `WebAuthnAttestationResponse` / `WebAuthnAssertionResponse`。`transports` 与 `userHandle` 可以省略：构造参数缺省为 `null`，按构造参数严格绑定的读法同样接受没有它们的 JSON，为空时写出也省略 |
 | `WebAuthnRegisteredCredential` | 注册核对通过的凭据：凭据 ID、COSE 公钥、算法、签名计数、AAGUID、BE / BS / UV、传输方式 |
 | `WebAuthnStoredCredential` | 应用存储的凭据，认证时交给核对 |
 | `WebAuthnVerifiedAssertion` | 认证核对通过的结果：新的签名计数、UV、BS |

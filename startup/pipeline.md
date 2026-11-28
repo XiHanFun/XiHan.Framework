@@ -50,7 +50,7 @@ transaction  XiHan.Framework.Persistence.Abstractions.UnitOfWork.UnitOfWorkMiddl
 4. 处理器在所有中间件之内执行，结果写进上下文。
 5. 管道返回后，宿主读取 `context.FindOutcome()`，把 `Result` 与 `Error` 翻译回协议：HTTP 为 RFC 9457 Problem Details，gRPC 为状态码与 `xihan-error-code` 尾部元数据，命令行为退出码与 stderr。
 
-`ObserveMiddleware` 为每次调用开启名为 `xihan.invoke` 的 Activity，记录 `xihan.invocations` 计数与 `xihan.invocation.duration` 耗时（毫秒），并把未处理异常转成 `KERNEL_UNEXPECTED_001` 结果；取消不在这里吞掉，由 `DeadlineMiddleware` 区分超时（`KERNEL_TIMEOUT_001`）与外部取消（`KERNEL_CANCELLED_001`）。采样规则见[日志与可观测性](/common/observability)。
+`ObserveMiddleware` 为每次调用开启名为 `xihan.invoke` 的 Activity，记录 `xihan.invocations` 计数与 `xihan.invocation.duration` 耗时（毫秒），操作调用时三者都带标签 `xihan.operation`（操作 ID），并把未处理异常转成 `KERNEL_UNEXPECTED_001` 结果（HTTP 为 500，异常记进日志并带 trace-id）；取消不在这里吞掉，由 `DeadlineMiddleware` 区分超时（`KERNEL_TIMEOUT_001`）与外部取消（`KERNEL_CANCELLED_001`）。采样规则见[日志与可观测性](/common/observability)。
 
 ## 最小示例
 
@@ -99,7 +99,7 @@ public void Configure(FeatureContext context)
 }
 ```
 
-把这个特性加进任一宿主，启动日志的 `resilience` 阶段末尾多出一行 `XiHan.Framework...MaintenanceModeMiddleware` 所在的类型全名；任何请求都得到：
+把这个特性加进任一宿主，启动日志的 `resilience` 阶段末尾多出一行 `resilience   Shop.Maintenance.MaintenanceModeMiddleware`（阶段名加中间件的类型全名）；任何请求都得到：
 
 ```bash
 curl -i -X POST localhost:5000/orders -H "Content-Type: application/json" -d '{"name":"widget","amount":1}'
@@ -146,7 +146,7 @@ builder.AddXiHan(xihan => xihan
 | `UseOwned(owner, configure)` | 一次登记同一归属的一组中间件与它们的约束，全进或全不进、立即核对；应用构建之后改管道只能用它 |
 | `RemoveOwnedBy(owner)` | 按归属撤回登记的全部中间件，返回个数；会留下悬空约束时什么都不撤、报 `KERNEL_PIPELINE_003` |
 
-清单里的 `Contributes.Pipeline` 用 `PipelineContribution` 声明中间件归属的阶段，供 `graph` 命令与插件宿主读取；真正生效的仍是 `Configure` 里的登记，两者应保持一致。
+清单里的 `Contributes.Pipeline` 用 `PipelineContribution` 声明中间件归属的阶段，供插件宿主与读清单的工具读取；`graph` 与 `pipeline` 命令不读它，打印的是能力图谱与实际登记的管道。真正生效的仍是 `Configure` 里的登记，两者应保持一致。
 
 ## 排序规则
 
@@ -191,7 +191,7 @@ var removed = pipeline.RemoveOwnedBy("xihan.plugins.audit");
 | 启动日志（Information 级别） | `Pipeline:` 后一行一个中间件：阶段名与类型全名 |
 | 命令行宿主 `pipeline` 命令 | 与启动日志相同 |
 | `App.DescribePipeline()`、`PipelineBuilder.Dump()` | 同上，返回字符串 |
-| `PipelineBuilder.Describe()` | `MiddlewareDescriptor` 列表：类型、阶段、`Placement`、归属、名字与约束 |
+| `PipelineBuilder.Describe()` | `MiddlewareDescriptor` 列表：类型 `Middleware`、阶段 `Stage`、`Placement`、归属 `Owner`、名字 `Name` 与约束 `Before` / `After`，按属性读取（初始化器记录，没有位置解构） |
 
 `XiHan:Kernel:UseBuiltInMiddleware=false` 时内核不登记任何内置中间件，适用于完全自定义 Observe、Resilience 与 Validate 的宿主；同时 `XiHan:Kernel:Resilience` 配置节不再读取。
 
@@ -205,17 +205,9 @@ ASP.NET Core 宿主里，`app.UseXiHan()` 之后映射的最小 API 端点在 Ha
 
 挂到 `Validate` 或 `Idempotency` 阶段，用 `Placement` 决定在阶段内的开头或末尾。阶段之间的顺序是固定的，所以挂在 `Authorize` 之后的任何阶段都保证能读到已判定的主体与租户。
 
-### 中间件抛了异常会怎样
-
-`ObserveMiddleware` 把未处理异常转成 `KERNEL_UNEXPECTED_001`，调用方得到 500（HTTP）或退出码 1（命令行），异常本身记进日志并带 trace-id。但这是兜底：可恢复的失败应当用 `Error` 写进上下文，让调用方拿到有意义的错误码。
-
 ### 能不能只对某些操作生效
 
 管道对每次调用都执行，中间件自己决定是否放行：读 `context` 里的操作描述或 `FindOrigin()` 判断来源与目标，不相关的调用直接 `await nextStep(context)`。框架不提供按操作挂中间件的注册方式，这样做保证顺序只由阶段决定。
-
-### 为什么我的中间件排在别人之前，却读不到对方写的值
-
-归属字典序不是依赖。用 `After<我的, 对方的>()` 声明次序，或者把它挂到更靠后的阶段。约束只能在同一阶段内生效，跨阶段的次序本来就由阶段保证。
 
 ### 怎样在测试里验证中间件的短路行为
 

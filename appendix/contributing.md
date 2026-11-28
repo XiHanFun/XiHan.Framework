@@ -48,12 +48,14 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_T
    ├─ Directory.Packages.props 中央包版本
    ├─ spec/                   XiHan Spec（framework-spec 仓库的子模块）
    ├─ src/                    正式包，物理目录扁平，包名由术语表与文法推出
-   ├─ test/                   单元、架构、集成测试
+   ├─ test/                   单元、架构、集成测试，测试项目名字以 .Tests 结尾；另有给测试项目引用、不打包的 XiHan.Framework.Testing.Workspace
    ├─ samples/                示例
    ├─ benchmarks/             基准
    ├─ incubator/              实验包，只能标 Experimental
    └─ scripts/                维护脚本
 ```
+
+`plans/待办-边角问题.md` 是给维护者用的待办清单：各轮改动顺带发现、还没定下要不要做的边角问题，每条写问题、位置、可能的修法或待定的取舍与出处。挑下一批要做的从这里选；列在里面不等于承诺要做，做掉或决定不做的条目直接删掉，理由写进提交说明或 ADR。
 
 ## 规范先于实现
 
@@ -79,6 +81,8 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_T
 | 本地化 | 消息键常量与 `en-US.json` 一一对应，十种区域文件齐全、占位符一致，调用点只用常量 |
 | 公开 API | 公开类型有 `[ApiLevel]` 与 XML 文档；`PublicAPI.Unshipped.txt` 同步更新；`Stable` 的已发布行不改，`Preview` / `Experimental` 的破坏登记包验证豁免并写进更新日志（ADR-0131） |
 | XML 文档 | 所有类型与成员（含私有）写中文 `<summary>`，三行、只写一句，细节进 `<remarks>` |
+| 测试工具 | 测试里定位工作区、收 Span 与指标只用 `FrameworkWorkspace`、`SpanCapture` 与 `MetricCapture`，不手写解决方案文件的查找与 `ActivityListener` / `MeterListener`（`TestToolingTests`）；回放规范向量用 `SpecVectors`，见[回放规范向量](/testing/conformance#回放规范向量) |
+| 测试项目命名 | `framework/test` 下含测试的项目名字以 `.Tests` 结尾、以它结尾的都含测试，放在 `test/<名>/<名>.csproj`，不自己设 `IsTestProject` 或引用测试包；给测试项目引用的类库不以 `.Tests` 结尾，要加进门禁的名单（`TestProjectNamingTests`） |
 
 ## 代码规范
 

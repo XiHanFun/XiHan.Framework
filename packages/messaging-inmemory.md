@@ -25,7 +25,7 @@
 - 应用启动时为每个订阅了的主题起一个消费循环，按入队顺序逐条交给 `MessageDispatcher`；应用进入服务状态之前不投递，启动前发布到被订阅主题的消息留在通道里，启动后投递。
 - 订阅方式：单进程就是一个实例。一条消息给主题的每种订阅方式各入队一份投递（各占通道的一个位置），竞争订阅与广播订阅各收到一次、各自重试；没有跨进程的语义（[订阅方式](/messaging/pubsub)）。
 - 失败按 `XiHan:Messaging:MaxAttempts` 以下一次尝试号重新入队到队尾（只给失败的那种方式）；达到上限、或重新入队时通道已满，竞争投递进入该主题的死信列表，广播投递丢弃并记 Warning 日志。死信列表同样有界，超过 `MaxQueuedMessages` 时丢弃最旧的。`DeliveredCount` 每种方式各算一次。
-- 停止时取消消费循环，把正在处理的那条放回通道，并等待循环结束。
+- 停止时取消消费循环，把正在处理的那条与还在等应用进入服务状态的那条放回通道，并等待循环结束；被停止取消的处理器不计尝试。
 
 特性注册 `InMemoryMessageBroker` 与 `IMessageBroker`，再经 `MessagingRegistration.Configure` 注册派发器、运行时与缺省的 `DirectPublisher`；启动时开始消费，停止时结束。
 
@@ -41,13 +41,11 @@
 dotnet add package XiHan.Framework.Messaging.InMemory --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。`Profiles.Standard` 已经装配本包；不用组合包时单独装配：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已经装配本包；不用组合包时，在[第一个应用](/getting-started/first-app)的 `Program.cs` 里单独装配：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Messaging.InMemory;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.AddXiHan(xihan => xihan.UseFeature<InMemoryMessagingFeature>());
 ```
 
@@ -56,13 +54,12 @@ builder.AddXiHan(xihan => xihan.UseFeature<InMemoryMessagingFeature>());
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `XiHan:Messaging:InMemory:MaxQueuedMessages` | 正整数 | 10000 | 每个主题的通道容量，也是该主题死信列表的容量 |
-| `XiHan:Messaging:MaxAttempts` | 正整数 | 3 | 最多投递次数（含首次） |
 
 ```json
 { "XiHan": { "Messaging": { "MaxAttempts": 5, "InMemory": { "MaxQueuedMessages": 50000 } } } }
 ```
 
-本包不使用 `DeadLetterSuffix`：死信留在内存列表里，不发布到死信主题。
+投递次数上限 `XiHan:Messaging:MaxAttempts` 是各 Provider 共用的键，见 [Messaging.Abstractions](./messaging-abstractions#配置)。本包不使用 `DeadLetterSuffix`：死信留在内存列表里，不发布到死信主题。
 
 ## 主要类型
 
@@ -96,7 +93,7 @@ public sealed class DeadLetterProbe(InMemoryMessageBroker broker)
 - 只在单进程内有效：进程退出丢失通道与死信里的全部消息，多实例之间不共享。
 - 只为订阅了的主题缓冲与消费；发布到没人订阅的主题的消息直接丢弃（Debug 日志），不缓冲，之后再有人订阅也收不到。需要「先发后订」的留存语义时换 RabbitMQ（订阅方第一次启动建好持久队列之后，它离线期间的消息留在队列里）或 Kafka（按位点重放）。
 - 每个主题一个消费者，处理器串行执行；重试排到队尾，同一主题后面的消息先于重试被处理。
-- 重试之间不等待；处理器抛出的异常记为 `MESSAGING_UNEXPECTED_001`，与返回失败同样计一次尝试。
+- 重试之间不等待；处理器抛出的异常记为 `MESSAGING_UNEXPECTED_001`（`reason` 是异常类型全名），与返回失败同样计一次尝试。
 
 | 健康项 | 状态 |
 | --- | --- |

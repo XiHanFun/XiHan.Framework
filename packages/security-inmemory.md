@@ -21,7 +21,7 @@
 
 | 能力被本包提供时 | 注册 |
 | --- | --- |
-| `security.authentication@1` | `InMemoryPrincipalStore`、`ApiKeyAuthenticationHandler`、Authenticate 阶段的 `AuthenticationMiddleware` |
+| `security.authentication@1` | `InMemoryPrincipalStore`、`ApiKeyCredentialHandler`、Authenticate 阶段的 `AuthenticationMiddleware` |
 | `security.authorization@1` | `InMemoryPermissionGrantStore` 与 `IPermissionGrantStore`、`PermissionChecker`、`authenticated` 策略、`PolicyCatalog`、Authorize 阶段的 `AuthorizationMiddleware`；启动时核对操作契约引用的策略（`SECURITY_VALIDATION_004`，ADR-0080） |
 
 清单角色是 `default`：装配 `Security.Jwt` 或 `Security.OpenIdConnect` 后本包让出认证、只提供授权；装配 `Security.Database` 后让出授权、只提供认证；两边都被顶替时本包不装配。健康项 `security.inmemory.capacity` 只看本包仍在提供的那部分存储。
@@ -37,25 +37,19 @@
 dotnet add package XiHan.Framework.Security.InMemory --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。单独装配时：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。单独装配时在 `AddXiHan` 里 `UseFeature`，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Security.InMemory;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.AddXiHan(xihan => xihan.UseFeature<InMemorySecurityFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.Run();
 ```
 
 ## 配置
 
 | 键（`XiHan:Security:InMemory`） | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| `Principals:<id>:ApiKey` | `string` | 必填 | API Key，至少 8 个字符；节名 `<id>` 是主体 ID |
+| `Principals:<id>:ApiKey` | `string` | 必填 | API Key，至少 8 个字符，不能有孤立的代理项，不合要求的在装载配置时抛 `ArgumentException`；节名 `<id>` 是主体 ID |
 | `Principals:<id>:DisplayName` | `string` | 无 | 显示名 |
 | `Principals:<id>:Roles` | `string` | 无 | 逗号分隔的角色 |
 | `Principals:<id>:Tenant` | `string` | 无 | 所属租户，写成 `tenant` 声明 |
@@ -98,7 +92,7 @@ app.Run();
 | `InMemorySecurityOptions` | `MaxPrincipals`、`MaxGrants`、`TenantClaim`、`Principals`、`Grants`；`FromConfiguration` 读取上面的配置，`TenantClaim` 读 `XiHan:MultiTenancy:TenantClaim`（缺省 `tenant`） |
 | `PrincipalRecord` | 配置里的一个主体：`Id`、`ApiKey`、`DisplayName`、`Roles`、`Tenant`、`Claims` |
 | `InMemoryPrincipalStore` | 主体存储：`FindByApiKey`（常量时间比较）、`Set`、`Remove`、`Capacity`、`Count` |
-| `ApiKeyAuthenticationHandler` | `ApiKey` 方案的处理器；`SchemeName` = `ApiKey` |
+| `ApiKeyCredentialHandler` | `ApiKey` 方案的处理器；`SchemeName` = `ApiKey` |
 | `InMemoryPermissionGrantStore` | 授予存储，同时是 `IPermissionGrantAdministration`：`GetManyAsync`、`GrantAsync`、`RevokeAsync`（各一次加锁处理整批）、`ListAsync`、`Capacity`、`Count` |
 | `InMemorySecurityHealthContributor` | 健康项的贡献者 |
 
@@ -120,11 +114,11 @@ public sealed class TrialGrants(IPermissionGrantAdministration grants)
 {
     // 只在 acme 租户里给 bob 导出权限；配置文件里写不了租户专属授予
     public ValueTask<Result> GrantExportAsync(CancellationToken cancellationToken)
-        => grants.GrantAsync(new PermissionGrant(GrantSubject.ForUser("bob"), "reports.export", "acme"), cancellationToken);
+        => grants.GrantAsync(new PermissionGrant { Subject = GrantSubject.ForUser("bob"), Permission = "reports.export", TenantId = "acme" }, cancellationToken);
 
     // 不存在时是 SECURITY_NOTFOUND_002
     public ValueTask<Result> RevokeExportAsync(CancellationToken cancellationToken)
-        => grants.RevokeAsync(new PermissionGrant(GrantSubject.ForUser("bob"), "reports.export", "acme"), cancellationToken);
+        => grants.RevokeAsync(new PermissionGrant { Subject = GrantSubject.ForUser("bob"), Permission = "reports.export", TenantId = "acme" }, cancellationToken);
 }
 ```
 
@@ -132,7 +126,7 @@ public sealed class TrialGrants(IPermissionGrantAdministration grants)
 
 - 被选为授权能力时，特性在 `Configure` 里登记启动核对 `PolicyCatalog.EnforceOn`，核对操作契约按名引用的策略：内核在容器建好之后、任何特性启动之前执行它，不存在（含 `permission:<code>` 的权限码未登记）即抛出 `SECURITY_VALIDATION_004`、宿主启动失败，不论失败策略（`IsolateFeature` 也一样，不包成 `KERNEL_HOSTING_002`）；之后登记的操作（插件握手之后）在登记时核对（ADR-0080、ADR-0085）。特性本身不实现 `IHostedFeature`。
 - 认证成功的主体按顺序带上：每个角色一条类型为 `XiHan:Security:RoleClaim` 的声明、一条租户声明（有 `Tenant` 时）、附加声明。租户声明的类型取 `XiHan:MultiTenancy:TenantClaim`（缺省 `tenant`），与多租户的 `ClaimTenantResolver` 读同一个配置键，改了它 ApiKey 主体的租户照样被认出。
-- API Key 逐条做常量时间比较；找不到返回 `SECURITY_DENIED_003`。
+- API Key 逐条做常量时间比较，比的是严格编码成 UTF-8 的字节：两个只差在孤立代理项上的 key 不会被当成同一个（宽松的编码把孤立的代理项都换成 U+FFFD），请求带来的 key 有孤立的代理项时与任何主体都不相等；找不到返回 `SECURITY_DENIED_003`。
 - 容量：新增主体超过 `MaxPrincipals`、新增授予超过 `MaxGrants` 时返回 `SECURITY_UNAVAILABLE_002`；替换已有主体、重复授予不占容量。配置里的条目超过上限时，构造存储即抛出 `FrameworkException`。
 - 授予存储按（主体，租户）分组保存：被容量拒绝的授予不留下任何条目，撤销某个主体在某个租户下的最后一条授予时连同这一组一起移除，授予与撤销反复进行也不会让存储增长。
 - 健康项 `security.inmemory.capacity`：主体存储或授予存储任一达到上限即 Degraded（`SECURITY_UNAVAILABLE_002`，两者都满时报主体存储），否则 Ready。

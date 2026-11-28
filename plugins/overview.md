@@ -56,12 +56,13 @@
 | `isolation` | `in-process` / `wasm` / `out-of-process` |
 | `entry` | 进程内：入口类型全名，程序集按 `package` 取 `<package>.dll`；进程外：相对插件目录的可执行文件（Windows 上没有扩展名时补 `.exe`）；Wasm：相对插件目录的 `.wasm` |
 | `contributes.operations` | 插件服务的全部操作 ID，握手声明的操作必须都在其中 |
-| `contributes.config.section` | `Configure` 时宿主下发的配置节（如 `XiHan:Echo`），序列化为 JSON 对象，运营方要在 `Grants` 里授予 `config:<配置节>` 才下发（进程内插件除外）；没有声明为 `{}` |
+| `contributes.config.section` | `Configure` 时宿主下发的配置节（如 `XiHan:Echo`），序列化为 JSON 对象，运营方要在 `Grants` 里授予 `config:<配置节>` 才下发（进程内插件除外）；没有声明为 `{}`；键或值里有孤立的代理项时进程外与 Wasm 插件配置失败、按退避重试 |
 | `contributes.health` | 插件自报的健康项名，未声明的健康项是握手不一致 |
 | `contributes.pipeline` | 只用于 Wasm：中间件名与阶段。进程外与进程内插件写了非空值，在发现或加载时以 `PLUGINS_VALIDATION_001` 拒绝，不静默忽略 |
 | `contributes.permissions` | 插件定义的权限码，见下文 |
+| `bindings` | 插件要的资源绑定：每项 `name`、`type` 与 `required`（缺省 `true`），运营方在 `Grants` 里授予 `binding:<绑定名>` 才下发（进程内插件除外）。必需的绑定在部署里没有内容（没给或只给了类型）、来源声明的类型与清单不同时，进程外与 Wasm 插件配置失败，进程内插件加载失败；部署里可以没有的绑定写 `"required": false`，规则见[资源绑定](/configuration/bindings#下发给插件的绑定) |
 | `permissions` | 插件向宿主要的权限，见下一节 |
-| `activation` | `onStartup`（缺省）、`onOperation:<模式>`、`onEvent:<模式>`；只写后两种的插件懒激活，首次调用或投递时再启动 |
+| `activation` | `onStartup`（缺省）、`onOperation:<模式>`、`onEvent:<模式>`；只写后两种的插件懒激活，首次调用或投递时再启动。`onEvent:` 的模式与主题名同一字符集（小写字母、数字、`.`、`_`、`-`，外加通配的 `*`），`onOperation:` 的模式不能带下划线（操作 ID 里没有） |
 
 ## 权限：声明、授予与强制
 
@@ -112,17 +113,13 @@
 
 ## 最小示例
 
-装配进程外与 Wasm 两个宿主，在配置里列出插件目录并授予权限：
+装配进程外与 Wasm 两个宿主，在配置里列出插件目录并授予权限（`Program.cs` 的骨架见[第一个应用](/getting-started/first-app)，下面只列多出来的行）：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Plugins.OutOfProcess;
 using XiHan.Framework.Plugins.Wasm;
-using XiHan.Framework.Profiles.Standard;
 using XiHan.Framework.Protocols.Http;
 using XiHan.Framework.Protocols.Http.Routing;
-
-var builder = WebApplication.CreateBuilder(args);
 
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
@@ -130,14 +127,11 @@ builder.AddXiHan(xihan => xihan
     .UseFeature<OutOfProcessPluginsFeature>()
     .UseFeature<WasmPluginsFeature>());
 
-var app = builder.Build();
-app.UseXiHan();
+// app.UseXiHan() 之后
 app.MapXiHanHealth();
 
 // 插件声明的操作已登记为代理操作，与本地操作一样按 expose 发布路由
 app.MapXiHanOperations();
-
-app.Run();
 ```
 
 ```json
@@ -154,7 +148,7 @@ app.Run();
 }
 ```
 
-把 `samples/EchoPlugin` 的构建输出（可执行文件加 `xihan.manifest.json`）放到 `plugins/echo`，启动应用：`echoes.create` 按 HTTP 路由约定成为 `POST /echoes`，请求体 `{"text":"hi"}` 得到插件的回声；`/health/ready` 里多出健康条目 `plugins.xihan.samples.echo`；插件进程的 stderr 以同名来源进入宿主日志。两个特性分别提供 `plugins.out-of-process@1` 与 `plugins.wasm@1`。
+把 `samples/EchoPlugin` 的构建输出（可执行文件加 `xihan.manifest.json`）放到 `plugins/echo`，启动应用：`echoes.create` 按 HTTP 路由约定成为 `POST /echoes`，请求体 `{"text":"hi"}` 得到插件的回声；健康详情端点（`MapXiHanHealthDetails()` 映射的 `/health/details`）里多出健康条目 `plugins.xihan.samples.echo`；插件进程的 stderr 以同名来源进入宿主日志。两个特性分别提供 `plugins.out-of-process@1` 与 `plugins.wasm@1`。
 
 ## 发现与加载
 
@@ -164,7 +158,7 @@ app.Run();
 2. 在 `XiHan:Plugins:OutOfProcess:Directories` 或 `XiHan:Plugins:Wasm:Directories` 列出插件目录（一个目录一个插件，相对路径相对当前目录），在 `Grants` 里授予权限。
 3. 特性在配置阶段同步完成发现：读清单、核对权限、启动进程或实例化模块、握手，然后核对握手声明与清单。
 4. 握手声明的操作登记为代理操作，清单声明的权限码与它们一次登记，消息目录以清单 ID 为归属注册进本地化器，订阅登记事件处理器；Wasm 插件的中间件按 `清单 ID:中间件名` 插进对应阶段。
-5. 启动阶段启动 `onStartup` 的插件（`Configure` → `Start` → 健康监视）。懒激活的插件在握手后停下，首次调用或投递时再启动。
+5. 启动阶段启动 `onStartup` 的插件（`Configure` → `Start` → 健康监视）。这一步失败的插件进入 `Failed`，进程外与 Wasm 插件都按退避在后台重试、计入 `RestartLimit`，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`（ADR-0337）。懒激活的插件在握手后停下，首次调用或投递时再启动，那时的失败由下一次调用再试。
 
 发现阶段的失败分三种结果：
 
@@ -184,7 +178,7 @@ using XiHan.Framework.Primitives;
 
 static async Task<bool> LoadEchoAsync(IPluginHost plugins, CancellationToken cancellationToken)
 {
-    var source = new PluginSource("plugins/echo", new PermissionGrant(["capability:kernel.pipeline"]));
+    var source = new PluginSource("plugins/echo", new PluginPermissions(["capability:kernel.pipeline"]));
     var loaded = await plugins.LoadAsync(source, cancellationToken);
     return loaded.TryGetValue(out var status) && status.State == LifecycleState.Ready;
 }
@@ -197,27 +191,23 @@ static async Task<bool> LoadEchoAsync(IPluginHost plugins, CancellationToken can
 
 ## 进程内宿主
 
-`Plugins.InProcess` 没有特性入口，应用注册它的消息目录后自己创建并持有宿主：
+`Plugins.InProcess` 没有特性入口，应用注册它的消息目录后，在 `builder.Build()` 之后自己创建并持有宿主：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Kernel.Plugins;
 using XiHan.Framework.Localization.Abstractions;
 using XiHan.Framework.Localization.Abstractions.Messages;
 using XiHan.Framework.Plugins.InProcess;
-using XiHan.Framework.Profiles.Minimal;
 
-var builder = WebApplication.CreateBuilder(args);
 // 本包没有特性入口，失败结果的文案由宿主应用注册消息目录
 builder.Services.AddMessageCatalog(MessageCatalog.FromEmbeddedResources("plugins", typeof(PluginMessages)));
 builder.AddXiHan(xihan => xihan.UseMinimalProfile());
 
-var app = builder.Build();
-app.UseXiHan();
-
+// app.UseXiHan() 之后
 // 插件目录：SamplePlugin.dll + xihan.manifest.json + 私有依赖；加载失败以结果返回，应用照常运行
+// 用了 UseServiceBindingRoot 的应用把同一个根目录作第三个参数，不传即取环境变量 SERVICE_BINDING_ROOT
 await using var plugins = new InProcessPluginHost(app.Configuration, app.Services.GetRequiredService<ILoggerFactory>());
-var source = new PluginSource(Path.Combine(AppContext.BaseDirectory, "plugins", "sample"), new PermissionGrant(["capability:kernel.diagnostics"]));
+var source = new PluginSource(Path.Combine(AppContext.BaseDirectory, "plugins", "sample"), new PluginPermissions(["capability:kernel.diagnostics"]));
 var loaded = await plugins.LoadAsync(source, CancellationToken.None);
 if (loaded.IsFailure)
 {
@@ -227,9 +217,9 @@ if (loaded.IsFailure)
 await app.RunAsync();
 ```
 
-宿主核对清单种类、隔离级别、权限、`package` 与 `entry`，在新的可收集加载上下文里加载 `<package>.dll`，实例化 `entry` 类型（必须实现 `IPlugin`，自带清单的 ID 与文件一致），调用 `Configure` 后构建插件专属容器，再调用 `StartAsync`，成功即为 `Ready`。`UnloadAsync` 先调用 `StopAsync`，无论成败都释放容器并卸载加载上下文。构造函数标注了 `RequiresDynamicCode` 与 `RequiresUnreferencedCode`，项目开启裁剪或 AOT 分析时会报 IL2026 / IL3050：进程内插件不能进 Native AOT 应用。
+宿主核对清单种类、隔离级别、权限、`package` 与 `entry`，再按与另两种宿主、内核装配特性相同的规则核对清单声明的绑定（必需的有没有、来源的类型与清单是否相同；按宿主配置与构造时给的绑定根目录解析，没给时取 `SERVICE_BINDING_ROOT`，不合即 `PLUGINS_UNEXPECTED_001`，插件代码不加载），然后在新的可收集加载上下文里加载 `<package>.dll`，实例化 `entry` 类型（必须实现 `IPlugin`，自带清单的 ID 与文件一致），调用 `Configure` 后构建插件专属容器，再调用 `StartAsync`，成功即为 `Ready`。`UnloadAsync` 先调用 `StopAsync`，无论成败都释放容器并卸载加载上下文。构造函数标注了 `RequiresDynamicCode` 与 `RequiresUnreferencedCode`，项目开启裁剪或 AOT 分析时会报 IL2026 / IL3050：进程内插件不能进 Native AOT 应用。
 
-写进程内插件：类库项目设 `<EnableDynamicLoading>true</EnableDynamicLoading>`，引用 `XiHan.Framework.Kernel`，把 `xihan.manifest.json` 复制到输出目录，入口类型实现 `IPlugin`：`Manifest` 与文件一致（`Kind = ManifestKind.Plugin`、`Isolation = PluginIsolation.InProcess`、`Entry` 为类型全名），`Configure(PluginContext)` 里可以用 `context.Permissions.IsGranted(...)` 自检并向 `context.Services` 注册自己的服务，`StartAsync` 从插件私有容器解析它们。完整代码见 `samples/SamplePlugin` 与 [Plugins.InProcess](/packages/plugins-inprocess)。
+写进程内插件：类库项目设 `<EnableDynamicLoading>true</EnableDynamicLoading>`，引用 `XiHan.Framework.Kernel`，把 `xihan.manifest.json` 复制到输出目录，入口类型实现 `IPlugin`：`Manifest` 与文件一致（`Kind = ManifestKind.Plugin`、`Isolation = PluginIsolation.InProcess`、`Entry` 为类型全名），`Configure(PluginContext)` 里可以用 `context.Permissions.IsGranted(...)` 自检并向 `context.Services` 注册自己的服务，要读绑定时写 `BindingResolver.Resolve(context.Configuration, context.ServiceBindingRoot)`（与宿主核对的是同一套来源），`StartAsync` 从插件私有容器解析它们。完整代码见 `samples/SamplePlugin` 与 [Plugins.InProcess](/packages/plugins-inprocess)。
 
 ## 常见问题
 

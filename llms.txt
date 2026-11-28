@@ -72,7 +72,7 @@
 - [领域模型](https://framework.docs.xihanfun.com/persistence/domain): 这一页讲怎样用 `XiHan.Framework.Domain` 定义实体与聚合：实体协议接口、值对象、领域事件缓冲与规约。
 - [EF Core Provider](https://framework.docs.xihanfun.com/persistence/entity-framework-core): 这一页讲 `XiHan.Framework.Persistence.EntityFrameworkCore`：怎样让应用自己的 `DbContext` 接入框架的仓储与工作单元、`ApplyPersistenceConventions` 与生成的 `ApplyGeneratedEntities` 各做什么、事务为什么在首次写入时才开、命名连接怎样声明、SQLite 上有哪些要注意的地方。
 - [标识生成](https://framework.docs.xihanfun.com/persistence/identifiers): 这一页讲实体主键怎样在应用侧生成：标识生成端口 `IIdGenerator<TKey>`、每个 Provider 缺省注册的 UUID v7 生成器，以及可选的雪花 `long` 标识（位布局、机器位分配、时钟回拨、错误码与解析）。
-- [持久化与 Provider](https://framework.docs.xihanfun.com/persistence/overview): 这一页讲持久化子系统的骨架：仓储与工作单元是什么、能力 `persistence.relational` 由谁提供、内存、EF Core、SqlSugar 三个 Provider 怎么选怎么启用、实体怎样登记、配置节与错误码一览。
+- [持久化与 Provider](https://framework.docs.xihanfun.com/persistence/overview): 这一页讲持久化子系统的骨架：仓储与工作单元是什么、能力 `persistence.relational` 由谁提供、内存、EF Core、SqlSugar 三个 Provider 怎么选怎么启用、实体怎样登记，以及配置、健康项与错误码各在哪里查。
 - [仓储读写](https://framework.docs.xihanfun.com/persistence/repositories): 这一页讲 `IRepository<TEntity, TKey>` 的每个方法：怎样查找与查询、怎样分页、新增更新删除各写哪些字段、批量方法的逐项结果与部分失败语义，以及软删除与租户过滤是怎样施加的。
 - [建表约定与索引](https://framework.docs.xihanfun.com/persistence/schema): 这一页讲实体怎样映射成表：主键、并发戳、时间列、可空列与字符串长度的约定，`[EntityIndex]` 怎样声明索引、索引名怎样推出、软删除实体的唯一索引为什么是部分唯一索引，以及三个 Provider 各自怎样建表。
 - [SqlSugar Provider](https://framework.docs.xihanfun.com/persistence/sqlsugar): 这一页讲 `XiHan.Framework.Persistence.SqlSugar`：两种创建客户端的方式、`SqlSugarConventions.Apply` 施加了哪些约定、`InitTables` 建表、多库落点与命名连接、按时间分表、读写分离、差异日志、命令超时，以及可空值类型判空与 PostgreSQL 的两个注意事项。
@@ -103,7 +103,7 @@
 
 - [领域事件与发件箱](https://framework.docs.xihanfun.com/messaging/domain-events): 这一页讲聚合里记录的领域事件怎样变成消息：事件缓冲在聚合里、用 `AddDomainEvent` 登记映射、Transaction 阶段在提交前派发；再讲事务性发件箱 `OutboxFeature` 怎样让「写业务数据」与「发消息」落进同一个事务。
 - [发布与订阅](https://framework.docs.xihanfun.com/messaging/pubsub): 这一页讲消息子系统的基本用法：它提供哪些能力与 Provider、消息的 CloudEvents 信封长什么样、怎样用 `IMessagePublisher` 发布、怎样写 `IMessageHandler` 并订阅主题、消息怎样经管道派发、竞争与广播两种订阅方式有什么区别，以及重试、死信、配置、健康项与错误码。
-- [队列与流](https://framework.docs.xihanfun.com/messaging/streams): 这一页讲消息子系统的两个能力 `messaging.queue` 与 `messaging.stream` 到底差在哪里，以及三个生产级 Provider 的行为：RabbitMQ 的持久队列、手动确认、订阅方声明队列、广播队列与死信队列；Kafka 的幂等生产者、消费组位点、分区键有序、按时刻重放、预建主题与死信主题；Redis 的流与消费组、原位重试、超时回收、死信流与长度上限。
+- [队列与流](https://framework.docs.xihanfun.com/messaging/streams): 这一页讲消息子系统的两个能力 `messaging.queue` 与 `messaging.stream` 到底差在哪里，以及三个生产级 Provider 选型时要知道的行为：RabbitMQ 的订阅方声明队列、队尾重试、广播队列与死信队列；Kafka 的消费组位点、分区键有序、按时刻重放、预建主题与死信主题；Redis 的流与消费组、原位重试、超时回收、死信流与长度上限。
 
 ## 多协议暴露
 
@@ -114,19 +114,19 @@
 
 ## 定时任务
 
-- [集群与管理](https://framework.docs.xihanfun.com/scheduling/cluster): 这一页接着作业与计划讲两件事：一是运行时管理，用 `IJobScheduler` 登记、暂停、恢复、触发、取消作业，查运行历史，恢复改过的代码作业；二是多实例部署，引擎怎样轮询与抢占、`IJobStore` 共享与否的差别、三种领导选举、调度事件、配置与错误码。
+- [集群与管理](https://framework.docs.xihanfun.com/scheduling/cluster): 这一页接着作业与计划讲两件事：一是运行时管理，用 `IJobScheduler` 登记、暂停、恢复、触发、取消作业，查运行历史，恢复改过的代码作业；二是多实例部署，引擎怎样轮询与抢占、`IJobStore` 共享与否的差别、三种领导选举、调度事件与常用配置。
 - [作业与计划](https://framework.docs.xihanfun.com/scheduling/jobs): 这一章讲怎样在应用里按计划运行后台工作。
 
 ## 工作流
 
-- [活动与扩展](https://framework.docs.xihanfun.com/workflow/activities): 这一页讲工作流的「零件」与扩展点：19 个内置活动与它们的属性、条件与模板共用的表达式语言、节点失败后的重试 / 继续 / 补偿、故障原因与设计期诊断的本地化展示、怎样写自己的活动、引擎发出的事件、Provider 要实现的存储与实例锁契约、配置与错误码。
+- [活动与扩展](https://framework.docs.xihanfun.com/workflow/activities): 这一页讲工作流的「零件」与扩展点：19 个内置活动与它们的属性、条件与模板共用的表达式语言、节点失败后的重试 / 继续 / 补偿、故障原因与设计期诊断的本地化展示、怎样写自己的活动、引擎发出的事件、Provider 要实现的存储与实例锁契约、两种实现的对比与常用配置。
 - [定义与发布](https://framework.docs.xihanfun.com/workflow/definitions): 这一页讲工作流子系统的前半段：流程定义是什么模型、怎样启用引擎、怎样用构造器或 JSON 写出一份定义、怎样校验与发布、怎样管理版本与列出定义。
 - [实例与用户任务](https://framework.docs.xihanfun.com/workflow/instances): 这一页讲流程跑起来之后的事：怎样启动实例（含信号启动与定时启动）、怎样处理待办（认领、释放、退回、催办、会签阈值、截止与提醒）、怎样写自定义指派规则、实例在等什么又怎样被唤醒（书签、信号、外部任务）、怎样查询与控制实例。
 
 ## 对象存储
 
 - [分片、预签名与命名实例](https://framework.docs.xihanfun.com/object-storage/advanced): 这一页讲对象存储的进阶能力：只读一段的范围读取、大文件的分片上传与断点续传、让客户端不带凭据直接上传下载的预签名地址（S3 原生签名与宿主代收发）、服务端只发票不经手内容的大文件直传，以及一个应用同时用多个存储时的命名存储实例。
-- [读写与列举](https://framework.docs.xihanfun.com/object-storage/basics): 这一页讲对象存储的基本用法：容器与键的文法、怎样启用文件系统或 S3 实现、怎样写入、读取、删除和按前缀分页列举对象，两个实现的差异与错误码。
+- [读写与列举](https://framework.docs.xihanfun.com/object-storage/basics): 这一页讲对象存储的基本用法：容器与键的文法、怎样启用文件系统或 S3 实现、怎样写入、读取、删除和按前缀分页列举对象，以及两个实现的差异。
 
 ## 通用能力
 
@@ -138,7 +138,7 @@
 
 ## AI
 
-- [模型与对话](https://framework.docs.xihanfun.com/ai/chat): 这一页讲 AI 子系统的基础：框架为什么直接以 Microsoft.Extensions.AI 为线格式、怎样配置 OpenAI 兼容的 Provider 并按名字解析模型客户端、聊天入口 `IAIChat` 怎样把提示词、护栏与工具叠在模型调用之上、超时与取消怎样归因、配置与错误码。
+- [模型与对话](https://framework.docs.xihanfun.com/ai/chat): 这一页讲 AI 子系统的基础：框架为什么直接以 Microsoft.Extensions.AI 为线格式、怎样配置 OpenAI 兼容的 Provider 并按名字解析模型客户端、聊天入口 `IAIChat` 怎样把提示词、护栏与工具叠在模型调用之上，以及超时与取消怎样归因。
 - [工具与知识库](https://framework.docs.xihanfun.com/ai/tools): 这一页讲怎样让模型「做事」和「有依据」：`Expose.Ai` 把已有的操作契约变成模型可调用的工具，工具经完整管道执行、失败以 JSON 交给模型；知识库流水线把文档切块、嵌入、写入向量存储，检索后拼进提示词；`AI.VectorData` 把 `IKnowledgeStore` 适配到 `Microsoft.Ext…
 
 ## 插件
@@ -151,10 +151,10 @@
 
 - [Go SDK](https://framework.docs.xihanfun.com/sdks/go): framework-sdk-go 是 XiHan Spec 的 Go 实现：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时，以及 `caching.distributed@1` 远程 Provider 的插件侧。
 - [Java SDK](https://framework.docs.xihanfun.com/sdks/java): framework-sdk-java 是 XiHan Spec 的 Java 实现：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。
-- [PHP SDK](https://framework.docs.xihanfun.com/sdks/php): PHP SDK 是 XiHan Spec 的 PHP 实现，仓库在 XiHanFun/framework-sdk-php，Composer 包名 `xihanfun/xihan-framework`：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。
+- [PHP SDK](https://framework.docs.xihanfun.com/sdks/php): framework-sdk-php 是 XiHan Spec 的 PHP 实现，Composer 包名 `xihanfun/xihan-framework`：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。
 - [Python SDK](https://framework.docs.xihanfun.com/sdks/python): framework-sdk-python 是 XiHan Spec 的 Python 实现：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。
-- [Rust SDK](https://framework.docs.xihanfun.com/sdks/rust): Rust SDK 是 XiHan Spec 的 Rust 实现，仓库是 XiHanFun/framework-sdk-rust：提供原语层、清单、调用上下文、管道与操作契约，以及进程外插件运行时（cargo feature `plugin`），语义与线上编码按规范的 RFC。
-- [TypeScript SDK](https://framework.docs.xihanfun.com/sdks/typescript): TypeScript SDK 是 XiHan Spec 的 TypeScript 实现：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。
+- [Rust SDK](https://framework.docs.xihanfun.com/sdks/rust): framework-sdk-rust 是 XiHan Spec 的 Rust 实现：原语层、清单、调用上下文、管道与操作契约，以及进程外插件运行时（cargo feature `plugin`）。
+- [TypeScript SDK](https://framework.docs.xihanfun.com/sdks/typescript): framework-sdk-typescript 是 XiHan Spec 的 TypeScript 实现：原语层、清单、调用上下文、管道、操作契约与进程外插件运行时。
 
 ## 托管、部署、发布
 
@@ -247,7 +247,7 @@
 - [XiHan.Framework.Security.Jwt](https://framework.docs.xihanfun.com/packages/security-jwt): 认证的 JWT Provider：校验 HS256 对称密钥签名的 `Bearer` 令牌（签名、有效期、签发者、受众），把令牌映射为主体，提供 `security.authentication@1`。
 - [XiHan.Framework.Security.OpenIdConnect](https://framework.docs.xihanfun.com/packages/security-openidconnect): 认证的 OpenID Connect Provider：从签发者的发现文档与 JWKS 取签名密钥，校验 `Bearer` 令牌（非对称签名、签发者、受众、有效期），密钥轮换时按需刷新，提供 `security.authentication@1`。
 - [XiHan.Framework.Security.WebAuthn](https://framework.docs.xihanfun.com/packages/security-webauthn): 通行密钥（WebAuthn）的依赖方实现：生成注册与认证仪式的选项，按 RFC-0008「WebAuthn」的顺序核对浏览器交回的响应，提供 `security.webauthn@1`。
-- [XiHan.Framework.Testing](https://framework.docs.xihanfun.com/packages/testing): 测试基座：没有 HTTP 的内存测试宿主、可注入行为的特性桩、按能力 ID 文本构造清单与独立调用上下文的工具，以及可以切换成后端不可达的缓存包装。
+- [XiHan.Framework.Testing](https://framework.docs.xihanfun.com/packages/testing): 测试基座：没有 HTTP 的内存测试宿主、可注入行为的特性桩、按能力 ID 文本构造清单与独立调用上下文的工具，可以切换成后端不可达的缓存包装，以及把日志、Span 与指标收进内存的收集器。
 - [XiHan.Framework.Workflow.Abstractions](https://framework.docs.xihanfun.com/packages/workflow-abstractions): 工作流子系统的契约与引擎：定义模型与校验、定义目录、19 个内置活动、实例与书签、用户任务与外部任务、表达式语言、存储契约，以及经内核管道执行活动的引擎与到期书签轮询器。
 - [XiHan.Framework.Workflow.Database](https://framework.docs.xihanfun.com/packages/workflow-database): 工作流的数据库 Provider，提供 `workflow.execution@1`。
 - [XiHan.Framework.Workflow.InMemory](https://framework.docs.xihanfun.com/packages/workflow-inmemory): 工作流的默认实现，提供 `workflow.execution@1`：有界内存的定义、实例与书签存储，进程内实例锁，单进程轮询到期书签。

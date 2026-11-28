@@ -43,7 +43,7 @@ dotnet tool install --global XiHan.Framework.Cli --prerelease
 xihan version
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。不安装也可以从源码运行（在仓库根执行）：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。不安装也可以从源码运行（在仓库根执行）：
 
 ```bash
 dotnet run --project framework/src/XiHan.Framework.Cli -- pack --manifest framework/samples/SimpleApp/xihan.app.json --output ./artifacts/simple-app-deploy
@@ -63,7 +63,7 @@ xihan pack [--manifest <path>] [--output <dir>] [--only dockerfile,kustomize,com
 | `--output` | 清单所在目录下的 `deploy/` | 输出目录，产物整份覆盖写入（UTF-8 无 BOM、LF 换行） |
 | `--only` | 全部 | 逗号分隔的产物种类，不区分大小写；不认识的种类为 `CLI_VALIDATION_001`，退出码 64 |
 
-产物与清单字段的映射见[部署与打包](/deployment/pack)。写出的文件包括 `Dockerfile` 与 `Dockerfile.dockerignore`、`kustomize/`（Deployment、Service、ConfigMap、HPA、PDB、Lease 的 RBAC、Secret 示例与 kustomization）、`compose.yaml`、`aspire/XiHanAppHost.g.cs`，逐行输出写出的文件；Kafka、Nacos 这类依赖服务在 Kustomize 里只出 Secret 示例，不在集群里起服务。
+产物与清单字段的映射见[部署与打包](/deployment/pack)。写出的文件包括 `Dockerfile` 与 `Dockerfile.dockerignore`、`kustomize/`（Deployment、Service、ConfigMap、HPA、PDB、Lease 的 RBAC、Secret 示例与 kustomization）、`compose.yaml`、`aspire/XiHanAppHost.g.cs`，逐行输出写出的文件；Kafka、Nacos 这类依赖服务在 Kustomize 里只出 Secret 示例，不在集群里起服务。要嵌进 ConfigMap 的文件按宽松的 UTF-8 读：非法的字节换成 U+FFFD，不报错，它们是应用自己的文本，不在 RFC-0001「写出与转交」之内（ADR-0320）。
 
 ### graph、pipeline、operations、invoke
 
@@ -82,7 +82,7 @@ xihan orders create --name widget --amount 3
 xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则编号,…>] [--dry-run] [--report <文件>]
 ```
 
-工具当前没有登记任何规则集，所以任何来源版本都以 `CLI_VALIDATION_002` 失败，退出码 64。机制本身保留给之后的大版本升级（RFC-0020，`spec/migration/README.md`）：语法级 Roslyn 重写，不加载 MSBuild 工作区；先扫描收集跨文件事实，再按规则顺序改写回写，之后写生成文件、删除与改名；改不了的位置留 `// xihan-migrate(<规则编号>): <说明>` 标记；对已迁移的代码再跑一遍零改动；跳过 `bin/`、`obj/`、`.git/`、`.vs/`、`node_modules/`、`*.g.cs`、`*.Designer.cs`，不跟随符号链接与目录联接（链接可能指向 `--path` 之外，ADR-0221）。`--dry-run` 只出报告不写文件，`--report` 把 JSON 报告写到文件。
+工具当前没有登记任何规则集，所以任何来源版本都以 `CLI_VALIDATION_002` 失败，退出码 64。机制本身保留给之后的大版本升级（RFC-0020，`spec/migration/README.md`）：语法级 Roslyn 重写，不加载 MSBuild 工作区；先扫描收集跨文件事实，再按规则顺序改写回写，之后写生成文件、删除与改名；改不了的位置留 `// xihan-migrate(<规则编号>): <说明>` 标记；对已迁移的代码再跑一遍零改动；跳过 `bin/`、`obj/`、`.git/`、`.vs/`、`node_modules/`、`*.g.cs`、`*.Designer.cs`，不跟随符号链接与目录联接（链接可能指向 `--path` 之外，ADR-0221）。`--dry-run` 只出报告不写文件，`--report` 把 JSON 报告写到文件。源码按宽松的 UTF-8 读写，报告照写出器的缺省写出，同样不在「写出与转交」之内（ADR-0320）。
 
 ### mcp
 
@@ -91,17 +91,17 @@ xihan mcp [--path <项目目录>] [--locale <区域>]
 dnx XiHan.Framework.Cli@<版本> --yes -- mcp    # 不安装、按版本运行（编码助手配置里的写法）
 ```
 
-以 stdio 提供 MCP 服务（协议版本 `2025-06-18`），stdout 每行一条 JSON-RPC 消息，stdin 关闭即退出。工具内嵌一个最小的 XiHan 应用（内存本地化 + `Protocols.Mcp` + 三个只读、只暴露给 MCP 的操作），协议、`tools/list` 与 `tools/call` 都由 [Protocols.Mcp](./protocols-mcp) 处理；tool 的标题与描述按 `--locale`（或当前 UI 区域）取自工具的消息目录。服务名 `xihan-framework`。
+以 stdio 提供 MCP 服务（协议版本 `2025-06-18`），stdout 每行一条 JSON-RPC 消息，stdin 关闭即退出；stdin 按行严格解码成 UTF-8，一行里有非法的 UTF-8 时答复解析错误（-32700）、接着读下一行。工具内嵌一个最小的 XiHan 应用（内存本地化 + `Protocols.Mcp` + 三个只读、只暴露给 MCP 的操作），协议、`tools/list` 与 `tools/call` 都由 [Protocols.Mcp](./protocols-mcp) 处理；tool 的标题与描述按 `--locale`（或当前 UI 区域）取自工具的消息目录。服务名 `xihan-framework`。
 
 | tool | 输入 | 输出 |
 | --- | --- | --- |
 | `xihan_framework_info` | `name`：包 ID、短名（`Caching.Redis`）、文档页名（`caching-redis`）、清单 ID、特性类型名或能力 ID（可带 `@版本`）；不给时列出全部包 | 包：安装命令、环层、框架包 / 第三方包 / 共享框架依赖、每个特性的清单（种类与角色、提供与依赖的能力、绑定、配置节、管道中间件、操作、权限码、健康项）、读取的配置节、相关文档页；能力：提供者（含 `default` 角色）与依赖方 |
-| `xihan_framework_config` | `query`：配置节（含其下子节）、完整键路径（按名字展开的段任意匹配）、包、Options 类名，或键名与说明里的文字；不给时列出全部配置节 | 每个键的完整路径、类型、缺省值、是否必填、上下限或枚举取值、说明，以及按缺省值与必填示例写出的 appsettings 片段 |
+| `xihan_framework_config` | `query`：配置节（含其下子节）、完整键路径（按名字展开的段任意匹配）、包、Options 类名，或键名与说明里的文字；不给时列出全部配置节 | 每个键的完整路径、类型、缺省值、是否必填、上下限或枚举取值、说明，由 Provider 而不是节的 Options 类读取的键另带 `readBy`（读取它的类型全名，如 S3 的两个运营方开关），以及按缺省值与必填示例写出的 appsettings 片段 |
 | `xihan_framework_search` | `query`（空格分隔的词须同时出现）与 `limit`（1-50，缺省 10），或 `page`（仓库内路径、`guide/caching`、RFC 编号或包 ID） | 按相关度排序的文档页与摘录，或一页全文 |
 
 结果是结构化 JSON（`structuredContent` 与文本内容相同）。查不到时 `isError`，文本 `CLI_NOTFOUND_003: …` 带最接近的候选；检索既没给 `query` 也没给 `page`、或 `limit` 越界为 `CLI_VALIDATION_004`。
 
-数据随工具一起构建，与工具版本一致：包与特性清单、各 Options 读取的配置键（有测试逐条核对与代码一致），以及文档站、RFC 与约定、各包 README 的全文。包与特性清单（`Knowledge/catalog.json`）由 `XiHan.Framework.Cli.Tests` 从项目文件、`framework/README.md` 包表与各特性的 `Manifest` 生成，与代码不一致时 `KnowledgeCatalogTests` 失败，运行 `pwsh framework/scripts/Update-CliKnowledge.ps1` 重新生成；配置键索引（`Knowledge/configuration.json`）人工整理，改了 Options 后 `KnowledgeConfigurationTests` 失败，按失败信息改索引；文档与 README 在构建时嵌入程序集。`--path`（缺省当前目录）所在项目引用的 `XiHan.Framework.*` 版本与工具不同时，stderr 与服务端说明里提示改用 `dnx XiHan.Framework.Cli@<项目版本> --yes -- mcp`。
+数据随工具一起构建，与工具版本一致：包与特性清单、各 Options 与 Provider 读取的配置键（有测试逐条核对与代码一致），以及文档站、RFC 与约定、各包 README 的全文。包与特性清单（`Knowledge/catalog.json`）由 `XiHan.Framework.Cli.Tests` 从项目文件、`framework/README.md` 包表与各特性的 `Manifest` 生成，与代码不一致时 `KnowledgeCatalogTests` 失败，运行 `pwsh framework/scripts/Update-CliKnowledge.ps1` 重新生成；配置键索引（`Knowledge/configuration.json`）人工整理，改了 Options 或 Provider 带配置的构造读的键后 `KnowledgeConfigurationTests` 失败，按失败信息改索引，由 Provider 读取的键写上 `readBy`；文档与 README 在构建时嵌入程序集。`--path`（缺省当前目录）所在项目引用的 `XiHan.Framework.*` 版本与工具不同时，stderr 与服务端说明里提示改用 `dnx XiHan.Framework.Cli@<项目版本> --yes -- mcp`。
 
 ### setup
 
@@ -129,7 +129,7 @@ dnx XiHan.Framework.Cli@<版本> --yes -- setup --client claude    # 不安装�
 | `--check` | — | 核对配置与技能是否已就绪 |
 
 - 幂等：JSON 配置只替换本服务那一项，别的服务与顶层键原样保留，重复执行得到相同的文件；技能文件整份覆盖。
-- 要合并的配置文件读不了（带注释的 JSONC、顶层不是对象）时一个文件都不写，按 `--dry-run` 打印的片段手工合并。
+- 要合并的配置文件读不了（带注释的 JSONC、顶层不是对象、不是合法的 UTF-8）时一个文件都不写，按 `--dry-run` 打印的片段手工合并。配置按严格的 UTF-8 读（UTF-8 的 BOM 跳过），非法的字节序列不换成 U+FFFD，不会改掉用户文件里的字节。
 - 版本：数据随工具版本走，`--pin` 与项目引用的版本一致时，编码助手查到的就是项目在用的那一版。
 
 ## 行为与限制
@@ -150,7 +150,7 @@ dnx XiHan.Framework.Cli@<版本> --yes -- setup --client claude    # 不安装�
 | `migrate --fixers` 有不认识的规则编号 | `CLI_VALIDATION_003` | 64 |
 | `setup` 的 `--client` 或 `--mode` 不认识 | `CLI_VALIDATION_005` | 64 |
 | `setup` 找不到项目根 | `CLI_NOTFOUND_004` | 3 |
-| `setup` 要合并的配置文件读不了（不改动任何文件） | `CLI_VALIDATION_006` | 2 |
+| `setup` 要合并的配置文件读不了（含不是合法的 UTF-8，`reason` 为 `the file is not valid UTF-8`；不改动任何文件） | `CLI_VALIDATION_006` | 2 |
 | `pack` 进 ConfigMap 的配置文件里有带值的凭据（`detail` 列出键的路径，不带值；不写任何文件） | `CLI_VALIDATION_007` | 2 |
 | `setup --check` 未就绪（`detail` 列出各项） | `CLI_CONFLICT_001` | 5 |
 | `mcp` 在 stdin 关闭后 | — | 0 |

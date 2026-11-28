@@ -17,7 +17,7 @@
 
 ## 概述
 
-`OpenIdConnectSecurityFeature` 注册 `OpenIdConnectOptions`、元数据缓存 `OpenIdConnectMetadataCache`、`Bearer` 方案的 `OpenIdConnectAuthenticationHandler` 与 Authenticate 阶段的 `AuthenticationMiddleware`。签名密钥来自签发者 JWKS，支持 RS256、ES256 等非对称算法。
+`OpenIdConnectSecurityFeature` 注册 `OpenIdConnectOptions`、元数据缓存 `OpenIdConnectMetadataCache`、`Bearer` 方案的 `OpenIdConnectCredentialHandler` 与 Authenticate 阶段的 `AuthenticationMiddleware`。签名密钥来自签发者 JWKS，支持 RS256、ES256 等非对称算法。
 
 元数据按需取得：首次认证时取发现文档的 `issuer` 与 `jwks_uri`，再取 JWKS 的签名密钥并缓存，之后每隔 `RefreshInterval` 自动刷新；并发认证只发一次请求，其余等待同一结果。令牌的 `kid` 不在当前 JWKS 里时（签发者轮换了密钥）按需刷新一次再校验，两次按需刷新至少间隔 `MinimumRefreshInterval`，伪造的 `kid` 不会让签发者被反复请求。
 
@@ -35,23 +35,15 @@
 dotnet add package XiHan.Framework.Security.OpenIdConnect --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Standard;
 using XiHan.Framework.Security.OpenIdConnect;
-
-var builder = WebApplication.CreateBuilder(args);
 
 // Security.InMemory 让出认证，只保留授权
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
     .UseFeature<OpenIdConnectSecurityFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.Run();
 ```
 
 ## 配置
@@ -93,7 +85,7 @@ app.Run();
 | `OpenIdConnectOptions` | 上表各项（时长为 `TimeSpan`）；`DiscoveryPath`；`ResolveMetadataAddress()` 给出发现文档的最终地址 |
 | `OpenIdConnectMetadataCache` | 元数据缓存：`GetAsync`、`RefreshAsync`（受最短间隔限制）、`Current`；取不到元数据时 5 秒后再试 |
 | `OpenIdConnectMetadata` | 一份元数据：`Issuer`、`JwksUri`、`SigningKeys`、`RetrievedAt` |
-| `OpenIdConnectAuthenticationHandler` | `Bearer` 方案的处理器；`SchemeName` = `Bearer` |
+| `OpenIdConnectCredentialHandler` | `Bearer` 方案的处理器；`SchemeName` = `Bearer` |
 
 ## 使用示例
 
@@ -102,11 +94,7 @@ app.Run();
 ```csharp
 using System.Net;
 using Microsoft.Extensions.Logging;
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Profiles.Standard;
 using XiHan.Framework.Security.OpenIdConnect;
-
-var builder = WebApplication.CreateBuilder(args);
 
 var options = OpenIdConnectOptions.FromConfiguration(builder.Configuration);
 var http = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy("http://proxy.local:8080") }) { Timeout = options.BackchannelTimeout };
@@ -114,10 +102,6 @@ var http = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy("http://
 // 先登记：特性里的 TryAddSingleton 看到已有实例就让位
 builder.Services.AddSingleton(sp => new OpenIdConnectMetadataCache(options, http, TimeProvider.System, sp.GetRequiredService<ILoggerFactory>()));
 builder.AddXiHan(xihan => xihan.UseStandardProfile().UseFeature<OpenIdConnectSecurityFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.Run();
 ```
 
 令牌的声明按原始类型名进入主体：角色声明的类型要与 `XiHan:Security:RoleClaim` 一致，租户声明的类型要与 `XiHan:MultiTenancy:TenantClaim` 一致；签发者把角色放在其他类型的声明里时，调整 `RoleClaim` 或在签发者侧加声明映射。

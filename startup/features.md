@@ -32,7 +32,7 @@
 
 | 字段 | 必填 | 类型 | 含义 |
 | --- | --- | --- | --- |
-| `Id` | 是 | `string` | 清单 ID，`xihan.<领域>.<名称>`，应用内唯一，重复报 `KERNEL_CAPABILITY_005` |
+| `Id` | 是 | `string` | 清单 ID，`xihan.<领域>.<名称>`，全小写，应用内唯一，重复报 `KERNEL_CAPABILITY_005`；应用的业务包用自己的领域词（`xihan.shop.orders`），框架包按子系统与机制命名（`xihan.caching.redis`） |
 | `Package` | 否 | `string?` | 所属包 ID |
 | `Version` | 是 | `string` | 特性版本，SemVer |
 | `Primitives` | 是 | `int` | 依赖的原语层大版本，当前为 `1` |
@@ -77,7 +77,7 @@
 | `Permissions` | `string` 列表 | 权限码 |
 | `Health` | `string` 列表 | 健康条目名 |
 
-命令行宿主的 `graph` 命令、插件宿主与架构测试读取它，内核不据此注册任何东西：中间件、权限、操作仍要在 `Configure` 里经 `FeatureContext` 登记，两边应保持一致。`Health` 例外地有强约束：声明的每个健康条目都必须由同一个包实现并登记为 `IHealthContributor`，框架包的架构测试核对两边一致；应用不受这条测试约束，但建议同样声明。
+插件宿主与架构测试读取它，内核不据此注册任何东西，`graph` 命令也不打印它（只打印能力图谱）：中间件、权限、操作仍要在 `Configure` 里经 `FeatureContext` 登记，两边应保持一致。`Health` 例外地有强约束：声明的每个健康条目都必须由同一个包实现并登记为 `IHealthContributor`，框架包的架构测试核对两边一致；应用不受这条测试约束，但建议同样声明。
 
 ## FeatureContext
 
@@ -94,6 +94,7 @@
 | `AddStartupCheck(Action<IServiceProvider>)` | 登记要等容器建好才能做的装配核对，在任何特性启动之前执行，抛出即终止启动，见[生命周期与健康](/startup/lifecycle) |
 | `GetBinding(name)`、`FindBinding(name)` | 读取宿主解析出的资源绑定，后者返回 `Maybe<BindingValue>` |
 | `Pipeline`、`Permissions`、`Operations`、`Bindings` | 底层的管道构建器、权限表、操作登记表与绑定表 |
+| `ServiceBindingRoot` | 应用经 `UseServiceBindingRoot` 指定的 Service Binding 根目录，没有指定时为 `null`（取环境变量 `SERVICE_BINDING_ROOT`）；装配之后还要按同一套来源解析绑定的特性用它，如插件宿主 |
 
 ## 最小示例
 
@@ -222,7 +223,7 @@ app.Run();
 xihan.shop.orders 1.0.0
   requires kernel.hosting@1 -> xihan.kernel.core
   requires security.authorization@1 -> xihan.security.inmemory
-  requires messaging.queue@1 -> xihan.messaging.inmemory
+  requires messaging.queue@1? -> xihan.messaging.inmemory
 ```
 
 不带凭据调用 `POST /orders`，Authorize 阶段按契约的 `Permission` 判定，返回 401、错误码 `SECURITY_DENIED_001`；在 `XiHan:Security:InMemory` 下配置一个持有 `orders.write` 的主体后，带 `Authorization: ApiKey <值>` 再调用得到 201 与订单 JSON。配置写法见[授权与权限](/security/authorization)。
@@ -260,14 +261,6 @@ context.Services.AddMessageHandler<OrderPlacedHandler>(Topic);
 ### 特性一定要有无参构造函数吗
 
 `UseFeature<T>()` 需要，因为内核要自己创建实例。需要构造参数（比如按环境传选项）时，自己创建后用 `UseFeature(instance)` 加入。注意特性实例在容器建好之前就存在，构造函数里不能依赖容器服务；运行期依赖在 `IHostedFeature.StartAsync` 的 `IServiceProvider` 里取。
-
-### 清单 ID 怎么取
-
-文法是 `xihan.<领域>.<名称>`，全小写。应用的业务包用自己的领域词，如 `xihan.shop.orders`；框架包按子系统与机制命名，如 `xihan.caching.redis`。ID 在一个应用里唯一，也是日志、图谱与管道归属里识别这个特性的名字。
-
-### `Contributes` 不写会怎样
-
-装配不受影响，`Configure` 里登记的东西照常生效。少的是可见性：`graph` 命令看不到你的权限与操作，插件宿主与架构测试也无法核对。建议声明，保持与 `Configure` 一致。
 
 ### 一个包可以有多个特性吗
 

@@ -30,10 +30,11 @@
 Declared → Resolved → Configured → Started → Ready ⇄ Degraded
                                       │        │        │
                                       └────────┴────────┴──→ Draining → Stopped
+Started → Degraded（启动完成时缺少可选依赖，不经 Ready）
 除 Stopped 与 Failed 外的任何状态 → Failed；Failed → Resolved（重新装配）
 ```
 
-`Ready` 与 `Degraded` 统称可服务（`IsServing()`），`Stopped` 与 `Failed` 是终态（`IsTerminal()`）。应用处于可服务状态时才接收调用，否则 `App.InvokeAsync` 拒绝，ASP.NET Core 宿主返回 503、错误码 `KERNEL_UNAVAILABLE_001`。
+`Ready` 与 `Degraded` 统称可服务（`IsServing()`）；终态只有 `Stopped`（`IsTerminal()`），`Failed` 还能回到 `Resolved`。应用处于可服务状态时才接收调用，否则 `App.InvokeAsync` 拒绝，ASP.NET Core 宿主返回 503、错误码 `KERNEL_UNAVAILABLE_001`。
 
 ## 应用状态怎样聚合
 
@@ -59,15 +60,24 @@ Declared → Resolved → Configured → Started → Ready ⇄ Degraded
 4. 停止按逆拓扑顺序进行：依赖者先停，被依赖者后停，停止期间依赖仍可用。每个特性进入 `Draining`，调用 `StopAsync`，完成后进入 `Stopped`。
 5. 停止超时记为 `KERNEL_HOSTING_003`，抛出异常记为失败；两者都不中断其余特性的停止。
 
+### 与其他宿主服务的先后
+
+内核在宿主的 `StartingAsync` 阶段启动应用，在 `StoppedAsync` 阶段停止应用。通用宿主先跑完全部 `StartingAsync`，才调用任何宿主服务的 `StartAsync`；所有 `StopAsync` 都返回之后，才调用 `StoppedAsync`。所以：
+
+- 应用自己登记的普通宿主服务（包括 `BackgroundService`）开始时，启动核对已经通过，特性都已就绪；这和登记在 `AddXiHan` 之前、之后还是由特性登记无关，宿主并发启停时也一样。
+- 停止时这些宿主服务先停，特性后停，它们停止期间仍能用框架的能力。
+- 启动核对不过时，它们一个都不会开始。
+- 宿主服务的 `StartAsync` 排在特性之后，特性启动时要用到的准备工作不能放在这里。改成登记在 `AddXiHan` 之前的 `IHostedLifecycleService.StartingAsync`，或者做成特性。
+
+常驻的后台循环可以直接写成 `BackgroundService`；要随特性的拓扑顺序启停、参与特性状态与健康的，实现 `IHostedFeature`；到点执行的工作用[作业调度](/scheduling/jobs)。
+
 ## 最小示例
 
 只在启动时建立连接、停止时释放的特性实现 `IHostedFeature`：
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using XiHan.Framework.Kernel;
 using XiHan.Framework.Kernel.Hosting;
-using XiHan.Framework.Primitives;
 using XiHan.Framework.Primitives.Manifests;
 
 namespace Shop.Reports;
@@ -76,16 +86,8 @@ public sealed class ReportsFeature : IHostedFeature
 {
     private ReportWarmer? _warmer;
 
-    public Manifest Manifest { get; } = new()
-    {
-        Id = "xihan.shop.reports",
-        Version = "1.0.0",
-        Primitives = 1,
-        Stability = Stability.Preview,
-        Kind = ManifestKind.Capability,
-        Requires = [new CapabilityRequirement(KernelCapabilities.Hosting, KernelCapabilities.Version)],
-        Entry = typeof(ReportsFeature).FullName,
-    };
+    // 清单与普通特性相同（Id 为 xihan.shop.reports，只依赖 kernel.hosting），字段见「特性与清单」
+    public Manifest Manifest { get; } = new() { /* ... */ };
 
     public void Configure(FeatureContext context) => context.Services.AddSingleton<ReportWarmer>();
 
@@ -109,18 +111,11 @@ public sealed class ReportWarmer
 }
 ```
 
-把它加进任一宿主（`UseFeature<ReportsFeature>()`），运行后 `curl -s localhost:5000/health/ready` 的 `features` 里出现 `{ "id": "xihan.shop.reports", "state": "Ready" }`。让 `WarmUpAsync` 抛出异常再启动，缺省策略下进程退出并记录 `KERNEL_HOSTING_002`；让它 `await Task.Delay(Timeout.Infinite, cancellationToken)` 则在 `StartTimeoutSeconds` 后以同一错误码失败。
+把它加进任一宿主（`UseFeature<ReportsFeature>()`），运行后健康详情端点（`MapXiHanHealthDetails()` 映射的 `/health/details`，见下文「探针端点」）的 `features` 里出现 `{ "id": "xihan.shop.reports", "state": "Ready" }`；`/health/ready` 只给 `status` 与 `state`。让 `WarmUpAsync` 抛出异常再启动，缺省策略下进程退出并记录 `KERNEL_HOSTING_002`；让它 `await Task.Delay(Timeout.Infinite, cancellationToken)` 则在 `StartTimeoutSeconds` 后以同一错误码失败。
 
 ## 内核选项
 
-配置节 `XiHan:Kernel`（`KernelOptions`）：
-
-| 键 | 类型 | 缺省 | 说明 |
-| --- | --- | --- | --- |
-| `StartTimeoutSeconds` | 正数 | `30` | 每个特性 `StartAsync` 的超时 |
-| `StopTimeoutSeconds` | 正数 | `30` | 每个特性 `StopAsync` 的超时；部署到 Kubernetes 时与 `terminationGracePeriodSeconds` 对齐 |
-| `FailurePolicy` | `TerminateStartup` / `IsolateFeature` | `TerminateStartup` | 特性启动失败时的处理 |
-| `UseBuiltInMiddleware` | 布尔 | `true` | 是否登记内核内置中间件（Observe、截止时间、Resilience、Validate） |
+启动与停止的超时和失败策略在配置节 `XiHan:Kernel`（`KernelOptions`），下面写出的是缺省值；完整的键表见 [Kernel 包参考](/packages/kernel#配置)。
 
 ```json
 {
@@ -134,7 +129,7 @@ public sealed class ReportWarmer
 }
 ```
 
-非法值（非正数、拼错的枚举名）在构建应用时抛出 `ArgumentException`。代码里用 `AppBuilder.UseOptions(new KernelOptions { ... })` 覆盖配置，属性名是 `StartTimeout`、`StopTimeout`（`TimeSpan`）、`FailurePolicy`、`UseBuiltInMiddleware`。运行期从容器取 `App.Options` 可读到生效的值。
+非法值（非正数、拼错的枚举名）在构建应用时抛出 `ArgumentException`。部署到 Kubernetes 时把 `StopTimeoutSeconds` 与 `terminationGracePeriodSeconds` 对齐。代码里用 `UseOptions` 覆盖配置的写法见[装配入口](/startup/bootstrap#用代码覆盖内核选项)；运行期从容器取 `App.Options` 可读到生效的值。
 
 ## 失败策略
 
@@ -177,7 +172,7 @@ public void Configure(FeatureContext context)
 | `CheckedAt`、`Duration` | 检查时刻与耗时 |
 | `Data` | 名字到标量（字符串、布尔、数值或空）的字典，如已用量与上限 |
 
-`Check()` 必须立即返回。连接类检查用内核的 `PeriodicHealthContributor`：构造时给名字、探针委托（返回 `ValueTask<Result>`）、间隔、`TimeProvider` 与 `ILoggerFactory`，它在后台按间隔执行探针、缓存最近一次结果，`Check()` 只读缓存；探针失败或抛异常记为 `KERNEL_UNAVAILABLE_005` 并报 `Degraded`，恢复后报 `Ready`。框架的 Provider 都按这个方式实现，探测间隔由各自配置节的 `HealthProbeIntervalSeconds` 决定（缺省 15 秒）。
+`Check()` 必须立即返回。连接类检查用内核的 `PeriodicHealthContributor`：构造时给名字、探针委托（返回 `ValueTask<Result>`）、间隔、`TimeProvider` 与 `ILoggerFactory`，它在后台按间隔执行探针、缓存最近一次结果，`Check()` 只读缓存；探针返回的失败结果原样作为条目的错误，抛出异常或超时记为 `KERNEL_UNAVAILABLE_005`，两种情况都报 `Degraded`，恢复后报 `Ready`。框架的 Provider 都按这个方式实现，探测间隔由各自配置节的 `HealthProbeIntervalSeconds` 决定（缺省 15 秒）。
 
 同步计算的条目直接实现接口：
 
@@ -207,7 +202,7 @@ public sealed class ExportQueueHealth(ExportQueue queue) : IHealthContributor
 }
 ```
 
-在特性的 `Configure` 里登记 `context.Services.AddSingleton<IHealthContributor, ExportQueueHealth>()`，并把条目名写进清单的 `Contributes.Health`。框架包的架构测试强制两边一致；应用不受此测试约束，但建议同样声明，`graph` 命令会把它列出来。
+在特性的 `Configure` 里登记 `context.Services.AddSingleton<IHealthContributor, ExportQueueHealth>()`，并把条目名写进清单的 `Contributes.Health`。框架包的架构测试强制两边一致；应用不受此测试约束，但建议同样声明。
 
 ## 探针端点
 
@@ -219,29 +214,11 @@ public sealed class ExportQueueHealth(ExportQueue queue) : IHealthContributor
 | `/health/ready` | 应用处于 `Ready` 或 `Degraded` | readinessProbe |
 | `/health/live` | 应用不是 `Failed` | livenessProbe |
 
-通过返回 200、`status` 为 `pass`，否则 503、`status` 为 `fail`。探针只给 `status` 与 `state`；每个特性与每个健康条目的详情由经管道、能加访问要求的 `MapXiHanHealthDetails()`（`/health/details`）给出（ADR-0209）：
-
-```json
-{
-  "status": "pass",
-  "state": "Ready",
-  "features": [
-    { "id": "xihan.localization.inmemory", "state": "Ready" },
-    { "id": "xihan.protocols.http", "state": "Ready" }
-  ],
-  "contributions": []
-}
-```
-
-特性失败时该项多一个 `error` 字段给出错误码；健康条目带说明、检查时刻、耗时与数据时，以 `description`、`checkedAt`、`durationMs`、`data` 字段输出，没有的省略。前缀可改：`app.MapXiHanHealth("/internal/health")`。
+通过返回 200、`status` 为 `pass`，否则 503、`status` 为 `fail`。探针只给 `status` 与 `state`；每个特性与每个健康条目的详情由经管道、能加访问要求的 `MapXiHanHealthDetails()`（`/health/details`）给出（ADR-0209），响应体的字段与访问要求的写法见 [ASP.NET Core 宿主](/web/hosting#探针)。前缀可改：`app.MapXiHanHealth("/internal/health")`。
 
 不经 HTTP 时，从容器取 `App` 调用 `App.Health()` 得到同样的 `HealthSnapshot`（`Started`、`Ready`、`Live` 三个布尔加 `State`、`Features`、`Contributions`）；命令行宿主没有探针端点，由进程退出码表达结果。探针的 Kubernetes 配置与停机宽限见 [Kubernetes](/deployment/kubernetes)。
 
 ## 常见问题
-
-### 我的特性只注册服务，要不要实现 `IHostedFeature`
-
-不要。只实现 `IFeature` 的特性在启动阶段直接进入 `Ready`，没有超时也没有失败风险。只有确实需要在启动时做 I/O（连接、预热、订阅）或在停止时释放资源的特性才实现 `IHostedFeature`。
 
 ### `StartAsync` 里能用作用域服务吗
 

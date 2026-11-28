@@ -2,7 +2,7 @@
 
 # 读写与列举
 
-这一页讲对象存储的基本用法：容器与键的文法、怎样启用文件系统或 S3 实现、怎样写入、读取、删除和按前缀分页列举对象，两个实现的差异与错误码。读完后，我们能在应用里把上传的文件存成对象并按键取回。前置知识是[特性与清单](/startup/features)、[端点里使用框架](/web/endpoints)与[结果与错误处理](/web/errors)。
+这一页讲对象存储的基本用法：容器与键的文法、怎样启用文件系统或 S3 实现、怎样写入、读取、删除和按前缀分页列举对象，以及两个实现的差异。读完后，我们能在应用里把上传的文件存成对象并按键取回。前置知识是[特性与清单](/startup/features)、[端点里使用框架](/web/endpoints)与[结果与错误处理](/web/errors)。
 
 ## 为什么需要
 
@@ -26,18 +26,15 @@
 
 ## 启用
 
-`Profiles.Full` 已装配文件系统存储；其他情况显式加入：
+`Profiles.Full` 已装配文件系统存储；其他情况显式加入，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多一个 `using` 与一行 `UseFeature`：
 
 ```bash
 dotnet add package XiHan.Framework.ObjectStorage.FileSystem --prerelease
 ```
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.ObjectStorage.FileSystem;
-using XiHan.Framework.Profiles.Standard;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
     .UseFeature<FileSystemObjectStorageFeature>());
@@ -79,31 +76,25 @@ builder.AddXiHan(xihan => xihan.UseFullProfile().UseFeature<S3ObjectStorageFeatu
 | 标识 | 规则 | 例子 |
 | --- | --- | --- |
 | 容器 `ContainerName` | `^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`，与 S3 桶名兼容 | `invoices` |
-| 键 `BlobKey` | `/` 分段，1 到 1024 个字符；每段非空、不是 `.` 或 `..`；不含空白、控制字符与 `\`；首段不是 `.xihan`（保留给框架）；区分大小写 | `2026/10/inv-1.pdf` |
-| 自定义元数据 | 名 `^[a-z0-9][a-z0-9-]{0,63}$`；值不含控制字符（含换行）；名与值合计不超过 2048 个 UTF-8 字节（`BlobPutOptions.MaxMetadataBytes`，与 S3 一致） | `uploaded-by` |
-| 内容类型 | 媒体类型 `type/subtype`，可带 `;` 起头的参数（可打印 ASCII），1 到 255 个字符；`BlobPutOptions.IsValidContentType` 判定 | `text/plain; charset=utf-8` |
+| 键 `BlobKey` | `/` 分段，按 UTF-8 编码后 1 到 1024 字节（`BlobKey.MaxBytes`，与 S3 一致：全是汉字的键最多 341 个字）；每段非空、不是 `.` 或 `..`；不含空白、控制字符、`\` 与孤立的代理项（成对的代理项即平面以外的字符照常合法）；首段不是 `.xihan`（保留给框架）；区分大小写 | `2026/10/inv-1.pdf` |
+| 列举的前缀 `BlobQuery.Prefix` | 字符与字节上限同键，同样不含孤立的代理项；可以为空、可以以 `/` 结尾，对各段不作要求，不受保留前缀限制；`BlobKey.IsValidPrefix` 判定 | `2026/10/` |
+| 自定义元数据 | 名 `^[a-z0-9][a-z0-9-]{0,63}$`；值不含控制字符（含换行）与孤立的代理项（成对的照常合法，ADR-0322）；名与值合计不超过 2048 个 UTF-8 字节（`BlobPutOptions.MaxMetadataBytes`，与 S3 一致）；非 ASCII 字符与首尾的空格照常合法，S3 上照 RFC 2047 编码存取、读回仍是原值（见 [ObjectStorage.S3](/packages/objectstorage-s3#行为与限制)，ADR-0333）；Provider 可能以 `OBJECTSTORAGE_VALIDATION_008`（存储按自己的计法嫌元数据太大）或 `OBJECTSTORAGE_VALIDATION_009`（存储会把值存成另一个值，S3 上是整个为 encoded-word 形状的 ASCII 值）拒收写入（ADR-0343） | `uploaded-by` |
+| 内容类型 | 媒体类型 `type/subtype`，之后可跟若干个参数（RFC 9110）：每个 `;` 两侧可以有空格（不收制表符），参数可以为空，所以 `text/plain;`、结尾多出的 `;` 与连续的 `;` 都合法；不为空的参数是不含 `;` 的可打印 ASCII 与空格，引号不解析；整串不以空格结尾（HTTP 的字段值不含首尾空白，经请求头存取内容类型的存储与地址都存不住结尾的空格），所以 `text/plain ;`、`text/plain; charset=utf-8 ;` 合法，`text/plain `、`text/plain; `、`text/plain; charset=utf-8 ` 不合法；1 到 255 个字符（只有 ASCII，字符数就是字节数）；`BlobPutOptions.IsValidContentType` 判定。存储原样存取，S3 上写不出原值的写法见 [ObjectStorage.S3](/packages/objectstorage-s3#配置) | `text/plain; charset=utf-8` |
 
-`ContainerName` 与 `BlobKey` 用构造或显式转换从 `string` 创建，不合法时抛出 `ArgumentException`，不会进入 Provider（内容类型与自定义元数据不合法时 `BlobPutOptions` 同样抛出）；`default` 值不是合法标识，读 `Value` 抛 `InvalidOperationException`。来自用户输入的键先用 `BlobKey.IsValid` 判断。
+`ContainerName` 与 `BlobKey` 用构造或显式转换从 `string` 创建，不合法时抛出 `ArgumentException`，不会进入 Provider（内容类型与自定义元数据不合法时 `BlobPutOptions` 同样抛出）；`default` 值不是合法标识，读 `Value` 抛 `InvalidOperationException`。来自用户输入的键先用 `BlobKey.IsValid` 判断：它也拒收孤立的代理项（不在一对之中的 U+D800–U+DFFF 码元），这种文本宽松编码成 UTF-8 时换成 U+FFFD，两个不同的键会落到同一个对象上；用户给的文件名更稳的做法是不当键用，自己生成键（日期加 ID），把原文件名放进自定义元数据或业务表。
 
 首段是 `.xihan` 的键（`BlobKey.ReservedSegment`，`.xihan` 本身与 `.xihan/…`，区分大小写）保留给框架自己的对象，例如 S3 的条件写入探测键 `.xihan/probe/conditional-write`：业务写不进、读不到、删不掉，各存储列举时跳过存储里已有的这类对象，所以它们不会混进业务列举。以 `.xihan` 开头的查询前缀不报错，列举结果总是空的。
 
 ## 最小示例
 
-两个端点：`PUT /files/{name}` 把请求体存成对象，`GET /files/{**key}` 把对象流回客户端。失败结果交给宿主写成 Problem Details：
+两个端点：`PUT /files/{name}` 把请求体存成对象，`GET /files/{**key}` 把对象流回客户端，失败结果交给宿主写成 Problem Details。按上一节装配 `FileSystemObjectStorageFeature` 后，把它们写在 `app.UseXiHan()` 之后：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
+using XiHan.Framework.Kernel.Pipeline;
 using XiHan.Framework.ObjectStorage.Abstractions.Blobs;
 using XiHan.Framework.ObjectStorage.Abstractions.Keys;
-using XiHan.Framework.ObjectStorage.FileSystem;
 using XiHan.Framework.Primitives;
-
-var builder = WebApplication.CreateBuilder(args);
-builder.AddXiHan(xihan => xihan.UseFeature<FileSystemObjectStorageFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
 
 app.MapPut("/files/{name}", async (string name, HttpContext http, IBlobStore store, CancellationToken ct) =>
 {
@@ -149,8 +140,6 @@ app.MapGet("/files/{**key}", async (string key, HttpContext http, IBlobStore sto
     http.Response.RegisterForDisposeAsync(blob);
     return Results.Stream(blob.Content, blob.Metadata.ContentType);
 });
-
-app.Run();
 ```
 
 运行后：`PUT /files/a.txt` 带正文返回 `{ "eTag": "…", "length": N }`，磁盘上出现 `<RootPath>/uploads/data/inbox/a.txt` 与 `meta/inbox/a.txt.json`；再 `PUT` 一次同名文件得到 409 的 Problem Details，`code` 是 `OBJECTSTORAGE_CONFLICT_001`；`GET /files/inbox/a.txt` 以原内容类型流回正文，不存在的键得到 404（`OBJECTSTORAGE_NOTFOUND_001`）。
@@ -180,6 +169,8 @@ for (var i = 0; i < results.Count; i++)
 ```
 
 不覆盖写入在两个实现上都是原子的：多个写入方同时以 `Overwrite = false` 写同一个新键，只有一个成功，其余 `OBJECTSTORAGE_CONFLICT_001`。
+
+写入结果里的最后修改时间是 Provider 记下的写入时刻，不保证与之后读出的相同：文件系统存储存进元数据的就是它；S3 的写入应答不带修改时间，取本机收到应答时的时钟，`GetAsync`、`HeadAsync` 与列举交出的是服务记下的值（RFC-0012「契约」，ADR-0313）。要以存储为准的修改时间，写完再 `HeadAsync`。
 
 ## 读取
 
@@ -232,62 +223,17 @@ S3 的列举条目只有键、长度、`ETag` 与修改时间，内容类型为�
 | 原子性 | 先写同目录临时文件再原子替换；不覆盖写入在 Linux 与 macOS 上先独占创建占位文件、再把内容替换上去，在 Windows 上不替换地改名 | 服务端保证；不覆盖写入带 `If-None-Match: *`，服务是否认它先探明（启动时探一次，没探明就后台重试，探明之前不覆盖写入返回 `OBJECTSTORAGE_UNAVAILABLE_004`） |
 | `ETag` | 内容的 SHA-256 | 服务端给出 |
 | 配额 | `MaxTotalBytes`（缺省 1 GiB）、`MaxBlobBytes`（缺省 256 MiB），超限 `OBJECTSTORAGE_UNAVAILABLE_002` | 无，由桶策略管理 |
-| 健康项 | `objectstorage.filesystem.capacity`：用量达到总配额为 Degraded | `objectstorage.s3.connection`：按 `HealthProbeIntervalSeconds`（缺省 15 秒）重探连通性，并入条件写入的状态（连不上 Degraded；不认，以及启动之后才被拒绝或缺桶 Failed） |
+| 健康项 | `objectstorage.filesystem.capacity`：用量达到总配额为 Degraded | `objectstorage.s3.connection`：按 `HealthProbeIntervalSeconds`（缺省 15 秒）重探连通性，并入条件写入的状态（连不上 Degraded；不认，启动之后才被拒绝或缺桶，以及探测的发起累计 10 次缺上传标识、不再探测之后 Failed） |
 | 预签名 | 宿主代收发 | 原生，客户端直连 |
 | AOT | 兼容 | 不兼容（AWS SDK 基于运行时反射） |
 
 文件系统存储单进程正确：启动时扫描目录得到已用量，之后在进程内计量，多个进程共享同一目录时配额只是近似。
 
-S3 的不覆盖写入靠服务端的条件写入：不认条件写入的兼容服务、被拒的凭据、不存在的探测桶在启动时即启动失败（配置问题要早暴露）；只有启动时连不上照常启动，探明之前不覆盖写入返回 `OBJECTSTORAGE_UNAVAILABLE_004`；之后才探明不认的不覆盖写入一律 `OBJECTSTORAGE_UNAVAILABLE_003`。阿里云 OSS、腾讯云 COS、Cloudflare R2 也只用这一个包，不为各家的私有禁止覆盖头做适配：它们是否认标准的 `If-None-Match: *` 要在接入前实测（缺省的条件写入探测即实测，或照 [ObjectStorage.S3](/packages/objectstorage-s3#云厂商的兼容服务) 用 curl 发两次条件写入），不认就关 `ConditionalWrites`——关掉后这个存储上 `Overwrite = false` 的写入一律 `OBJECTSTORAGE_UNAVAILABLE_003`，「只在不存在时写入」的业务要改用不冲突的键或覆盖写入。
-
-## 错误码
-
-| 错误码 | 含义 |
-| --- | --- |
-| `OBJECTSTORAGE_NOTFOUND_001` | 对象不存在 |
-| `OBJECTSTORAGE_NOTFOUND_002` | 分片上传不存在或已结束 |
-| `OBJECTSTORAGE_NOTFOUND_003` | 命名存储实例不存在 |
-| `OBJECTSTORAGE_VALIDATION_001` | 读取范围的起点不在对象内 |
-| `OBJECTSTORAGE_VALIDATION_002` | 完成分片上传时的分片清单不合法 |
-| `OBJECTSTORAGE_VALIDATION_003` | 命名存储实例的定义不合法（Provider 未登记或设置不合法） |
-| `OBJECTSTORAGE_VALIDATION_004` | 缺省存储的能力选择不一致：被要求的分片上传或预签名与对象存储不在同一存储（装配时抛出，启动失败） |
-| `OBJECTSTORAGE_VALIDATION_005` | 列举的页大小不在 1 到 1000 之间（HTTP 400） |
-| `OBJECTSTORAGE_VALIDATION_006` | 宿主直传端点：签名没有限定内容类型，请求的 `Content-Type` 不合内容类型文法（HTTP 400，不写入） |
-| `OBJECTSTORAGE_DENIED_001` | 预签名地址无效或已过期 |
-| `OBJECTSTORAGE_DENIED_002` | 条件写入探测被存储拒绝（S3：凭据无效、只读或无权写探测键；启动或建实例时即失败，启动之后才被拒时健康项 Failed、后台照常重试） |
-| `OBJECTSTORAGE_CONFLICT_001` | 对象已存在且不允许覆盖 |
-| `OBJECTSTORAGE_UNAVAILABLE_001` | 对象存储不可达或 IO 失败，`reason` 只写异常类型的全名，完整异常进日志 |
-| `OBJECTSTORAGE_UNAVAILABLE_002` | 配额或单对象大小超限 |
-| `OBJECTSTORAGE_UNAVAILABLE_003` | 不覆盖写入在本存储上无法保证：S3 兼容服务不认条件写入，或存储关闭了条件写入（`ConditionalWrites = false`） |
-| `OBJECTSTORAGE_UNAVAILABLE_004` | 不覆盖写入暂不可用：S3 兼容服务是否认条件写入尚未确认（HTTP 503，探测通过后自动恢复） |
-
-HTTP 宿主按错误码的类别段映射状态码，见[结果与错误处理](/web/errors)。标识不合法属于编程错误，构造时抛出 `ArgumentException`。
-
-## 常见问题
-
-### 开发环境没有 S3 怎么办
-
-默认实现就是文件系统，不需要任何外部服务；`Profiles.Full` 已装配。要和生产一样走 S3 协议时本地跑一个 MinIO，`ServiceUrl` 指向它、`ForcePathStyle` 为 `true`。
-
-### 文件名是用户给的，能直接当键吗
-
-先 `BlobKey.IsValid` 判断，不合法的直接拒绝；更稳的做法是自己生成键（日期加 ID），把原文件名放进自定义元数据或业务表。键不能含 `\`、空白与控制字符，也不能以 `.xihan` 开头。
-
-### 怎样「只在不存在时写入」
-
-`BlobPutOptions.Overwrite = false`，已存在返回 `OBJECTSTORAGE_CONFLICT_001`。两个实现都保证并发下只有一个成功；S3 兼容服务要认条件写入，不认的服务上这个选项一律失败，改用不冲突的键。
-
-### 读取大文件会不会占满内存
-
-`GetAsync` 返回的是流，边读边写响应即可，不要用 `ReadAllBytesAsync`；记得释放 `BlobContent`。只需一段时传 `BlobRange`，见下一页。
-
-### 删除不存在的对象算失败吗
-
-不算。`DeleteAsync` 的逐项结果 `Outcome` 为 `false` 表示本来就不存在，只有 IO 或服务错误才带错误；重复删除是幂等的。
+S3 的不覆盖写入靠服务端的条件写入（`If-None-Match: *`），服务是否认它由启动时的探测确认：探明不认、凭据被拒或探测桶不存在即启动失败，只有连不上照常启动，细则见[条件写入探测](/packages/objectstorage-s3#条件写入探测)。阿里云 OSS、腾讯云 COS、Cloudflare R2 也只用这一个包，是否认条件写入要在接入前实测，不认就关 `ConditionalWrites`：关掉后这个存储上 `Overwrite = false` 的写入一律 `OBJECTSTORAGE_UNAVAILABLE_003`，「只在不存在时写入」的业务要改用不冲突的键或覆盖写入，见[云厂商的兼容服务](/packages/objectstorage-s3#云厂商的兼容服务)。
 
 ## 相关包与下一步
 
-- [ObjectStorage.Abstractions](/packages/objectstorage-abstractions)：契约、标识与错误码
+- [ObjectStorage.Abstractions](/packages/objectstorage-abstractions)：契约、标识与[错误码](/packages/objectstorage-abstractions#错误码)
 - [ObjectStorage.FileSystem](/packages/objectstorage-filesystem)：默认实现、布局与配额
 - [ObjectStorage.S3](/packages/objectstorage-s3)：S3 与兼容服务、条件写入探测
 - 下一步：[分片、预签名与命名实例](/object-storage/advanced)

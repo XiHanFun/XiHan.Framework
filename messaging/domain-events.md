@@ -14,12 +14,12 @@
 | --- | --- |
 | `IDomainEvent` | 领域事件接口，只有 `OccurredAt`；事件通常是 `record` |
 | `DomainEventBuffer` / `IHasDomainEvents` | 聚合用缓冲收集事件并经 `DomainEvents` 暴露、`ClearDomainEvents()` 清空；缓冲有容量上限（缺省 256） |
-| `AddDomainEvent<TEvent>(topic, type, info, subject)` | 登记一种事件的主题、CloudEvents `type`、源生成的 `JsonTypeInfo<TEvent>` 与可选的 `subject` 选择器；首次调用时注册 `IDomainEventDispatcher` |
+| `AddDomainEvent<TEvent>(topic, type, info, subject)` | 登记一种事件的主题、CloudEvents `type`、源生成的 `JsonTypeInfo<TEvent>`（事件序列化成信封的 `Data` 时不走反射、兼容 Native AOT，事件类型要写进 `[JsonSerializable]` 上下文，见[JSON 序列化与 Native AOT](/common/serialization)）与可选的 `subject` 选择器；首次调用时注册 `IDomainEventDispatcher` |
 | `IDomainEventDispatcher` | 持久化定义的派发契约，由消息子系统实现，首次 `AddDomainEvent<TEvent>` 时注册 |
 | Transaction 阶段 | 处理器成功后、提交前，`UnitOfWorkMiddleware` 把工作单元登记的、带未派发事件的聚合交给派发器 |
 | `OutboxFeature` | 事务性发件箱：`IMessagePublisher` 换成 `OutboxPublisher`，后台 `OutboxDispatcher` 轮询 `OutboxMessage` 表投递 |
 
-事件的流转：仓储在新增、更新、删除成功后把实现 `IHasDomainEvents` 的实体登记到 `IUnitOfWork.DomainEvents`；处理器成功后、提交前，中间件取出带有未派发事件的聚合（`DomainEventTracker.Pending()`），连同工作单元的租户交给 `IDomainEventDispatcher.DispatchAsync`；派发器把事件映射成信封，同一主题一次 `PublishManyAsync`，全部成功后清空各聚合的缓冲，再进入提交。
+事件的流转：仓储写入成功后把聚合登记到工作单元，处理器成功后、提交前由 Transaction 阶段的中间件连同工作单元的租户交给派发器（这一段在[工作单元与事务](/persistence/unit-of-work)里讲）；派发器把事件映射成信封，同一主题一次 `PublishManyAsync`，全部成功后清空各聚合的缓冲，再进入提交。
 
 ## 最小示例
 
@@ -75,7 +75,7 @@ public sealed class OrdersFeature : IFeature
 
     public Manifest Manifest { get; } = new()
     {
-        Id = "acme.orders",
+        Id = "xihan.acme.orders",
         Package = "Acme.Orders",
         Version = "1.0.0",
         Primitives = 1,
@@ -126,13 +126,10 @@ public sealed class CreateOrder(IRepository<Order, Guid> orders, IIdGenerator<Gu
 }
 ```
 
-```csharp
-using XiHan.Framework.Hosting.AspNetCore;
-using XiHan.Framework.Messaging.Abstractions.Outbox;
-using XiHan.Framework.Profiles.Standard;
-using XiHan.Framework.Protocols.Http;
+`Program.cs` 接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的那份上，`AddXiHan` 里把 `GreetingsFeature` 换成发件箱与 `OrdersFeature`：
 
-var builder = WebApplication.CreateBuilder(args);
+```csharp
+using XiHan.Framework.Messaging.Abstractions.Outbox;
 
 // 发件箱不在任何组合包里，按需装配；它需要 messaging.queue 与 persistence.relational
 builder.AddXiHan(xihan => xihan
@@ -140,11 +137,6 @@ builder.AddXiHan(xihan => xihan
     .UseFeature<HttpProtocolFeature>()
     .UseFeature<OutboxFeature>()
     .UseFeature<OrdersFeature>());
-
-var app = builder.Build();
-app.UseXiHan();
-app.MapXiHanOperations();
-app.Run();
 ```
 
 ```json
@@ -160,11 +152,31 @@ app.Run();
 | `Id` | 新的 UUID v7（`N` 格式） |
 | `Source` | `/<topic>` |
 | `Type` | 登记的类型 |
-| `Subject` | 选择器的结果，没有选择器时省略 |
+| `Subject` | 选择器的结果，没有选择器或选择器返回 `null` 时省略；选择器返回空串时派发抛 `ArgumentException`（信封不收空的 `Subject`，ADR-0332），没有对象时返回 `null` |
 | `Time` | `IDomainEvent.OccurredAt` |
 | `Data` | 用登记的 `JsonTypeInfo` 序列化的事件 |
+| `DataSchema` | 应用为这个 `Type` 登记了数据模式时带上，没登记的省略 |
 | `xihantenant` | 工作单元有租户时带上 |
 | 其余扩展 | `traceparent`、`xihanprincipal`、`xihancorrelation`、`xihanlocale` 由发布者从当前调用补齐 |
+
+数据模式按 CloudEvents `type` 登记，领域事件、调度与工作流发布的信封共用这张表（`MessageDataSchemas`，Preview，ADR-0323）：
+
+```csharp
+context.Services.AddMessageDataSchema("orders.placed", "https://schemas.example.com/orders/placed.json");
+```
+
+部署时只改配置也能登记：配置节 `XiHan:Messaging:DataSchemas` 是数组，每项 `Type` 与 `DataSchema`（`MessagingOptions.DataSchemas`，ADR-0332），由消息 Provider 的特性装配时登记进同一张表。`type` 不进键名，带点号也写得进环境变量：
+
+```json
+{ "XiHan": { "Messaging": { "DataSchemas": [ { "Type": "orders.placed", "DataSchema": "https://schemas.example.com/orders/placed.json" } ] } } }
+```
+
+```bash
+XiHan__Messaging__DataSchemas__0__Type=orders.placed
+XiHan__Messaging__DataSchemas__0__DataSchema=https://schemas.example.com/orders/placed.json
+```
+
+`type` 与数据模式都不能为空、只有空白或有孤立的代理项，数据模式不核对 URI 语法；同一个 `type` 再登记同一个值只记一次，另一个值抛 `ArgumentException`，最多 10000 个 `type`（配置的与代码的合计），满了再登记新的抛 `InvalidOperationException`。配置项缺 `Type` 或 `DataSchema`、为空或有孤立的代理项时启动失败，消息带配置键；配置与代码登记了同一个 `type` 而值不同时同样失败，不论谁先登记，配置不会悄悄顶掉代码里的登记。表只作用于框架自己构造的信封，应用自己构造的信封照写 `DataSchema`；不登记与以前相同。
 
 同一主题的事件一次 `PublishManyAsync`，主题按首次出现的顺序；任一项失败即派发失败，工作单元回滚，聚合的缓冲保留；全部成功后清空每个聚合的缓冲再提交。
 
@@ -199,7 +211,7 @@ app.Run();
 | 结果 | 行的变化 |
 | --- | --- |
 | 发布成功 | 记 `DispatchedAt`，清掉 `LastError`；`DispatchedRetention` 为 0 时当场删除 |
-| 发布失败，次数未用尽 | 记 `LastError`，`NextAttemptAt` 推后 `RetryDelay × 2^(Attempts − 1)`，不超过 `MaxRetryDelay` |
+| 发布失败，次数未用尽 | 记 `LastError`，`NextAttemptAt` 推后 `min(RetryDelay × 2^(Attempts − 1), MaxRetryDelay)`：翻倍到上限之后一直是上限，对任何尝试次数都是 |
 | 发布失败，次数达到 `MaxAttempts` | 记 `DeadLetteredAt` 进死信，日志 Error 级别 |
 | 载荷无法解码 | 直接进死信（重试也解不开），`LastError` 是 `MESSAGING_VALIDATION_002` |
 | 代理抛出（不可达，或某条消息让整批失败） | 这次调用里的每条按「发布失败」处理，`LastError` 是 `MESSAGING_UNAVAILABLE_001`；记一条 Warning；本轮停止发布，余下的不计尝试、留到下一轮 |
@@ -207,74 +219,87 @@ app.Run();
 
 退避中与死信的消息不占批次，几条永久失败的消息不会挡住后面的消息。重试逐条发布：代理整批抛出时分不出是哪一条，单独重试后让整批失败的那条只拖累它自己，同批的别的消息随即发出。代理不可达时一轮只有一次调用抛出，积压的消息累计尝试比逐条失败慢；要更长的停机容忍度，调大 `MaxAttempts` 或 `MaxRetryDelaySeconds`（如 15 次、3600 秒约 5.4 小时）。缺省参数下一条消息要连续失败约 20 分钟才进死信，代理短暂拒收不会把消息成批送进死信。
 
-投递是至少一次：一轮发布之后、提交之前崩溃，下一轮会重发。死信留在表里不再投递，供排查；修好原因后把 `DeadLetteredAt` 置空、`NextAttemptAt` 设为现在，下一轮就会重新投递。死信行不自动删除，由应用按 `DeadLetteredAt` 清理或重投。
+投递是至少一次：一轮发布之后、提交之前崩溃，下一轮会重发。死信留在表里不再投递，供排查；死信行不自动删除，由应用按 `DeadLetteredAt` 清理，或在排除原因后重投，见下一节。处理器侧的死信（代理的死信队列、主题或流）由代理管理，见[队列与流](/messaging/streams)。
+
+## 积压、死信与重投
+
+`OutboxFeature` 带一条健康项 `messaging.outbox.backlog`，经健康端点（见[生命周期与健康](/startup/lifecycle)）看得到发件箱此刻的积压与死信：按 `HealthProbeIntervalSeconds`（缺省 15 秒）在默认库与每个分片库上各数一遍，条目的数据是未投递的行数 `pending`、最老一条等了多久 `oldestPendingSeconds`、死信行数 `deadLettered` 与数过的库数 `databases`。未投递的行数超过 `HealthMaxPending`（缺省 1000）或最老一条等过 `HealthMaxPendingAgeSeconds`（缺省 300）时条目以积压降级，死信行数超过 `HealthMaxDeadLettered`（缺省 0，有死信就降级）时以死信降级；应用随之报告 Degraded，照常接收调用。任何一个库读不出时条目同样降级，不报告不完整的数字。四个阈值键见 [Messaging.Abstractions](/packages/messaging-abstractions#配置)，对应的错误码见它的[错误码](/packages/messaging-abstractions#错误码)。
+
+缺省阈值下发件箱表里只要有死信，条目就是 Degraded：重投或删除死信，或者调大 `HealthMaxDeadLettered`。用 SqlSugar 加租户分片时把 `IncludeShards` 设为 `false`，否则默认库的行按库数重复计数。
+
+死信的原因排除之后（代理恢复、主题建好），用 `OutboxDeadLetters` 批量重投。它由 `OutboxFeature` 登记为单例，自己在每个库上开工作单元，不必在调用里：
+
+```csharp
+using XiHan.Framework.Messaging.Abstractions.Outbox;
+using XiHan.Framework.Primitives;
+
+public sealed class OutboxMaintenance(OutboxDeadLetters deadLetters)
+{
+    // 逐项结果与入参同序：成功、MESSAGING_NOTFOUND_001（没有这一行）或 MESSAGING_CONFLICT_001（不在死信里）
+    public ValueTask<IReadOnlyList<Result>> RedriveAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        => deadLetters.RedriveManyAsync(ids, cancellationToken);
+}
+```
+
+要重投的标识是 `OutboxMessage.Id`，在操作里用 `IRepository<OutboxMessage, Guid>` 按 `DeadLetteredAt` 不为空查出。重投的行回到待投递，尝试次数从头算，由投递循环在下一轮与首次投递的消息一样按主题成批发出；`LastError` 留到下一次投递的结果覆盖它。不在死信里的行（待投递、退避中或已投递）不改动。某个库的存储失败不挡其他库，还有标识没有着落时才抛出；已经在别的库里重投的行保持已重投，重试时它们是 `MESSAGING_CONFLICT_001`。逐项语义的细则见 [Messaging.Abstractions](/packages/messaging-abstractions#行为与限制)。
 
 ## 发件箱表
 
 `OutboxMessage` 是普通实体：`Topic` 长 128，`Payload` 是字节，`LastError` 为长文本，`NextAttemptAt` 与 `DeadLetteredAt` 可空（加在已有数据的表上时旧行为空，视为到期、未进死信）。实体上的 `[EntityIndex(DispatchedAt, DeadLetteredAt, CreatedAt)]` 声明了同时服务取到期消息与保留期清理的索引。用 EF Core 时 `OutboxMessage` 要像其他实体一样进应用 `DbContext` 的模型（`modelBuilder.Entity<OutboxMessage>()`），之后调用 `ApplyPersistenceConventions(Database)` 即得到索引，见 [EF Core Provider](/persistence/entity-framework-core) 与[建表约定与索引](/persistence/schema)。
 
-## 管道外派发
+租户分库时，发件箱行与业务写入同一个事务，落在哪个库由持久化 Provider 决定：EF Core Provider 在带分片的调用里整个 `DbContext` 连到租户库，发件箱行也在租户库；SqlSugar Provider 把发件箱这类平台表留在默认库。投递循环每轮先投递默认库，再逐个投递分片库（按连接去重，每个库各自一个工作单元），分片库的清单从租户目录读出、每 `ShardRefreshIntervalSeconds` 重读一次；用 SqlSugar 时可以把 `IncludeShards` 设为 `false` 省去多余的查询。EF Core 下带分片的调用要发消息，租户库就要建发件箱表；没有建的库每轮投递失败、记日志，不影响别的库。
 
-领域事件只由 Transaction 阶段的中间件派发。单例服务、后台循环这些不经管道的代码写入带事件的聚合时，要在提交前自己派发，否则事件留在聚合的缓冲里不会发出：
+## 升级前写进的空 subject
 
-```csharp
-var pending = unitOfWork.DomainEvents.Pending();
-if (pending.Count > 0)
-{
-    // 派发器由 AddDomainEvent 注册；派发成功会清空各聚合的缓冲
-    var dispatcher = scope.ServiceProvider.GetRequiredService<IDomainEventDispatcher>();
-    (await dispatcher.DispatchAsync(pending, unitOfWork.Options.TenantId, cancellationToken)).ThrowIfFailure();
-}
+信封不再收空的 `Subject`（ADR-0332）。升级之前由返回空串的 `subject` 选择器写进发件箱的行，`Payload` 里带着 `"subject":""`，升级后读不出：按「载荷无法解码」直接进死信，`LastError` 是 `MESSAGING_VALIDATION_002`，原因带 `The subject must not be empty.`。最稳妥的做法是先在旧版本上让选择器在没有对象时返回 `null`，等这类未投递的行投递完再升级。
 
-(await unitOfWork.CommitAsync(cancellationToken)).ThrowIfFailure();
+来不及的，升级后在数据库里把这个成员删掉。`Payload` 是二进制列，存的是 CloudEvents 结构化 JSON 的 UTF-8 字节；`subject` 是它的顶层成员，写在 `datacontenttype` 之前，事件数据 `data` 在 `datacontenttype` 之后。所以只处理未投递的行（`DispatchedAt IS NULL`，进了死信的也算），删掉 `datacontenttype` 之前第一处 `,"subject":""`（13 个字节），`data` 里同样的文字不受影响。表名以应用的模型为准：EF Core 取 `DbContext` 里给 `OutboxMessage` 配的表名，下面按缺省的 `OutboxMessage` 写。
+
+动手之前先数一下受影响的行，WHERE 与下面的 UPDATE 相同：
+
+```sql
+-- SQLite
+SELECT COUNT(*) FROM "OutboxMessage"
+WHERE "DispatchedAt" IS NULL
+  AND instr("Payload", CAST(',"subject":""' AS BLOB)) > 0
+  AND instr("Payload", CAST(',"subject":""' AS BLOB)) < instr("Payload", CAST(',"datacontenttype":' AS BLOB));
+
+-- PostgreSQL
+SELECT COUNT(*) FROM "OutboxMessage"
+WHERE "DispatchedAt" IS NULL
+  AND position(',"subject":""'::bytea in "Payload") > 0
+  AND position(',"subject":""'::bytea in "Payload") < position(',"datacontenttype":'::bytea in "Payload");
 ```
 
-在管道外开工作单元的完整写法见[工作单元与事务](/persistence/unit-of-work)。
+再删掉这一成员：
+
+```sql
+-- SQLite
+UPDATE "OutboxMessage"
+SET "Payload" = CAST(substr("Payload", 1, instr("Payload", CAST(',"subject":""' AS BLOB)) - 1) || substr("Payload", instr("Payload", CAST(',"subject":""' AS BLOB)) + 13) AS BLOB)
+WHERE "DispatchedAt" IS NULL
+  AND instr("Payload", CAST(',"subject":""' AS BLOB)) > 0
+  AND instr("Payload", CAST(',"subject":""' AS BLOB)) < instr("Payload", CAST(',"datacontenttype":' AS BLOB));
+
+-- PostgreSQL
+UPDATE "OutboxMessage"
+SET "Payload" = overlay("Payload" placing ''::bytea from position(',"subject":""'::bytea in "Payload") for 13)
+WHERE "DispatchedAt" IS NULL
+  AND position(',"subject":""'::bytea in "Payload") > 0
+  AND position(',"subject":""'::bytea in "Payload") < position(',"datacontenttype":'::bytea in "Payload");
+```
+
+其他数据库照同样的办法：在 `DispatchedAt IS NULL` 的行里删掉 `datacontenttype` 之前第一处 `,"subject":""`（13 个字节）。
+
+清理之后，还没进死信的行由投递循环照常发出；已经进了死信的行（`DeadLetteredAt` 不为空）用 `OutboxDeadLetters.RedriveManyAsync` 重投，见[积压、死信与重投](#积压、死信与重投)。RabbitMQ、Kafka、Redis 里升级前写进的这类消息见[队列与流](/messaging/streams#升级前写进的空-subject)。
+
+## 管道外派发
+
+领域事件只由 Transaction 阶段的中间件派发。单例服务、后台循环这些不经管道的代码写入带事件的聚合时，要在提交前自己取出 `unitOfWork.DomainEvents.Pending()` 交给 `IDomainEventDispatcher.DispatchAsync`，否则事件留在聚合的缓冲里不会发出。代码与在管道外开工作单元（`UnitOfWorkScope`）的写法见[工作单元与事务](/persistence/unit-of-work#在管道外开工作单元)。
 
 ## 配置
 
-| 键 | 类型 | 缺省 | 说明 |
-| --- | --- | --- | --- |
-| `XiHan:Messaging:Outbox:PollIntervalSeconds` | 正数 | 1 | 投递循环的轮询间隔 |
-| `XiHan:Messaging:Outbox:BatchSize` | 1 到 1000 的整数 | 100 | 每轮最多投递条数，也是每轮最多删除的已投递行数；不能超过查询的取出上限 `EntityQuery.DefaultMaxTake` |
-| `XiHan:Messaging:Outbox:MaxAttempts` | 正整数 | 10 | 一条消息最多尝试投递的次数（含首次），用尽进死信 |
-| `XiHan:Messaging:Outbox:RetryDelaySeconds` | 正数 | 5 | 第一次失败后的重试间隔，之后每失败一次翻倍 |
-| `XiHan:Messaging:Outbox:MaxRetryDelaySeconds` | 正数 | 300 | 重试间隔的上限 |
-| `XiHan:Messaging:Outbox:DispatchedRetentionSeconds` | 非负数 | 86400 | 投递成功的行保留多久，0 为投递成功即删除 |
-| `XiHan:Messaging:Outbox:IncludeShards` | 布尔 | `true` | 装配了租户分片时也投递各分片库里的发件箱行；SqlSugar 把发件箱行留在默认库，可设为 `false` 省去多余的查询 |
-| `XiHan:Messaging:Outbox:ShardRefreshIntervalSeconds` | 正数 | 60 | 分片库清单多久从租户目录重读一次，新建的分片库最迟在这之后纳入投递 |
-
-非法值在装配时抛 `ArgumentException`。
-
-## 常见问题
-
-### 事件到底在什么时候发出
-
-没有发件箱时，在处理器成功之后、提交之前直接发给代理；有发件箱时，提交时随业务数据落进发件箱表，最多 `PollIntervalSeconds` 之后由投递循环发给代理。两种情况下处理器返回失败都不会发出任何事件。
-
-### 提交失败了事件会发出去吗
-
-有发件箱时不会，发件箱行与业务写入同一个事务一起回滚。没有发件箱时可能会：事件在提交前已经发给代理，随后提交失败也收不回。这就是生产环境装配发件箱的理由。
-
-### 处理器里能不能再发消息
-
-能。处理器经完整管道执行，Transaction 阶段开着工作单元，处理器里注入 `IMessagePublisher` 发布、或写入带事件的聚合，都随这次调用的工作单元一起提交；装配了发件箱时同样先写进发件箱。
-
-### 死信怎样重新投递
-
-发件箱的死信留在表里（`DeadLetteredAt` 不为空）。修好原因后把 `DeadLetteredAt` 置空、`NextAttemptAt` 设为现在，下一轮投递循环就会重发；按 `DeadLetteredAt` 定期清理不再需要的行。处理器侧的死信（代理的 `.dlq` 队列或主题）由代理管理，见[队列与流](/messaging/streams)。
-
-### 为什么 AddDomainEvent 要传源生成的 JsonTypeInfo
-
-事件要序列化成信封的 `Data`。传 `JsonTypeInfo<TEvent>` 既让序列化不走反射、兼容 Native AOT，也让登记时就确定每种事件的编码方式。把事件类型加进 `[JsonSerializable]` 上下文即可，见[JSON 序列化与 Native AOT](/common/serialization)。
-
-### 租户分库时发件箱里的消息怎样发出
-
-发件箱行与业务写入同一个事务，落在哪个库由持久化 Provider 决定：EF Core Provider 在带分片的调用里整个 `DbContext` 连到租户库，发件箱行也在租户库；SqlSugar Provider 把发件箱这类平台表留在默认库。投递循环每轮先投递默认库，再逐个投递分片库（按连接去重，每个库各自一个工作单元），分片库的清单从租户目录读出、每 `ShardRefreshIntervalSeconds` 重读一次。EF Core 下带分片的调用要发消息，租户库就要建发件箱表；没有建的库每轮投递失败、记日志，不影响别的库。
-
-### 发件箱能用在非关系型存储上吗
-
-不能。`OutboxFeature` 的清单要求 `persistence.relational@1`，发件箱行经关系型仓储与工作单元读写，依赖同一事务提交。只有文档型存储时不装发件箱，事件在提交前直接发给代理。
+示例只设了 `XiHan:Messaging:Outbox:PollIntervalSeconds`（投递循环的轮询间隔，缺省 1）与 `BatchSize`（每轮最多投递条数，缺省 100）。尝试上限、退避间隔、已投递行的保留期、分片库与健康阈值的其余十个键，连同类型与取值范围，见 [Messaging.Abstractions](/packages/messaging-abstractions#配置)。
 
 ## 相关包与下一步
 

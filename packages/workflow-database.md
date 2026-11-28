@@ -45,16 +45,15 @@ dotnet add package XiHan.Framework.Workflow.Database --prerelease
 dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。装配一个持久化 Provider 和本包；装配后顶替默认的 `Workflow.InMemory`：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。装配一个持久化 Provider 和本包，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多这两项（连接串来自绑定 `db`）；装配后顶替默认的 `Workflow.InMemory`：
 
 ```csharp
 using SqlSugar;
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Persistence.SqlSugar;
 using XiHan.Framework.Workflow.Database;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.AddXiHan(xihan => xihan
+    .UseMinimalProfile()
     .UseFeature(new SqlSugarPersistenceFeature(static (binding, config) =>
     {
         config.DbType = DbType.PostgreSQL;
@@ -93,7 +92,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 | `XiHan:Workflow:Database:PollIntervalSeconds` | 正数 | 1 | 到期书签的轮询周期 |
 | `XiHan:Workflow:Database:BatchSize` | 整数 ≥ 1 | 100 | 每次轮询最多恢复的书签数 |
 | `XiHan:Workflow:Database:LockLeaseSeconds` | 正数 | 60 | 实例锁与轮询领导权的租约时长 |
-| `XiHan:Workflow:Database:HolderId` | 字符串 | `机器名:进程 ID:8 位随机十六进制` | 租约持有者标识，每个节点唯一 |
+| `XiHan:Workflow:Database:HolderId` | 字符串 | `机器名:进程 ID:8 位随机十六进制` | 租约持有者标识，每个节点唯一；有孤立的代理项时启动失败（`ArgumentException`，ADR-0334） |
 | `XiHan:Workflow:Database:LockConnection` | 字符串 | — | 租约表的命名连接；SQLite 上必须配，见下文「SQLite 上的租约表」 |
 | `XiHan:Workflow:Database:HealthProbeIntervalSeconds` | 正数 | 15 | 健康项重探间隔 |
 
@@ -126,6 +125,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 | `Entities.WorkflowLockRecord` | 租约行：`Id` 是实例 ID 或资源名，`Holder`、`ExpiresAt`、并发戳 |
 | `Storage.DatabaseWorkflowDefinitionStore` / `DatabaseWorkflowInstanceStore` / `DatabaseWorkflowBookmarkStore` | 三个存储实现 |
 | `DatabaseWorkflowTransaction` | 与调用方事务的关系 |
+| `DatabaseWorkflowBackfill` / `DatabaseWorkflowBackfillReport` | 升级之后按分区、分批回填已有行的查询列（Preview）：`RunAsync(partitions, batchSize, ct)` 逐项返回 `Scanned`、`Rewritten`、`Busy`、`Batches`，`MaxBatchSize` = 1000；见下文「升级之后回填查询列」 |
 
 ## 使用示例
 
@@ -133,20 +133,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
 ## 行为与限制
 
-- 保存是「新增或整体替换」：按 ID 批量取回已有行（每 1000 个一批），有的整行更新、没有的新增，同一批里同一 ID 后者覆盖前者；保存在调用方的事务里，失败随调用一起回滚。写入的记录必须属于存储方法的分区。删实例级联删节点实例。
-- 实例列表的每个过滤项都是 SQL 条件，按排序项 `Sorts` 依次（空时创建时间降序）再接创建时间降序、写入序号降序、ID 降序在 SQL 里排序后分页（ADR-0102、ADR-0104，排序项里有创建时间时它不再作次序键，写入序号与 ID 随它的方向）；`CountAsync` 是 SQL 计数。关联 ID 集合是 `IN`（空集合不匹配），只取顶层是 `ParentInstanceId IS NULL`，关键字对 `SearchText` 做包含判断——实例标题或关联 ID 包含即匹配（ADR-0096、ADR-0099）；`SearchText` 可空只为给已有行的表加列，已有的行要回填 `WorkflowKeyword.Join(title, correlationId)`（`title` 取 `Document` 的 `displayName`，为空取 `definitionName`；`correlationId` 取同名列），没回填的行不被关键字匹配。
-- 定义列表（`ListSummariesAsync` / `CountAsync`）是 SQL（ADR-0096）：关键字对 `SearchText` 做包含判断，两边都已小写折叠（见 [关键字](/workflow/definitions)），按字面由持久化的 `Contains` 保证（ADR-0098）；分类、名字、状态等值，创建时间区间按列比较；按排序项 `Sorts` 依次（空时名字升序）再接名字升序、版本降序、ID 升序在 SQL 里排序（ADR-0102、ADR-0104；次序键跳过排序项里已有的列、重复的排序项只取第一次，SQL Server 不许同一列在 `ORDER BY` 里出现两次）；摘要从读回的 `Document` 取。`Category` 与 `SearchText` 可空只为给已有行的表加列，已有的行要从 `Document` 回填（`Category` 取 `category`，`SearchText` = `WorkflowKeyword.Join(name, displayName, description)`），没回填的行不被分类与关键字匹配。
-- 待办查询（`ListUserTasksAsync` / `CountUserTasksAsync`）同样是 SQL：书签行带所属实例的定义名、状态与实例一侧的关键字查询列，写书签时从实例行算出，实例新增或这几列变化时同步到它的书签行（同一事务），只取状态为 `Running` 的；关键字对任务标题列 `SearchTitle` 与实例一侧的 `SearchInstanceText`（实例行的 `SearchText` 再拼上折叠后的定义名）各自做包含判断、取或——任务标题、实例标题、定义名、关联 ID 任一包含即匹配（ADR-0096、ADR-0099），已有的书签行要回填这两列。到期书签按到期时间升序，其余书签与节点实例按时间升序、同刻按写入序号。
+- 保存是「新增或整体替换」：按 ID 批量取回已有行（每 1000 个一批），有的整行更新、没有的新增，同一批里同一 ID 后者覆盖前者；保存在调用方的事务里，失败随调用一起回滚。删实例级联删节点实例。
+- 实例列表的每个过滤项都是 SQL 条件，按排序项 `Sorts` 依次（空时创建时间降序）再接创建时间降序、写入序号降序、ID 降序在 SQL 里排序后分页（ADR-0102、ADR-0104，排序项里有创建时间时它不再作次序键，写入序号与 ID 随它的方向）；`CountAsync` 是 SQL 计数。关联 ID 集合是 `IN`（空集合不匹配），只取顶层是 `ParentInstanceId IS NULL`，关键字对 `SearchText` 做包含判断——实例标题或关联 ID 包含即匹配（ADR-0096、ADR-0099）。
+- 定义列表（`ListSummariesAsync` / `CountAsync`）是 SQL（ADR-0096）：关键字对 `SearchText` 做包含判断，两边都已小写折叠（见 [关键字](/workflow/definitions#关键字)），按字面由持久化的 `Contains` 保证（ADR-0098），排序规则另有放宽时以排序规则为准（见下文「推荐的排序规则」）；分类、名字、状态等值，创建时间区间按列比较；按排序项 `Sorts` 依次（空时名字升序）再接名字升序、版本降序、ID 升序在 SQL 里排序（ADR-0102、ADR-0104；次序键跳过排序项里已有的列、重复的排序项只取第一次，SQL Server 不许同一列在 `ORDER BY` 里出现两次）；摘要从读回的 `Document` 取。
+- 待办查询（`ListUserTasksAsync` / `CountUserTasksAsync`）同样是 SQL：书签行带所属实例的定义名、状态与实例一侧的关键字查询列，写书签时从实例行算出，实例新增或这几列变化时同步到它的书签行（同一事务），只取状态为 `Running` 的；关键字对任务标题列 `SearchTitle` 与实例一侧的 `SearchInstanceText`（实例行的 `SearchText` 再拼上折叠后的定义名）各自做包含判断、取或——任务标题、实例标题、定义名、关联 ID 任一包含即匹配（ADR-0096、ADR-0099）。到期书签按到期时间升序，其余书签与节点实例按时间升序、同刻按写入序号。
+- 上面三种查询用到的列（`Category`、`SearchText`、`SearchTitle`、`SearchInstanceText`）可空只为给已有行的表加列，已有的行要回填，没回填的行不被分类与关键字匹配；回填用 `DatabaseWorkflowBackfill`，见下文「升级之后回填查询列」。
 - 读出来的模型来自 JSON 反序列化，天然是快照；按 ID 批量查找每 1000 个一批，列表与级联查询按全序排序分页读完。删除对不存在的 ID 忽略，`DeleteByInstanceAsync` 删该实例全部书签；写入的记录的 `TenantId` 不等于分区时抛 `ArgumentException`。
 - 可空时间列的条件不写 `!= null`：SQL 的 `NULL <= 值` 本就不成立，而 SqlSugar 会把它翻译成 `<> @参数(NULL)`。
 - 仓储失败 → `WORKFLOW_UNAVAILABLE_001`，`reason` 是原错误码，原错误在 `Inner`；只读工作单元的拒绝 `PERSISTENCE_UNEXPECTED_001` 原样返回。
-- 续约失败只记日志。锁与租约的每一步都是独立事务，别的节点立刻看得见。
-- 锁行不存在就插入（别人先插入则重试），存在且过期就带并发戳接管（戳冲突则重试）。
-- 索引的用途：`IX_WorkflowInstanceRecord_PaInId` 级联子实例，`IX_WorkflowInstanceRecord_CoId` 按关联 ID 启动时查重，`IX_WorkflowInstanceRecord_TeId_EnAt` 保留期清理，`IX_WorkflowInstanceRecord_TeId_CrAt` 列表倒序分页，`IX_WorkflowBookmarkRecord_Ki_Ke` 按信号、受理人、子流程节点查书签，`IX_WorkflowBookmarkRecord_TeId_DuAt` 到期书签的轮询；名字与版本的唯一索引服务按名字查找、取最大版本与最新发布版本。
+- 锁与租约：插入时别人先插入、接管时并发戳冲突都重试；续约失败只记日志。
 - 租约行与业务写入不在同一个事务里：SQLite 上要把租约表放到另一个库文件，见下文「SQLite 上的租约表」；PostgreSQL 等行锁数据库不需要。
-- 表结构由应用管理，`InitTables` 只用于开发与测试。`Document` 列用长文本类型（`text` / `nvarchar(max)` / `longtext`）。索引由实体上的 `[EntityIndex]` 声明，SqlSugar 的 `InitTables` 与 EF Core 的 `ApplyPersistenceConventions(Database)` 都按它建（ADR-0072）：`UX_WorkflowDefinitionRecord_Na_TeId_Ve`（`(Name, TenantId, Version)` 唯一，租户列不为空）、`UX_PlatformWorkflowDefinitionRecord_Na_Ve`（`(Name, Version)` 唯一）——每一行都受约束；`IX_WorkflowInstanceRecord_PaInId`（`ParentInstanceId`）、`IX_WorkflowInstanceRecord_CoId`（`CorrelationId`）、`IX_WorkflowInstanceRecord_TeId_EnAt`（`(TenantId, EndedAt)`）、`IX_WorkflowInstanceRecord_TeId_CrAt`（`(TenantId, CreatedAt)`）、`IX_WorkflowInstanceRecord_TeId_StId_CrAt`（`(TenantId, StarterId, CreatedAt)`，「我发起的」按发起人倒序分页，ADR-0096）、`IX_WorkflowNodeInstanceRecord_InId`（`InstanceId`）、`IX_WorkflowBookmarkRecord_InId`（`InstanceId`）、`IX_WorkflowBookmarkRecord_Ki_Ke`（`(Kind, Key)`）、`IX_WorkflowBookmarkRecord_TeId_DuAt`（`(TenantId, DueAt)`）；平台表有同样的索引，时间列不带租户前缀；租约表只按主键读写。有独立库的租户，四张租户表要建在它自己的库里（`InitTables` 只作用于默认连接）。实例列表的其他过滤组合由应用按查询习惯自己加。
+- 表结构由应用管理，`InitTables` 只用于开发与测试。`Document` 列用长文本类型（`text` / `nvarchar(max)` / `longtext`）。索引由实体上的 `[EntityIndex]` 声明，SqlSugar 的 `InitTables` 与 EF Core 的 `ApplyPersistenceConventions(Database)` 都按它建（ADR-0072）：`UX_WorkflowDefinitionRecord_Na_TeId_Ve`（`(Name, TenantId, Version)` 唯一，租户列不为空）、`UX_PlatformWorkflowDefinitionRecord_Na_Ve`（`(Name, Version)` 唯一）——每一行都受约束，服务按名字查找、取最大版本与最新发布版本；`IX_WorkflowInstanceRecord_PaInId`（`ParentInstanceId`，级联子实例）、`IX_WorkflowInstanceRecord_CoId`（`CorrelationId`，按关联 ID 启动时查重）、`IX_WorkflowInstanceRecord_TeId_EnAt`（`(TenantId, EndedAt)`，保留期清理）、`IX_WorkflowInstanceRecord_TeId_CrAt`（`(TenantId, CreatedAt)`，列表倒序分页）、`IX_WorkflowInstanceRecord_TeId_StId_CrAt`（`(TenantId, StarterId, CreatedAt)`，「我发起的」按发起人倒序分页，ADR-0096）、`IX_WorkflowNodeInstanceRecord_InId`（`InstanceId`）、`IX_WorkflowBookmarkRecord_InId`（`InstanceId`）、`IX_WorkflowBookmarkRecord_Ki_Ke`（`(Kind, Key)`，按信号、受理人、子流程节点查书签）、`IX_WorkflowBookmarkRecord_TeId_DuAt`（`(TenantId, DueAt)`，到期书签的轮询）；平台表有同样的索引，时间列不带租户前缀；租约表只按主键读写。有独立库的租户，四张租户表要建在它自己的库里（`InitTables` 只作用于默认连接）。实例列表的其他过滤组合由应用按查询习惯自己加。
 - 健康项 `workflow.database.poller`：启动时同步读一次 `workflow.poller` 的租约行，之后按 `HealthProbeIntervalSeconds` 在后台重探（独立作用域、只读工作单元、读后回滚、不经管道）；租约表不可达时条目为 Degraded（`KERNEL_UNAVAILABLE_005`），应用仍在服务。
-- 对 SQLite（`Persistence.SqlSugar`）通过 `Workflow.Conformance` 的存储与引擎全部用例；对 SQLite（`Persistence.EntityFrameworkCore`，租约表在命名连接的另一个库文件）通过引擎与任务全部用例；SQLite（`Persistence.SqlSugar`）加内存消息与发件箱的宿主也通过引擎与任务全部用例（ADR-0096 第六节）；PostgreSQL（`Persistence.SqlSugar`，门控 `XIHAN_TEST_POSTGRES`）通过存储、引擎与任务全部用例。
+- 对 SQLite（`Persistence.SqlSugar`）通过 `Workflow.Conformance` 的存储与引擎全部用例；对 SQLite（`Persistence.EntityFrameworkCore`，租约表在命名连接的另一个库文件）通过引擎与任务全部用例；SQLite（`Persistence.SqlSugar`）加内存消息与发件箱的宿主也通过引擎与任务全部用例（ADR-0096 第六节）；PostgreSQL（`Persistence.SqlSugar`，门控 `XIHAN_TEST_POSTGRES`）通过存储、引擎与任务全部用例；SQL Server、MySQL 与 Oracle（`Persistence.SqlSugar`，门控 `XIHAN_TEST_SQLSERVER`、`XIHAN_TEST_MYSQL`、`XIHAN_TEST_ORACLE`）有存储、引擎与任务全部用例的门控类，由 CI 的 database 与 oracle 分片运行（ADR-0326）。
 
 ## SQLite 上的租约表
 
@@ -164,16 +163,44 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 }
 ```
 
-- `LockConnection` 指向持久化的命名连接（[SqlSugar 的命名连接](./persistence-sqlsugar#命名连接)、[EF Core 的命名连接](./persistence-entityframeworkcore#行为与限制)，RFC-0005）：特性把 `WorkflowLockRecord` 登记到这个连接（`InitTables` / `EnsureCreated` 把租约表建在那里），租约的每一步与健康探针开绑定这个连接的工作单元，事务只开在租约库上；业务调用不碰租约库，业务事务也就不锁它。
+- `LockConnection` 指向持久化的命名连接（[SqlSugar 的命名连接](./persistence-sqlsugar#命名连接)、[EF Core 的命名连接](./persistence-entityframeworkcore#命名连接)，RFC-0005）：特性把 `WorkflowLockRecord` 登记到这个连接（`InitTables` / `EnsureCreated` 把租约表建在那里），租约的每一步与健康探针开绑定这个连接的工作单元，事务只开在租约库上；业务调用不碰租约库，业务事务也就不锁它。
 - SqlSugar 方式一在 `XiHan:Persistence:SqlSugar:Connections:<name>` 声明连接，回调按 `config.ConfigId` 区分；方式二由应用把同名 `ConfigId` 的连接加进自己注册的客户端。连接不在客户端里时启动即失败（`PERSISTENCE_VALIDATION_004`）。
 - EF Core 在 `XiHan:Persistence:EntityFrameworkCore:Connections:<name>` 声明这个连接（ADR-0087）：租约的每一步与健康探针本来就在自己的作用域里开绑定连接的工作单元，作用域里的 `DbContext` 按租约库的连接串建出；连接没有声明时装配即失败（`PERSISTENCE_VALIDATION_004`）。`DbContext` 里照常登记租约表 `WorkflowLockRecord`。
 - 内存持久化不支持命名连接，配了 `LockConnection` 即装配失败（`PERSISTENCE_UNAVAILABLE_008`）。
 - 不配置时租约表在平台库（默认连接）；PostgreSQL、SQL Server、MySQL 等行级锁的数据库不需要配。
 - 多个节点共用租约库：租约库的连接串在各节点上要指向同一个库，SQLite 文件只适合单机的开发与集成测试。
 
+## 升级之后回填查询列
+
+定义、实例与书签的行除了整份文档，还存着由文档算出、供 SQL 过滤与排序的查询列（见下文「排序与查询列」）。规则变了（如关键字的折叠改成 Unicode 简单小写映射，ADR-0296）或列是后来加的，升级之前写入的行里就是旧值或空值：含 `İ` 的行按关键字查不到，空的列不被分类与关键字匹配，按标题与状态排序时落在空值的位置。表结构由应用管理，本包没有架构版本与自动迁移；数据库实现的应用升级之后，为平台与每个租户调用一次 `DatabaseWorkflowBackfill`（特性登记的单例，ADR-0304）：
+
+```csharp
+var backfill = app.Services.GetRequiredService<DatabaseWorkflowBackfill>();
+IReadOnlyList<string?> partitions = [null, .. tenantIds]; // null 是平台，其余是租户 ID
+var results = await backfill.RunAsync(partitions, batchSize: 500, cancellationToken);
+for (var i = 0; i < results.Count; i++)
+{
+    if (results[i].IsFailure)
+    {
+        app.Logger.LogWarning("Backfill of {Partition} failed: {Code}", partitions[i] ?? "platform", results[i].Error!.Code);
+    }
+    else if (results[i].ValueOrThrow().Busy > 0)
+    {
+        // 有实例或定义的锁被占用而跳过，过一会儿再跑一次
+    }
+}
+```
+
+- 结果与入参等长同序，每个分区一项 `Result<DatabaseWorkflowBackfillReport>`：`Scanned`（按批扫描读到的定义、实例与书签行数）、`Rewritten`（改写的行数）、`Busy`（锁被占用而跳过的实例与定义数）、`Batches`（扫描的批数）。一个分区失败（存储不可达是 `WORKFLOW_UNAVAILABLE_001`）只让它那一项失败，别的分区照常，失败的分区里已经提交的批留着；空集合不触存储；同一个分区写两次就回填两次，第二次改写零行。
+- `batchSize` 是 1 到 `DatabaseWorkflowBackfill.MaxBatchSize`（1000）；越界、入参为 `null` 或租户 ID 是空白时，在动存储之前抛出参数异常。
+- 先定义、后实例，各按创建时间与 ID 的次序分批读，书签随所属实例的批走（定义级定时书签随定义）；每批在自己的只读事务里扫描，用存储写入行时同一份算法从文档重新算出查询列（书签另取所属实例的行），与行里现有的值相同就不改写（文本列的空串与 `NULL` 当作相同）。所以可以重复运行，没有过时行的库跑一遍只读不写。
+- 与引擎、定义目录互斥：要改写的实例行与它的书签行在实例锁内重读再改写，要改写的定义行与它的定时启动书签在定义 ID 的锁内重读再改写（目录改写已有定义时取的是同一把锁），一次只持有一个锁；等待超过 `XiHan:Workflow:LockTimeoutSeconds` 的这次跳过、计入 `Busy`，`Busy` 不为零时再跑一次。所以不必停服务，也可以在有人编辑定义时运行：编辑的调用提交之前回填跳过这份定义，提交之后它仍是编辑后的样子（ADR-0326）。
+- 取消在每批之前检查，抛出 `OperationCanceledException`，已经提交的批留着、进行中的那一批回滚。不经管道：租户分区在新作用域里绑定租户的分片，不看租户是否启用。
+- 在本机的 SQLite（SqlSugar 与 EF Core）上验证，含回填与同时进行的定义编辑；PostgreSQL、SQL Server、MySQL 与 Oracle 各有回填（含与定义编辑同时进行）的门控用例（`XIHAN_TEST_POSTGRES`、`XIHAN_TEST_SQLSERVER`、`XIHAN_TEST_MYSQL`、`XIHAN_TEST_ORACLE`），没设环境变量时跳过。
+
 ## 排序与查询列
 
-下面这些列由存储维护，都可空，给已有行的表加列时按这里回填。
+下面这些列由存储维护，都可空；给已有行的表加了列、或升级改了算法之后，用上一节的 `DatabaseWorkflowBackfill` 回填，各列由什么算出列在这里。
 
 待办查询用的书签列（ADR-0077）：
 
@@ -183,7 +210,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
 - 定义表与实例表（租户与平台，独立库的租户库同样要有）带可空列 `StatusOrder`（整数：SqlSugar `int`、EF Core `INTEGER` / `integer`），值是状态在生命周期里的序号——定义 `Draft` 0、`Published` 1、`Disabled` 2、`Archived` 3，实例 `Running` 1、`Suspended` 2、`Completed` 3、`Canceled` 4、`Faulted` 5、`Terminated` 6。按状态排序时对它 `ORDER BY`；存储每次整行写入时随 `Status` 一起写（新增、状态变更、迁移、跳转、重试都经整行写入），是存储内部的细节。
 - 可空是为了 `InitTables` 能给已有行的表加上（RFC-0005：SqlSugar 只在 PostgreSQL 上给非空数值列带缺省值，别的库给已有行的表加非空列会失败）；没有单独的索引（按状态排序是对过滤后的行排序，实例按状态过滤已有 `Status` 列）。
-- 回填（没回填的行按状态排序时位置照数据库的空值规则，下一次整行写入时自愈）：只靠 `Status` 列即可，SQL 写法（表名、列名按应用的命名规则换）：
+- 回填（没回填的行按状态排序时位置照数据库的空值规则，下一次整行写入时自愈）：`DatabaseWorkflowBackfill` 一并补上；只缺这一列时也可以只靠 `Status` 列用 SQL 补（表名、列名按应用的命名规则换）：
 
 ```sql
 UPDATE WorkflowDefinitionRecord SET StatusOrder = CASE Status WHEN 'Draft' THEN 0 WHEN 'Published' THEN 1 WHEN 'Disabled' THEN 2 WHEN 'Archived' THEN 3 END WHERE StatusOrder IS NULL;
@@ -198,8 +225,23 @@ UPDATE WorkflowInstanceRecord SET StatusOrder = CASE Status WHEN 'Running' THEN 
 
 关键字查询列（ADR-0096、ADR-0099、ADR-0101）：
 
-- 定义行与实例行的 `SearchText`、书签行的 `SearchTitle` 与 `SearchInstanceText` 都是折叠后的值，折叠只做不变文化小写，`%`、`_`、`[`、反斜杠原样保留（ADR-0099 第四节）。
-- 回填：定义行 `SearchText = WorkflowKeyword.Join(name, displayName, description)`；实例行 `SearchText = WorkflowKeyword.Join(title, correlationId)`（`title` 取 `Document` 的 `displayName`，为空取 `definitionName`）；书签行 `SearchTitle = WorkflowKeyword.Fold(Document.payload.title)`（没有标题为空），`SearchInstanceText` = 所属实例行回填后的 `SearchText` + U+001F + `WorkflowKeyword.Fold(definitionName)`。折叠用 .NET 的 `ToLowerInvariant` 加字符替换，SQL 的 `lower()` 在 SQLite 上只管 ASCII，用应用代码回填。没回填的行不被关键字匹配。
+- 定义行与实例行的 `SearchText`、书签行的 `SearchTitle` 与 `SearchInstanceText` 都是折叠后的值，折叠只做逐个码位的 Unicode 简单小写映射（`WorkflowKeyword.Fold`，见 [关键字](/workflow/definitions#关键字)），`%`、`_`、`[`、反斜杠原样保留（ADR-0099 第四节、ADR-0296）。
+- 回填：定义行 `SearchText = WorkflowKeyword.Join(name, displayName, description)`，`Category` 取 `Document` 的 `category`；实例行 `SearchText = WorkflowKeyword.Join(title, correlationId)`（`title` 取 `Document` 的 `displayName`，为空取 `definitionName`；`correlationId` 取同名列）；书签行 `SearchTitle = WorkflowKeyword.Fold(Document.payload.title)`（没有标题为空），`SearchInstanceText` = 所属实例行回填后的 `SearchText` + U+001F + `WorkflowKeyword.Fold(definitionName)`。折叠用 `WorkflowKeyword` 算（简单小写映射加字符替换），SQL 的 `lower()` 在 SQLite 上只管 ASCII、各库对 `İ` 与平面以外的字母也各不相同，不要用 SQL 回填，用 `DatabaseWorkflowBackfill`。没回填的行不被关键字匹配；查询列里的值与 `WorkflowKeyword` 算出的不同（如 `İ` 没有折成 `i`）时，关键字里的这些字符匹配不到它，跑一次回填即可。
+
+## 推荐的排序规则
+
+关键字对查询列的包含判断（`LIKE`）与按标题、名字的排序都在数据库里做，照列的排序规则比较。关键字与查询列两边都已折成小写，RFC-0021 要求按字面匹配，同时写明：数据库的排序规则另有放宽时以排序规则为准。框架不检查、也不改库的排序规则，下表只是推荐；用放宽的排序规则时，关键字会命中字面上不包含它的行，结果与内存实现、别的库不同。
+
+| 数据库 | 推荐 | 缺省排序规则的后果 |
+| --- | --- | --- |
+| SQL Server | `Latin1_General_100_CI_AS_KS_WS_SC`：区分重音、假名与全宽，认得平面以外的字符 | 缺省的 `SQL_Latin1_General_CP1_CI_AS` 不分全角与半角（`50％` 匹配 `50%`）；平面以外的字符在 `LIKE` 里被忽略，只含这类字符的关键字（如 `𐐨`）命中所有行 |
+| MySQL | `utf8mb4_0900_bin`：按码位比较，不补空格 | 缺省的 `utf8mb4_0900_ai_ci` 不分重音与全角半角：`İ` 匹配 `i`，Deseret 字母的大小写（`𐐀` 与 `𐐨`）互相匹配，`50％` 匹配 `50%` |
+| PostgreSQL | 缺省的确定性排序规则，不另指定 | `LIKE` 区分大小写、按字面比较 |
+| Oracle | 缺省的 `BINARY`（`NLS_COMP` 与 `NLS_SORT`），不另指定 | `LIKE` 按码元比较 |
+
+- SQL Server 推荐的规则仍不区分大小写：两边都已折成小写，大小写不影响关键字；SqlSugar 读库结构的语句里列名的大小写与系统视图不一致（如 `syscolumns.Id`），区分大小写的库上读不了结构，所以不用区分大小写的规则。即使用推荐的规则，`straße` 仍匹配 `strasse`。
+- 排序规则在建库时定：SQL Server `CREATE DATABASE [app] COLLATE Latin1_General_100_CI_AS_KS_WS_SC`，MySQL `CREATE DATABASE app CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`。改库的缺省排序规则不会改已经建好的列，已有的表要按数据库的文档逐列改。租户有独立库时，租户库照同样的规则建。
+- 门控测试的夹具（`framework/test/XiHan.Framework.Workflow.Database.Tests`）按上表建临时库，存储套件与回填用例核对的是不放宽时的结果，用缺省规则的库跑会失败：`SqlServerDatabase` 以 `COLLATE Latin1_General_100_CI_AS_KS_WS_SC` 建库，并开 `READ_COMMITTED_SNAPSHOT`（未提交的写入不挡读，与 PostgreSQL、MySQL 一致）；`MySqlDatabase` 以 `CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin` 建库；`PostgresDatabase` 建库不指定排序规则，用服务器的缺省；`OracleSchema` 每个用例建一个用户，用缺省的 `BINARY`。
 
 ## 相关
 

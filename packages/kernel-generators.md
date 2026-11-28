@@ -58,7 +58,7 @@ Schema 的生成规则：
 dotnet add package XiHan.Framework.Kernel.Generators --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。在框架仓库里以项目引用的分析器形式使用（`samples/SimpleApp` 就这样引用）：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在框架仓库里以项目引用的分析器形式使用（`samples/SimpleApp` 就这样引用）：
 
 ```xml
 <ProjectReference Include="../../src/XiHan.Framework.Kernel.Generators/XiHan.Framework.Kernel.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -86,12 +86,8 @@ dotnet add package XiHan.Framework.Kernel.Generators --prerelease
 ```csharp
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
-using XiHan.Framework.Kernel;
-using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Kernel.Operations;
-using XiHan.Framework.Kernel.Security;
 using XiHan.Framework.Primitives;
-using XiHan.Framework.Primitives.Manifests;
 
 [assembly: OperationDefaults(Expose = Expose.Http)]
 
@@ -123,27 +119,17 @@ public sealed class CreateNote : IOperation<CreateNoteRequest, NoteResponse>
         return ValueTask.FromResult(result);
     }
 }
+```
 
-public sealed class NotesFeature : IFeature
+特性的 `Configure` 里先登记权限码，再调用生成的登记代码（清单的写法见[能力包与清单](/startup/features)）：
+
+```csharp
+public void Configure(FeatureContext context)
 {
-    public Manifest Manifest { get; } = new()
-    {
-        Id = "xihan.contoso.notes",
-        Version = "1.0.0",
-        Primitives = 1,
-        Stability = Stability.Preview,
-        Kind = ManifestKind.Capability,
-        Requires = [new CapabilityRequirement(KernelCapabilities.Hosting, KernelCapabilities.Version)],
-        Contributes = new Contributions { Permissions = ["notes.write"] },
-    };
-
-    public void Configure(FeatureContext context)
-    {
-        // 权限码先登记，契约里才能引用
-        context.AddPermission(new PermissionDefinition("notes.write", "Write notes"));
-        // 生成的登记代码：契约、序列化元数据与 JSON Schema
-        context.AddGeneratedOperations();
-    }
+    // 权限码先登记，契约里才能引用
+    context.AddPermission(new PermissionDefinition("notes.write", "Write notes"));
+    // 生成的登记代码：契约、序列化元数据与 JSON Schema
+    context.AddGeneratedOperations();
 }
 ```
 
@@ -167,6 +153,6 @@ public sealed class NotesFeature : IFeature
 
 ## 相关
 
-- [操作契约](/web/operations)、[HTTP 与 OpenAPI](/web/routing)、[序列化与 Native AOT](/common/serialization)
+- [操作契约](/web/operations)、[HTTP 路由与载荷](/web/routing)、[序列化与 Native AOT](/common/serialization)
 - [Kernel](./kernel)、[Kernel.Analyzers](./kernel-analyzers)、[Persistence.Generators](./persistence-generators)
 - 规范：RFC-0011《操作契约与 XGI》

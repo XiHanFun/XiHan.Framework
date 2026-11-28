@@ -35,7 +35,7 @@
 
 值与期望值是标准 base64（带填充）；`ttlMs` 与 `slidingMs` 二选一，都不给时用插件的默认存活时间。
 
-每个操作按 ID 从宿主的操作登记表取代理操作，经 `IOperationInvoker.ExecuteAsync` 直接执行，不经过管道：存储会被幂等中间件在管道里使用，走管道会递归，这些内部调用也不需要授权与幂等。键与过期选项在 .NET 侧先按 `CacheKey` / `CacheEntryOptions` 校验，再编码成操作集的 JSON。
+每个操作按 ID 从宿主的操作登记表取代理操作，经 `IOperationInvoker.ExecuteAsync` 直接执行，不经过管道：存储会被幂等中间件在管道里使用，走管道会递归，这些内部调用也不需要授权与幂等。键与过期选项在 .NET 侧先按 `CacheKey` / `CacheEntryOptions` 校验，再编码成操作集的 JSON。写进请求的键另外严格编码成 UTF-8：`CacheKey` 已拒收孤立的代理项，编不成只会出在绕过核对的键上，适配器按编程错误抛 `ArgumentException`（内层是 `EncoderFallbackException`），不发请求，也不当成后端不可用（`CACHING_UNAVAILABLE_001`）；九个操作都经同一处取键。不这样做，System.Text.Json 会把孤立的代理项写成转义的 U+FFFD，两个不同的键到了插件就是同一个条目（ADR-0316）。
 
 在存储之上，特性注册 `ICacheStore`（就是 `RemoteCacheStore`，与内存、Redis 实现一样按接口登记）、`ISharedCache`（`SerializingCache` + `RemoteCacheStore`）、`IDistributedLock`、`IDistributedCache` 与 Idempotency 阶段的 `IdempotencyMiddleware`。从容器按接口取 `ICacheStore` 与取 `ISharedCache.Store` 得到的是同一个实例。
 
@@ -51,15 +51,11 @@
 dotnet add package XiHan.Framework.Caching.Remote --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。本包只提供能力，不启动插件进程，插件由 [Plugins.OutOfProcess](./plugins-outofprocess) 按目录发现：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包只提供能力，不启动插件进程，插件由 [Plugins.OutOfProcess](./plugins-outofprocess) 按目录发现。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
 
 ```csharp
 using XiHan.Framework.Caching.Remote;
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Plugins.OutOfProcess;
-using XiHan.Framework.Profiles.Standard;
-
-var builder = WebApplication.CreateBuilder(args);
 
 // 插件宿主发现并登记 cache-entries.* 代理操作；Remote 顶替内存实现的 caching.distributed
 builder.AddXiHan(xihan => xihan
@@ -74,16 +70,7 @@ builder.AddXiHan(xihan => xihan
 | --- | --- | --- | --- |
 | `XiHan:Caching:Remote:TimeoutMilliseconds` | 正整数 | 5000 | 每次操作的截止时间，超时按存储不可用处理；不是正整数时装配抛 `ArgumentException` |
 
-```json
-{
-  "XiHan": {
-    "Plugins": { "OutOfProcess": { "Directories": ["plugins/cache-go"] } },
-    "Caching": { "Remote": { "TimeoutMilliseconds": 5000 } }
-  }
-}
-```
-
-插件自己的配置由插件读取，例如 `framework/samples/CacheGoPlugin` 读 `XiHan:Cache:DefaultTimeToLiveSeconds`（默认 300）与 `XiHan:Cache:MaxEntries`（默认 100000）。幂等选项见 [Caching.Abstractions](./caching-abstractions#配置)。
+插件目录由 [Plugins.OutOfProcess](./plugins-outofprocess) 的 `XiHan:Plugins:OutOfProcess:Directories` 给出，两者写在一起的示例见[远程 Provider](/caching/hybrid#远程-provider)。插件自己的配置由插件读取，例如 `framework/samples/CacheGoPlugin` 读 `XiHan:Cache:DefaultTimeToLiveSeconds`（默认 300）与 `XiHan:Cache:MaxEntries`（默认 100000）。幂等选项见 [Caching.Abstractions](./caching-abstractions#配置)。
 
 ## 主要类型
 
@@ -131,12 +118,16 @@ xihan-conformance plugin --dir bin --sample 'cache-entries.set={"key":"k","value
 - 原子性由插件在自己的串行化范围内保证；多个宿主共用一个后端时的一致性由插件的后端保证。
 - 适配器 + 插件的组合必须通过 `CacheStoreConformance` 全部用例；`Caching.Remote.Tests` 用本机 `go` 构建 `CacheGoPlugin` 跑完整套件，没有 `go` 时跳过。
 
-| 插件错误码 | 消息键 | 情况 |
+插件侧报告的失败用 `RemoteCachingMessages` 的四个消息键，错误码的含义见 [Caching.Abstractions](./caching-abstractions#错误码)。插件握手带来的目录里有这些键时，模板要与本包的逐字一致（同一区域的模板不同即 `LOCALIZATION_CONFLICT_001`，启动阶段装载的插件让应用启动失败）；照抄本包或 Go SDK `examples/cache` 目录的插件，随宿主一起升级：
+
+| 消息键 | 错误码 | 触发条件 |
 | --- | --- | --- |
-| `CACHING_VALIDATION_001` | `caching.remote.key_invalid` | 键不合法 |
-| `CACHING_VALIDATION_002` | `caching.remote.options_invalid` | `ttlMs` / `slidingMs` 不是正整数或同时给出 |
-| `CACHING_UNAVAILABLE_001` | `caching.remote.store_unavailable` | 后端不可用或失败 |
-| `CACHING_UNAVAILABLE_001` | `caching.remote.capacity_reached` | 插件的存储已满（`CacheGoPlugin` 满了先清过期条目，仍满才返回） |
+| `caching.remote.key_invalid` | `CACHING_VALIDATION_001` | 插件判定键不合法：为空、含空白、控制字符或孤立的代理项，或按 UTF-8 编码后超过 512 字节 |
+| `caching.remote.options_invalid` | `CACHING_VALIDATION_002` | `ttlMs` / `slidingMs` 不是正整数或同时给出 |
+| `caching.remote.store_unavailable` | `CACHING_UNAVAILABLE_001` | 插件的后端不可用或失败 |
+| `caching.remote.capacity_reached` | `CACHING_UNAVAILABLE_001` | 插件的存储已满（`CacheGoPlugin` 满了先清过期条目，仍满才返回） |
+
+`caching.remote.key_invalid` 的 `en-US` 模板是 `The cache key '{key}' is invalid: it must be non-empty, contain no whitespace, control characters or lone surrogates, and be at most 512 bytes long in UTF-8.`，`zh-CN` 是 `缓存键“{key}”不合法：必须非空、不含空白、控制字符与孤立的代理项、按 UTF-8 编码后不超过 512 字节。`（ADR-0321）；自带这个键的插件目录照它逐字改，否则与宿主的目录冲突。
 
 ## 相关
 

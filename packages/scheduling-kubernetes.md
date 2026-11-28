@@ -26,14 +26,14 @@
 - 存活时间按秒向上取整写进 Lease（Kubernetes 只有整数秒），本地判断是否持有仍用精确值。
 - API Server 不可达或超时（客户端超时 10 秒）→ `SCHEDULING_UNAVAILABLE_002`，引擎下个周期重试。
 
-调度器的默认资源 `scheduling.jobs` 映射到配置的 Lease 名；其他资源映射到 `<Lease>-<资源>`，点与下划线换成连字符，截到 63 个字符（`KubernetesSchedulingOptions.LeaseNameFor`）。
+调度器的默认资源 `scheduling.jobs` 映射到配置的 Lease 名；其他资源映射到 `<Lease>-<资源>`，点与下划线换成连字符，超过 63 个字符时截到 63 个并去掉末尾的连字符。
 
 命名空间、持有者与 API Server 按 Pod 内的约定解析：
 
 | 项 | 解析顺序 |
 | --- | --- |
 | 命名空间 | 配置 `Namespace` → ServiceAccount 挂载的 `namespace` 文件 → 环境变量 `POD_NAMESPACE` → `default` |
-| 持有者 | 配置 `Holder` → 环境变量 `XIHAN_POD_NAME` → `HOSTNAME` → 机器名 |
+| 持有者 | 配置 `Holder` → 环境变量 `XIHAN_POD_NAME` → `HOSTNAME` → 机器名；配置的 `Holder` 有孤立的代理项时启动失败（ADR-0348），按 Pod 约定解析出的值不核对 |
 | API Server | 配置 `ApiServer` → `KUBERNETES_SERVICE_HOST` / `KUBERNETES_SERVICE_PORT` → `https://kubernetes.default.svc` |
 
 令牌每次请求都从挂载文件读取，跟得上投射令牌的轮换；CA 证书文件存在时作为唯一的信任根，不存在时用系统信任。
@@ -50,15 +50,13 @@
 dotnet add package XiHan.Framework.Scheduling.Kubernetes --prerelease
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[快速上手](/getting-started/installation)。示例应用 `framework/samples/KubernetesApp` 只在 Pod 内装配本包：
+当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。示例应用 `framework/samples/KubernetesApp` 只在 Pod 内装配本包（`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)）：
 
 ```csharp
-using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Profiles.Full;
 using XiHan.Framework.Scheduling.Kubernetes;
 
-var builder = WebApplication.CreateBuilder(args);
-// API Server 的环境变量存在即运行在 Pod 里
+// API Server 的环境变量存在即运行在 Pod 里；本地运行退回 Full 组合自带的进程内选举
 var inCluster = Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST") is not null;
 builder.AddXiHan(xihan =>
 {
@@ -95,7 +93,7 @@ rules:
 | --- | --- | --- | --- |
 | `XiHan:Scheduling:Kubernetes:Lease` | DNS 标签 | `xihan-scheduler` | 调度器租约的 Lease 名 |
 | `XiHan:Scheduling:Kubernetes:Namespace` | 字符串 | 按 Pod 约定解析 | 命名空间 |
-| `XiHan:Scheduling:Kubernetes:Holder` | 字符串 | 按 Pod 约定解析 | 持有者标识 |
+| `XiHan:Scheduling:Kubernetes:Holder` | 字符串 | 按 Pod 约定解析 | 持有者标识，写进 Lease 的 `holderIdentity`；空白视为没配，有孤立的代理项时启动失败（`ArgumentException`，ADR-0348）；按 Pod 约定解析出的值不核对 |
 | `XiHan:Scheduling:Kubernetes:ApiServer` | 绝对 URI | 按 Pod 约定解析 | API Server 地址 |
 | `XiHan:Scheduling:Kubernetes:TokenPath` | 路径 | `/var/run/secrets/kubernetes.io/serviceaccount/token` | ServiceAccount 令牌文件 |
 | `XiHan:Scheduling:Kubernetes:CertificateAuthorityPath` | 路径 | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | CA 证书文件；存在时是 API Server 证书的唯一信任根，主机名与服务端认证用途照常校验（ADR-0201） |
