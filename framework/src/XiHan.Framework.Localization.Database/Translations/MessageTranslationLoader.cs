@@ -126,14 +126,9 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     private volatile bool _loaded;
 
     /// <summary>
-    /// 停止信号
-    /// </summary>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
     /// 后台循环
     /// </summary>
-    private Task? _loop;
+    private readonly BackgroundLoop _loop;
 
     /// <summary>
     /// 创建
@@ -148,6 +143,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _logger = loggerFactory.CreateLogger<MessageTranslationLoader>();
+        _loop = BackgroundLoop.Continuous("localization.database.translations", RunAsync, loggerFactory);
     }
 
     /// <summary>
@@ -219,8 +215,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <inheritdoc />
     public void Dispose()
     {
-        _stopping?.Dispose();
-        _stopping = null;
+        _loop.Dispose();
         _reloading.Dispose();
         _wake.Dispose();
     }
@@ -228,42 +223,15 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <summary>
     /// 启动后台加载
     /// </summary>
-    internal void Start()
-    {
-        if (_loop is not null)
-        {
-            return;
-        }
-
-        _stopping = new CancellationTokenSource();
-        var stopping = _stopping.Token;
-        _loop = Task.Run(() => RunAsync(stopping), CancellationToken.None);
-    }
+    internal void Start() => _loop.Start();
 
     /// <summary>
     /// 停止后台加载
     /// </summary>
-    internal async Task StopAsync()
-    {
-        if (_loop is null || _stopping is null)
-        {
-            return;
-        }
-
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        try
-        {
-            await _loop.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // 按取消退出
-        }
-
-        _stopping.Dispose();
-        _stopping = null;
-        _loop = null;
-    }
+    /// <remarks>
+    /// 只在 <paramref name="cancellationToken"/> 内等进行中的一次加载结束
+    /// </remarks>
+    internal Task StopAsync(CancellationToken cancellationToken) => _loop.StopAsync(cancellationToken);
 
     /// <summary>
     /// 要求后台循环立即重新加载

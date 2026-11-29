@@ -57,7 +57,7 @@ public sealed class HostObservabilityFeature : IHostedFeature
             sp.GetRequiredService<HostPlatform>(),
             sp.GetRequiredService<HostObservabilityOptions>().SampleInterval,
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger<HostSampler>(),
+            sp.GetRequiredService<ILoggerFactory>(),
             Environment.ProcessorCount));
         context.Services.AddSingleton<IHostMonitor>(static sp => new HostMonitor(sp.GetRequiredService<HostPlatform>(), sp.GetRequiredService<HostSampler>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
     }

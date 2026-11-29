@@ -121,7 +121,7 @@ public sealed class HostSamplerTests
     /// <summary>
     /// 4 核、5 秒间隔的采样器
     /// </summary>
-    private HostSampler Create() => new(_platform, TimeSpan.FromSeconds(5), _clock, NullLogger.Instance, logicalCores: 4);
+    private HostSampler Create() => new(_platform, TimeSpan.FromSeconds(5), _clock, NullLoggerFactory.Instance, logicalCores: 4);
 
     /// <summary>
     /// 等条件成立

@@ -61,17 +61,9 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     private volatile Lease? _lease;
 
     /// <summary>
-    /// 停止信号
+    /// 按续约间隔续约的后台循环
     /// </summary>
-    /// <remarks>
-    /// 非空表示续约循环在跑
-    /// </remarks>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
-    /// 续约循环
-    /// </summary>
-    private Task? _loop;
+    private readonly BackgroundLoop _loop;
 
     /// <summary>
     /// 是否已释放：容器按本类型与它实现的每个接口各释放一次，只有第一次生效
@@ -95,6 +87,7 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
         _timeToLive = options.LeaseTimeToLive;
         _clock = clock;
         _logger = loggerFactory.CreateLogger<LeasedWorkerIdSource>();
+        _loop = BackgroundLoop.Periodic("persistence.snowflake.lease", RenewInterval, RenewAsync, clock, loggerFactory);
     }
 
     /// <inheritdoc />
@@ -129,7 +122,7 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     /// </remarks>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_loop is not null)
+        if (_loop.IsRunning)
         {
             return;
         }
@@ -147,16 +140,15 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
             _gate.Release();
         }
 
-        _stopping = new CancellationTokenSource();
-        var stopping = _stopping.Token;
-        // 计时器在这里同步创建：循环任务还没被调度时时钟已经推进（假时钟）也不会丢掉第一个周期
-        var timer = new PeriodicTimer(RenewInterval, _clock);
-        _loop = Task.Run(() => LoopAsync(timer, stopping), CancellationToken.None);
+        _loop.Start();
     }
 
     /// <summary>
     /// 停止续约循环并释放租约
     /// </summary>
+    /// <remarks>
+    /// 只在 <paramref name="cancellationToken"/> 内等进行中的一次续约结束
+    /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (_disposed)
@@ -164,23 +156,7 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
             return;
         }
 
-        if (_stopping is not null && _loop is not null)
-        {
-            await _stopping.CancelAsync().ConfigureAwait(false);
-            try
-            {
-                await _loop.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // 循环按取消退出，或调用方等不及：两种情况都不再续约
-            }
-
-            _stopping.Dispose();
-            _stopping = null;
-            _loop = null;
-        }
-
+        await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -260,6 +236,7 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
 
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
         _disposed = true;
+        await _loop.DisposeAsync().ConfigureAwait(false);
         _gate.Dispose();
     }
 
@@ -305,30 +282,6 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
             _lease = null;
             LogLost(_logger, lease.WorkerId);
             throw;
-        }
-    }
-
-    /// <summary>
-    /// 按间隔续约，直到停止
-    /// </summary>
-    /// <remarks>
-    /// 计时器由本方法释放
-    /// </remarks>
-    private async Task LoopAsync(PeriodicTimer timer, CancellationToken stopping)
-    {
-        using (timer)
-        {
-            try
-            {
-                while (await timer.WaitForNextTickAsync(stopping).ConfigureAwait(false))
-                {
-                    await RenewAsync(stopping).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // 停止
-            }
         }
     }
 

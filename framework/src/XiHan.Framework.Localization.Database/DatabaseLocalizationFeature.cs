@@ -104,7 +104,7 @@ public sealed class DatabaseLocalizationFeature : IHostedFeature
         // 停止后不清除默认作用域：停机日志仍需要文案；下一个启动的应用会覆盖它
         if (_loader is not null)
         {
-            await _loader.StopAsync().ConfigureAwait(false);
+            await _loader.StopAsync(cancellationToken).ConfigureAwait(false);
             _loader = null;
         }
     }

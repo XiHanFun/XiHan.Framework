@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using Microsoft.Extensions.Logging;
+using XiHan.Framework.Kernel.Hosting;
 
 namespace XiHan.Framework.Observability.Host;
 
@@ -52,30 +53,26 @@ internal sealed partial class HostSampler : IAsyncDisposable
     private volatile Rates _rates = Rates.Empty;
 
     /// <summary>
-    /// 停止信号
+    /// 按间隔采样的后台循环
     /// </summary>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
-    /// 后台循环
-    /// </summary>
-    private Task? _loop;
+    private readonly BackgroundLoop _loop;
 
     /// <summary>
     /// 创建
     /// </summary>
-    public HostSampler(HostPlatform platform, TimeSpan interval, TimeProvider clock, ILogger logger, int logicalCores)
+    public HostSampler(HostPlatform platform, TimeSpan interval, TimeProvider clock, ILoggerFactory loggerFactory, int logicalCores)
     {
         ArgumentNullException.ThrowIfNull(platform);
         ArgumentNullException.ThrowIfNull(clock);
-        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(logicalCores, 1);
         _platform = platform;
         Interval = interval;
         _clock = clock;
-        _logger = logger;
+        _logger = loggerFactory.CreateLogger<HostSampler>();
         _logicalCores = logicalCores;
+        _loop = BackgroundLoop.Periodic("observability.host.sampler", interval, SampleInCycle, clock, loggerFactory);
     }
 
     /// <summary>
@@ -128,17 +125,13 @@ internal sealed partial class HostSampler : IAsyncDisposable
     public Task StartAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_loop is not null)
+        if (_loop.IsRunning)
         {
             return Task.CompletedTask;
         }
 
         Sample();
-        _stopping = new CancellationTokenSource();
-        var stopping = _stopping.Token;
-        // 计时器在这里同步创建：循环任务还没被调度时时钟已经推进（假时钟）也不会丢掉第一个周期
-        var timer = new PeriodicTimer(Interval, _clock);
-        _loop = Task.Run(() => LoopAsync(timer, stopping), CancellationToken.None);
+        _loop.Start();
         return Task.CompletedTask;
     }
 
@@ -146,35 +139,12 @@ internal sealed partial class HostSampler : IAsyncDisposable
     /// 停止后台循环
     /// </summary>
     /// <remarks>
-    /// 最近算出的值保留
+    /// 只在 <paramref name="cancellationToken"/> 内等进行中的一次采样结束；最近算出的值保留
     /// </remarks>
-    public async Task StopAsync(CancellationToken cancellationToken)
-    {
-        if (_loop is null || _stopping is null)
-        {
-            return;
-        }
-
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        try
-        {
-            await _loop.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // 循环按取消退出，或调用方等不及：两种情况都不再采样
-        }
-
-        _stopping.Dispose();
-        _stopping = null;
-        _loop = null;
-    }
+    public Task StopAsync(CancellationToken cancellationToken) => _loop.StopAsync(cancellationToken);
 
     /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        await StopAsync(CancellationToken.None).ConfigureAwait(false);
-    }
+    public ValueTask DisposeAsync() => _loop.DisposeAsync();
 
     /// <summary>
     /// 两次采样之差
@@ -229,34 +199,23 @@ internal sealed partial class HostSampler : IAsyncDisposable
         => before is { } b && after is { } a && a >= b ? (a - b) / elapsed.TotalSeconds : null;
 
     /// <summary>
-    /// 按间隔采样，直到停止
+    /// 循环的一个周期：采一次样
     /// </summary>
     /// <remarks>
-    /// 计时器由本方法释放；一次采样失败记警告后继续
+    /// 一次采样失败记警告后继续，保留上一次算出的值
     /// </remarks>
-    private async Task LoopAsync(PeriodicTimer timer, CancellationToken stopping)
+    private ValueTask SampleInCycle(CancellationToken stopping)
     {
-        using (timer)
+        try
         {
-            try
-            {
-                while (await timer.WaitForNextTickAsync(stopping).ConfigureAwait(false))
-                {
-                    try
-                    {
-                        Sample();
-                    }
-                    catch (Exception exception) when (exception is not OperationCanceledException)
-                    {
-                        LogSampleFailed(_logger, exception);
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // 停止
-            }
+            Sample();
         }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogSampleFailed(_logger, exception);
+        }
+
+        return ValueTask.CompletedTask;
     }
 
     /// <summary>

@@ -50,17 +50,9 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     private volatile ContributorStatus _status;
 
     /// <summary>
-    /// 停止信号
+    /// 按间隔重探的后台循环
     /// </summary>
-    /// <remarks>
-    /// 非空表示循环在跑
-    /// </remarks>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
-    /// 后台循环
-    /// </summary>
-    private Task? _loop;
+    private readonly BackgroundLoop _loop;
 
     /// <summary>
     /// 创建
@@ -105,6 +97,7 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
         _logger = loggerFactory.CreateLogger<PeriodicHealthContributor>();
         Description = description;
         _status = new ContributorStatus(name, LifecycleState.Started) { Description = description };
+        _loop = BackgroundLoop.Periodic($"health:{name}", interval, ProbeAsync, clock, loggerFactory);
     }
 
     /// <summary>
@@ -138,47 +131,23 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     /// </remarks>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_loop is not null)
+        if (_loop.IsRunning)
         {
             return;
         }
 
         // 首探同步完成：宿主 Ready 时条目已是真实状态，不会先报一轮 Started
         await ProbeAsync(cancellationToken).ConfigureAwait(false);
-        _stopping = new CancellationTokenSource();
-        var stopping = _stopping.Token;
-        // 计时器在这里同步创建而不是在循环里：循环任务还没被调度时时钟已经推进（假时钟）也不会丢掉第一个周期
-        var timer = new PeriodicTimer(Interval, _clock);
-        _loop = Task.Run(() => LoopAsync(timer, stopping), CancellationToken.None);
+        _loop.Start();
     }
 
     /// <summary>
     /// 停止后台循环
     /// </summary>
     /// <remarks>
-    /// 缓存的最近结果保留
+    /// 只在 <paramref name="cancellationToken"/> 内等进行中的一次探测结束；缓存的最近结果保留
     /// </remarks>
-    public async Task StopAsync(CancellationToken cancellationToken)
-    {
-        if (_loop is null || _stopping is null)
-        {
-            return;
-        }
-
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        try
-        {
-            await _loop.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // 循环按取消退出，或调用方等不及：两种情况都不再探测
-        }
-
-        _stopping.Dispose();
-        _stopping = null;
-        _loop = null;
-    }
+    public Task StopAsync(CancellationToken cancellationToken) => _loop.StopAsync(cancellationToken);
 
     /// <summary>
     /// 立即探测一次并更新缓存
@@ -229,10 +198,7 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     public IReadOnlyList<ContributorStatus> Check() => [_status];
 
     /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        await StopAsync(CancellationToken.None).ConfigureAwait(false);
-    }
+    public ValueTask DisposeAsync() => _loop.DisposeAsync();
 
     /// <summary>
     /// 把探测结果写成条目状态
@@ -266,30 +232,6 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
         else
         {
             LogRecovered(_logger, Name, previous.State);
-        }
-    }
-
-    /// <summary>
-    /// 按间隔重探，直到停止
-    /// </summary>
-    /// <remarks>
-    /// 计时器由本方法释放
-    /// </remarks>
-    private async Task LoopAsync(PeriodicTimer timer, CancellationToken stopping)
-    {
-        using (timer)
-        {
-            try
-            {
-                while (await timer.WaitForNextTickAsync(stopping).ConfigureAwait(false))
-                {
-                    await ProbeAsync(stopping).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // 停止
-            }
         }
     }
 

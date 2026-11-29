@@ -89,6 +89,14 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     private readonly SemaphoreSlim _flushing = new(1, 1);
 
     /// <summary>
+    /// 刷写间隔的计时器
+    /// </summary>
+    /// <remarks>
+    /// 创建时就开始计时，不等后台循环被调度：特性启动返回之后推进时钟（假时钟）也不会丢掉第一个刻度。同一时刻只有一轮循环在等它
+    /// </remarks>
+    private readonly PeriodicTimer _timer;
+
+    /// <summary>
     /// 上一个分配的写入序号
     /// </summary>
     /// <remarks>
@@ -129,6 +137,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
         _services = services ?? throw new ArgumentNullException(nameof(services));
         // Wait 模式下 TryWrite 不阻塞、满了返回 false，丢弃才能被计数；DropWrite 模式的 TryWrite 总返回 true，丢了也不知道
         _queue = Channel.CreateBounded<AuditEvent>(new BoundedChannelOptions(options.QueueCapacity) { FullMode = BoundedChannelFullMode.Wait });
+        _timer = new PeriodicTimer(options.FlushInterval, clock);
     }
 
     /// <summary>
@@ -260,7 +269,11 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     }
 
     /// <inheritdoc />
-    public void Dispose() => _flushing.Dispose();
+    public void Dispose()
+    {
+        _timer.Dispose();
+        _flushing.Dispose();
+    }
 
     /// <summary>
     /// 后台循环
@@ -270,7 +283,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// </remarks>
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(_options.FlushInterval, _clock);
+        var timer = _timer;
         Task<bool>? tick = null;
         Task<bool>? wake = null;
         try

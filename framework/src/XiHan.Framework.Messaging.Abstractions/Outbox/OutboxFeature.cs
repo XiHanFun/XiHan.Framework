@@ -29,20 +29,12 @@ public sealed class OutboxFeature : IHostedFeature, IDisposable
     public const string HealthName = "messaging.outbox.backlog";
 
     /// <summary>
-    /// 停止信号
-    /// </summary>
-    /// <remarks>
-    /// <see cref="StopAsync"/> 取消它让投递循环退出
-    /// </remarks>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
     /// 正在运行的投递循环
     /// </summary>
     /// <remarks>
-    /// 停止时等待它结束
+    /// 启动时建出，停止时在宿主给的期限内等它结束
     /// </remarks>
-    private Task? _loop;
+    private BackgroundLoop? _loop;
 
     /// <summary>
     /// 启动时起循环的健康探针，停止时结束它
@@ -95,8 +87,8 @@ public sealed class OutboxFeature : IHostedFeature, IDisposable
     public async Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
-        _stopping = new CancellationTokenSource();
-        _loop = services.GetRequiredService<OutboxDispatcher>().RunAsync(_stopping.Token);
+        _loop = BackgroundLoop.Continuous("messaging.outbox", services.GetRequiredService<OutboxDispatcher>().RunAsync, services.GetRequiredService<ILoggerFactory>());
+        _loop.Start();
         _health = services.GetRequiredKeyedService<PeriodicHealthContributor>(HealthName);
         await _health.StartAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -110,22 +102,20 @@ public sealed class OutboxFeature : IHostedFeature, IDisposable
             _health = null;
         }
 
-        if (_stopping is null || _loop is null)
+        if (_loop is null)
         {
             return;
         }
 
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await _loop.ConfigureAwait(false);
-        _stopping.Dispose();
-        _stopping = null;
+        await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
+        _loop.Dispose();
         _loop = null;
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        _stopping?.Dispose();
-        _stopping = null;
+        _loop?.Dispose();
+        _loop = null;
     }
 }

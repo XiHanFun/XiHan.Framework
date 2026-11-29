@@ -54,17 +54,12 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     private readonly WasmHostContext _context;
 
     /// <summary>
-    /// epoch 计时器：按间隔递增引擎 epoch，让各实例的截止时间生效
-    /// </summary>
-    private readonly CancellationTokenSource _ticker = new();
-
-    /// <summary>
-    /// 计时循环
+    /// epoch 计时循环：按间隔递增引擎 epoch，让各实例的截止时间生效
     /// </summary>
     /// <remarks>
-    /// 释放时先等它退出，引擎才能安全释放
+    /// 按真实时间计时，不用注入的时钟：截止时间由引擎按 epoch 判定，假时钟不推进时调用就永远不超时。释放时先等它退出，引擎才能安全释放
     /// </remarks>
-    private readonly Task _ticking;
+    private readonly BackgroundLoop _ticker;
 
     /// <summary>
     /// 已释放
@@ -123,7 +118,8 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
             defaultLocale,
             Assembly.GetEntryAssembly()?.GetName().Name ?? string.Empty,
             options.ResolveWorkDirectory());
-        _ticking = TickAsync(engine, options.EpochInterval, _ticker.Token);
+        _ticker = BackgroundLoop.Periodic("plugins.wasm.epoch", options.EpochInterval, _ => { engine.IncrementEpoch(); return ValueTask.CompletedTask; }, TimeProvider.System, loggerFactory);
+        _ticker.Start();
     }
 
     /// <inheritdoc />
@@ -345,34 +341,9 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
         }
 
         // 计时器可能正在调用引擎：先停它再释放引擎
-        await _ticker.CancelAsync().ConfigureAwait(false);
-        await _ticking.ConfigureAwait(false);
-        _ticker.Dispose();
+        await _ticker.DisposeAsync().ConfigureAwait(false);
         _context.Engine.Dispose();
         _roster.Dispose();
-    }
-
-    /// <summary>
-    /// 按间隔递增 epoch
-    /// </summary>
-    private static async Task TickAsync(Engine engine, TimeSpan interval, CancellationToken token)
-    {
-        using var timer = new PeriodicTimer(interval);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
-            {
-                engine.IncrementEpoch();
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // 宿主释放
-        }
-        catch (ObjectDisposedException)
-        {
-            // 引擎已释放
-        }
     }
 
     /// <summary>

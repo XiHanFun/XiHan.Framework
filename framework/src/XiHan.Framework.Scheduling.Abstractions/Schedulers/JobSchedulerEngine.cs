@@ -160,11 +160,6 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     private DateTimeOffset _startedAt;
 
     /// <summary>
-    /// 停止信号
-    /// </summary>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
     /// 是否接受手动触发：启动后为真，开始停止时为假，再次启动又为真
     /// </summary>
     /// <remarks>
@@ -173,14 +168,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     private volatile bool _accepting;
 
     /// <summary>
-    /// 轮询循环
+    /// 按轮询间隔执行周期的后台循环
     /// </summary>
-    private Task? _loop;
-
-    /// <summary>
-    /// 轮询定时器
-    /// </summary>
-    private PeriodicTimer? _timer;
+    private readonly BackgroundLoop _loop;
 
     /// <summary>
     /// 持有的领导租约
@@ -224,6 +214,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         _app = app ?? throw new ArgumentNullException(nameof(app));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _logger = loggerFactory.CreateLogger<JobSchedulerEngine>();
+        _loop = BackgroundLoop.Periodic("scheduling.engine", _options.PollInterval, TickInLoopAsync, _clock, loggerFactory);
     }
 
     /// <summary>
@@ -234,7 +225,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 轮询是否在进行
     /// </summary>
-    public bool IsRunning => _loop is not null;
+    public bool IsRunning => _loop.IsRunning;
 
     /// <summary>
     /// 是否持有领导租约
@@ -264,7 +255,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <exception cref="FrameworkException">代码登记的作业不合法</exception>
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_loop is not null)
+        if (_loop.IsRunning)
         {
             return Task.CompletedTask;
         }
@@ -280,11 +271,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         _startedAt = _clock.GetUtcNow();
-        _stopping = new CancellationTokenSource();
-        // 定时器在这里而不是在循环任务里创建：否则时钟在循环任务开始前推进时，首个刻度会落在推进之后而丢失
-        _timer = new PeriodicTimer(_options.PollInterval, _clock);
-        var (timer, stopping) = (_timer, _stopping.Token);
-        _loop = Task.Run(() => LoopAsync(timer, stopping), CancellationToken.None);
+        _loop.Start();
         _accepting = true;
         return Task.CompletedTask;
     }
@@ -297,21 +284,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_loop is null || _stopping is null)
+        if (!_loop.IsRunning)
         {
             return;
         }
 
         _accepting = false;
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        try
-        {
-            await _loop.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // 轮询按取消退出
-        }
+        // 只在 cancellationToken 内等进行中的周期：等不及时周期仍会收到信号退出，下面拿轮询互斥时再等它
+        await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
 
         Task[] running;
         lock (_lock)
@@ -357,12 +337,6 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             // 本实例未到期的重试随进程结束（RFC-0013）
             _localRetries.Clear();
         }
-
-        _timer?.Dispose();
-        _timer = null;
-        _stopping.Dispose();
-        _stopping = null;
-        _loop = null;
     }
 
     /// <summary>
@@ -730,45 +704,27 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        _timer?.Dispose();
-        _timer = null;
-        _stopping?.Dispose();
-        _stopping = null;
+        _loop.Dispose();
         _polling.Dispose();
         _triggerWrites.Dispose();
     }
 
     /// <summary>
-    /// 轮询循环：每个刻度执行一个周期，单次周期的意外不停掉循环
+    /// 循环的一个刻度：与手动调用的周期互斥地执行一个周期
     /// </summary>
-    private async Task LoopAsync(PeriodicTimer timer, CancellationToken stopping)
+    /// <remarks>
+    /// 单次周期的意外由 <see cref="BackgroundLoop"/> 记下，不停掉循环
+    /// </remarks>
+    private async ValueTask TickInLoopAsync(CancellationToken stopping)
     {
+        await _polling.WaitAsync(stopping).ConfigureAwait(false);
         try
         {
-            while (await timer.WaitForNextTickAsync(stopping).ConfigureAwait(false))
-            {
-                await _polling.WaitAsync(stopping).ConfigureAwait(false);
-                try
-                {
-                    await TickAsync(stopping).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception exception)
-                {
-                    LogTickThrew(_logger, exception);
-                }
-                finally
-                {
-                    _polling.Release();
-                }
-            }
+            await TickAsync(stopping).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        finally
         {
-            // 停止
+            _polling.Release();
         }
     }
 
@@ -2393,13 +2349,6 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// </summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Scheduler nodes [{Nodes}] missed their heartbeat and are being recovered.")]
     private static partial void LogNodesLost(ILogger logger, string nodes);
-
-    /// <summary>
-    /// 周期抛出
-    /// </summary>
-    [LoggerMessage(Level = LogLevel.Error, Message = "A scheduler cycle threw.")]
-    private static partial void LogTickThrew(ILogger logger, Exception exception);
-
     /// <summary>
     /// 代码定义的指纹
     /// </summary>

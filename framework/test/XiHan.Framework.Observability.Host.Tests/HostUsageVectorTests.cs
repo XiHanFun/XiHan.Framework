@@ -196,7 +196,7 @@ public sealed class HostUsageVectorTests
     {
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 24, 0, 0, 0, TimeSpan.Zero));
         var platform = new FakeHostPlatform();
-        var sampler = new HostSampler(platform, HostObservabilityOptions.MaxSampleInterval, clock, NullLogger.Instance, logicalCores);
+        var sampler = new HostSampler(platform, HostObservabilityOptions.MaxSampleInterval, clock, NullLoggerFactory.Instance, logicalCores);
 
         first(platform);
         sampler.Sample();

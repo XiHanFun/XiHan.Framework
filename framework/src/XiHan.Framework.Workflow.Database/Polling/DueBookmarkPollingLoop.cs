@@ -14,7 +14,7 @@ namespace XiHan.Framework.Workflow.Database.Polling;
 /// <remarks>
 /// 按 <see cref="DatabaseWorkflowOptions.PollInterval"/> 定时，每个周期先经 <see cref="PollerLeadership"/> 拿或续领导权，只有持有时才调用 <see cref="DueBookmarkPoller.RunCycleAsync"/>（覆盖平台与每个启用的租户分区，到了维护周期再按保留期清理）。应用不在服务状态（启动中、排空中）的周期不拿也不续领导权，持有就立即释放：排空开始后最多一个轮询周期，另一个在服务的实例就能接手，不用等本节点的特性停止或租约到期。领导权是全局一份：平台库里的租约行 <see cref="PollerLeadership.Resource"/>，领导节点逐个分区轮询。不用 <see cref="DueBookmarkPoller.StartAsync"/> 的内置循环，领导权判定才能插在每个周期之前
 /// </remarks>
-internal sealed partial class DueBookmarkPollingLoop : IDisposable
+internal sealed class DueBookmarkPollingLoop : IDisposable
 {
     /// <summary>
     /// 轮询器
@@ -37,29 +37,14 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     private readonly App _app;
 
     /// <summary>
-    /// 时钟
-    /// </summary>
-    private readonly TimeProvider _clock;
-
-    /// <summary>
-    /// 日志
-    /// </summary>
-    private readonly ILogger _logger;
-
-    /// <summary>
     /// 同一时刻只有一个周期在跑（循环的刻度与手动调用互斥）：领导权对象不做并发保护
     /// </summary>
     private readonly SemaphoreSlim _cycle = new(1, 1);
 
     /// <summary>
-    /// 停止信号
+    /// 按轮询间隔执行周期的后台循环
     /// </summary>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
-    /// 循环任务
-    /// </summary>
-    private Task? _loop;
+    private readonly BackgroundLoop _loop;
 
     /// <summary>
     /// 创建
@@ -71,14 +56,14 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
         _leadership = leadership ?? throw new ArgumentNullException(nameof(leadership));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _app = app ?? throw new ArgumentNullException(nameof(app));
-        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
-        _logger = loggerFactory.CreateLogger<DueBookmarkPollingLoop>();
+        ArgumentNullException.ThrowIfNull(clock);
+        _loop = BackgroundLoop.Periodic("workflow.database.bookmarks", _options.PollInterval, async stopping => await RunCycleAsync(stopping).ConfigureAwait(false), clock, loggerFactory);
     }
 
     /// <summary>
     /// 是否在循环
     /// </summary>
-    public bool IsRunning => _loop is not null;
+    public bool IsRunning => _loop.IsRunning;
 
     /// <summary>
     /// 本节点当前是否持有轮询领导权
@@ -93,41 +78,24 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     /// </remarks>
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_loop is not null)
-        {
-            return Task.CompletedTask;
-        }
-
-        _stopping = new CancellationTokenSource();
-        _loop = LoopAsync(_stopping.Token);
+        _loop.Start();
         return Task.CompletedTask;
     }
 
     /// <summary>
     /// 停止：不再开始新的周期，等进行中的一次结束，然后释放领导权
     /// </summary>
+    /// <remarks>
+    /// 只在 <paramref name="cancellationToken"/> 内等；没在循环时什么也不做
+    /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_loop is null || _stopping is null)
+        if (!_loop.IsRunning)
         {
             return;
         }
 
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        try
-        {
-            await _loop.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // 循环以停止信号结束是预期的
-        }
-        finally
-        {
-            _stopping.Dispose();
-            _stopping = null;
-            _loop = null;
-        }
+        await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
 
         // 与手动调用的周期互斥：领导权对象不做并发保护
         await _cycle.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -178,45 +146,7 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        _stopping?.Dispose();
-        _stopping = null;
+        _loop.Dispose();
         _cycle.Dispose();
     }
-
-    /// <summary>
-    /// 轮询循环
-    /// </summary>
-    private async Task LoopAsync(CancellationToken stopping)
-    {
-        using var timer = new PeriodicTimer(_options.PollInterval, _clock);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(stopping).ConfigureAwait(false))
-            {
-                try
-                {
-                    await RunCycleAsync(stopping).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception exception)
-                {
-                    // 一次轮询的意外不能停掉循环
-                    LogPollThrew(_logger, exception);
-                }
-            }
-        }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-        {
-            // 停止
-        }
-    }
-
-    /// <summary>
-    /// 轮询抛出异常
-    /// </summary>
-    [LoggerMessage(Level = LogLevel.Error, Message = "Polling due workflow bookmarks threw.")]
-    private static partial void LogPollThrew(ILogger logger, Exception exception);
 }

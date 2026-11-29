@@ -67,7 +67,7 @@ Started → Degraded（启动完成时缺少可选依赖，不经 Ready）
 - 启动核对不过时，它们一个都不会开始。
 - 宿主服务的 `StartAsync` 排在特性之后，特性启动时要用到的准备工作不能放在这里。改成登记在 `AddXiHan` 之前的 `IHostedLifecycleService.StartingAsync`，或者做成特性。
 
-常驻的后台循环可以直接写成 `BackgroundService`；要随特性的拓扑顺序启停、参与特性状态与健康的，实现 `IHostedFeature`；到点执行的工作用[作业调度](/scheduling/jobs)。
+常驻的后台循环可以直接写成 `BackgroundService`；要随特性的拓扑顺序启停、参与特性状态与健康的，实现 `IHostedFeature`，循环交给 `BackgroundLoop`（见下文「特性里的后台循环」）；到点执行的工作用[作业调度](/scheduling/jobs)。
 
 ## 最小示例
 
@@ -110,6 +110,62 @@ public sealed class ReportWarmer
 ```
 
 把它加进任一宿主（`UseFeature<ReportsFeature>()`），运行后健康详情端点（`MapXiHanHealthDetails()` 映射的 `/health/details`，见下文「探针端点」）的 `features` 里出现 `{ "id": "xihan.shop.reports", "state": "Ready" }`；`/health/ready` 只给 `status` 与 `state`。让 `WarmUpAsync` 抛出异常再启动，缺省策略下进程退出并记录 `KERNEL_HOSTING_002`；让它 `await Task.Delay(Timeout.Infinite, cancellationToken)` 则在 `StartTimeoutSeconds` 后以同一错误码失败。
+
+## 特性里的后台循环
+
+特性要在运行期间一直做某件事（定期清理、轮询外部状态）时，持有一个 `BackgroundLoop`（`Kernel.Hosting`，Preview），不必自己管停止信号、循环任务和停止等待：
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using XiHan.Framework.Kernel.Hosting;
+using XiHan.Framework.Primitives.Manifests;
+
+namespace Shop.Reports;
+
+public sealed class ReportCleanupFeature : IHostedFeature
+{
+    private BackgroundLoop? _loop;
+
+    // 清单与普通特性相同，字段见「特性与清单」
+    public Manifest Manifest { get; } = new() { /* ... */ };
+
+    public void Configure(FeatureContext context) => context.Services.AddSingleton<ReportCleaner>();
+
+    public Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        _loop = BackgroundLoop.Periodic(
+            "shop.reports.cleanup",
+            TimeSpan.FromMinutes(5),
+            services.GetRequiredService<ReportCleaner>().CleanAsync,
+            services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<ILoggerFactory>());
+        _loop.Start();
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (_loop is not null)
+        {
+            await _loop.StopAsync(cancellationToken);
+            _loop.Dispose();
+            _loop = null;
+        }
+    }
+}
+
+public sealed class ReportCleaner
+{
+    public ValueTask CleanAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+}
+```
+
+- `BackgroundLoop.Periodic` 按间隔逐个周期调用，第一个周期在启动后一个间隔到来；要立即执行一次的，在 `Start()` 之前自己调用。`BackgroundLoop.Continuous` 把停止信号交给执行体，由它自己循环，适合定时与唤醒谁先到这类等待方式特殊的循环。
+- `Start()` 立即返回，循环在线程池上运行，不拖慢特性启动。
+- 周期抛出的异常记一条 Error 日志（带循环名）后继续下一个周期，周期里自己的超时取消也一样；`Continuous` 的执行体抛出时记日志、不重启，逐轮的意外要在执行体里自己处理。
+- `StopAsync(cancellationToken)` 只在宿主给的期限内等进行中的周期结束，等不及就返回、不抛出，与 `BackgroundService` 一致。特性在宿主服务之后才停，用的是宿主停止期限剩下的时间，不要在周期里做不响应取消的长操作。
+- 停止之后可以再启动；上一轮还没退出时，新一轮等它退出后才开始。
 
 ## 内核选项
 

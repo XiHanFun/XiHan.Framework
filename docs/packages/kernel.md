@@ -19,7 +19,7 @@
 
 | 命名空间 | 职责 |
 | --- | --- |
-| `Kernel.Hosting` | `AddXiHan`、`AppBuilder`、`App`、`IFeature`、`IHostedFeature`、`FeatureContext`、`KernelOptions`、`StartupBannerOptions`、资源绑定（`BindingResolver`、`BindingValue` 与内核装配特性、插件宿主共用的绑定核对 `BindingRules`）、健康快照与 `IHealthContributor`、`PeriodicHealthContributor` |
+| `Kernel.Hosting` | `AddXiHan`、`AppBuilder`、`App`、`IFeature`、`IHostedFeature`、`FeatureContext`、`KernelOptions`、`StartupBannerOptions`、资源绑定（`BindingResolver`、`BindingValue` 与内核装配特性、插件宿主共用的绑定核对 `BindingRules`）、健康快照与 `IHealthContributor`、`PeriodicHealthContributor`、后台循环 `BackgroundLoop` |
 | `Kernel.Capabilities` | `ResolvedGraph`、`ResolvedNode`（能力求解的结果）、`ManifestReader`（读写 `xihan.manifest.json`） |
 | `Kernel.Pipeline` | `IPipelineMiddleware`、`PipelineBuilder`、`PipelineStep`、`Placement`、`DeadlineMiddleware`、`IInvocationAccessor`、调用来源 `InvocationOrigin`、上下文扩展 |
 | `Kernel.Operations` | `[Operation]`、`IOperation<TRequest, TResponse>`、`OperationContract`、`OperationDescriptor`、`OperationSchema`、`OperationRegistry`、`IOperationInvoker` |
@@ -98,6 +98,7 @@ await builder.Build().RunAsync();
 | `ConfigurationValues` | 从配置逐键读标量：`ReadSeconds`、`ReadInt32`、`ReadInt64`、`ReadBoolean`、`ReadEnum<TEnum>`。键不存在返回 `null`；写了值（含空串）就必须合法，否则抛 `ArgumentException`，消息是 `'<完整配置键>' must be …, but was '<原值>'.`。各包的选项类都用它，自己写选项类时也用它，不要各写一份解析 |
 | `StartupBannerOptions` | 启动 Banner：`Enabled`（读 `XiHan:Kernel:Banner:Enabled`）、`Output`（写入目标，缺省标准输出）、`ApplicationVersion`（宿主包从入口程序集填入）；`FromConfiguration(configuration, defaults)` 让宿主给出自己的缺省 |
 | `IHealthContributor` / `PeriodicHealthContributor` / `ContributorStatus` / `HealthSnapshot` | 健康条目与快照 |
+| `BackgroundLoop` | 后台循环（Preview）：`Periodic(name, interval, cycle, clock, loggerFactory)` 按间隔逐个周期调用，`Continuous(name, body, loggerFactory)` 由执行体自己循环；`Start()`、`StopAsync(cancellationToken)`、`IsRunning`，见[生命周期与健康](/startup/lifecycle#特性里的后台循环) |
 | `ResolvedGraph` / `ResolvedNode` | 已解析的能力图谱，节点带被选中的能力、可选依赖缺失与 shadowed 标记；`IsRequestedFor` 区分被要求的选中（有依赖或经 `XiHan:Providers` / `UseProvider` 指定）与兜底选出 |
 | `PipelineBuilder` / `IPipelineMiddleware` / `PipelineStep` / `Placement` / `MiddlewareDescriptor` | 管道；`PipelineBuilder.Describe()` 返回 `MiddlewareDescriptor` 列表，它是初始化器记录：`Middleware`、`Stage`、`Placement`、`Owner` 是 `required` 成员，`Name`、`Before`、`After` 可选 |
 | `IInvocationAccessor` | 作用域服务，取当前调用的上下文 |

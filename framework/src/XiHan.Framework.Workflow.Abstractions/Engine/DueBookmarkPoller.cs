@@ -44,19 +44,22 @@ public sealed partial class DueBookmarkPoller : IDisposable
     private readonly ILogger _logger;
 
     /// <summary>
+    /// 日志工厂：每次启动新建的循环用它记周期的意外
+    /// </summary>
+    private readonly ILoggerFactory _loggerFactory;
+
+    /// <summary>
     /// 同一时刻只有一次轮询在跑（定时触发与手动触发互斥）
     /// </summary>
     private readonly SemaphoreSlim _polling = new(1, 1);
 
     /// <summary>
-    /// 停止信号
-    /// </summary>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
     /// 轮询循环
     /// </summary>
-    private Task? _loop;
+    /// <remarks>
+    /// 间隔与批量由 <see cref="StartAsync"/> 给出，每次启动新建；非空表示在轮询。两轮的周期即使短暂重叠，也由 <see cref="_polling"/> 串行
+    /// </remarks>
+    private BackgroundLoop? _loop;
 
     /// <summary>
     /// 上次维护时刻
@@ -73,6 +76,7 @@ public sealed partial class DueBookmarkPoller : IDisposable
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _logger = loggerFactory.CreateLogger<DueBookmarkPoller>();
+        _loggerFactory = loggerFactory;
     }
 
     /// <summary>
@@ -92,36 +96,28 @@ public sealed partial class DueBookmarkPoller : IDisposable
             return Task.CompletedTask;
         }
 
-        _stopping = new CancellationTokenSource();
-        _loop = LoopAsync(interval, batchSize, _stopping.Token);
+        _loop = BackgroundLoop.Periodic("workflow.bookmarks", interval, async stopping => await RunCycleAsync(batchSize, stopping).ConfigureAwait(false), _clock, _loggerFactory);
+        _loop.Start();
         return Task.CompletedTask;
     }
 
     /// <summary>
     /// 停止：不再开始新的轮询，等进行中的一次结束
     /// </summary>
+    /// <remarks>
+    /// 只在 <paramref name="cancellationToken"/> 内等
+    /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_loop is null || _stopping is null)
+        var loop = _loop;
+        if (loop is null)
         {
             return;
         }
 
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        try
-        {
-            await _loop.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // 循环以停止信号结束是预期的
-        }
-        finally
-        {
-            _stopping.Dispose();
-            _stopping = null;
-            _loop = null;
-        }
+        _loop = null;
+        await loop.StopAsync(cancellationToken).ConfigureAwait(false);
+        loop.Dispose();
     }
 
     /// <summary>
@@ -160,7 +156,7 @@ public sealed partial class DueBookmarkPoller : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        _stopping?.Dispose();
+        _loop?.Dispose();
         _polling.Dispose();
     }
 
@@ -406,37 +402,6 @@ public sealed partial class DueBookmarkPoller : IDisposable
     }
 
     /// <summary>
-    /// 轮询循环
-    /// </summary>
-    private async Task LoopAsync(TimeSpan interval, int batchSize, CancellationToken stopping)
-    {
-        using var timer = new PeriodicTimer(interval, _clock);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(stopping).ConfigureAwait(false))
-            {
-                try
-                {
-                    await RunCycleAsync(batchSize, stopping).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception exception)
-                {
-                    // 一次轮询的意外不能停掉循环
-                    LogPollThrew(_logger, exception);
-                }
-            }
-        }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-        {
-            // 停止
-        }
-    }
-
-    /// <summary>
     /// 清理失败
     /// </summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Purging ended workflow instances failed with '{ErrorCode}'.")]
@@ -458,11 +423,4 @@ public sealed partial class DueBookmarkPoller : IDisposable
     /// 恢复失败
     /// </summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resuming due workflow bookmark '{BookmarkId}' failed with '{ErrorCode}'.")]
-    private static partial void LogResumeFailed(ILogger logger, string bookmarkId, string errorCode);
-
-    /// <summary>
-    /// 轮询抛出异常
-    /// </summary>
-    [LoggerMessage(Level = LogLevel.Error, Message = "Polling due workflow bookmarks threw.")]
-    private static partial void LogPollThrew(ILogger logger, Exception exception);
-}
+    private static partial void LogResumeFailed(ILogger logger, string bookmarkId, string errorCode);}

@@ -3,6 +3,7 @@
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using XiHan.Framework.Auditing.Abstractions;
 using XiHan.Framework.Auditing.Abstractions.Trail;
 using XiHan.Framework.Auditing.Database.Trail;
@@ -32,20 +33,12 @@ public sealed class DatabaseAuditingFeature : IHostedFeature, IDisposable
     private DatabaseAuditTrail? _trail;
 
     /// <summary>
-    /// 停止信号
-    /// </summary>
-    /// <remarks>
-    /// <see cref="StopAsync"/> 取消它让刷写循环退出
-    /// </remarks>
-    private CancellationTokenSource? _stopping;
-
-    /// <summary>
     /// 正在运行的刷写循环
     /// </summary>
     /// <remarks>
-    /// 停止时等待它结束
+    /// 启动时建出，停止时在宿主给的期限内等它结束
     /// </remarks>
-    private Task? _loop;
+    private BackgroundLoop? _loop;
 
     /// <inheritdoc />
     public Manifest Manifest { get; } = new()
@@ -89,34 +82,33 @@ public sealed class DatabaseAuditingFeature : IHostedFeature, IDisposable
     {
         ArgumentNullException.ThrowIfNull(services);
         _trail = services.GetRequiredService<DatabaseAuditTrail>();
-        _stopping = new CancellationTokenSource();
-        _loop = _trail.RunAsync(_stopping.Token);
+        _loop = BackgroundLoop.Continuous("auditing.database.flush", _trail.RunAsync, services.GetRequiredService<ILoggerFactory>());
+        _loop.Start();
         return Task.CompletedTask;
     }
 
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_trail is null || _stopping is null || _loop is null)
+        if (_trail is null || _loop is null)
         {
             return;
         }
 
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await _loop.ConfigureAwait(false);
+        // 只在宿主给的期限内等循环这一批刷完；等不及时下面的刷写与它在刷写互斥上排队，按同一个期限失败
+        await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
+        _loop.Dispose();
+        _loop = null;
         // 停止信号只停循环，不丢事件：先停止接收，再把队列里剩余的事件刷完；之后到达的事件按丢弃计数
         _trail.Complete();
         await _trail.FlushAsync(cancellationToken).ConfigureAwait(false);
-        _stopping.Dispose();
-        _stopping = null;
-        _loop = null;
         _trail = null;
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        _stopping?.Dispose();
-        _stopping = null;
+        _loop?.Dispose();
+        _loop = null;
     }
 }
