@@ -43,7 +43,7 @@ public abstract class KnowledgeStoreConformance
             Record(generator, "cats", 1, "kittens are young cats that purr"),
             Record(generator, "cars", 0, "cars drive on roads"),
         };
-        Assert.True((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).Error);
 
         var found = (await host.Store.SearchAsync(collection, new KnowledgeSearch(generator.Embed("cats purr"), 3), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(3, found.Count);
@@ -69,7 +69,7 @@ public abstract class KnowledgeStoreConformance
             Record(generator, "b", 0, "shared words here", ("lang", "en"), ("tier", "silver")),
             Record(generator, "c", 0, "shared words here", ("lang", "zh"), ("tier", "gold")),
         };
-        Assert.True((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).Error);
         var vector = generator.Embed("shared words here");
 
         var byDocument = (await host.Store.SearchAsync(collection, new KnowledgeSearch(vector, 10) { Filter = new RetrievalFilter { DocumentIds = ["b", "c"] } }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
@@ -95,19 +95,19 @@ public abstract class KnowledgeStoreConformance
         var generator = new HashingEmbeddingGenerator(host.Dimensions);
         var first = Collection("one");
         var second = Collection("two");
-        Assert.True((await host.Store.UpsertAsync(first, [Record(generator, "doc", 0, "old text"), Record(generator, "doc", 1, "second chunk"), Record(generator, "keep", 0, "keep me")], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.Store.UpsertAsync(second, [Record(generator, "doc", 0, "other collection")], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.UpsertAsync(first, [Record(generator, "doc", 0, "old text"), Record(generator, "doc", 1, "second chunk"), Record(generator, "keep", 0, "keep me")], CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await host.Store.UpsertAsync(second, [Record(generator, "doc", 0, "other collection")], CancellationToken.None).ConfigureAwait(false)).Error);
 
-        Assert.True((await host.Store.UpsertAsync(first, [Record(generator, "doc", 0, "new text")], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.UpsertAsync(first, [Record(generator, "doc", 0, "new text")], CancellationToken.None).ConfigureAwait(false)).Error);
         var all = (await host.Store.SearchAsync(first, new KnowledgeSearch(generator.Embed("text"), 10), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(3, all.Count);
         Assert.Equal("new text", all.Single(static chunk => chunk.Id == "doc#0").Text);
 
-        Assert.True((await host.Store.DeleteAsync(first, ["doc", "missing"], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.DeleteAsync(first, ["doc", "missing"], CancellationToken.None).ConfigureAwait(false)).Error);
         var remaining = (await host.Store.SearchAsync(first, new KnowledgeSearch(generator.Embed("text"), 10), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal("keep", Assert.Single(remaining).DocumentId);
         Assert.Single((await host.Store.SearchAsync(second, new KnowledgeSearch(generator.Embed("other collection"), 10), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
-        Assert.True((await host.Store.DeleteAsync(Collection("never"), ["doc"], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.DeleteAsync(Collection("never"), ["doc"], CancellationToken.None).ConfigureAwait(false)).Error);
     }
 
     /// <summary>
@@ -129,17 +129,17 @@ public abstract class KnowledgeStoreConformance
             Record(generator, "doc", 2, "third part"),
             Record(generator, "other", 3, "other part"),
         };
-        Assert.True((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).Error);
 
-        Assert.True((await host.Store.TrimAsync(collection, [new KnowledgeTrim("doc", 1)], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.TrimAsync(collection, [new KnowledgeTrim("doc", 1)], CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(["doc#0", "other#3"], await IdsAsync(host, collection, generator).ConfigureAwait(false));
 
-        Assert.True((await host.Store.TrimAsync(collection, [new KnowledgeTrim("doc", 5)], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.Store.TrimAsync(collection, [new KnowledgeTrim("missing", 0)], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.Store.TrimAsync(Collection("never"), [new KnowledgeTrim("doc", 0)], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.TrimAsync(collection, [new KnowledgeTrim("doc", 5)], CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await host.Store.TrimAsync(collection, [new KnowledgeTrim("missing", 0)], CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await host.Store.TrimAsync(Collection("never"), [new KnowledgeTrim("doc", 0)], CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(["doc#0", "other#3"], await IdsAsync(host, collection, generator).ConfigureAwait(false));
 
-        Assert.True((await host.Store.TrimAsync(collection, [new KnowledgeTrim("doc", 0)], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.TrimAsync(collection, [new KnowledgeTrim("doc", 0)], CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(["other#3"], await IdsAsync(host, collection, generator).ConfigureAwait(false));
     }
 
@@ -164,10 +164,10 @@ public abstract class KnowledgeStoreConformance
             Record(generator, "c", 0, "c first part"),
             Record(generator, "c", 1, "c second part"),
         };
-        Assert.True((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).Error);
 
-        Assert.True((await host.Store.TrimAsync(collection, [], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.Store.TrimAsync(collection, [new KnowledgeTrim("a", 1), new KnowledgeTrim("b", 0), new KnowledgeTrim("missing", 0)], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.TrimAsync(collection, [], CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await host.Store.TrimAsync(collection, [new KnowledgeTrim("a", 1), new KnowledgeTrim("b", 0), new KnowledgeTrim("missing", 0)], CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(["a#0", "c#0", "c#1"], await IdsAsync(host, collection, generator).ConfigureAwait(false));
     }
 
@@ -189,7 +189,7 @@ public abstract class KnowledgeStoreConformance
             Record(generator, "dogs", 0, "dogs bark and fetch sticks"),
             Record(generator, "cars", 0, "cars drive on roads"),
         };
-        Assert.True((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Store.UpsertAsync(collection, records, CancellationToken.None).ConfigureAwait(false)).Error);
 
         var vector = generator.Embed("cats purr and chase mice");
         var all = (await host.Store.SearchAsync(collection, new KnowledgeSearch(vector, 10), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();

@@ -77,9 +77,9 @@ public abstract class TenantShardResolverConformance
         var shared = await resolver.ResolveAsync("beta", CancellationToken.None).ConfigureAwait(false);
         var unknown = await resolver.ResolveAsync("nobody", CancellationToken.None).ConfigureAwait(false);
 
-        Assert.True(shared.IsSuccess);
+        Assert.Null(shared.Error);
         Assert.False(shared.ValueOrThrow().HasValue);
-        Assert.True(unknown.IsSuccess);
+        Assert.Null(unknown.Error);
         Assert.False(unknown.ValueOrThrow().HasValue);
     }
 

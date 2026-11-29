@@ -66,12 +66,12 @@ public abstract class LeaderElectionConformance
 
         var refused = await election.TryAcquireAsync(resource, TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false);
         Assert.Equal(SchedulingErrors.LeaseHeld, refused.Error?.Code);
-        Assert.True((await election.TryAcquireAsync(Resource(), TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await election.TryAcquireAsync(Resource(), TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false)).Error);
 
-        Assert.True((await lease.ReleaseAsync(CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await lease.ReleaseAsync(CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.False(lease.IsHeld);
         // 释放是幂等的：已释放的租约再释放直接成功
-        Assert.True((await lease.ReleaseAsync(CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await lease.ReleaseAsync(CancellationToken.None).ConfigureAwait(false)).Error);
         // 持有者标识是实例身份（如 Pod 名），同一实例再次获取可以相同；旧租约对象必须已失效
         var again = (await election.TryAcquireAsync(resource, TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         Assert.True(again.IsHeld);
@@ -95,7 +95,7 @@ public abstract class LeaderElectionConformance
         var lease = (await election.TryAcquireAsync(resource, ttl, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         clock.Advance(ttl / 2);
         var before = lease.ExpiresAt;
-        Assert.True((await lease.RenewAsync(CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await lease.RenewAsync(CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.True(lease.ExpiresAt > before);
         Assert.True(lease.IsHeld);
 

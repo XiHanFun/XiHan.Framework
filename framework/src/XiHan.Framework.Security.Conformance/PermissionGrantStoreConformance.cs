@@ -154,7 +154,7 @@ public abstract class PermissionGrantStoreConformance
         Assert.Empty(grants[4]);
 
         var empty = await store.GetManyAsync([], "acme", CancellationToken.None).ConfigureAwait(false);
-        Assert.True(empty.IsSuccess);
+        Assert.Null(empty.Error);
         Assert.Empty(empty.ValueOrThrow());
     }
 

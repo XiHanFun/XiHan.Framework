@@ -104,7 +104,7 @@ public abstract class TenantAdministrationConformance
     {
         var store = await StartAsync().ConfigureAwait(false);
         await AdministerAsync((tenants, ct) => tenants.UpsertAsync([new TenantInfo { Id = "acme" }], ct)).ConfigureAwait(false);
-        Assert.True((await AdministerAsync((tenants, ct) => tenants.RemoveAsync(["acme"], ct)).ConfigureAwait(false))[0].IsSuccess);
+        Assert.Null((await AdministerAsync((tenants, ct) => tenants.RemoveAsync(["acme"], ct)).ConfigureAwait(false))[0].Error);
 
         var recreated = await AdministerAsync((tenants, ct) => tenants.UpsertAsync([new TenantInfo { Id = "acme" }, new TenantInfo { Id = "beta" }], ct)).ConfigureAwait(false);
         Assert.Equal(MultiTenancyErrors.IdRetired, recreated[0].Error?.Code);

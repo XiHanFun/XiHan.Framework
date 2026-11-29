@@ -87,7 +87,7 @@ public abstract class AIProviderConformance
         Assert.NotSame(first, catalog.ResolveChatClient(host.ProviderName).ValueOrThrow());
         Assert.NotSame(generator, catalog.ResolveEmbeddingGenerator(host.ProviderName).ValueOrThrow());
         catalog.InvalidateAll();
-        Assert.True(catalog.ResolveChatClient(host.ProviderName).IsSuccess);
+        Assert.Null(catalog.ResolveChatClient(host.ProviderName).Error);
 
         Assert.Equal(AIErrors.ProviderNotFound, catalog.ResolveChatClient("no-such-provider").Error?.Code);
         Assert.Equal(AIErrors.ProviderNotFound, catalog.ResolveEmbeddingGenerator("no-such-provider").Error?.Code);
@@ -133,8 +133,8 @@ public abstract class AIProviderConformance
         AssertDefaultMissing(catalog.ResolveEmbeddingGenerator().Error, AIMessages.DefaultEmbeddingProviderMissing);
         AssertDefaultMissing((await CompleteAsync(host, provider: null).ConfigureAwait(false)).Error, AIMessages.DefaultProviderMissing);
 
-        Assert.True(catalog.ResolveChatClient(host.ProviderName).IsSuccess);
-        Assert.True(catalog.ResolveEmbeddingGenerator(host.ProviderName).IsSuccess);
+        Assert.Null(catalog.ResolveChatClient(host.ProviderName).Error);
+        Assert.Null(catalog.ResolveEmbeddingGenerator(host.ProviderName).Error);
         var named = await CompleteAsync(host, host.ProviderName).ConfigureAwait(false);
         Assert.True(named.IsSuccess, $"A chat request naming '{host.ProviderName}' failed: {named.Error}.");
     }

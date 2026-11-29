@@ -106,7 +106,7 @@ public abstract class BlobStoreConformance
         Assert.Equal(ObjectStorageErrors.BlobExists, refused.Error?.Code);
         Assert.Equal("v2-longer", Text((await store.ReadAllBytesAsync(Container, key, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()));
 
-        Assert.True((await store.PutAsync(Container, lower, Bytes("lower"), new BlobPutOptions { Overwrite = false }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await store.PutAsync(Container, lower, Bytes("lower"), new BlobPutOptions { Overwrite = false }, CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal("lower", Text((await store.ReadAllBytesAsync(Container, lower, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()));
         Assert.Equal("v2-longer", Text((await store.ReadAllBytesAsync(Container, key, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()));
     }
@@ -136,8 +136,8 @@ public abstract class BlobStoreConformance
 
         Assert.Equal(3, results.Count);
         Assert.Equal([key, other], results.Take(2).Select(static r => r.ValueOrThrow().Key));
-        Assert.True(results[0].IsSuccess);
-        Assert.True(results[1].IsSuccess);
+        Assert.Null(results[0].Error);
+        Assert.Null(results[1].Error);
         Assert.Equal(ObjectStorageErrors.BlobExists, results[2].Error?.Code);
         Assert.Equal("a", Text((await store.ReadAllBytesAsync(Container, key, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()));
         Assert.Empty(await store.PutAsync(Container, [], CancellationToken.None).ConfigureAwait(false));
@@ -156,8 +156,8 @@ public abstract class BlobStoreConformance
         var one = Key("del/one");
         var two = Key("del/two");
         var missing = Key("del/missing");
-        Assert.True((await store.PutAsync(Container, one, Bytes("1"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await store.PutAsync(Container, two, Bytes("2"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await store.PutAsync(Container, one, Bytes("1"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await store.PutAsync(Container, two, Bytes("2"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
 
         var results = await store.DeleteAsync(Container, [one, missing, one, two], CancellationToken.None).ConfigureAwait(false);
         Assert.Equal([true, false, false, true], results.Select(static r => r.ValueOrThrow()));
@@ -179,7 +179,7 @@ public abstract class BlobStoreConformance
         var root = Guid.NewGuid().ToString("N")[..8];
         foreach (var key in new[] { "list/b", "list/a/2", "list/a/1", "list/c", "other/x" })
         {
-            Assert.True((await store.PutAsync(Container, new BlobKey(root + "/" + key), Bytes(key), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.PutAsync(Container, new BlobKey(root + "/" + key), Bytes(key), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
         }
 
         string[] expected = [root + "/list/a/1", root + "/list/a/2", root + "/list/b", root + "/list/c"];
@@ -272,7 +272,7 @@ public abstract class BlobStoreConformance
     {
         var store = await CreateStoreAsync().ConfigureAwait(false);
         var key = Key("range/digits");
-        Assert.True((await store.PutAsync(Container, key, Bytes("0123456789"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await store.PutAsync(Container, key, Bytes("0123456789"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
 
         foreach (var (range, expected, offset, length) in new[] { (new BlobRange(2, 3), "234", 2L, 3L), (new BlobRange(7), "789", 7L, 3L), (new BlobRange(8, 100), "89", 8L, 2L), (new BlobRange(0), "0123456789", 0L, 10L) })
         {
@@ -290,7 +290,7 @@ public abstract class BlobStoreConformance
         Assert.Equal(10L, Convert.ToInt64(beyond.Error!.Details!["length"], System.Globalization.CultureInfo.InvariantCulture));
 
         var empty = Key("range/empty");
-        Assert.True((await store.PutAsync(Container, empty, Bytes(string.Empty), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await store.PutAsync(Container, empty, Bytes(string.Empty), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(ObjectStorageErrors.RangeNotSatisfiable, (await store.GetAsync(Container, empty, new BlobRange(0), CancellationToken.None).ConfigureAwait(false)).Error?.Code);
         Assert.Equal(ObjectStorageErrors.BlobNotFound, (await store.GetAsync(Container, Key("range/missing"), new BlobRange(0), CancellationToken.None).ConfigureAwait(false)).Error?.Code);
     }
@@ -357,13 +357,13 @@ public abstract class BlobStoreConformance
         var other = Key("multipart/raced.bin");
         var raced = (await multipart.StartAsync(Container, other, new BlobPutOptions { Overwrite = false }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         var only = (await multipart.UploadPartAsync(raced, 1, Bytes("mine"), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
-        Assert.True((await store.PutAsync(Container, other, Bytes("theirs"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await store.PutAsync(Container, other, Bytes("theirs"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(ObjectStorageErrors.BlobExists, (await multipart.CompleteAsync(raced, [only], CancellationToken.None).ConfigureAwait(false)).Error?.Code);
         Assert.Equal("theirs", Text((await store.ReadAllBytesAsync(Container, other, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()));
 
-        Assert.True((await multipart.AbortAsync(raced, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await multipart.AbortAsync(raced, CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(ObjectStorageErrors.UploadNotFound, (await multipart.ListPartsAsync(raced, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
-        Assert.True((await multipart.AbortAsync(raced, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await multipart.AbortAsync(raced, CancellationToken.None).ConfigureAwait(false)).Error);
     }
 
     /// <summary>
@@ -377,8 +377,8 @@ public abstract class BlobStoreConformance
     {
         var store = await CreateStoreAsync().ConfigureAwait(false);
         var root = Guid.NewGuid().ToString("N")[..8];
-        Assert.True((await store.PutAsync(Container, new BlobKey(root + "/page/a"), Bytes("a"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await store.PutAsync(Container, new BlobKey(root + "/page/b"), Bytes("b"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await store.PutAsync(Container, new BlobKey(root + "/page/a"), Bytes("a"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await store.PutAsync(Container, new BlobKey(root + "/page/b"), Bytes("b"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
 
         foreach (var pageSize in new[] { 0, -1, BlobQuery.MaxPageSize + 1 })
         {
@@ -449,7 +449,7 @@ public abstract class BlobStoreConformance
         var store = await CreateStoreAsync().ConfigureAwait(false);
         var lookalike = new BlobKey(BlobKey.ReservedSegment + "x/" + Guid.NewGuid().ToString("N")[..8]);
         await PlantOutsideContractAsync(Container, BlobKey.ReservedSegment + "/conformance/planted", Encoding.UTF8.GetBytes("framework")).ConfigureAwait(false);
-        Assert.True((await store.PutAsync(Container, lookalike, Bytes("business"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await store.PutAsync(Container, lookalike, Bytes("business"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
         try
         {
             Assert.Empty((await store.ListAsync(Container, new BlobQuery { Prefix = BlobKey.ReservedSegment + "/" }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Items);
@@ -478,18 +478,18 @@ public abstract class BlobStoreConformance
         var kept = (await multipart.StartAsync(Container, Key("multipart/batch-kept.bin"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         try
         {
-            Assert.True((await multipart.UploadPartAsync(first, 1, Bytes("staged"), CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await multipart.UploadPartAsync(first, 1, Bytes("staged"), CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Empty(await multipart.AbortAsync([], CancellationToken.None).ConfigureAwait(false));
 
             // 集合里有 null 是编程错误：排在它前面的上传也不放弃
             await Assert.ThrowsAnyAsync<ArgumentException>(async () => await multipart.AbortAsync([first, null!], CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
-            Assert.True((await multipart.ListPartsAsync(first, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await multipart.ListPartsAsync(first, CancellationToken.None).ConfigureAwait(false)).Error);
 
             using var cancelled = new CancellationTokenSource();
             await cancelled.CancelAsync().ConfigureAwait(false);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await multipart.AbortAsync([first, second], cancelled.Token).ConfigureAwait(false)).ConfigureAwait(false);
-            Assert.True((await multipart.ListPartsAsync(first, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await multipart.ListPartsAsync(second, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await multipart.ListPartsAsync(first, CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await multipart.ListPartsAsync(second, CancellationToken.None).ConfigureAwait(false)).Error);
 
             // 重复的那一项落在已经放弃的上传上，同样成功
             var aborted = await multipart.AbortAsync([first, second, first], CancellationToken.None).ConfigureAwait(false);
@@ -497,7 +497,7 @@ public abstract class BlobStoreConformance
             Assert.All(aborted, static result => Assert.True(result.IsSuccess, result.Error?.ToString()));
             Assert.Equal(ObjectStorageErrors.UploadNotFound, (await multipart.ListPartsAsync(first, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
             Assert.Equal(ObjectStorageErrors.UploadNotFound, (await multipart.ListPartsAsync(second, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
-            Assert.True((await multipart.ListPartsAsync(kept, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await multipart.ListPartsAsync(kept, CancellationToken.None).ConfigureAwait(false)).Error);
 
             // 已经放弃过的与还在的混在一批里，互不影响
             var again = await multipart.AbortAsync([second, kept], CancellationToken.None).ConfigureAwait(false);

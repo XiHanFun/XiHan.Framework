@@ -234,7 +234,7 @@ public abstract class PluginProtocolConformance
 
         var response = await client.HandshakeAsync(HandshakeRequest(PluginProtocol.SupportedVersions), deadline: Deadline()).ConfigureAwait(false);
         var validated = HandshakeValidator.Validate(manifest, response, 1, PluginIsolation.OutOfProcess);
-        Assert.True(validated.IsSuccess, validated.Error?.Message);
+        Assert.Null(validated.Error);
         await ExpectCodeAsync(async () => await client.HandshakeAsync(HandshakeRequest(PluginProtocol.SupportedVersions), deadline: Deadline()).ConfigureAwait(false), StatusCode.FailedPrecondition, "A second Handshake").ConfigureAwait(false);
         await ExpectCodeAsync(async () => await client.StartAsync(new StartRequest(), deadline: Deadline()).ConfigureAwait(false), StatusCode.FailedPrecondition, "Start without Configure").ConfigureAwait(false);
         await ExpectHealthAsync(client, "after Handshake", noItems: true, ProtoLifecycleState.Resolved).ConfigureAwait(false);
@@ -567,7 +567,7 @@ public abstract class PluginProtocolConformance
         {
             var response = await process.Client.HandshakeAsync(HandshakeRequest(PluginProtocol.SupportedVersions), deadline: Deadline()).ConfigureAwait(false);
             var validated = HandshakeValidator.Validate(manifest, response, 1, PluginIsolation.OutOfProcess);
-            Assert.True(validated.IsSuccess, validated.Error?.Message);
+            Assert.Null(validated.Error);
             return new PluginSession(process, manifest, response, validated.ValueOrThrow());
         }
         catch

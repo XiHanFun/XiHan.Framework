@@ -280,7 +280,7 @@ public abstract class WorkflowEngineConformance
 
         Assert.Equal(WorkflowErrors.AssigneeExists, (await host.TransferAsync(alice.Id, "alice", "bob").ConfigureAwait(false)).Error?.Code);
         Assert.Equal(WorkflowErrors.TaskDenied, (await host.TransferAsync(alice.Id, "bob", "carol").ConfigureAwait(false)).Error?.Code);
-        Assert.True((await host.TransferAsync(alice.Id, "alice", "carol").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.TransferAsync(alice.Id, "alice", "carol").ConfigureAwait(false)).Error);
         Assert.Empty(await host.PendingAsync("alice").ConfigureAwait(false));
         var carol = Assert.Single(await host.PendingAsync("carol").ConfigureAwait(false));
         Assert.Equal(alice.Id, carol.Id);
@@ -288,7 +288,7 @@ public abstract class WorkflowEngineConformance
         Assert.Equal(("alice", "carol"), (transferred.ActorId, transferred.AssigneeId));
 
         Assert.Equal(WorkflowErrors.AssigneeExists, (await host.AddAssigneesAsync(carol.Id, "carol", "bob").ConfigureAwait(false)).Error?.Code);
-        Assert.True((await host.AddAssigneesAsync(carol.Id, "carol", "dave", "bob").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.AddAssigneesAsync(carol.Id, "carol", "dave", "bob").ConfigureAwait(false)).Error);
         var dave = Assert.Single(await host.PendingAsync("dave").ConfigureAwait(false));
         Assert.Equal(instance.Id, dave.InstanceId);
 
@@ -575,7 +575,7 @@ public abstract class WorkflowEngineConformance
             var catalog = sp.GetRequiredService<IWorkflowDefinitionCatalog>();
             Assert.Equal(WorkflowDefinitionStatus.Disabled, (await catalog.DisableAsync(published.Id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Status);
             Assert.Equal(WorkflowErrors.DefinitionStatus, (await catalog.DisableAsync(published.Id, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
-            Assert.True((await catalog.DeleteAsync(draft.Id, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await catalog.DeleteAsync(draft.Id, CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal(WorkflowErrors.DefinitionNotFound, (await catalog.PublishAsync("missing", CancellationToken.None).ConfigureAwait(false)).Error?.Code);
             return true;
         }).ConfigureAwait(false);
@@ -861,7 +861,7 @@ public abstract class WorkflowEngineConformance
         Assert.Equal(first.Id, returned.Id);
         var duplicate = (await host.EngineAsync(engine => engine.StartAsync(new WorkflowStartRequest { Name = new WorkflowName("conf-start"), CorrelationId = "dup-1" }, CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow();
         Assert.NotEqual(first.Id, duplicate.Id);
-        Assert.True((await host.EngineAsync(engine => engine.StartAsync(new WorkflowStartRequest { Name = new WorkflowName("conf-start"), ReusePolicy = WorkflowReusePolicy.RejectActive }, CancellationToken.None)).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.EngineAsync(engine => engine.StartAsync(new WorkflowStartRequest { Name = new WorkflowName("conf-start"), ReusePolicy = WorkflowReusePolicy.RejectActive }, CancellationToken.None)).ConfigureAwait(false)).Error);
     }
 
     /// <summary>
@@ -903,7 +903,7 @@ public abstract class WorkflowEngineConformance
         Assert.NotEqual(timer.Id, rescheduled.Id);
         Assert.True(rescheduled.DueAt > timer.DueAt);
         var disabled = await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowDefinitionCatalog>().DisableAsync([published.Id], CancellationToken.None)).ConfigureAwait(false);
-        Assert.True(disabled[0].IsSuccess);
+        Assert.Null(disabled[0].Error);
         Assert.Empty(await host.BookmarksAsync(published.Id).ConfigureAwait(false));
     }
 
@@ -1380,7 +1380,7 @@ public abstract class WorkflowEngineConformance
         }).ConfigureAwait(false);
         Assert.True(ran);
         Assert.Equal("PERSISTENCE_UNEXPECTED_001", started.Error?.Code);
-        Assert.True(invoked.IsSuccess);
+        Assert.Null(invoked.Error);
         Assert.Equal(executed, log.Executed.Count);
         Assert.Single(await host.ListInstancesAsync(new WorkflowInstanceQuery { DefinitionName = new WorkflowName("conf-tx-readonly") }).ConfigureAwait(false));
     }
@@ -1731,7 +1731,7 @@ public abstract class WorkflowEngineConformance
             var b = await CreateAsync("conf-life-b").ConfigureAwait(false);
             var c = await CreateAsync("conf-life-c").ConfigureAwait(false);
             var d = await CreateAsync("conf-life-d").ConfigureAwait(false);
-            Assert.All(await catalog.PublishAsync([a, b, d], CancellationToken.None).ConfigureAwait(false), static published => Assert.True(published.IsSuccess));
+            Assert.All(await catalog.PublishAsync([a, b, d], CancellationToken.None).ConfigureAwait(false), static published => Assert.Null(published.Error));
 
             (await catalog.DisableAsync(b, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             (await catalog.ArchiveAsync(a, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();

@@ -58,9 +58,9 @@ public abstract class BlobStoreProviderConformance
         try
         {
             var key = new BlobKey("provider/" + Guid.NewGuid().ToString("N"));
-            Assert.True((await store.PutAsync(Container, key, Encoding.UTF8.GetBytes("named"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.PutAsync(Container, key, Encoding.UTF8.GetBytes("named"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal("named", Encoding.UTF8.GetString((await store.ReadAllBytesAsync(Container, key, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()));
-            Assert.True((await provider.ProbeAsync(store, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await provider.ProbeAsync(store, CancellationToken.None).ConfigureAwait(false)).Error);
         }
         finally
         {
@@ -106,7 +106,7 @@ public abstract class BlobStoreProviderConformance
             Assert.Equal(["conformance-registry"], registry.Names);
 
             var key = new BlobKey("registry/" + Guid.NewGuid().ToString("N"));
-            Assert.True((await replaced.PutAsync(Container, key, Encoding.UTF8.GetBytes("v"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await replaced.PutAsync(Container, key, Encoding.UTF8.GetBytes("v"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
             await registry.ProbeAsync(CancellationToken.None).ConfigureAwait(false);
             var status = Assert.Single(registry.Check());
             Assert.Equal((BlobStores.HealthPrefix + "conformance-registry", LifecycleState.Ready), (status.Name, status.State));

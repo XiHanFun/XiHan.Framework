@@ -39,7 +39,7 @@ public abstract class WorkflowStoreConformance
         var v1 = Definition("conf-def", 1, WorkflowDefinitionStatus.Published);
         var v2 = Definition("conf-def", 2, WorkflowDefinitionStatus.Draft);
         var other = Definition("conf-other", 1, WorkflowDefinitionStatus.Published);
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Definitions.SaveAsync(null, [v1, v2, other], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [v1, v2, other], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -56,7 +56,7 @@ public abstract class WorkflowStoreConformance
             Assert.Equal([v1.Id, other.Id], (await s.Definitions.ListAsync(null, null, WorkflowDefinitionStatus.Published, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static definition => definition.Id));
             Assert.Equal([v2.Id, v1.Id], (await s.Definitions.ListAsync(null, new WorkflowName("conf-def"), null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static definition => definition.Id));
             Assert.Equal(2, (await s.Definitions.FindManyAsync(null, [v1.Id, "missing", other.Id], CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Count);
-            Assert.True((await s.Definitions.DeleteAsync(null, [v2.Id, "missing"], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Definitions.DeleteAsync(null, [v2.Id, "missing"], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
@@ -82,8 +82,8 @@ public abstract class WorkflowStoreConformance
         bookmark.Payload["p"] = "a";
         await host.InPartitionAsync(null, async s =>
         {
-            Assert.True((await s.Instances.SaveAsync(null, [instance], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await s.Bookmarks.SaveAsync(null, [bookmark], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Instances.SaveAsync(null, [instance], CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await s.Bookmarks.SaveAsync(null, [bookmark], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
         instance.Variables["x"] = 2;
         instance.Status = WorkflowInstanceStatus.Completed;
@@ -126,7 +126,7 @@ public abstract class WorkflowStoreConformance
         var n2 = NodeInstance("inst-a", "n2", now);
         var n3 = NodeInstance("inst-a", "n3", now);
         var other = NodeInstance("inst-b", "n4", now);
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Instances.SaveAsync(null, [a, b, c], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Instances.SaveAsync(null, [a, b, c], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -169,7 +169,7 @@ public abstract class WorkflowStoreConformance
             Assert.Equal(3, (await s.Instances.CountAsync(null, new WorkflowInstanceQuery { Skip = 2, Take = 1 }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.Equal(1, (await s.Instances.CountAsync(null, new WorkflowInstanceQuery { Status = WorkflowInstanceStatus.Completed }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.Equal(2, (await s.Instances.FindManyAsync(null, ["inst-a", "inst-c", "missing"], CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Count);
-            Assert.True((await s.Instances.SaveNodeInstancesAsync(null, [n1, n2, n3, other], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Instances.SaveNodeInstancesAsync(null, [n1, n2, n3, other], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
@@ -179,10 +179,10 @@ public abstract class WorkflowStoreConformance
 
             // 整体替换：状态变了，顺序不变
             n2.Status = WorkflowNodeInstanceStatus.Completed;
-            Assert.True((await s.Instances.SaveNodeInstancesAsync(null, [n2], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Instances.SaveNodeInstancesAsync(null, [n2], CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal(WorkflowNodeInstanceStatus.Completed, (await s.Instances.FindNodeInstanceAsync(null, n2.Id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow().Status);
             Assert.Equal([n2.Id, n3.Id, n1.Id], (await s.Instances.NodeInstancesAsync(null, "inst-a", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static node => node.Id));
-            Assert.True((await s.Instances.DeleteAsync(null, ["inst-a"], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Instances.DeleteAsync(null, ["inst-a"], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
@@ -215,7 +215,7 @@ public abstract class WorkflowStoreConformance
         signalDoc.CorrelationId = "doc-1";
         var signalOther = Bookmark("inst-5", "ni-8", BookmarkKinds.Signal, "go", null, now);
         signalOther.CorrelationId = "doc-2";
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Bookmarks.SaveAsync(null, [task1, task2, timerLate, timerDue, retryDue, signalAny, signalDoc, signalOther], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Bookmarks.SaveAsync(null, [task1, task2, timerLate, timerDue, retryDue, signalAny, signalDoc, signalOther], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -226,13 +226,13 @@ public abstract class WorkflowStoreConformance
             Assert.Equal([signalAny.Id, signalDoc.Id, signalOther.Id], (await s.Bookmarks.BySignalAsync(null, "go", null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
             Assert.Equal([signalAny.Id, signalDoc.Id], (await s.Bookmarks.BySignalAsync(null, "go", "doc-1", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
             Assert.Equal(2, (await s.Bookmarks.FindManyAsync(null, [task1.Id, "missing", task2.Id], CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Count);
-            Assert.True((await s.Bookmarks.DeleteAsync(null, [task1.Id, "missing"], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Bookmarks.DeleteAsync(null, [task1.Id, "missing"], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
             Assert.False((await s.Bookmarks.FindAsync(null, task1.Id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
-            Assert.True((await s.Bookmarks.DeleteByInstanceAsync(null, ["inst-1", "inst-2"], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Bookmarks.DeleteByInstanceAsync(null, ["inst-1", "inst-2"], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
@@ -261,7 +261,7 @@ public abstract class WorkflowStoreConformance
         await first.DisposeAsync().ConfigureAwait(false);
         await other.DisposeAsync().ConfigureAwait(false);
         var second = await host.Lock.AcquireAsync("inst-lock", CancellationToken.None).ConfigureAwait(false);
-        Assert.True(second.IsSuccess);
+        Assert.Null(second.Error);
         await second.ValueOrThrow().DisposeAsync().ConfigureAwait(false);
         // 重复释放无害
         await first.DisposeAsync().ConfigureAwait(false);
@@ -286,7 +286,7 @@ public abstract class WorkflowStoreConformance
         var locked = Bookmark("inst-4", "ni-4", BookmarkKinds.External, "pay", now.AddMinutes(5), now.AddSeconds(-4));
         var otherTopic = Bookmark("inst-6", "ni-6", BookmarkKinds.External, "ship", null, now.AddSeconds(-6));
         var otherKind = Bookmark("inst-7", "ni-7", BookmarkKinds.UserTask, "pay", null, now.AddSeconds(-7));
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Bookmarks.SaveAsync(null, [fresh, expired, boundary, locked, otherTopic, otherKind], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Bookmarks.SaveAsync(null, [fresh, expired, boundary, locked, otherTopic, otherKind], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -312,8 +312,8 @@ public abstract class WorkflowStoreConformance
         var t1Second = Definition("conf-ns", 2, WorkflowDefinitionStatus.Published) with { TenantId = "t1" };
         var t1Draft = Definition("conf-ns", 3, WorkflowDefinitionStatus.Draft) with { TenantId = "t1" };
         var name = new WorkflowName("conf-ns");
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Definitions.SaveAsync(null, [platform], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
-        await host.InPartitionAsync("t1", async s => Assert.True((await s.Definitions.SaveAsync("t1", [t1First, t1Second, t1Draft], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [platform], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
+        await host.InPartitionAsync("t1", async s => Assert.Null((await s.Definitions.SaveAsync("t1", [t1First, t1Second, t1Draft], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -363,10 +363,10 @@ public abstract class WorkflowStoreConformance
 
         await host.InPartitionAsync("t1", async s =>
         {
-            Assert.True((await s.Definitions.SaveAsync("t1", [definition], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await s.Instances.SaveAsync("t1", [instance], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await s.Instances.SaveNodeInstancesAsync("t1", [node], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await s.Bookmarks.SaveAsync("t1", [task, timer, signal, external], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Definitions.SaveAsync("t1", [definition], CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await s.Instances.SaveAsync("t1", [instance], CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await s.Instances.SaveNodeInstancesAsync("t1", [node], CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await s.Bookmarks.SaveAsync("t1", [task, timer, signal, external], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
         foreach (var outsider in new[] { null, "t2" })
@@ -391,9 +391,9 @@ public abstract class WorkflowStoreConformance
                 Assert.Empty((await s.Bookmarks.BySignalAsync(outsider, "go", null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
                 Assert.Empty((await s.Bookmarks.AvailableAsync(outsider, BookmarkKinds.External, "pay", now, 10, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
                 // 删除碰不到别的分区的记录
-                Assert.True((await s.Definitions.DeleteAsync(outsider, [definition.Id], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-                Assert.True((await s.Instances.DeleteAsync(outsider, [instance.Id], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-                Assert.True((await s.Bookmarks.DeleteByInstanceAsync(outsider, [instance.Id], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+                Assert.Null((await s.Definitions.DeleteAsync(outsider, [definition.Id], CancellationToken.None).ConfigureAwait(false)).Error);
+                Assert.Null((await s.Instances.DeleteAsync(outsider, [instance.Id], CancellationToken.None).ConfigureAwait(false)).Error);
+                Assert.Null((await s.Bookmarks.DeleteByInstanceAsync(outsider, [instance.Id], CancellationToken.None).ConfigureAwait(false)).Error);
             }).ConfigureAwait(false);
         }
 
@@ -468,13 +468,13 @@ public abstract class WorkflowStoreConformance
         // 引擎的写回先写实例再写书签，用例照这个顺序
         await host.InPartitionAsync(null, async s =>
         {
-            Assert.True((await s.Instances.SaveAsync(null, [a, b, held], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await s.Bookmarks.SaveAsync(null, [t1, t2, t3, t4, t5, signal], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Instances.SaveAsync(null, [a, b, held], CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await s.Bookmarks.SaveAsync(null, [t1, t2, t3, t4, t5, signal], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
         await host.InPartitionAsync("t1", async s =>
         {
-            Assert.True((await s.Instances.SaveAsync("t1", [foreign], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await s.Bookmarks.SaveAsync("t1", [foreignTask], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await s.Instances.SaveAsync("t1", [foreign], CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await s.Bookmarks.SaveAsync("t1", [foreignTask], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
@@ -485,7 +485,7 @@ public abstract class WorkflowStoreConformance
 
         // 挂起：实例的状态变了，它的任务退出结果
         held.Status = WorkflowInstanceStatus.Suspended;
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Instances.SaveAsync(null, [held], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Instances.SaveAsync(null, [held], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
         await host.InPartitionAsync(null, async s =>
         {
             Assert.Equal([t1.Id, t2.Id, t5.Id], await TaskIdsAsync(s, new UserTaskQuery { AssigneeId = "alice" }).ConfigureAwait(false));
@@ -526,7 +526,7 @@ public abstract class WorkflowStoreConformance
 
         // 恢复：任务回到结果里；别的分区的任务一直看不到
         held.Status = WorkflowInstanceStatus.Running;
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Instances.SaveAsync(null, [held], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Instances.SaveAsync(null, [held], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
         await host.InPartitionAsync(null, async s => Assert.Equal([t1.Id, t2.Id, t4.Id, t5.Id], await TaskIdsAsync(s, new UserTaskQuery { AssigneeId = "alice" }).ConfigureAwait(false))).ConfigureAwait(false);
         await host.InPartitionAsync("t1", async s =>
         {
@@ -537,7 +537,7 @@ public abstract class WorkflowStoreConformance
         // 实例的标题与关联 ID 变了：它的书签行随之同步，关键字匹配新值、不再匹配旧值；定义名照旧匹配
         a.DisplayName = "Leave Request";
         a.CorrelationId = "LV-9";
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Instances.SaveAsync(null, [a], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Instances.SaveAsync(null, [a], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
         await host.InPartitionAsync(null, async s =>
         {
             Assert.Equal([t1.Id, t5.Id], await TaskIdsAsync(s, new UserTaskQuery { AssigneeId = "alice", Keyword = "leave" }).ConfigureAwait(false));
@@ -563,7 +563,7 @@ public abstract class WorkflowStoreConformance
         var expense2 = Definition("conf-q-expense", 2, WorkflowDefinitionStatus.Draft) with { DisplayName = "Expense Claim", Category = "finance" };
         var leave = Definition("conf-q-leave", 1, WorkflowDefinitionStatus.Published) with { DisplayName = "请假申请", Category = "hr", Description = @"Form C:\hr\[leave]" };
         var purchase = Definition("conf-q-purchase", 1, WorkflowDefinitionStatus.Disabled) with { Description = "Buy EQUIPMENT at 10％ off" };
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Definitions.SaveAsync(null, [purchase, leave, expense2, expense1], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [purchase, leave, expense2, expense1], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -624,7 +624,7 @@ public abstract class WorkflowStoreConformance
         }).ConfigureAwait(false);
 
         // 整体替换后按新内容匹配
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Definitions.SaveAsync(null, [leave with { DisplayName = "Leave Request", Category = "people" }], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [leave with { DisplayName = "Leave Request", Category = "people" }], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
         await host.InPartitionAsync(null, async s =>
         {
             Assert.Equal([leave.Id], await DefinitionIdsAsync(s, new WorkflowDefinitionQuery { Keyword = "request" }).ConfigureAwait(false));
@@ -654,7 +654,7 @@ public abstract class WorkflowStoreConformance
         // 两个长标题的前 256 个字符相同，完整的标题 l2 在前：按排序键比较是同值，由名字决定 l1 在前；数据库的标题列也只有 256 宽，写得进去说明存的是截断后的键
         var l1 = Definition("conf-s-long-a", 1, WorkflowDefinitionStatus.Draft) with { DisplayName = "zz" + new string('x', 300) + "b", CreatedAt = now.AddMinutes(-2) };
         var l2 = Definition("conf-s-long-b", 1, WorkflowDefinitionStatus.Draft) with { DisplayName = "zz" + new string('x', 300) + "a", CreatedAt = now.AddMinutes(-2) };
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Definitions.SaveAsync(null, [l2, c1, b1, a1, l1, a2], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [l2, c1, b1, a1, l1, a2], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -708,7 +708,7 @@ public abstract class WorkflowStoreConformance
         }).ConfigureAwait(false);
 
         // 状态变了（整体替换）：按状态排序的位置随之变化，已归档排在最后
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Definitions.SaveAsync(null, [c1 with { Status = WorkflowDefinitionStatus.Archived }, l1 with { Status = WorkflowDefinitionStatus.Published, PublishedAt = now }], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [c1 with { Status = WorkflowDefinitionStatus.Archived }, l1 with { Status = WorkflowDefinitionStatus.Published, PublishedAt = now }], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
         await host.InPartitionAsync(null, async s =>
         {
             Assert.Equal([a2.Id, l2.Id, a1.Id, l1.Id, b1.Id, c1.Id], await DefinitionIdsAsync(s, new WorkflowDefinitionQuery { Sorts = [new(WorkflowDefinitionSortField.Status)] }).ConfigureAwait(false));
@@ -748,7 +748,7 @@ public abstract class WorkflowStoreConformance
         i5.EndedAt = now.AddSeconds(-30);
         var i6 = Instance("conf-s-delta", "inst-s6", now.AddMinutes(-6));
         i6.DisplayName = "zz" + new string('x', 300);
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Instances.SaveAsync(null, [i1, i2, i3, i4, i5, i6], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Instances.SaveAsync(null, [i1, i2, i3, i4, i5, i6], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -794,7 +794,7 @@ public abstract class WorkflowStoreConformance
         i1.EndedAt = now;
         i4.Status = WorkflowInstanceStatus.Running;
         i2.Status = WorkflowInstanceStatus.Faulted;
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Instances.SaveAsync(null, [i1, i4, i2], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Instances.SaveAsync(null, [i1, i4, i2], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
         await host.InPartitionAsync(null, async s =>
         {
             Assert.Equal(["inst-s4", "inst-s6", "inst-s3", "inst-s5", "inst-s2", "inst-s1"], await IdsAsync(s, new WorkflowInstanceQuery { Sorts = [new(WorkflowInstanceSortField.Status)] }).ConfigureAwait(false));
@@ -821,7 +821,7 @@ public abstract class WorkflowStoreConformance
         var d4 = Definition("conf-m-gamma", 1, WorkflowDefinitionStatus.Draft) with { DisplayName = "alpha", CreatedAt = now.AddMinutes(-5) };
         var d5 = Definition("conf-m-delta", 1, WorkflowDefinitionStatus.Disabled) with { DisplayName = "charlie", CreatedAt = now.AddMinutes(-3), PublishedAt = now.AddSeconds(-150) };
         var d6 = Definition("conf-m-epsilon", 1, WorkflowDefinitionStatus.Published) with { DisplayName = "bravo", CreatedAt = now.AddMinutes(-1), PublishedAt = now.AddSeconds(-30) };
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Definitions.SaveAsync(null, [d6, d5, d4, d3, d2, d1], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [d6, d5, d4, d3, d2, d1], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {
@@ -889,7 +889,7 @@ public abstract class WorkflowStoreConformance
         j5.Status = WorkflowInstanceStatus.Suspended;
         var j6 = Instance("conf-m-gamma", "inst-m6", now.AddMinutes(-1));
         j6.DisplayName = "charlie";
-        await host.InPartitionAsync(null, async s => Assert.True((await s.Instances.SaveAsync(null, [j1, j2, j3, j4, j5, j6], CancellationToken.None).ConfigureAwait(false)).IsSuccess)).ConfigureAwait(false);
+        await host.InPartitionAsync(null, async s => Assert.Null((await s.Instances.SaveAsync(null, [j1, j2, j3, j4, j5, j6], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
         await host.InPartitionAsync(null, async s =>
         {

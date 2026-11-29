@@ -52,7 +52,7 @@ public abstract class AuditTrailConformance
         Assert.Equal(["orders.create", "orders.delete", "orders.create"], page.Items.Select(static e => e.Action));
         var first = page.Items[0];
         Assert.Equal((_epoch, "alice", "acme", "xrn:global:orders:acme:order/1", trace), (first.Timestamp, first.PrincipalId, first.TenantId, first.Resource, first.TraceId));
-        Assert.True(first.Outcome.IsSuccess);
+        Assert.Null(first.Outcome.Error);
         // 细节是 JSON 值：任何接收器写入再读回，字符串与数值各自保持 JSON 类型
         var details = Assert.IsAssignableFrom<IReadOnlyDictionary<string, JsonElement>>(first.Details);
         Assert.Equal(("12.50", JsonValueKind.String), (details["amount"].GetString(), details["amount"].ValueKind));

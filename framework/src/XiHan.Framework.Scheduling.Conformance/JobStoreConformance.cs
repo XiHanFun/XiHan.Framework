@@ -37,8 +37,8 @@ public abstract class JobStoreConformance
         {
             var a = Job("conf.store.a");
             var b = Job("conf.store.b");
-            Assert.True((await store.SaveJobsAsync([b, a], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await store.SaveTriggersAsync([Trigger(a.Name, "t1", DateTimeOffset.UtcNow), Trigger(a.Name, "t2", DateTimeOffset.UtcNow), Trigger(b.Name, "t1", DateTimeOffset.UtcNow)], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([b, a], CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await store.SaveTriggersAsync([Trigger(a.Name, "t1", DateTimeOffset.UtcNow), Trigger(a.Name, "t2", DateTimeOffset.UtcNow), Trigger(b.Name, "t1", DateTimeOffset.UtcNow)], CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal(["conf.store.a", "conf.store.b"], (await store.ListJobsAsync(CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static job => job.Name.Value));
             var found = (await store.FindJobAsync(a.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow();
             Assert.Equal((a.JobTypeName, "v", true, JobSource.Runtime), (found.JobTypeName, found.Data["k"]!.GetValue<string>(), found.AllowConcurrent, found.Source));
@@ -55,7 +55,7 @@ public abstract class JobStoreConformance
             a.CodeFingerprint = "F00D";
             a.Retry = JobRetryPolicy.Exponential(3, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
             a.Timeout = TimeSpan.FromSeconds(45);
-            Assert.True((await store.SaveJobsAsync([a], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([a], CancellationToken.None).ConfigureAwait(false)).Error);
             var overridden = (await store.FindJobAsync(a.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow();
             Assert.Equal((true, JobSource.Overridden, "F00D"), (overridden.Paused, overridden.Source, overridden.CodeFingerprint));
             // 重试策略与执行时限随作业保存（ADR-0060）
@@ -64,15 +64,15 @@ public abstract class JobStoreConformance
             Assert.True((await store.TryBeginRunAsync(occupying, true, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             b.Description = "replaced";
             b.ActiveRunId = null;
-            Assert.True((await store.SaveJobsAsync([b], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([b], CancellationToken.None).ConfigureAwait(false)).Error);
             var replaced = (await store.FindJobAsync(b.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow();
             Assert.Equal(("replaced", occupying.Id), (replaced.Description, replaced.ActiveRunId));
             Assert.Equal(["conf.store.a/t1", "conf.store.a/t2", "conf.store.b/t1"], (await store.ListTriggersAsync(null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static trigger => trigger.Key.ToString()));
             Assert.Equal(["t1", "t2"], (await store.ListTriggersAsync(a.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static trigger => trigger.Name));
-            Assert.True((await store.DeleteTriggersAsync([new TriggerKey(a.Name, "t2"), new TriggerKey(a.Name, "missing")], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.DeleteTriggersAsync([new TriggerKey(a.Name, "t2"), new TriggerKey(a.Name, "missing")], CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal(["t1"], (await store.ListTriggersAsync(a.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static trigger => trigger.Name));
             // 删除作业级联触发器，不存在的忽略
-            Assert.True((await store.DeleteJobsAsync([a.Name, new JobName("conf.store.none")], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.DeleteJobsAsync([a.Name, new JobName("conf.store.none")], CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.False((await store.FindJobAsync(a.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
             Assert.Empty((await store.ListTriggersAsync(a.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.Single((await store.ListTriggersAsync(b.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
@@ -89,7 +89,7 @@ public abstract class JobStoreConformance
         await using (host.ConfigureAwait(false))
         {
             var job = Job("conf.store.fields");
-            Assert.True((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).Error);
             var now = DateTimeOffset.UtcNow;
             var trigger = new TriggerRecord
             {
@@ -113,7 +113,7 @@ public abstract class JobStoreConformance
                 Attempt = 3,
                 RetryOf = "0123456789abcdef0123456789abcdef",
             };
-            Assert.True((await store.SaveTriggersAsync([trigger], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveTriggersAsync([trigger], CancellationToken.None).ConfigureAwait(false)).Error);
             var stored = Assert.Single((await store.ListTriggersAsync(job.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.Equal(trigger.Schedule.ToString(), stored.Schedule.ToString());
             Assert.Equal(trigger.Data.ToJsonString(), stored.Data.ToJsonString());
@@ -133,7 +133,7 @@ public abstract class JobStoreConformance
         await using (host.ConfigureAwait(false))
         {
             var job = Job("conf.store.due");
-            Assert.True((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).Error);
             var now = DateTimeOffset.UtcNow;
             var triggers = new List<TriggerRecord>
             {
@@ -150,7 +150,7 @@ public abstract class JobStoreConformance
                 triggers.Add(Trigger(job.Name, $"bulk-{index:D2}", now.AddMilliseconds(-500)));
             }
 
-            Assert.True((await store.SaveTriggersAsync(triggers, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveTriggersAsync(triggers, CancellationToken.None).ConfigureAwait(false)).Error);
             // 顺序：到期时刻升序，再优先级降序
             var first = (await store.AcquireDueAsync(now, 3, "node-a", now, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal(["early", "late-high", "late-low"], first.Select(static trigger => trigger.Name));
@@ -178,10 +178,10 @@ public abstract class JobStoreConformance
         {
             var job = Job("conf.store.runs");
             var other = Job("conf.store.other");
-            Assert.True((await store.SaveJobsAsync([job, other], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([job, other], CancellationToken.None).ConfigureAwait(false)).Error);
             var now = DateTimeOffset.UtcNow;
             var blocked = Trigger(job.Name, "blocked", now, state: TriggerState.Blocked);
-            Assert.True((await store.SaveTriggersAsync([blocked], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveTriggersAsync([blocked], CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal(SchedulingErrors.JobNotFound, (await store.TryBeginRunAsync(Run(new JobName("conf.store.none"), "node-a", now), true, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
             var first = Run(job.Name, "node-a", now);
             var second = Run(job.Name, "node-b", now.AddSeconds(1));
@@ -199,7 +199,7 @@ public abstract class JobStoreConformance
             Assert.Equal(2, (await store.ListRunningRunsAsync(null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Count);
             // 取消请求只对运行中的有效，按节点取回
             var cancel = await store.RequestCancelAsync([third.Id, "nope"], CancellationToken.None).ConfigureAwait(false);
-            Assert.True(cancel[0].IsSuccess);
+            Assert.Null(cancel[0].Error);
             Assert.Equal(SchedulingErrors.RunNotFound, cancel[1].Error?.Code);
             Assert.Equal([third.Id], (await store.ListCancelRequestedRunsAsync("node-b", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.Empty((await store.ListCancelRequestedRunsAsync("node-a", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
@@ -208,16 +208,16 @@ public abstract class JobStoreConformance
             first.CompletedAt = now.AddSeconds(3);
             first.ErrorCode = "X_001";
             first.ErrorMessage = "boom";
-            Assert.True((await store.CompleteRunAsync(first, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.CompleteRunAsync(first, CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Null((await store.FindJobAsync(job.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow().ActiveRunId);
             Assert.Equal(TriggerState.Waiting, Assert.Single((await store.ListTriggersAsync(job.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()).State);
             Assert.True((await store.TryBeginRunAsync(second, true, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             third.State = JobRunState.Canceled;
             third.CompletedAt = now.AddSeconds(4);
-            Assert.True((await store.CompleteRunAsync(third, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.CompleteRunAsync(third, CancellationToken.None).ConfigureAwait(false)).Error);
             second.State = JobRunState.Succeeded;
             second.CompletedAt = now.AddSeconds(5);
-            Assert.True((await store.CompleteRunAsync(second, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.CompleteRunAsync(second, CancellationToken.None).ConfigureAwait(false)).Error);
             // 查询：计划时刻降序、状态过滤、分页、时间范围
             var all = (await store.ListRunsAsync(new JobRunQuery { Job = job.Name }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal([third.Id, second.Id, first.Id], all.Select(static run => run.Id));
@@ -261,12 +261,12 @@ public abstract class JobStoreConformance
         await using (host.ConfigureAwait(false))
         {
             var job = Job("conf.store.block");
-            Assert.True((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).Error);
             var now = DateTimeOffset.UtcNow;
             var trigger = Trigger(job.Name, "t", now, state: TriggerState.Acquired);
             trigger.AcquiredBy = "node-b";
             trigger.AcquiredAt = now;
-            Assert.True((await store.SaveTriggersAsync([trigger], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveTriggersAsync([trigger], CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal(SchedulingErrors.JobNotFound, (await store.BlockTriggerAsync(Trigger(new JobName("conf.store.none"), "t", now), CancellationToken.None).ConfigureAwait(false)).Error?.Code);
 
             // 占用中：存为阻塞并清掉抢占者，到期时刻照写；占用的运行结束时解除
@@ -277,7 +277,7 @@ public abstract class JobStoreConformance
             Assert.Equal((TriggerState.Blocked, null, null, now), (blocked.State, blocked.AcquiredBy, blocked.AcquiredAt, blocked.NextFireAt));
             first.State = JobRunState.Succeeded;
             first.CompletedAt = now.AddSeconds(1);
-            Assert.True((await store.CompleteRunAsync(first, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.CompleteRunAsync(first, CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal(TriggerState.Waiting, Assert.Single((await store.ListTriggersAsync(job.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()).State);
 
             // 判定被占之后、写入阻塞之前上一次结束了：不阻塞在一个不会再结束的运行上
@@ -286,7 +286,7 @@ public abstract class JobStoreConformance
             Assert.False((await store.TryBeginRunAsync(Run(job.Name, "node-b", now.AddSeconds(3)), true, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             second.State = JobRunState.Succeeded;
             second.CompletedAt = now.AddSeconds(4);
-            Assert.True((await store.CompleteRunAsync(second, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.CompleteRunAsync(second, CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.False((await store.BlockTriggerAsync(trigger, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             var waiting = Assert.Single((await store.ListTriggersAsync(job.Name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.Equal((TriggerState.Waiting, null, now), (waiting.State, waiting.AcquiredBy, waiting.NextFireAt));
@@ -303,11 +303,11 @@ public abstract class JobStoreConformance
         await using (host.ConfigureAwait(false))
         {
             var job = Job("conf.store.nodes");
-            Assert.True((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveJobsAsync([job], CancellationToken.None).ConfigureAwait(false)).Error);
             var now = DateTimeOffset.UtcNow;
-            Assert.True((await store.HeartbeatAsync(new SchedulerNodeRecord { Id = "node-b", StartedAt = now, LastHeartbeatAt = now }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await store.HeartbeatAsync(new SchedulerNodeRecord { Id = "node-a", StartedAt = now, LastHeartbeatAt = now }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-            Assert.True((await store.HeartbeatAsync(new SchedulerNodeRecord { Id = "node-a", StartedAt = now, LastHeartbeatAt = now.AddSeconds(5) }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.HeartbeatAsync(new SchedulerNodeRecord { Id = "node-b", StartedAt = now, LastHeartbeatAt = now }, CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await store.HeartbeatAsync(new SchedulerNodeRecord { Id = "node-a", StartedAt = now, LastHeartbeatAt = now }, CancellationToken.None).ConfigureAwait(false)).Error);
+            Assert.Null((await store.HeartbeatAsync(new SchedulerNodeRecord { Id = "node-a", StartedAt = now, LastHeartbeatAt = now.AddSeconds(5) }, CancellationToken.None).ConfigureAwait(false)).Error);
             var nodes = (await store.ListNodesAsync(CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal(["node-a", "node-b"], nodes.Select(static node => node.Id));
             Assert.Equal(now.AddSeconds(5), nodes[0].LastHeartbeatAt);
@@ -317,7 +317,7 @@ public abstract class JobStoreConformance
             acquiredByDead.NextFireAt = null;
             var acquiredByAlive = Trigger(job.Name, "alive", now.AddSeconds(-1), state: TriggerState.Acquired);
             acquiredByAlive.AcquiredBy = "node-a";
-            Assert.True((await store.SaveTriggersAsync([acquiredByDead, acquiredByAlive], CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await store.SaveTriggersAsync([acquiredByDead, acquiredByAlive], CancellationToken.None).ConfigureAwait(false)).Error);
             var deadRun = Run(job.Name, "node-b", now);
             var aliveRun = Run(job.Name, "node-a", now);
             Assert.True((await store.TryBeginRunAsync(deadRun, true, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());

@@ -87,7 +87,7 @@ public abstract class JobSchedulerConformance
         var log = new RecordingJobLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var outcome = await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false);
-        Assert.True(outcome.IsSuccess);
+        Assert.Null(outcome.Error);
         var (run, correlation, origin) = Assert.Single(log.Runs, static r => r.Run.Name == ManualJob);
         Assert.Equal((ManualJob, JobTrigger.Manual, _start), (run.Name, run.Trigger, run.ScheduledAt));
         Assert.Equal(run.Id, correlation);
@@ -98,7 +98,7 @@ public abstract class JobSchedulerConformance
         Assert.False(status.IsRunning);
         Assert.False(status.Paused);
         Assert.Equal(run.Id, status.Last!.Run.Id);
-        Assert.True(status.Last.Result.IsSuccess);
+        Assert.Null(status.Last.Result.Error);
         Assert.True(status.Last.CompletedAt >= status.Last.StartedAt);
         Assert.Contains((await host.Scheduler.ListStatusesAsync(new JobStatusQuery(), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Items, s => s.Name == ManualJob);
         // 失败的结果原样返回并记入状态与历史；推进时钟让两次运行的计划时刻不同，历史按它降序
@@ -125,15 +125,15 @@ public abstract class JobSchedulerConformance
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var results = await host.Scheduler.TriggerAsync([ManualJob, new JobName("conformance.missing"), ManualJob], CancellationToken.None).ConfigureAwait(false);
         Assert.Equal(3, results.Count);
-        Assert.True(results[0].IsSuccess);
+        Assert.Null(results[0].Error);
         Assert.Equal(SchedulingErrors.JobNotFound, results[1].Error?.Code);
-        Assert.True(results[2].IsSuccess);
+        Assert.Null(results[2].Error);
         Assert.Equal(2, log.Runs.Count);
         Assert.Empty(await host.Scheduler.TriggerAsync([], CancellationToken.None).ConfigureAwait(false));
         Assert.False((await host.Scheduler.FindStatusAsync(new JobName("conformance.missing"), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
         // 手动触发可带数据：覆盖作业数据的同名键，其余保留
         var outcome = await host.Scheduler.TriggerAsync(ManualJob, new JsonObject { ["who"] = "manual" }, CancellationToken.None).ConfigureAwait(false);
-        Assert.True(outcome.IsSuccess);
+        Assert.Null(outcome.Error);
         var data = log.Runs[^1].Run.Data;
         Assert.Equal(("manual", "job"), (data["who"]!.GetValue<string>(), data["origin"]!.GetValue<string>()));
     }
@@ -185,14 +185,14 @@ public abstract class JobSchedulerConformance
         var second = await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false);
         Assert.Equal(SchedulingErrors.JobRunning, second.Error?.Code);
         _clock.Advance(log.Delay);
-        Assert.True((await first.ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await first.ConfigureAwait(false)).Error);
         // 两次都开始之后才推进时钟：同时在运行
         var a = host.Scheduler.TriggerAsync(ConcurrentJob, CancellationToken.None).AsTask();
         var b = host.Scheduler.TriggerAsync(ConcurrentJob, CancellationToken.None).AsTask();
         await log.WaitAsync(ConcurrentJob, 2, WaitTimeout).ConfigureAwait(false);
         Assert.Equal(2, (await GetStatusAsync(host, ConcurrentJob).ConfigureAwait(false)).RunningCount);
         _clock.Advance(log.Delay);
-        Assert.All(await Task.WhenAll(a, b).ConfigureAwait(false), static r => Assert.True(r.IsSuccess));
+        Assert.All(await Task.WhenAll(a, b).ConfigureAwait(false), static r => Assert.Null(r.Error));
         Assert.Equal(2, CountOf(log, ConcurrentJob));
     }
 
@@ -208,7 +208,7 @@ public abstract class JobSchedulerConformance
         Assert.True(thrown.IsFailure);
         Assert.False((await GetStatusAsync(host, ManualJob).ConfigureAwait(false)).IsRunning);
         log.Throw = false;
-        Assert.True((await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false)).Error);
     }
 
     /// <summary>
@@ -224,34 +224,34 @@ public abstract class JobSchedulerConformance
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var dynamic = new JobName("conformance.dynamic");
         var definition = new JobDefinition(dynamic, JobSchedule.Every(_interval), typeof(RecordingJob)) { Data = new JsonObject { ["k"] = "v" } };
-        Assert.True((await host.Scheduler.ScheduleAsync(definition, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.ScheduleAsync(definition, CancellationToken.None).ConfigureAwait(false)).Error);
         await AdvanceAsync(host, _interval).ConfigureAwait(false);
         await AdvanceAsync(host, _interval).ConfigureAwait(false);
         Assert.Equal(2, CountOf(log, dynamic));
         Assert.Equal("v", log.Runs.First(r => r.Run.Name == dynamic).Run.Data["k"]!.GetValue<string>());
         Assert.Equal(JobSource.Runtime, (await GetStatusAsync(host, dynamic).ConfigureAwait(false)).Job.Source);
         // 暂停：不再按计划运行，手动触发仍可用
-        Assert.True((await host.Scheduler.PauseAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.PauseAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).Error);
         var paused = await GetStatusAsync(host, dynamic).ConfigureAwait(false);
         Assert.True(paused.Paused);
         Assert.Equal(TriggerState.Paused, Assert.Single(paused.Triggers).State);
         await AdvanceAsync(host, _interval * 4).ConfigureAwait(false);
         Assert.Equal(2, CountOf(log, dynamic));
-        Assert.True((await host.Scheduler.TriggerAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.TriggerAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(3, CountOf(log, dynamic));
         // 恢复：暂停期间到期的那次（未超过 misfire 阈值）在下一个周期补上，之后按间隔继续
-        Assert.True((await host.Scheduler.ResumeAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.ResumeAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).Error);
         await host.PollAsync().ConfigureAwait(false);
         await AdvanceAsync(host, _interval).ConfigureAwait(false);
         Assert.Equal(5, CountOf(log, dynamic));
         Assert.False((await GetStatusAsync(host, dynamic).ConfigureAwait(false)).Paused);
         // 替换：同名登记换计划与数据，保留作业；删除后未登记
         var replaced = definition with { Triggers = [new JobTriggerDefinition("slow", JobSchedule.Every(TimeSpan.FromHours(1)))], Data = new JsonObject { ["k"] = "w" } };
-        Assert.True((await host.Scheduler.ScheduleAsync(replaced, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.ScheduleAsync(replaced, CancellationToken.None).ConfigureAwait(false)).Error);
         var status = await GetStatusAsync(host, dynamic).ConfigureAwait(false);
         Assert.Equal("slow", Assert.Single(status.Triggers).Name);
         Assert.Equal("w", status.Job.Data["k"]!.GetValue<string>());
-        Assert.True((await host.Scheduler.UnscheduleAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.UnscheduleAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.False((await host.Scheduler.FindStatusAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
         Assert.Equal(SchedulingErrors.JobNotFound, (await host.Scheduler.UnscheduleAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
         Assert.Equal(SchedulingErrors.JobNotFound, (await host.Scheduler.PauseAsync(dynamic, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
@@ -282,7 +282,7 @@ public abstract class JobSchedulerConformance
                 new JobTriggerDefinition("once", JobSchedule.Once(_clock.GetUtcNow() + (_interval * 2))) { Data = new JsonObject { ["t"] = "once" }, Priority = 9 },
             ],
         };
-        Assert.True((await host.Scheduler.ScheduleAsync(definition, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.ScheduleAsync(definition, CancellationToken.None).ConfigureAwait(false)).Error);
         // 第二个间隔时两条同时到期，各自运行
         await AdvanceAsync(host, _interval).ConfigureAwait(false);
         await AdvanceAsync(host, _interval).ConfigureAwait(false);
@@ -296,12 +296,12 @@ public abstract class JobSchedulerConformance
         Assert.Equal((TriggerState.Complete, 1L), (onceStatus.State, onceStatus.FireCount));
         // 单个触发器的暂停与恢复：暂停期间它不运行，作业本身不算暂停
         var key = new TriggerKey(multi, "fast");
-        Assert.True((await host.Scheduler.PauseTriggersAsync([key], CancellationToken.None).ConfigureAwait(false))[0].IsSuccess);
+        Assert.Null((await host.Scheduler.PauseTriggersAsync([key], CancellationToken.None).ConfigureAwait(false))[0].Error);
         Assert.Equal(TriggerState.Paused, (await GetStatusAsync(host, multi).ConfigureAwait(false)).Triggers.Single(static t => t.Name == "fast").State);
         Assert.False((await GetStatusAsync(host, multi).ConfigureAwait(false)).Paused);
         await AdvanceAsync(host, _interval).ConfigureAwait(false);
         Assert.Equal(2, log.Runs.Count(r => r.Run.Name == multi && r.Run.TriggerName == "fast"));
-        Assert.True((await host.Scheduler.ResumeTriggersAsync([key], CancellationToken.None).ConfigureAwait(false))[0].IsSuccess);
+        Assert.Null((await host.Scheduler.ResumeTriggersAsync([key], CancellationToken.None).ConfigureAwait(false))[0].Error);
         Assert.Equal(TriggerState.Waiting, (await GetStatusAsync(host, multi).ConfigureAwait(false)).Triggers.Single(static t => t.Name == "fast").State);
         await host.PollAsync().ConfigureAwait(false);
         Assert.Equal(3, log.Runs.Count(r => r.Run.Name == multi && r.Run.TriggerName == "fast"));
@@ -323,14 +323,14 @@ public abstract class JobSchedulerConformance
         foreach (var (name, policy) in new[] { (runOnce, MisfirePolicy.RunOnce), (runAll, MisfirePolicy.RunAll), (skip, MisfirePolicy.Skip) })
         {
             var definition = new JobDefinition(name, typeof(RecordingJob)) { Triggers = [new JobTriggerDefinition("t", JobSchedule.Every(period)) { MisfirePolicy = policy }] };
-            Assert.True((await host.Scheduler.ScheduleAsync(definition, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await host.Scheduler.ScheduleAsync(definition, CancellationToken.None).ConfigureAwait(false)).Error);
         }
 
         await AdvanceAsync(host, period).ConfigureAwait(false);
         foreach (var name in new[] { runOnce, runAll, skip })
         {
             Assert.Equal(1, CountOf(log, name));
-            Assert.True((await host.Scheduler.PauseAsync(name, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await host.Scheduler.PauseAsync(name, CancellationToken.None).ConfigureAwait(false)).Error);
         }
 
         // 暂停期间下一次的到期时刻（第二个周期）过去了远超阈值的时间
@@ -338,7 +338,7 @@ public abstract class JobSchedulerConformance
         var resumedAt = _clock.GetUtcNow();
         foreach (var name in new[] { runOnce, runAll, skip })
         {
-            Assert.True((await host.Scheduler.ResumeAsync(name, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await host.Scheduler.ResumeAsync(name, CancellationToken.None).ConfigureAwait(false)).Error);
         }
 
         // Skip：恢复时丢弃错过的时刻，从现在推算
@@ -386,7 +386,7 @@ public abstract class JobSchedulerConformance
         var running = (await host.Scheduler.ListRunsAsync(new JobRunQuery { Job = ManualJob, States = [JobRunState.Running] }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         var run = Assert.Single(running);
         Assert.Equal(Assert.Single(log.Runs, static r => r.Run.Name == ManualJob).Run.Id, run.Id);
-        Assert.True((await host.Scheduler.CancelRunAsync(run.Id, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.CancelRunAsync(run.Id, CancellationToken.None).ConfigureAwait(false)).Error);
         var outcome = await triggered.ConfigureAwait(false);
         Assert.Equal(SchedulingErrors.RunCanceled, outcome.Error?.Code);
         var history = (await host.Scheduler.ListRunsAsync(new JobRunQuery { Job = ManualJob }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
@@ -406,7 +406,7 @@ public abstract class JobSchedulerConformance
         // 每次触发之间推进时钟：计划时刻各不相同，降序与分页是确定的
         for (var index = 0; index < 3; index++)
         {
-            Assert.True((await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+            Assert.Null((await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false)).Error);
             _clock.Advance(TimeSpan.FromSeconds(1));
         }
 
@@ -433,7 +433,7 @@ public abstract class JobSchedulerConformance
     {
         var log = new RecordingJobLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
-        Assert.True((await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false)).Error);
 
         foreach (var (skip, take) in new[] { (0, 0), (0, JobRunQuery.MaxTake + 1), (-1, 10) })
         {
@@ -497,9 +497,9 @@ public abstract class JobSchedulerConformance
         var flaky = new JobName("conformance.retry.flaky");
         var hopeless = new JobName("conformance.retry.hopeless");
         var local = new JobName("conformance.retry.local");
-        Assert.True((await host.Scheduler.ScheduleAsync(new JobDefinition(flaky, typeof(RecordingJob)) { Retry = JobRetryPolicy.Fixed(3, delay), Data = new JsonObject { ["failBeforeAttempt"] = 3 } }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.Scheduler.ScheduleAsync(new JobDefinition(hopeless, typeof(RecordingJob)) { Retry = JobRetryPolicy.Exponential(1, delay), Data = new JsonObject { ["failBeforeAttempt"] = 99 } }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.Scheduler.ScheduleAsync(new JobDefinition(local, typeof(RecordingJob)) { RunOnEveryInstance = true, Retry = JobRetryPolicy.Fixed(2, delay), Data = new JsonObject { ["failBeforeAttempt"] = 2 } }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.ScheduleAsync(new JobDefinition(flaky, typeof(RecordingJob)) { Retry = JobRetryPolicy.Fixed(3, delay), Data = new JsonObject { ["failBeforeAttempt"] = 3 } }, CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await host.Scheduler.ScheduleAsync(new JobDefinition(hopeless, typeof(RecordingJob)) { Retry = JobRetryPolicy.Exponential(1, delay), Data = new JsonObject { ["failBeforeAttempt"] = 99 } }, CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await host.Scheduler.ScheduleAsync(new JobDefinition(local, typeof(RecordingJob)) { RunOnEveryInstance = true, Retry = JobRetryPolicy.Fixed(2, delay), Data = new JsonObject { ["failBeforeAttempt"] = 2 } }, CancellationToken.None).ConfigureAwait(false)).Error);
 
         // 手动触发拿到第一次的结果；之后每过一个等待时间重试一次，第三次成功
         Assert.Equal("CONFORMANCE_CONFLICT_002", (await host.Scheduler.TriggerAsync(flaky, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
@@ -514,7 +514,7 @@ public abstract class JobSchedulerConformance
         Assert.All(runs.Skip(1), run => Assert.Equal(runs[0].Data.ToJsonString(), run.Data.ToJsonString()));
 
         // 次数用尽：失败一次、重试一次就不再跑
-        Assert.True((await host.Scheduler.EnqueueAsync(hopeless, null, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.EnqueueAsync(hopeless, null, CancellationToken.None).ConfigureAwait(false)).Error);
         await host.PollAsync().ConfigureAwait(false);
         await AdvanceAsync(host, delay).ConfigureAwait(false);
         await AdvanceAsync(host, delay * 5).ConfigureAwait(false);
@@ -545,8 +545,8 @@ public abstract class JobSchedulerConformance
         var slow = new JobName("conformance.timeout.slow");
         var cancelable = new JobName("conformance.timeout.cancelable");
         var stalling = new JsonObject { ["delayMilliseconds"] = 10_000 };
-        Assert.True((await host.Scheduler.ScheduleAsync(new JobDefinition(slow, typeof(RecordingJob)) { Timeout = limit, Retry = JobRetryPolicy.Fixed(1, retryDelay), Data = stalling }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.Scheduler.ScheduleAsync(new JobDefinition(cancelable, typeof(RecordingJob)) { Retry = JobRetryPolicy.Fixed(3, retryDelay), Data = stalling }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.ScheduleAsync(new JobDefinition(slow, typeof(RecordingJob)) { Timeout = limit, Retry = JobRetryPolicy.Fixed(1, retryDelay), Data = stalling }, CancellationToken.None).ConfigureAwait(false)).Error);
+        Assert.Null((await host.Scheduler.ScheduleAsync(new JobDefinition(cancelable, typeof(RecordingJob)) { Retry = JobRetryPolicy.Fixed(3, retryDelay), Data = stalling }, CancellationToken.None).ConfigureAwait(false)).Error);
 
         var triggered = host.Scheduler.TriggerAsync(slow, CancellationToken.None).AsTask();
         await log.WaitAsync(slow, 1, WaitTimeout).ConfigureAwait(false);
@@ -564,7 +564,7 @@ public abstract class JobSchedulerConformance
         var canceled = host.Scheduler.TriggerAsync(cancelable, CancellationToken.None).AsTask();
         await log.WaitAsync(cancelable, 1, WaitTimeout).ConfigureAwait(false);
         var running = Assert.Single((await host.Scheduler.ListRunsAsync(new JobRunQuery { Job = cancelable, States = [JobRunState.Running] }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
-        Assert.True((await host.Scheduler.CancelRunAsync(running.Id, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.CancelRunAsync(running.Id, CancellationToken.None).ConfigureAwait(false)).Error);
         Assert.Equal(SchedulingErrors.RunCanceled, (await canceled.ConfigureAwait(false)).Error?.Code);
         // 越过重试间隔再轮询：被取消的运行没有重试
         await AdvanceAsync(host, retryDelay).ConfigureAwait(false);
@@ -590,11 +590,11 @@ public abstract class JobSchedulerConformance
         Assert.Equal((codeRetry, TimeSpan.FromSeconds(30), JobSource.Code), (status.Job.Retry, status.Job.Timeout, status.Job.Source));
 
         var runtimeRetry = JobRetryPolicy.Exponential(5, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10));
-        Assert.True((await host.Scheduler.ScheduleAsync(new JobDefinition(coded, typeof(RecordingJob)) { Retry = runtimeRetry }, CancellationToken.None).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await host.Scheduler.ScheduleAsync(new JobDefinition(coded, typeof(RecordingJob)) { Retry = runtimeRetry }, CancellationToken.None).ConfigureAwait(false)).Error);
         status = await GetStatusAsync(host, coded).ConfigureAwait(false);
         Assert.Equal((runtimeRetry, null, JobSource.Overridden), (status.Job.Retry, status.Job.Timeout, status.Job.Source));
 
-        Assert.True((await host.Scheduler.RestoreAsync([coded], CancellationToken.None).ConfigureAwait(false))[0].IsSuccess);
+        Assert.Null((await host.Scheduler.RestoreAsync([coded], CancellationToken.None).ConfigureAwait(false))[0].Error);
         status = await GetStatusAsync(host, coded).ConfigureAwait(false);
         Assert.Equal((codeRetry, TimeSpan.FromSeconds(30), JobSource.Code), (status.Job.Retry, status.Job.Timeout, status.Job.Source));
     }

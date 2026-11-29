@@ -278,7 +278,7 @@ public abstract class WasmPluginConformance
         var modulePath = Path.GetFullPath(Path.Combine(PluginDirectory, manifest.Entry ?? string.Empty));
         var engine = new Engine(new Config().WithEpochInterruption(true));
         var module = WasmModule.Load(engine, modulePath, manifest.Id);
-        Assert.True(module.IsSuccess, module.Error?.Message);
+        Assert.Null(module.Error);
         var workDirectory = Path.Combine(Path.GetTempPath(), "xihan-plugins-conformance", manifest.Id);
         Directory.CreateDirectory(workDirectory);
         return Handshake(new WasmSession(engine, module.ValueOrThrow(), Instantiate(engine, module.ValueOrThrow(), manifest, workDirectory), manifest, workDirectory, ownsModule: true));
@@ -315,7 +315,7 @@ public abstract class WasmPluginConformance
             request.ProtocolVersions.AddRange(PluginProtocol.SupportedVersions);
             var response = session.Call<HandshakeResponse>("xihan_handshake", request);
             var validated = HandshakeValidator.Validate(session.Manifest, response, 1, PluginIsolation.Wasm);
-            Assert.True(validated.IsSuccess, validated.Error?.Message);
+            Assert.Null(validated.Error);
             session.Handshake = validated.ValueOrThrow();
             return session;
         }

@@ -639,7 +639,7 @@ public abstract class RepositoryConformance
     public async Task Provider_RegistersIdGenerator_AndDeclaresCapability()
     {
         var manifest = CreateFeature().Manifest;
-        Assert.True(manifest.Validate().IsSuccess);
+        Assert.Null(manifest.Validate().Error);
         Assert.Contains(manifest.Provides, static d => d.Id == PersistenceCapabilities.Relational && d.Version == PersistenceCapabilities.Version);
 
         await using var host = await StartAsync().ConfigureAwait(false);

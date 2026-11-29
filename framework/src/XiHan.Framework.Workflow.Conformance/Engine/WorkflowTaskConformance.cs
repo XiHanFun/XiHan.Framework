@@ -119,7 +119,7 @@ public abstract class WorkflowTaskConformance
         Assert.Null(alice.ClaimedBy);
 
         Assert.Equal(WorkflowErrors.TaskDenied, (await ClaimAsync(host, alice.Id, "carol").ConfigureAwait(false)).Error?.Code);
-        Assert.True((await ClaimAsync(host, alice.Id, "alice").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await ClaimAsync(host, alice.Id, "alice").ConfigureAwait(false)).Error);
         Assert.Empty((await host.PendingAsync("bob").ConfigureAwait(false)).Where(task => task.InstanceId == instance.Id));
         var claimed = await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false);
         Assert.Equal((alice.Id, "alice"), (claimed.Id, claimed.ClaimedBy));
@@ -127,14 +127,14 @@ public abstract class WorkflowTaskConformance
         Assert.Equal(WorkflowErrors.BookmarkNotFound, (await ClaimAsync(host, bob.Id, "bob").ConfigureAwait(false)).Error?.Code);
 
         // 本人重复认领幂等；认领人加签后新人拿到书签但认领被拒；非认领人释放被拒
-        Assert.True((await ClaimAsync(host, alice.Id, "alice").ConfigureAwait(false)).IsSuccess);
-        Assert.True((await host.AddAssigneesAsync(alice.Id, "alice", "dave").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await ClaimAsync(host, alice.Id, "alice").ConfigureAwait(false)).Error);
+        Assert.Null((await host.AddAssigneesAsync(alice.Id, "alice", "dave").ConfigureAwait(false)).Error);
         var dave = await TaskOfAsync(host, "dave", instance.Id).ConfigureAwait(false);
         Assert.Equal(WorkflowErrors.AssigneeExists, (await ClaimAsync(host, dave.Id, "dave").ConfigureAwait(false)).Error?.Code);
         Assert.Equal(WorkflowErrors.TaskDenied, (await ReleaseAsync(host, dave.Id, "dave").ConfigureAwait(false)).Error?.Code);
 
         // 释放：bob 重新拿到待办（新书签），dave 的保留，alice 的不再标认领
-        Assert.True((await ReleaseAsync(host, alice.Id, "alice").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await ReleaseAsync(host, alice.Id, "alice").ConfigureAwait(false)).Error);
         var bobAgain = await TaskOfAsync(host, "bob", instance.Id).ConfigureAwait(false);
         Assert.NotEqual(bob.Id, bobAgain.Id);
         Assert.Null((await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false)).ClaimedBy);
@@ -143,7 +143,7 @@ public abstract class WorkflowTaskConformance
         Assert.Equal(WorkflowErrors.TaskDenied, (await ReleaseAsync(host, alice.Id, "alice").ConfigureAwait(false)).Error?.Code);
 
         // 再认领后由认领人完成：Any 首个通过即完成
-        Assert.True((await ClaimAsync(host, bobAgain.Id, "bob").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await ClaimAsync(host, bobAgain.Id, "bob").ConfigureAwait(false)).Error);
         var completed = (await host.CompleteAsync(bobAgain.Id, "bob", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal((WorkflowInstanceStatus.Completed, "approved"), (completed.Status, completed.Outcome));
         Assert.Empty(await host.BookmarksAsync(instance.Id).ConfigureAwait(false));
@@ -245,7 +245,7 @@ public abstract class WorkflowTaskConformance
         var instance = (await host.StartAsync(new WorkflowName("conf-urge"), starterId: "starter").ConfigureAwait(false)).ValueOrThrow();
         var task = await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false);
 
-        Assert.True((await UrgeAsync(host, task.Id, "starter", "please hurry").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await UrgeAsync(host, task.Id, "starter", "please hurry").ConfigureAwait(false)).Error);
         Assert.Equal(WorkflowErrors.BookmarkNotFound, (await UrgeAsync(host, "missing", "starter").ConfigureAwait(false)).Error?.Code);
         var urged = Assert.Single(log.EventsOf(WorkflowTopics.TaskUrged));
         Assert.Equal(("starter", "please hurry", "alice", task.Id, instance.Id), (urged.ActorId, urged.Reason, urged.AssigneeId, urged.TaskId, urged.InstanceId));
@@ -429,7 +429,7 @@ public abstract class WorkflowTaskConformance
 
         Assert.Equal(WorkflowErrors.ExternalTaskDenied, (await CompleteExternalAsync(host, task.Id, "w2").ConfigureAwait(false)).Error?.Code);
         Assert.Equal(WorkflowErrors.ExternalTaskDenied, (await ExtendLockAsync(host, task.Id, "w2").ConfigureAwait(false)).Error?.Code);
-        Assert.True((await ExtendLockAsync(host, task.Id, "w1").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await ExtendLockAsync(host, task.Id, "w1").ConfigureAwait(false)).Error);
         Assert.Equal(WorkflowErrors.BookmarkNotFound, (await CompleteExternalAsync(host, "missing", "w1").ConfigureAwait(false)).Error?.Code);
 
         var completed = (await CompleteExternalAsync(host, task.Id, "w1", new JsonObject { ["paid"] = true }).ConfigureAwait(false)).ValueOrThrow();
@@ -444,13 +444,13 @@ public abstract class WorkflowTaskConformance
         var retried = (await host.StartAsync(new WorkflowName("conf-external"), new JsonObject { ["orderId"] = "o-2" }).ConfigureAwait(false)).ValueOrThrow();
         var attempt = Assert.Single((await FetchAsync(host, "w1", TimeSpan.FromMinutes(1)).ConfigureAwait(false)).ValueOrThrow());
         Assert.Equal(WorkflowErrors.ExternalTaskDenied, (await FailAsync(host, attempt.Id, "w2", "boom", TimeSpan.FromMilliseconds(10)).ConfigureAwait(false)).Error?.Code);
-        Assert.True((await FailAsync(host, attempt.Id, "w1", "boom", TimeSpan.FromMilliseconds(10)).ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await FailAsync(host, attempt.Id, "w1", "boom", TimeSpan.FromMilliseconds(10)).ConfigureAwait(false)).Error);
         Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(retried.Id).ConfigureAwait(false)).Status);
         clock.Advance(TimeSpan.FromMilliseconds(40));
         await host.PollAsync().ConfigureAwait(false);
         var again = Assert.Single((await FetchAsync(host, "w2", TimeSpan.FromMinutes(1)).ConfigureAwait(false)).ValueOrThrow());
         Assert.Equal((retried.Id, 2, "o-2"), (again.InstanceId, again.Attempt, again.Payload?["order"]?.GetValue<string>()));
-        Assert.True((await FailAsync(host, again.Id, "w2", "fatal").ConfigureAwait(false)).IsSuccess);
+        Assert.Null((await FailAsync(host, again.Id, "w2", "fatal").ConfigureAwait(false)).Error);
         var faulted = await host.InstanceAsync(retried.Id).ConfigureAwait(false);
         Assert.Equal((WorkflowInstanceStatus.Faulted, WorkflowErrors.ActivityFailed), (faulted.Status, faulted.Fault?.Code));
         Assert.Empty((await FetchAsync(host, "w1", TimeSpan.FromMinutes(1)).ConfigureAwait(false)).ValueOrThrow());

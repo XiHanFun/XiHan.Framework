@@ -77,7 +77,7 @@ public abstract class PermissionGrantAdministrationConformance
 
         Assert.Equal(3, granted.Count);
         Assert.All(granted, static r => Assert.True(r.IsSuccess, r.Error?.ToString()));
-        Assert.True(Assert.Single(again).IsSuccess);
+        Assert.Null(Assert.Single(again).Error);
         Assert.Empty(empty);
         Assert.Equal(["orders.read"], (await store.GetGrantsAsync(GrantSubject.ForRole("editor"), "other", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
         Assert.Empty((await store.GetGrantsAsync(GrantSubject.ForRole("editor"), null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
