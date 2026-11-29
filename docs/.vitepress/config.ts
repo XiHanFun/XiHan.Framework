@@ -129,6 +129,7 @@ const chapters: Chapter[] = [
     pages: [
       ["缓存读写", "basics"],
       ["分布式锁与幂等", "locks"],
+      ["分区限流", "rate-limiting"],
       ["两级缓存与键管理", "hybrid"],
     ],
   },

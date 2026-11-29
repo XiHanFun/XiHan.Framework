@@ -246,6 +246,51 @@ public sealed class ResilienceMiddlewareTests
     }
 
     [Fact]
+    public async Task CircuitBreaker_IgnoresDownstreamRateLimiting()
+    {
+        var clock = new FakeTimeProvider();
+        var (provider, app, gate) = await StartAsync(clock, ("XiHan:Kernel:Resilience:FailureThreshold", "1"));
+        await using var _ = provider;
+        // 下游的分区限流挡下调用方：额度用超是调用方的问题，不算下游坏了，熔断器不能因此打开、连累别的调用方
+        gate.Behavior = static (context, next) =>
+        {
+            context.SetOutcome(Error.Unavailable(KernelErrors.RateLimited, KernelMessages.RateLimited, MessageArguments.Of(("id", EchoOperation.Id), ("retryAfter", 1))));
+            return ValueTask.CompletedTask;
+        };
+
+        Assert.Equal(KernelErrors.RateLimited, (await InvokeAsync(provider)).Error?.Code);
+        Assert.Equal(KernelErrors.RateLimited, (await InvokeAsync(provider)).Error?.Code);
+        gate.Behavior = static (context, next) => next(context);
+        Assert.True((await InvokeAsync(provider)).IsSuccess);
+        Assert.Equal(3, gate.Calls);
+        await app.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CircuitBreaker_HalfOpen_DownstreamRateLimiting_ReleasesTheProbe()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero));
+        var (provider, app, gate) = await StartAsync(clock, ("XiHan:Kernel:Resilience:FailureThreshold", "1"), ("XiHan:Kernel:Resilience:BreakSeconds", "10"));
+        await using var _ = provider;
+        gate.Behavior = FailUnavailable;
+        Assert.Equal("ECHOES_UNAVAILABLE_001", (await InvokeAsync(provider)).Error?.Code);
+        clock.Advance(TimeSpan.FromSeconds(10));
+
+        // 半开的试探被下游限流挡下：没有给出下游是否恢复的结论，让出试探名额，下一个调用接着试探
+        gate.Behavior = static (context, next) =>
+        {
+            context.SetOutcome(Error.Unavailable(KernelErrors.RateLimited, KernelMessages.RateLimited, MessageArguments.Of(("id", EchoOperation.Id), ("retryAfter", 1))));
+            return ValueTask.CompletedTask;
+        };
+        Assert.Equal(KernelErrors.RateLimited, (await InvokeAsync(provider)).Error?.Code);
+        gate.Behavior = static (context, next) => next(context);
+        Assert.True((await InvokeAsync(provider)).IsSuccess);
+        Assert.True((await InvokeAsync(provider)).IsSuccess);
+        Assert.Equal(4, gate.Calls);
+        await app.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task CircuitBreaker_IgnoresCallerErrors()
     {
         var clock = new FakeTimeProvider();

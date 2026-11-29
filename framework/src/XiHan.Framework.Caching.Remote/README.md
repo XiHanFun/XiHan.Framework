@@ -2,7 +2,7 @@
 
 ## 关于
 
-`XiHan.Framework.Caching.Remote` 让缓存存储由任意语言写的进程外插件承担（实验性）：插件实现固定的操作集，本包把它接成 `ICacheStore`、`ISharedCache`、`IDistributedLock` 与幂等中间件，和 Redis 提供程序一样参与装配。
+`XiHan.Framework.Caching.Remote` 让缓存存储由任意语言写的进程外插件承担（实验性）：插件实现固定的操作集，本包把它接成 `ICacheStore`、`ISharedCache`、`IDistributedLock` 与幂等中间件，和 Redis 提供程序一样参与装配。操作集没有限流的操作，配置了限流规则时装配即失败。
 
 ## 主要特性
 

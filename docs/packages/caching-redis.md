@@ -8,7 +8,7 @@
 | 环层 | Ring 3（实现） |
 | 能力 | 提供 `caching.distributed@1`（`role: provider`）；依赖 `kernel.hosting@1` |
 | 特性入口 | `RedisCachingFeature`（清单 ID `xihan.caching.redis`） |
-| 配置节 | `XiHan:Caching:Redis`、`XiHan:Caching:Idempotency`；可选绑定 `cache`（类型 `cache:distributed`） |
+| 配置节 | `XiHan:Caching:Redis`、`XiHan:Caching:Idempotency`、`XiHan:Caching:RateLimiting`；可选绑定 `cache`（类型 `cache:distributed`） |
 | 依赖 | `XiHan.Framework.Caching.Abstractions`；`StackExchange.Redis` |
 | AOT | 不兼容（`IsAotCompatible=false`，StackExchange.Redis 未声明 AOT 兼容） |
 | 稳定性 | Stable；`RedisCacheStore` 实现 Preview 的键管理、检视与变更通知接口，为 Preview |
@@ -19,8 +19,9 @@
 
 - `ISharedCache`：`SerializingCache` + `RedisCacheStore`，值经 `ICacheSerializer` 序列化。
 - `ICacheStore`、`IDistributedLock`（`StoreDistributedLock`）、`IDistributedCache`（`CacheStoreDistributedCache`），以及 Idempotency 阶段的 `IdempotencyMiddleware`。
+- `IRateLimitStore`：`RedisRateLimitStore`，所有实例共用一份额度；配置了限流规则时另有限流中间件（见[分区限流](/caching/rate-limiting)）。
 
-进程内的 `ICache` 不由本包提供，仍是 `Caching.InMemory`（或 `Caching.Hybrid`）。被本包顶替后，内存实现不再注册共享缓存、锁与幂等中间件。
+进程内的 `ICache` 不由本包提供，仍是 `Caching.InMemory`（或 `Caching.Hybrid`）。被本包顶替后，内存实现不再注册共享缓存、锁、幂等中间件与限流。
 
 存储的编码与命令：
 
@@ -85,6 +86,7 @@ builder.AddXiHan(xihan => xihan.UseStandardProfile().UseFeature<RedisCachingFeat
 | `RedisCachingFeature` | 特性入口（`IHostedFeature`）；常量 `ConnectionBinding`（`cache`）、`HealthName`（`caching.redis.connection`） |
 | `RedisCachingOptions` | `Configuration`、`KeyPrefix`、`DefaultTimeToLive`、`PublishChanges`、`HealthProbeInterval`；`FromConfiguration(configuration, binding)` |
 | `RedisCacheStore` | 字节存储，实现 `ICacheStore`、`ICacheStoreInspector`、`ICacheChangeFeed`、`IDisposable` |
+| `RedisRateLimitStore` | 限流存储：一次 Lua 脚本原子完成 GCRA 的判定与写回，时间取服务端的 `TIME` |
 
 ## 使用示例
 
@@ -136,6 +138,7 @@ public sealed class LocalMirror : IDisposable
 - 连接或超时失败抛出携带 `CACHING_UNAVAILABLE_001` 的 `FrameworkException`，不当成未命中。
 - 键管理 `ICacheStoreInspector` 用单个端点的 `SCAN`：续页标记是游标，`CacheKeyQuery.PageSize` 只是提示值，同一个键可能出现在两页；前缀里的 glob 字符被转义，只按前缀匹配。读元数据把 `PTTL`、`STRLEN`、`GETRANGE` 放进一个批次，不延长滑动过期；按前缀删除逐页 `SCAN` 后 `DEL`。
 - 变更通知：每次写入与删除（真的删到了才算，按前缀删除总是）后同步通知本实例的订阅者，再发后不等地向 `<KeyPrefix>__changes` 发布；消息带来源标识，不回送给发出者；第一次有人订阅时才订阅频道，释放存储即退订。发布失败不让写入失败，断线期间的通知会丢失。
+- 限流的键是 `<KeyPrefix>ratelimit:<规则名>:<散列>`（应用自己求的分区照原样），值与字节存储同一种编码（十进制的理论到达时刻），存活时间到额度补满为止：键管理能列出、查看、删除它们，删除即让这个分区重新从满额开始。时间取服务端的 `TIME`，各实例的时钟偏差不影响判定；脚本里先读 `TIME` 再写，要求 Redis 按效果复制脚本（Redis 5 起的缺省，Redis 7 起总是）。
 - 多个应用共用一个 Redis 时用不同的 `KeyPrefix` 隔开键与变更频道。
 - 测试：一致性套件需要真实 Redis，设置环境变量 `XIHAN_TEST_REDIS`（如 `localhost:6379`）后运行，未设置时跳过。
 
@@ -148,4 +151,4 @@ public sealed class LocalMirror : IDisposable
 - [缓存与分布式锁](/caching/basics)
 - [Caching.Abstractions](./caching-abstractions)、[Caching.InMemory](./caching-inmemory)、[Caching.Hybrid](./caching-hybrid)
 - [部署与打包](/deployment/pack)：绑定 `cache` 的来源
-- 规范：RFC-0006《缓存、分布式锁与幂等》；ADR-0055
+- 规范：RFC-0006《缓存、分布式锁、幂等与限流》；ADR-0055、ADR-0361

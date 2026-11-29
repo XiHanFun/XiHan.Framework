@@ -360,3 +360,4 @@
 | [0358](0358-Kubernetes领导选举的命名空间核对RFC1123标签.md) | Kubernetes 领导选举配置的 `Namespace` 在构造选项或读配置时核对 RFC 1123 标签，不合即启动失败；按 Pod 约定解析出的值不核对 | 已采纳 |
 | [0359](0359-Rust的运行时收尾时关闭回调客户端.md) | Rust SDK 在运行时收尾时关闭回调客户端：之后的回调不发请求、不重连，进行中的被切断，`reason` 与另五个 SDK 相同；补上 ADR-0328、0349 里 Rust 那一项 | 已采纳 |
 | [0360](0360-限流的HTTP状态码改为429并带Retry-After.md) | 限流 `KERNEL_UNAVAILABLE_002` 的 HTTP 状态码由 503 改为 429；429 与 503 的错误详情带 `retryAfter` 时写 `Retry-After` 头，带小数的向上取整；gRPC 映射不变 | 已采纳 |
+| [0361](0361-分区与分布式限流.md) | 分区与分布式限流进缓存子系统：可选的限流存储 `IRateLimitStore`（GCRA，内存与 Redis 实现，远程不提供），规则按操作 / 来源地址 / 租户 / 主体分区，在 Resilience 阶段末尾与 Authorize 阶段开头两处判定；拒绝沿用 `KERNEL_UNAVAILABLE_002`；熔断器不把下游的限流结果算作失败 | 已采纳 |

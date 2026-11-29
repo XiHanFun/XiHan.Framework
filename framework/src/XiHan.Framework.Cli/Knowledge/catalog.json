@@ -1660,6 +1660,18 @@
           "stage": "idempotency",
           "before": [],
           "after": []
+        },
+        {
+          "middleware": "XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitMiddleware",
+          "stage": "resilience",
+          "before": [],
+          "after": []
+        },
+        {
+          "middleware": "XiHan.Framework.Caching.Abstractions.RateLimiting.IdentityRateLimitMiddleware",
+          "stage": "authorize",
+          "before": [],
+          "after": []
         }
       ],
       "operations": [],
@@ -1697,6 +1709,18 @@
         {
           "middleware": "XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyMiddleware",
           "stage": "idempotency",
+          "before": [],
+          "after": []
+        },
+        {
+          "middleware": "XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitMiddleware",
+          "stage": "resilience",
+          "before": [],
+          "after": []
+        },
+        {
+          "middleware": "XiHan.Framework.Caching.Abstractions.RateLimiting.IdentityRateLimitMiddleware",
+          "stage": "authorize",
           "before": [],
           "after": []
         }

@@ -149,6 +149,19 @@ public sealed class RemoteCachingTests
     }
 
     [Fact]
+    public async Task RateLimitRules_FailTheBuild_BecauseTheOperationSetHasNoRateLimiting()
+    {
+        // 配置了规则却悄悄不限流，调用方会以为有配额保护（RFC-0006「限流」第 6 条，ADR-0361）
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() => TestHost.StartAsync(
+            static b => b.UseFeature<InMemoryCachingFeature>().UseFeature<RemoteCachingFeature>(),
+            [
+                new("XiHan:Caching:RateLimiting:Rules:all:PermitLimit", "1"),
+                new("XiHan:Caching:RateLimiting:Rules:all:PeriodSeconds", "1"),
+            ]));
+        Assert.Contains("no rate limit store", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Messages_CoverTheOperationSetErrors()
     {
         var catalog = RemoteCachingMessages.Catalog;

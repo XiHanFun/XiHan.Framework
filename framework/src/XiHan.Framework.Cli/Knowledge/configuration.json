@@ -319,6 +319,72 @@
           "default": "300",
           "exclusiveMinimum": 0,
           "summary": "未指定过期时的存活时间（秒）"
+        },
+        {
+          "key": "RateLimitPartitions",
+          "type": "integer",
+          "default": "100000",
+          "minimum": 1,
+          "summary": "限流存储的分区数上限，满时淘汰最久没有取过许可的分区；与缓存条目分开计"
+        }
+      ]
+    },
+    {
+      "section": "XiHan:Caching:RateLimiting",
+      "options": "XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions",
+      "package": "XiHan.Framework.Caching.Abstractions",
+      "placeholders": {
+        "rule": "sign-in",
+        "index": "0"
+      },
+      "keys": [
+        {
+          "key": "Rules:{rule}:PartitionBy:{index}",
+          "type": "enum",
+          "values": [
+            "operation",
+            "address",
+            "tenant",
+            "principal"
+          ],
+          "sample": "address",
+          "summary": "规则的分区维度，不能重复；不写即这条规则下的调用共用一个分区。规则名以小写字母开头，由小写字母、数字与单个连字符组成"
+        },
+        {
+          "key": "Rules:{rule}:Operations:{index}",
+          "type": "string",
+          "sample": "identity.sign-in",
+          "summary": "只作用于这些操作 ID；不写作用于全部操作"
+        },
+        {
+          "key": "Rules:{rule}:Protocols:{index}",
+          "type": "string",
+          "sample": "http",
+          "summary": "只作用于从这些协议进来的调用；不写为 http、grpc、mcp"
+        },
+        {
+          "key": "Rules:{rule}:PermitLimit",
+          "type": "integer",
+          "required": true,
+          "minimum": 1,
+          "sample": "10",
+          "summary": "每个周期补充的许可数"
+        },
+        {
+          "key": "Rules:{rule}:PeriodSeconds",
+          "type": "number",
+          "required": true,
+          "exclusiveMinimum": 0,
+          "maximum": 86400,
+          "sample": "60",
+          "summary": "周期（秒），1 毫秒到 24 小时"
+        },
+        {
+          "key": "Rules:{rule}:Burst",
+          "type": "integer",
+          "minimum": 1,
+          "sample": "1",
+          "summary": "最多攒下的许可数，1 到 PermitLimit；不写等于 PermitLimit"
         }
       ]
     },

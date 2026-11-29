@@ -1,6 +1,6 @@
 # XiHan.Framework.Caching.Abstractions
 
-缓存子系统的抽象包：字节存储 `ICacheStore`、类型化缓存 `ICache` / `ISharedCache`、序列化器、分布式锁、Idempotency 阶段中间件与 `IDistributedCache` 适配都在这里，能力 `caching.local@1` 与 `caching.distributed@1` 由 Provider 提供。写缓存 Provider、在特性里用缓存或锁时引用它。
+缓存子系统的抽象包：字节存储 `ICacheStore`、类型化缓存 `ICache` / `ISharedCache`、序列化器、分布式锁、Idempotency 阶段中间件、限流存储与限流中间件、`IDistributedCache` 适配都在这里，能力 `caching.local@1` 与 `caching.distributed@1` 由 Provider 提供。写缓存 Provider、在特性里用缓存或锁时引用它。
 
 | 项 | 内容 |
 | --- | --- |
@@ -8,10 +8,10 @@
 | 环层 | Ring 2（抽象） |
 | 能力 | 定义 `caching.local@1`、`caching.distributed@1`（`CachingCapabilities`），本包不提供 |
 | 特性入口 | — |
-| 配置节 | `XiHan:Caching:Idempotency`（由提供 `caching.distributed` 的 Provider 读取） |
+| 配置节 | `XiHan:Caching:Idempotency`、`XiHan:Caching:RateLimiting`（由提供 `caching.distributed` 的 Provider 读取） |
 | 依赖 | `XiHan.Framework.Kernel`、`XiHan.Framework.Localization.Abstractions`；`Microsoft.Extensions.Caching.Abstractions`、`Microsoft.Extensions.DependencyInjection.Abstractions` |
 | AOT | 兼容；`JsonCacheSerializer.CreateReflectionBased()` 标了 `RequiresUnreferencedCode` / `RequiresDynamicCode`，AOT 下不可用 |
-| 稳定性 | Stable；`CacheStoreDistributedCache`、`DistributedCacheServiceCollectionExtensions`、键管理与变更通知类型、`GenerationCache<T>` 系列、`CacheSerializerRegistration.AddTypeInfo` 与 `CacheTypeInfoSource` 为 Preview |
+| 稳定性 | Stable；`CacheStoreDistributedCache`、`DistributedCacheServiceCollectionExtensions`、键管理与变更通知类型、`GenerationCache<T>` 系列、`CacheSerializerRegistration.AddTypeInfo` 与 `CacheTypeInfoSource`、限流的类型（`XiHan.Framework.Caching.Abstractions.RateLimiting`）为 Preview |
 
 ## 概述
 
@@ -22,6 +22,8 @@
 - `IdempotencyMiddleware` 用 `TryAddAsync` 写「处理中」标记，用 `SetAsync` 写完成记录，用 `TryRemoveAsync` 清理。
 - `CacheStoreDistributedCache` 把 .NET 的 `IDistributedCache` 架在存储上。
 - `GenerationCache<T>` 架在 `ICache` 上：按范围失效、丢弃失效之前开始的读取的读穿缓存区，框架的授予缓存与租户目录缓存用它（ADR-0229）。
+
+限流要原子地读改写一个分区的状态，存储契约做不到，所以另有一个可选的契约 `IRateLimitStore`：提供它的 Provider（内存、Redis）用 `AddRateLimiting` 登记存储与按配置规则判定的两个限流中间件（ADR-0361）。
 
 本包另有两个可选接口给管理界面（`ICacheStoreInspector`、`ICacheInspector`）和一个给两级缓存的变更通知接口（`ICacheChangeFeed`），存储或缓存能做就实现，业务代码不依赖它们。
 
@@ -75,7 +77,25 @@ dotnet add package XiHan.Framework.Caching.Abstractions --prerelease
 | `ICacheStoreInspector`、`CacheKeyQuery`、`CacheKeyPage`、`CacheEntryInfo` | 可选的字节条目键管理：按前缀分页列键、读字节数与剩余存活、按前缀删除 |
 | `ICacheInspector`、`CachedObjectInfo` | 可选的对象条目键管理：进程内对象缓存的条目不在字节存储里，由它列出 |
 | `ICacheChangeFeed`、`CacheChange` | 可选的变更通知：本实例与其他实例对共享存储的写入与删除，用来失效本地副本 |
+| `IRateLimitStore`、`RateLimit`、`RateLimitDecision` | 限流存储：`AcquireAsync(partition, limit, permits)` 在一个分区上原子地取许可；额度 `RateLimit`（`PermitLimit`、`Period`、`Burst`，判定按 GCRA 的 `Acquire`）；判定带 `IsAllowed`、`Remaining`、`RetryAfter`、`ResetAfter`，`ToError(id)` 给出 `KERNEL_UNAVAILABLE_002` |
+| `RateLimitRule`、`RateLimitDimensions`、`RateLimitingOptions` | 限流规则：名字、额度、分区维度（`Operation`、`Address`、`Tenant`、`Principal`）、`Operations` 与 `Protocols` 筛选；`PartitionFor(context)` 求出这次调用的分区；`RateLimitingOptions.FromConfiguration` 读 `XiHan:Caching:RateLimiting:Rules` |
+| `RateLimitMiddleware`、`IdentityRateLimitMiddleware`、`RateLimitingFeatureExtensions` | 按配置的规则判定：前者在 Resilience 阶段末尾判不用租户与主体的规则，后者在 Authorize 阶段开头判用到它们的规则；Provider 在 `Configure` 里调用 `AddRateLimiting(context, store)` 登记存储，有规则时才登记中间件 |
 | `CachingCapabilities`、`CachingErrors`、`CachingMessages` | 能力 ID 与版本、错误码、消息键与消息目录 |
+
+## 限流
+
+规则由 Provider 在装配时用 `RateLimitingOptions.FromConfiguration` 读取，一条规则一个子节 `XiHan:Caching:RateLimiting:Rules:<规则名>`：
+
+| 键 | 类型 | 缺省 | 说明 |
+| --- | --- | --- | --- |
+| `PartitionBy` | 字符串数组 | 空 | 分区维度：`operation`、`address`、`tenant`、`principal`，不能重复；空即这条规则下的调用共用一个分区 |
+| `Operations` | 字符串数组 | 全部操作 | 只作用于这些操作 ID |
+| `Protocols` | 字符串数组 | `http`、`grpc`、`mcp` | 只作用于从这些协议进来的调用 |
+| `PermitLimit` | 整数 | 必填 | 每个周期补充的许可数 |
+| `PeriodSeconds` | 数字 | 必填 | 周期，1 毫秒到 24 小时 |
+| `Burst` | 整数 | 等于 `PermitLimit` | 最多攒下的许可数，1 到 `PermitLimit` |
+
+规则名以小写字母开头，由小写字母、数字与单个连字符组成，最多 64 个字符。未知的键、写成单个字符串的数组与非法值都抛 `ArgumentException`。不放行的结果是 `KERNEL_UNAVAILABLE_002`，与内核按操作的限流相同。概念、两处判定位置与在代码里限流的写法见[分区限流](/caching/rate-limiting)。
 
 ## 使用示例
 
@@ -134,4 +154,4 @@ public sealed class OneShotGate(ICacheStore store)
 - [缓存与分布式锁](/caching/basics)
 - [Caching.InMemory](./caching-inmemory)、[Caching.Redis](./caching-redis)、[Caching.Hybrid](./caching-hybrid)、[Caching.Remote](./caching-remote)
 - [Conformance 一致性套件](./conformance)
-- 规范：RFC-0006《缓存、分布式锁与幂等》；ADR-0012、ADR-0055、ADR-0058、ADR-0229
+- 规范：RFC-0006《缓存、分布式锁、幂等与限流》；ADR-0012、ADR-0055、ADR-0058、ADR-0229、ADR-0361

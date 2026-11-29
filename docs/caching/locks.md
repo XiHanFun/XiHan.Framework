@@ -144,4 +144,4 @@ curl -X POST http://localhost:5000/orders \
 - 包参考：[Caching.Abstractions](/packages/caching-abstractions)、[Caching.InMemory](/packages/caching-inmemory)、[Caching.Redis](/packages/caching-redis)
 - 错误码：[Caching.Abstractions](/packages/caching-abstractions#错误码)；错误怎样变成 HTTP 状态码与 Problem Details 见[结果与错误处理](/web/errors)
 - Idempotency 阶段在管道里的位置与中间件的登记方式见[执行管道](/startup/pipeline)；Baggage 的传递见[调用上下文](/startup/invocation-context)
-- 下一步：[两级缓存与键管理](/caching/hybrid)，减少读路径的网络往返并给管理界面提供键列举
+- 下一步：[分区限流](/caching/rate-limiting)，按调用方、来源地址或租户计配额，多实例共用一份额度

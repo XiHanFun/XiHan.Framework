@@ -107,6 +107,64 @@ XiHan.Framework.Caching.Abstractions.Locking.LockHandle.TryExtendAsync(System.Ti
 XiHan.Framework.Caching.Abstractions.Locking.StoreDistributedLock
 XiHan.Framework.Caching.Abstractions.Locking.StoreDistributedLock.StoreDistributedLock(XiHan.Framework.Caching.Abstractions.Stores.ICacheStore! store) -> void
 XiHan.Framework.Caching.Abstractions.Locking.StoreDistributedLock.TryAcquireAsync(XiHan.Framework.Caching.Abstractions.Stores.CacheKey resource, System.TimeSpan timeToLive, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Maybe<XiHan.Framework.Caching.Abstractions.Locking.LockHandle!>>
+XiHan.Framework.Caching.Abstractions.RateLimiting.IRateLimitStore
+XiHan.Framework.Caching.Abstractions.RateLimiting.IRateLimitStore.AcquireAsync(XiHan.Framework.Caching.Abstractions.Stores.CacheKey partition, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit! limit, int permits, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision!>
+XiHan.Framework.Caching.Abstractions.RateLimiting.IdentityRateLimitMiddleware
+XiHan.Framework.Caching.Abstractions.RateLimiting.IdentityRateLimitMiddleware.IdentityRateLimitMiddleware(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions! options, XiHan.Framework.Caching.Abstractions.RateLimiting.IRateLimitStore! store) -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.IdentityRateLimitMiddleware.InvokeAsync(XiHan.Framework.Primitives.InvocationContext! context, XiHan.Framework.Kernel.Pipeline.PipelineStep! nextStep) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.<Clone>$() -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.Acquire(long? theoreticalArrival, long now, int permits, out long? next) -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.Burst.get -> int
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.Equals(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit? other) -> bool
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.IntervalMicroseconds.get -> long
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.Period.get -> System.TimeSpan
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.PermitLimit.get -> int
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.RateLimit(int permitLimit, System.TimeSpan period, int? burst = null) -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.ValidatePermits(int permits) -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.<Clone>$() -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.Equals(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision? other) -> bool
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.IsAllowed.get -> bool
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.IsAllowed.init -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.RateLimitDecision() -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.Remaining.get -> int
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.Remaining.init -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.ResetAfter.get -> System.TimeSpan
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.ResetAfter.init -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.RetryAfter.get -> System.TimeSpan
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.RetryAfter.init -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.ToError(string! operationId) -> XiHan.Framework.Primitives.Error!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions.Address = 2 -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions.None = 0 -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions.Operation = 1 -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions.Principal = 8 -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions.Tenant = 4 -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitMiddleware
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitMiddleware.InvokeAsync(XiHan.Framework.Primitives.InvocationContext! context, XiHan.Framework.Kernel.Pipeline.PipelineStep! nextStep) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitMiddleware.RateLimitMiddleware(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions! options, XiHan.Framework.Caching.Abstractions.RateLimiting.IRateLimitStore! store) -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.<Clone>$() -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Equals(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule? other) -> bool
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Limit.get -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Name.get -> string!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Operations.get -> System.Collections.Generic.IReadOnlySet<string!>?
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Operations.init -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.PartitionBy.get -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDimensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.PartitionBy.init -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.PartitionFor(XiHan.Framework.Primitives.InvocationContext! context) -> XiHan.Framework.Primitives.Maybe<XiHan.Framework.Caching.Abstractions.Stores.CacheKey>
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Protocols.get -> System.Collections.Generic.IReadOnlySet<string!>!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Protocols.init -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.RateLimitRule(string! name, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit! limit) -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.UsesIdentity.get -> bool
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingFeatureExtensions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.<Clone>$() -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.Equals(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions? other) -> bool
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.RateLimitingOptions() -> void
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.Rules.get -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule!>!
+XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.Rules.init -> void
 XiHan.Framework.Caching.Abstractions.Serialization.CacheSerializerRegistration
 XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource
 XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource.<Clone>$() -> XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource!
@@ -224,6 +282,9 @@ const XiHan.Framework.Caching.Abstractions.CachingMessages.LockHeld = "caching.l
 const XiHan.Framework.Caching.Abstractions.CachingMessages.PrefixInvalid = "caching.inspector.prefix_invalid" -> string!
 const XiHan.Framework.Caching.Abstractions.CachingMessages.PrefixRequired = "caching.inspector.prefix_required" -> string!
 const XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions.ConfigurationSection = "XiHan:Caching:Idempotency" -> string!
+const XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.MaxNameLength = 64 -> int
+const XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.ConfigurationSection = "XiHan:Caching:RateLimiting" -> string!
+const XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.RulesSection = "Rules" -> string!
 const XiHan.Framework.Caching.Abstractions.Stores.CacheKey.MaxBytes = 512 -> int
 const XiHan.Framework.Caching.Abstractions.Stores.CacheKeyQuery.DefaultPageSize = 100 -> int
 const XiHan.Framework.Caching.Abstractions.Stores.CacheKeyQuery.MaxPageSize = 1000 -> int
@@ -238,6 +299,18 @@ override XiHan.Framework.Caching.Abstractions.Caches.GenerationCacheKey.GetHashC
 override XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions.Equals(object? obj) -> bool
 override XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions.GetHashCode() -> int
 override XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions.ToString() -> string!
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.Equals(object? obj) -> bool
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.GetHashCode() -> int
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.ToString() -> string!
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.Equals(object? obj) -> bool
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.GetHashCode() -> int
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.ToString() -> string!
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.Equals(object? obj) -> bool
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.GetHashCode() -> int
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.ToString() -> string!
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.Equals(object? obj) -> bool
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.GetHashCode() -> int
+override XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.ToString() -> string!
 override XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource.Equals(object? obj) -> bool
 override XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource.GetHashCode() -> int
 override XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource.ToString() -> string!
@@ -275,6 +348,20 @@ static XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions.FromC
 static XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions.operator !=(XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions? left, XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions? right) -> bool
 static XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions.operator ==(XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions? left, XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyOptions? right) -> bool
 static XiHan.Framework.Caching.Abstractions.Locking.DistributedLockExtensions.AcquireAsync(this XiHan.Framework.Caching.Abstractions.Locking.IDistributedLock! locks, XiHan.Framework.Caching.Abstractions.Stores.CacheKey resource, System.TimeSpan timeToLive, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Caching.Abstractions.Locking.LockHandle!>>
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.MaxPeriod.get -> System.TimeSpan
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.MinPeriod.get -> System.TimeSpan
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.operator !=(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit? right) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit.operator ==(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit? right) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.operator !=(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision? right) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision.operator ==(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision? right) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.DefaultProtocols.get -> System.Collections.Generic.IReadOnlySet<string!>!
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.IsValidName(string? name) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.operator !=(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule? right) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule.operator ==(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitRule? right) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingFeatureExtensions.AddRateLimiting(this XiHan.Framework.Kernel.Hosting.FeatureContext! context, System.Func<System.IServiceProvider!, XiHan.Framework.Caching.Abstractions.RateLimiting.IRateLimitStore!>! store) -> XiHan.Framework.Kernel.Hosting.FeatureContext!
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration) -> XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions!
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.operator !=(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions? right) -> bool
+static XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions.operator ==(XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions? left, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitingOptions? right) -> bool
 static XiHan.Framework.Caching.Abstractions.Serialization.CacheSerializerRegistration.AddTypeInfo(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver! resolver) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static XiHan.Framework.Caching.Abstractions.Serialization.CacheSerializerRegistration.TryAddJsonSerializer(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> bool
 static XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource.operator !=(XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource? left, XiHan.Framework.Caching.Abstractions.Serialization.CacheTypeInfoSource? right) -> bool

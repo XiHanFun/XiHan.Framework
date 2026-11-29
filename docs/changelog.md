@@ -13,6 +13,13 @@
 - **新增** `BackgroundLoop`（Preview）管好常驻循环的停止信号、循环任务与停止等待：`Periodic` 按间隔逐个周期调用，`Continuous` 由执行体自己循环，周期抛出记日志后继续（ADR-0354）
 - **修复** 发件箱、数据库审计与数据库翻译的后台循环停止时只在宿主给的期限内等，执行体漏出的异常不再在停止时抛给宿主（ADR-0354）
 - **调整** 调度引擎与工作流书签轮询的周期抛出改记 `BackgroundLoop` 类别的一条 Error 日志，带循环名；按原消息配的告警跟着改（ADR-0354）
+- **调整** 熔断器不再把下游写下的限流结果 `KERNEL_UNAVAILABLE_002` 算作失败，半开时让出试探名额，一个调用方用超额度不再让熔断器打开（ADR-0361）
+
+### 缓存
+
+- **新增** 分区限流（Preview）：在 `XiHan:Caching:RateLimiting:Rules` 配规则，按操作、来源地址、租户或主体分区，配了 Redis 时多实例共用一份额度；被拒绝时与内核限流同为 `KERNEL_UNAVAILABLE_002`，HTTP 429（ADR-0361）
+- **新增** 限流存储 `IRateLimitStore`（GCRA）与内存实现 `InMemoryRateLimitStore`、Redis 实现 `RedisRateLimitStore`，应用可按数据库里的额度自己限流；一致性套件 `RateLimitStoreConformance`（ADR-0361）
+- **调整** 远程缓存 Provider 被选中时配置了限流规则即启动失败，它不提供限流存储（ADR-0361）
 
 ### 宿主、协议与插件
 

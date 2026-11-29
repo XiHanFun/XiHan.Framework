@@ -11,6 +11,7 @@
 * 绝对或滑动过期
 * 基于存储的分布式租约锁
 * `IDistributedCache` 适配与操作调用的幂等去重
+* 分区限流：按操作、来源地址、租户或主体分区的 GCRA 配额，规则写在 `XiHan:Caching:RateLimiting:Rules`，提供限流存储的 Provider 登记两个限流中间件
 * `GenerationCache<T>`：按范围失效、丢弃失效之前开始的读取的读穿缓存区，装了两级缓存时失效作用于所有实例
 * 组件经 `CacheSerializerRegistration.AddTypeInfo` 登记自己放进缓存的类型，应用的序列化上下文不必认识它们
 
@@ -68,6 +69,7 @@ await prices.InvalidateAsync([tenantId], ct);
 * `ICacheSerializer`、`JsonCacheSerializer`、`CacheSerializerRegistration`、`CacheTypeInfoSource`：共享缓存的值序列化与组件类型的登记
 * `GenerationCache<T>`、`GenerationCacheKey`、`GenerationCacheEntry<T>`：按范围失效的缓存区
 * `InFlightLoadTable`、`InFlightLoad`：同键并发回源的在途表，自己实现 `ICache` 时用它得到同样的合并语义
+* `IRateLimitStore`、`RateLimit`、`RateLimitDecision`、`RateLimitRule`、`RateLimitingOptions`：限流存储、额度、判定、规则与配置；`RateLimitMiddleware` 在 Resilience 阶段末尾、`IdentityRateLimitMiddleware` 在 Authorize 阶段开头判定，拒绝是 `KERNEL_UNAVAILABLE_002`（ADR-0361）
 * `IdempotencyMiddleware`：按幂等键去重；操作调用成功时记下响应，响应是空载荷（插件代理的应答没有响应体）时记下没有响应体，回放出同样的空载荷；响应写不出（NaN、孤立的代理项、超过 64 层、重复成员）时记下写不出的错误 `KERNEL_UNEXPECTED_001` 并返回给首次调用，重试回放同一个错误、不再执行（ADR-0324）；这时经调用作用域里的 `ILoggerFactory` 记一条 Error 日志（类别是 `IdempotencyMiddleware`，带操作 ID、调用的 Trace ID 与错误码，不带响应的内容；容器里没有日志工厂时不记，ADR-0329）
 
 ## 更多文档

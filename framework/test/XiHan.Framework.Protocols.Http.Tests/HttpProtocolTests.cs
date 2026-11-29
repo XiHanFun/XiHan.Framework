@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using XiHan.Framework.Caching.InMemory;
 using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Kernel.Operations;
@@ -303,6 +304,33 @@ public sealed class HttpProtocolTests
         var retryAfter = problem.RootElement.GetProperty("details").GetProperty("retryAfter").GetInt32();
         Assert.InRange(retryAfter, 1, 60);
         Assert.Equal(TimeSpan.FromSeconds(retryAfter), rejected.Headers.RetryAfter?.Delta);
+    }
+
+    [Fact]
+    public async Task PartitionedRateLimit_Answers429_WithRetryAfter()
+    {
+        // 缓存子系统的规则中间件给出的拒绝与内核按操作的限流同一个错误码，HTTP 映射照样是 429 并写 Retry-After（RFC-0006「限流」，ADR-0361）
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(
+        [
+            new("XiHan:Caching:RateLimiting:Rules:orders:Operations:0", "orders.get"),
+            new("XiHan:Caching:RateLimiting:Rules:orders:PermitLimit", "1"),
+            new("XiHan:Caching:RateLimiting:Rules:orders:PeriodSeconds", "60"),
+        ]);
+        builder.AddXiHan(static xihan => xihan.UseFeature<HttpProtocolFeature>().UseFeature<InMemoryCachingFeature>().UseFeature<OrdersFeature>());
+        await using var app = builder.Build();
+        app.UseXiHan();
+        app.MapXiHanOperations();
+        await app.StartAsync();
+        var client = app.GetTestClient();
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/orders/42?page=1")).StatusCode);
+        var rejected = await client.GetAsync("/orders/42?page=1");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+        Assert.Equal("KERNEL_UNAVAILABLE_002", await CodeOf(rejected));
+        Assert.Equal(TimeSpan.FromSeconds(60), rejected.Headers.RetryAfter?.Delta);
     }
 
     [Fact]

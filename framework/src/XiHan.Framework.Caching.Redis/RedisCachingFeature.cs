@@ -10,6 +10,7 @@ using XiHan.Framework.Caching.Abstractions.Caches;
 using XiHan.Framework.Caching.Abstractions.Distributed;
 using XiHan.Framework.Caching.Abstractions.Idempotency;
 using XiHan.Framework.Caching.Abstractions.Locking;
+using XiHan.Framework.Caching.Abstractions.RateLimiting;
 using XiHan.Framework.Caching.Abstractions.Serialization;
 using XiHan.Framework.Caching.Abstractions.Stores;
 using XiHan.Framework.Kernel;
@@ -24,7 +25,7 @@ namespace XiHan.Framework.Caching.Redis;
 /// Redis 缓存的能力包入口
 /// </summary>
 /// <remarks>
-/// 提供 <c>caching.distributed@1</c>，注册共享缓存、分布式锁与幂等中间件。启动时建立连接，停止时关闭；健康项 <see cref="HealthName"/> 按 <see cref="RedisCachingOptions.HealthProbeInterval"/> 周期 PING，连不上时条目 Degraded
+/// 提供 <c>caching.distributed@1</c>，注册共享缓存、分布式锁、幂等中间件与限流存储 <see cref="RedisRateLimitStore"/>，配置了限流规则时登记限流中间件。启动时建立连接，停止时关闭；健康项 <see cref="HealthName"/> 按 <see cref="RedisCachingOptions.HealthProbeInterval"/> 周期 PING，连不上时条目 Degraded
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class RedisCachingFeature : IHostedFeature
@@ -67,7 +68,12 @@ public sealed class RedisCachingFeature : IHostedFeature
         Bindings = [new Binding(ConnectionBinding, "cache:distributed") { Required = false }],
         Contributes = new Contributions
         {
-            Pipeline = [new PipelineContribution(typeof(IdempotencyMiddleware).FullName!, PipelineStage.Idempotency)],
+            Pipeline =
+            [
+                new PipelineContribution(typeof(IdempotencyMiddleware).FullName!, PipelineStage.Idempotency),
+                new PipelineContribution(typeof(RateLimitMiddleware).FullName!, PipelineStage.Resilience),
+                new PipelineContribution(typeof(IdentityRateLimitMiddleware).FullName!, PipelineStage.Authorize),
+            ],
             Config = new ConfigContribution("XiHan:Caching"),
             Health = [HealthName],
         },
@@ -98,6 +104,8 @@ public sealed class RedisCachingFeature : IHostedFeature
         context.Services.TryAddSingleton<IDistributedLock>(static sp => new StoreDistributedLock(sp.GetRequiredService<RedisCacheStore>()));
         context.Services.AddXiHanDistributedCache(static sp => sp.GetRequiredService<RedisCacheStore>());
         context.AddMiddleware<IdempotencyMiddleware>(PipelineStage.Idempotency);
+        // 限流存储与共享缓存用同一个连接与键前缀；配置了规则时登记限流中间件
+        context.AddRateLimiting(static sp => new RedisRateLimitStore(sp.GetRequiredService<IConnectionMultiplexer>(), sp.GetRequiredService<RedisCachingOptions>()));
         // 健康项按名字作键登记：几个 Provider 的探针各自独立，内核经 IHealthContributor 统一采集
         context.Services.AddKeyedSingleton(HealthName, (sp, _) => new PeriodicHealthContributor(HealthName, ct => ProbeAsync(sp, ct), options.HealthProbeInterval, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>()));
         context.Services.AddSingleton<IHealthContributor>(static sp => sp.GetRequiredKeyedService<PeriodicHealthContributor>(HealthName));

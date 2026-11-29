@@ -27,7 +27,7 @@ dotnet add package XiHan.Framework.Caching.Conformance --prerelease
 | --- | --- | --- |
 | [AI](#ai) | `KnowledgeStoreConformance`、`AIProviderConformance` | 6 + 5 |
 | [Auditing](#auditing) | `AuditTrailConformance` | 6 |
-| [Caching](#caching) | `CacheStoreConformance` | 19 |
+| [Caching](#caching) | `CacheStoreConformance`、`RateLimitStoreConformance` | 19 + 6 |
 | [Configuration](#configuration) | `RemoteConfigurationClientConformance`、`SecretStoreConformance` | 3 + 2 |
 | [Localization](#localization) | `MessageLocalizerConformance` | 8 |
 | [Messaging](#messaging) | `MessageBrokerConformance`、`MessageStreamConformance`、`OutboxConformance` | 17 + 2 + 5 |
@@ -60,7 +60,9 @@ dotnet add package XiHan.Framework.Caching.Conformance --prerelease
 
 覆盖：读写与未命中、覆盖、键区分大小写、含多字节字符且 UTF-8 编码后恰好 512 字节的键完整往返（两个只差最后一个字节的键是两个条目，ADR-0274）、删除并报告是否存在、批量读写保持顺序与后写覆盖、批量的逐项过期与滑动延长、批量删除逐项结果、空批量、不存在才写只有一个赢家（含并发）、比较删、比较后重设到期（值不同、不存在、已到期都不重设）、绝对过期、滑动过期在读取时延长、大值、基于存储的分布式锁的互斥 / 释放 / 到期与续约（释放后、到期被他人取得后续不回来），以及存储实现 `ICacheStoreInspector` 时的按前缀分页列键、读元数据与按前缀删除、每页上限越界（0、1001）返回 `CACHING_VALIDATION_003` 而边界值（1、1000）照常（不实现即跳过）。过期用例用真实时间等待，`ExpirationGrace`（缺省 300 毫秒）可按 Provider 调整；`SupportsRefresh`（缺省 `true`）只在接入尚未跟上契约的外部实现时临时关掉；夹具用加前缀的包装隔离各用例时覆写 `KeyPrefixBytes`（前缀占的 UTF-8 字节数，缺省 0），最长键的用例据此让出字节；`Key()`、`Bytes(text)`、`Text(value)` 是供派生类补充用例的辅助方法。
 
-`Caching.InMemory`、`Caching.Redis` 与 `Caching.Remote`（适配器 + Go 插件 `samples/CacheGoPlugin`）通过本套件。
+提供限流存储的 Provider 另继承 `RateLimitStoreConformance`（Preview），实现 `CreateStore()` 返回被测 `IRateLimitStore`。覆盖：从空开始放行 `Burst` 个之后拒绝、剩余许可逐个减少、重试等待大于 0 且不超过补充间隔，分区互不影响，并发取许可恰好放行 `Burst` 个，一次取多个许可、不够时不扣减，等过补充间隔后再放行，许可数越界时抛出且不动分区。补充用例用真实时间等待，`ReplenishGrace`（缺省 300 毫秒）可按 Provider 调整；`Partition()` 给出用例独占的随机分区（ADR-0361）。
+
+`Caching.InMemory`、`Caching.Redis` 与 `Caching.Remote`（适配器 + Go 插件 `samples/CacheGoPlugin`）通过 `CacheStoreConformance`；`Caching.InMemory` 与 `Caching.Redis` 通过 `RateLimitStoreConformance`，远程 Provider 不提供限流存储。
 
 ## Configuration
 

@@ -6,7 +6,7 @@
 
 一个操作调用慢了、下游挂了、流量突然翻倍，如果不加任何限制，线程与连接会被耗尽，一个坏操作拖垮整个进程。调用方等不到回应就重试，雪崩随之而来。解决这些问题的手段是成熟的：给每次调用一个截止时间、对失败的下游熔断、对昂贵操作限流与限并发。难点在于把它们统一放在正确的位置，并且在每种协议入口上行为一致。
 
-框架把它们放进内核管道的 Resilience 阶段：`DeadlineMiddleware` 按调用上下文的绝对截止时间取消下游，`ResilienceMiddleware` 按操作 ID 执行熔断、限流与并发上限，拒绝都以 `UNAVAILABLE` 结果返回，带 `retryAfter` 提示。配置写在 `XiHan:Kernel:Resilience`，不改代码。框架不提供网关与流量治理模块：按操作 ID 的限制由内核完成，反向代理与 API 网关交给 YARP、Nginx 等专门的组件。
+框架把它们放进内核管道的 Resilience 阶段：`DeadlineMiddleware` 按调用上下文的绝对截止时间取消下游，`ResilienceMiddleware` 按操作 ID 执行熔断、限流与并发上限，拒绝都以 `UNAVAILABLE` 结果返回，带 `retryAfter` 提示。配置写在 `XiHan:Kernel:Resilience`，不改代码。按调用方、来源地址或租户计的配额由缓存子系统的[分区限流](/caching/rate-limiting)提供。框架不提供网关与流量治理模块：反向代理与 API 网关交给 YARP、Nginx 等专门的组件。
 
 ## 截止时间
 
@@ -39,7 +39,7 @@
 | 限流 | 固定窗口：每 `WindowSeconds` 秒最多 `PermitLimit` 次，超出的最多 `QueueLimit` 个排队到下一窗口，其余拒绝 | `KERNEL_UNAVAILABLE_002` |
 | 并发 | 同时执行最多 `ConcurrencyLimit` 次，超出的最多 `ConcurrencyQueueLimit` 个排队，其余拒绝 | `KERNEL_UNAVAILABLE_003` |
 
-只有 KIND 为 `UNAVAILABLE`、`TIMEOUT`、`UNEXPECTED` 的结果与未处理异常算熔断意义上的失败；校验不通过、找不到、无权限这类调用方错误不算。熔断打开期间仍在执行的调用结束时不改变熔断器状态。
+只有 KIND 为 `UNAVAILABLE`、`TIMEOUT`、`UNEXPECTED` 的结果与未处理异常算熔断意义上的失败；校验不通过、找不到、无权限这类调用方错误不算。下游写下的限流结果 `KERNEL_UNAVAILABLE_002`（[分区限流](/caching/rate-limiting)就排在本中间件之后）既不算失败也不算成功：调用方用超了额度，与下游是否健康无关；半开时它让出试探名额，由下一个调用接着试探。熔断打开期间仍在执行的调用结束时不改变熔断器状态。
 
 拒绝都以 `UNAVAILABLE` 种类结束调用，不进入后续阶段，`details` 带 `id`（操作 ID）；限流与熔断另带 `retryAfter`（秒，向上取整，至少 1）。HTTP 上限流是 429，并发上限与熔断是 503；带 `retryAfter` 的同时写 `Retry-After` 头。排队等待受调用的取消令牌约束，截止时间到了按 `KERNEL_TIMEOUT_001` 结束，不会无限等待。限流与并发使用 BCL 的 `System.Threading.RateLimiting`，熔断是内核自己的三态状态机。
 
@@ -116,48 +116,16 @@ done
 }
 ```
 
-## 内核范围之外
+## 按调用方的配额
 
-按调用方（主体、租户、IP）分桶的限流与自适应并发不在内核范围。需要时在 Resilience 阶段末尾登记应用自己的中间件，用 `System.Threading.RateLimiting` 的 `PartitionedRateLimiter` 按 Baggage 或调用来源分区：
+内核的限流每个操作一份额度、不区分调用方，每个实例各算各的。按调用方、来源地址或租户分区，多实例共用一份额度的限流由缓存子系统提供：在 `XiHan:Caching:RateLimiting:Rules` 下配置规则，配了 Redis 时额度跨实例共享。规则、分区维度、判定的两处位置与在代码里按数据库额度限流的写法见[分区限流](/caching/rate-limiting)。
 
-```csharp
-using System.Threading.RateLimiting;
-using XiHan.Framework.Kernel.Pipeline;
-using XiHan.Framework.Primitives;
-
-namespace Shop.Throttling;
-
-public sealed class TenantRateLimitMiddleware : IPipelineMiddleware
-{
-    private readonly PartitionedRateLimiter<string> _limiter = PartitionedRateLimiter.Create<string, string>(
-        tenant => RateLimitPartition.GetFixedWindowLimiter(tenant, static _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = 100,
-            Window = TimeSpan.FromSeconds(1),
-        }));
-
-    public async ValueTask InvokeAsync(InvocationContext context, PipelineStep nextStep)
-    {
-        // 租户在 Tenant 阶段之后才解析，这里按调用方自报的 Baggage 分区，只用于限流、不用于授权
-        var tenant = context.TryGetBaggage(BaggageKeys.Tenant, out var id) ? id : "anonymous";
-        using var lease = await _limiter.AcquireAsync(tenant, 1, context.CancellationToken);
-        if (!lease.IsAcquired)
-        {
-            context.SetOutcome(Error.Unavailable("SHOP_UNAVAILABLE_002", "shop.throttling.tenant_limited"));
-            return;
-        }
-
-        await nextStep(context);
-    }
-}
-```
-
-登记到 Resilience 阶段末尾（内置中间件在阶段开头，应用的排在它们之后）：
+两者的拒绝是同一个错误码 `KERNEL_UNAVAILABLE_002`，HTTP 都是 429 与 `Retry-After`。自适应并发不在框架范围，需要时在 Resilience 阶段末尾登记应用自己的中间件：
 
 ```csharp
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
-    .ConfigurePipeline(pipeline => pipeline.UseAt<TenantRateLimitMiddleware>(PipelineStage.Resilience)));
+    .ConfigurePipeline(pipeline => pipeline.UseAt<AdaptiveConcurrencyMiddleware>(PipelineStage.Resilience)));
 ```
 
 HTTP 层面的连接数、请求体大小与反向代理限流仍用 ASP.NET Core 与网关自身的设置。
@@ -166,7 +134,7 @@ HTTP 层面的连接数、请求体大小与反向代理限流仍用 ASP.NET Cor
 
 ### 限流是按实例还是按集群
 
-按进程实例：每个操作 ID 在每个实例里各持一份限制器。多副本部署时实际上限是单实例上限乘以副本数。需要集群级配额用网关或共享存储实现。
+内核按操作的限流按进程实例：每个操作 ID 在每个实例里各持一份限制器，多副本部署时实际上限是单实例上限乘以副本数。需要集群级的配额用[分区限流](/caching/rate-limiting)并装配 `Caching.Redis`，所有实例共用一份额度。
 
 ### 怎样给操作加重试
 
@@ -178,4 +146,5 @@ HTTP 层面的连接数、请求体大小与反向代理限流仍用 ASP.NET Cor
 - [Primitives](/packages/primitives)：`InvocationContext.Deadline` 与 `BaggageKeys`
 - [Hosting.AspNetCore](/packages/hosting-aspnetcore)：`xihan-deadline` 请求头与状态映射
 - 规范：RFC-0004《管道阶段与排序》的「Resilience 阶段」一节
+- 按调用方的配额：[分区限流](/caching/rate-limiting)
 - 下一页：[JSON 序列化与 Native AOT](/common/serialization)

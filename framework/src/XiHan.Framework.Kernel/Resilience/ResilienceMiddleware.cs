@@ -123,8 +123,11 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     }
 
     /// <summary>
-    /// 执行下游并把结论记给熔断器：异常与基础设施类失败结果算失败，其余算成功
+    /// 执行下游并把结论记给熔断器
     /// </summary>
+    /// <remarks>
+    /// 异常与基础设施类失败结果算失败，下游的限流结果不计（ADR-0361），其余算成功
+    /// </remarks>
     private static async ValueTask ExecuteAsync(InvocationContext context, PipelineStep nextStep, CircuitBreaker? breaker)
     {
         try
@@ -143,7 +146,13 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
             return;
         }
 
-        if (context.FindOutcome().TryGetValue(out var outcome) && outcome.IsFailure && IsInfrastructureFailure(outcome.Error!))
+        var error = context.FindOutcome().TryGetValue(out var outcome) ? outcome.Error : null;
+        if (error is not null && string.Equals(error.Code, KernelErrors.RateLimited, StringComparison.Ordinal))
+        {
+            // 下游的分区限流挡下了调用方：额度用超与下游是否健康无关，既不算失败也不算成功；半开态让出试探名额，由下一个调用接着试探
+            breaker.Abandon();
+        }
+        else if (error is not null && IsInfrastructureFailure(error))
         {
             breaker.RecordFailure();
         }

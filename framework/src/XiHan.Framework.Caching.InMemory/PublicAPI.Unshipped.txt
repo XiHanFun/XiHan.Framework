@@ -30,6 +30,8 @@ XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.Equals(XiHan.Framework.C
 XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.InMemoryCachingOptions() -> void
 XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.MaxEntries.get -> int
 XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.MaxEntries.init -> void
+XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.RateLimitPartitions.get -> int
+XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.RateLimitPartitions.init -> void
 XiHan.Framework.Caching.InMemory.InMemoryObjectCache
 XiHan.Framework.Caching.InMemory.InMemoryObjectCache.Count.get -> int
 XiHan.Framework.Caching.InMemory.InMemoryObjectCache.GetAsync<T>(XiHan.Framework.Caching.Abstractions.Stores.CacheKey key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Maybe<T>>
@@ -44,6 +46,10 @@ XiHan.Framework.Caching.InMemory.InMemoryObjectCache.RemoveManyAsync(System.Coll
 XiHan.Framework.Caching.InMemory.InMemoryObjectCache.SetAsync<T>(XiHan.Framework.Caching.Abstractions.Stores.CacheKey key, T value, XiHan.Framework.Caching.Abstractions.Stores.CacheEntryOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 XiHan.Framework.Caching.InMemory.InMemoryObjectCache.SetManyAsync<T>(System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<XiHan.Framework.Caching.Abstractions.Stores.CacheKey, T>>! entries, XiHan.Framework.Caching.Abstractions.Stores.CacheEntryOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 XiHan.Framework.Caching.InMemory.InMemoryObjectCache.Store.get -> XiHan.Framework.Caching.Abstractions.Stores.ICacheStore!
+XiHan.Framework.Caching.InMemory.InMemoryRateLimitStore
+XiHan.Framework.Caching.InMemory.InMemoryRateLimitStore.AcquireAsync(XiHan.Framework.Caching.Abstractions.Stores.CacheKey partition, XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimit! limit, int permits, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Caching.Abstractions.RateLimiting.RateLimitDecision!>
+XiHan.Framework.Caching.InMemory.InMemoryRateLimitStore.Count.get -> int
+XiHan.Framework.Caching.InMemory.InMemoryRateLimitStore.InMemoryRateLimitStore(XiHan.Framework.Caching.InMemory.InMemoryCachingOptions! options, System.TimeProvider! timeProvider) -> void
 const XiHan.Framework.Caching.InMemory.InMemoryCachingFeature.HealthName = "caching.inmemory.capacity" -> string!
 const XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.ConfigurationSection = "XiHan:Caching:InMemory" -> string!
 override XiHan.Framework.Caching.InMemory.InMemoryCachingOptions.Equals(object? obj) -> bool

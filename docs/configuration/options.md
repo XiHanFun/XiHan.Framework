@@ -156,6 +156,7 @@ builder.Services.AddOptions<BannerOptions>()
 | `XiHan:Caching:Hybrid` | [Caching.Hybrid](/packages/caching-hybrid) | 一级缓存的容量与存活时间 |
 | `XiHan:Caching:Remote` | [Caching.Remote](/packages/caching-remote) | 远程缓存的调用超时 |
 | `XiHan:Caching:Idempotency` | [Caching.Abstractions](/packages/caching-abstractions) | 幂等记录的存活时间 |
+| `XiHan:Caching:RateLimiting` | [Caching.Abstractions](/packages/caching-abstractions#限流) | 分区限流的规则 |
 | `XiHan:Messaging` | [Messaging.Abstractions](/packages/messaging-abstractions) | 投递次数上限、死信后缀、实例 ID |
 | `XiHan:Messaging:Outbox` | [Messaging.Abstractions](/packages/messaging-abstractions) | 发件箱的轮询、批大小、重试、保留与健康阈值 |
 | `XiHan:Messaging:InMemory` | [Messaging.InMemory](/packages/messaging-inmemory) | 内存队列的容量 |

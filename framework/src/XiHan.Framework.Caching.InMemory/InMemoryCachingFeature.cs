@@ -8,6 +8,7 @@ using XiHan.Framework.Caching.Abstractions.Caches;
 using XiHan.Framework.Caching.Abstractions.Distributed;
 using XiHan.Framework.Caching.Abstractions.Idempotency;
 using XiHan.Framework.Caching.Abstractions.Locking;
+using XiHan.Framework.Caching.Abstractions.RateLimiting;
 using XiHan.Framework.Caching.Abstractions.Stores;
 using XiHan.Framework.Kernel;
 using XiHan.Framework.Kernel.Hosting;
@@ -21,7 +22,7 @@ namespace XiHan.Framework.Caching.InMemory;
 /// 内存缓存的能力包入口
 /// </summary>
 /// <remarks>
-/// 默认提供 <c>caching.local@1</c> 与 <c>caching.distributed@1</c>。只为被选中的能力注册服务：另有显式 Provider 提供共享缓存时，本包只注册 <see cref="ICache"/>。类型化缓存直接存对象，不需要序列化器。健康项 <see cref="HealthName"/> 在任一张表满时 Degraded
+/// 默认提供 <c>caching.local@1</c> 与 <c>caching.distributed@1</c>。只为被选中的能力注册服务：另有显式 Provider 提供共享缓存时，本包只注册 <see cref="ICache"/>。被选中提供共享缓存时同时登记进程内的限流存储 <see cref="InMemoryRateLimitStore"/>，配置了限流规则时登记限流中间件。类型化缓存直接存对象，不需要序列化器。健康项 <see cref="HealthName"/> 在任一张表满时 Degraded
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class InMemoryCachingFeature : IFeature
@@ -49,7 +50,12 @@ public sealed class InMemoryCachingFeature : IFeature
         Requires = [new CapabilityRequirement(KernelCapabilities.Hosting, KernelCapabilities.Version)],
         Contributes = new Contributions
         {
-            Pipeline = [new PipelineContribution(typeof(IdempotencyMiddleware).FullName!, PipelineStage.Idempotency)],
+            Pipeline =
+            [
+                new PipelineContribution(typeof(IdempotencyMiddleware).FullName!, PipelineStage.Idempotency),
+                new PipelineContribution(typeof(RateLimitMiddleware).FullName!, PipelineStage.Resilience),
+                new PipelineContribution(typeof(IdentityRateLimitMiddleware).FullName!, PipelineStage.Authorize),
+            ],
             Config = new ConfigContribution("XiHan:Caching"),
             Health = [HealthName],
         },
@@ -84,6 +90,9 @@ public sealed class InMemoryCachingFeature : IFeature
             context.Services.TryAddSingleton<IDistributedLock>(static sp => new StoreDistributedLock(sp.GetRequiredService<InMemoryCacheStore>()));
             context.Services.AddXiHanDistributedCache(static sp => sp.GetRequiredService<InMemoryCacheStore>());
             context.AddMiddleware<IdempotencyMiddleware>(PipelineStage.Idempotency);
+            // 限流存储随共享缓存一起：被顶替时由赢得 caching.distributed 的 Provider 登记它的存储与规则中间件
+            context.Services.AddSingleton<InMemoryRateLimitStore>();
+            context.AddRateLimiting(static sp => sp.GetRequiredService<InMemoryRateLimitStore>());
         }
     }
 }

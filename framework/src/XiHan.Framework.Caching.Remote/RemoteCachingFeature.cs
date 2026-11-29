@@ -8,6 +8,7 @@ using XiHan.Framework.Caching.Abstractions.Caches;
 using XiHan.Framework.Caching.Abstractions.Distributed;
 using XiHan.Framework.Caching.Abstractions.Idempotency;
 using XiHan.Framework.Caching.Abstractions.Locking;
+using XiHan.Framework.Caching.Abstractions.RateLimiting;
 using XiHan.Framework.Caching.Abstractions.Serialization;
 using XiHan.Framework.Caching.Abstractions.Stores;
 using XiHan.Framework.Kernel;
@@ -22,7 +23,7 @@ namespace XiHan.Framework.Caching.Remote;
 /// 远程缓存 Provider 的能力包入口（RFC-0019）
 /// </summary>
 /// <remarks>
-/// 提供 <c>caching.distributed@1</c>，存储由实现了操作集 <c>cache-entries.*</c> 的进程外插件承担；本包注册字节存储 <c>ICacheStore</c>、共享缓存、分布式锁与幂等中间件。插件由 <c>Plugins.OutOfProcess</c> 等插件宿主按目录发现并登记代理操作，本包不启动进程
+/// 提供 <c>caching.distributed@1</c>，存储由实现了操作集 <c>cache-entries.*</c> 的进程外插件承担；本包注册字节存储 <c>ICacheStore</c>、共享缓存、分布式锁与幂等中间件。操作集没有限流的操作，本包不提供限流存储：配置了限流规则时装配即失败（RFC-0006「限流」第 6 条）。插件由 <c>Plugins.OutOfProcess</c> 等插件宿主按目录发现并登记代理操作，本包不启动进程
 /// </remarks>
 [ApiLevel(Stability.Experimental, "5.0")]
 public sealed class RemoteCachingFeature : IFeature
@@ -54,6 +55,12 @@ public sealed class RemoteCachingFeature : IFeature
         // 子系统目录与插件侧错误的目录；同名目录只注册一次
         context.Services.AddMessageCatalog(CachingMessages.Catalog);
         context.Services.AddMessageCatalog(RemoteCachingMessages.Catalog);
+        // 配置了规则却悄悄不限流，比装配失败更糟：调用方以为有配额保护
+        if (RateLimitingOptions.FromConfiguration(context.Configuration).Rules.Count > 0)
+        {
+            throw new ArgumentException($"The remote 'caching.distributed' provider has no rate limit store; remove '{RateLimitingOptions.ConfigurationSection}:{RateLimitingOptions.RulesSection}' or select a provider that has one.");
+        }
+
         context.Services.AddSingleton(RemoteCachingOptions.FromConfiguration(context.Configuration));
         context.Services.AddSingleton(IdempotencyOptions.FromConfiguration(context.Configuration));
         context.Services.AddSingleton<RemoteCacheStore>();
