@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳（只改六个 SDK 与它们的 `CHANGELOG.md`；规范与框架代码不改。六家的 `spec/` 升到规范 `2bf33b1`，回放 `plugin/error-text-writing.json`（ADR-0346）；Go、TypeScript、Java、Python、PHP 回调宿主前核对写进元数据的 Baggage（ADR-0347），Rust 只加注释；Go 记下自己已关闭，之后的回调 `reason` 与另四家相同）。
+已采纳（只改六个 SDK 与它们的 `CHANGELOG.md`；规范与框架代码不改。六家的 `spec/` 升到规范 `2bf33b1`，回放 `plugin/error-text-writing.json`（ADR-0346）；Go、TypeScript、Java、Python、PHP 回调宿主前核对写进元数据的 Baggage（ADR-0347），Rust 只加注释；Go 记下自己已关闭，之后的回调 `reason` 与另四家相同）。「没有解决的」里 Rust 的 `Host` 没有关闭操作一条由 ADR-0359 补上。
 
 ## 日期
 
