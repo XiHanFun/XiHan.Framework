@@ -356,3 +356,4 @@
 | [0354](0354-内核提供后台循环辅助.md) | 内核提供后台循环辅助 `BackgroundLoop`（Preview）：`Periodic` 按间隔逐个周期调用、`Continuous` 由执行体自己循环，周期抛出记日志后继续，停止只在调用方的期限内等；各包十处手写的常驻循环改用它 | 已采纳 |
 | [0355](0355-Wasm中间件钩子失败的错误码照规范第5节更正.md) | 规范 `wasm.md` §6 更正 Wasm 中间件钩子失败的码，与 §5 和 .NET 一致：陷阱与返回 0 是 `PLUGINS_UNEXPECTED_002`、超时是 `KERNEL_TIMEOUT_001`，插件不可用才是 `PLUGINS_UNAVAILABLE_001`；`plugins.process.failed` 的「phase 一律小写」只说 SDK 一侧 | 已采纳 |
 | [0356](0356-一致性套件的成功断言失败时带上错误码.md) | 一致性套件里只看 `IsSuccess` 的成功断言改为 `Assert.Null(result.Error)`，失败时报出 `[错误码] 文案`；判定不变 | 已采纳 |
+| [0357](0357-ASP.NET-Core宿主幂等回放写不出时写ProblemDetails.md) | ASP.NET Core 宿主幂等回放的响应写不出时，照端点里写不出的结果回 `KERNEL_UNEXPECTED_001` 的 Problem Details 并记一条 Error 日志，不再把异常抛给 ASP.NET Core | 已采纳 |

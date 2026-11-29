@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
 using XiHan.Framework.Hosting.AspNetCore.Health;
@@ -29,32 +30,33 @@ namespace XiHan.Framework.Hosting.AspNetCore;
 /// <c>AddXiHan()</c> 由内核的 <c>IHostApplicationBuilder</c> 扩展提供
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
-public static class ApplicationBuilderExtensions
+public static partial class ApplicationBuilderExtensions
 {
     /// <summary>
     /// 让其余 ASP.NET Core 管道在内核管道内执行
     /// </summary>
     /// <remarks>
-    /// 请求头翻译为调用上下文，端点元数据上的 <see cref="AuthorizationRequirement"/> 与 <see cref="OperationDescriptor"/> 进入上下文（带 <see cref="OperationPayloadBinder"/> 时先绑定载荷），失败结果在响应未开始时以 Problem Details 回写（装配了本地化时 <c>detail</c> 按调用方区域翻译）；成功而端点没有执行（幂等回放）时用端点元数据上的 <see cref="OperationResponseWriter"/> 写出上下文里的响应；应用未就绪时返回 503。带 <see cref="PipelineBypassMetadata"/> 的端点（含探针）不经过内核管道。宿主建请求管道时（路由已全部映射）核对端点元数据上的授权要求引用的策略都存在，引用了不存在的策略或未登记的权限码即启动失败（<c>SECURITY_VALIDATION_004</c>，ADR-0080）。放在路由之后
+    /// 请求头翻译为调用上下文，端点元数据上的 <see cref="AuthorizationRequirement"/> 与 <see cref="OperationDescriptor"/> 进入上下文（带 <see cref="OperationPayloadBinder"/> 时先绑定载荷），失败结果在响应未开始时以 Problem Details 回写（装配了本地化时 <c>detail</c> 按调用方区域翻译）；成功而端点没有执行（幂等回放）时用端点元数据上的 <see cref="OperationResponseWriter"/> 写出上下文里的响应，响应写不出时与端点里写不出一样以 <c>KERNEL_UNEXPECTED_001</c> 的 Problem Details 结束、记一条 Error 日志（ADR-0357）；应用未就绪时返回 503。带 <see cref="PipelineBypassMetadata"/> 的端点（含探针）不经过内核管道。宿主建请求管道时（路由已全部映射）核对端点元数据上的授权要求引用的策略都存在，引用了不存在的策略或未登记的权限码即启动失败（<c>SECURITY_VALIDATION_004</c>，ADR-0080）。放在路由之后
     /// </remarks>
     public static IApplicationBuilder UseXiHan(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
         var xihan = app.ApplicationServices.GetRequiredService<App>();
+        var logger = app.ApplicationServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ApplicationBuilderExtensions));
 
         return app.Use(next =>
         {
             // 中间件工厂在宿主建请求管道时执行一次：此刻 Map* 都已调用完、UseEndpoints 已把数据源交给路由，
             // 在这里核对端点上的授权要求，引用了不存在的策略就让宿主启动失败，而不是等到调用时才 404
             EndpointRequirementCheck.Verify(app);
-            return httpContext => InvokeAsync(httpContext, next, xihan);
+            return httpContext => InvokeAsync(httpContext, next, xihan, logger);
         });
     }
 
     /// <summary>
     /// 一次请求经过内核管道
     /// </summary>
-    private static async Task InvokeAsync(HttpContext httpContext, RequestDelegate next, App xihan)
+    private static async Task InvokeAsync(HttpContext httpContext, RequestDelegate next, App xihan, ILogger logger)
     {
         // 标注了绕过元数据的端点（探针、静态资源等）直接放行，应用未就绪时也要能访问
         if (httpContext.GetEndpoint()?.Metadata.GetMetadata<PipelineBypassMetadata>() is not null)
@@ -106,7 +108,22 @@ public static class ApplicationBuilderExtensions
             && context.FindOperation().TryGetValue(out var replayed)
             && context.FindOperationResponse().TryGetValue(out var response))
         {
-            await writer(httpContext, replayed, replayed.EncodeResponse(response), context.CancellationToken).ConfigureAwait(false);
+            ReadOnlyMemory<byte> payload;
+            try
+            {
+                payload = replayed.EncodeResponse(response);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // 回放的响应在管道之后编码，写不出的异常不经内核的异常翻译：照端点在 Handle 阶段写不出的结果写成 Problem Details，
+                // 只记一条日志，带操作 ID、调用与错误码，不带响应的内容（RFC-0011 规则 5，ADR-0329、ADR-0357）
+                var failure = Error.Unexpected(KernelErrors.Unexpected, KernelMessages.UnhandledException, null, exception is FrameworkException framework ? framework.ToError() : null);
+                LogUnwritableReplay(logger, exception, replayed.Id, context.TraceId, failure.Code);
+                await WriteProblemAsync(httpContext, failure, context.TraceId, context).ConfigureAwait(false);
+                return;
+            }
+
+            await writer(httpContext, replayed, payload, context.CancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -255,4 +272,10 @@ public static class ApplicationBuilderExtensions
 
         await httpContext.Response.Body.WriteAsync(buffer.WrittenMemory, httpContext.RequestAborted).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 记录幂等回放时写不出的响应
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Error, Message = "The replayed response of operation '{Operation}' could not be written; invocation '{TraceId}' ends with '{Code}'.")]
+    private static partial void LogUnwritableReplay(ILogger logger, Exception exception, string operation, string traceId, string code);
 }

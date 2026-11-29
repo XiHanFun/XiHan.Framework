@@ -15,7 +15,7 @@ ASP.NET Core 宿主适配：把 HTTP 请求翻译成调用上下文并经内核�
 
 ## 概述
 
-宿主不认证、不解析租户、不判定授权，只做协议到内核的翻译。`UseXiHan()` 是一个 ASP.NET Core 中间件：对每个请求，它从 `traceparent`、`baggage`、`xihan-deadline`（或 `grpc-timeout`）、`Accept-Language`、`Authorization` 建调用上下文，记下调用来源，把端点元数据上的授权要求与操作描述放进上下文，然后让其余的 ASP.NET Core 管道作为内核管道的 Handle 阶段执行；调用失败且响应尚未开始时写 Problem Details；调用成功而端点没有执行（幂等回放）时，用端点元数据上的 `OperationResponseWriter` 写出上下文里的响应。应用未就绪时直接回 503，带 `PipelineBypassMetadata` 的端点（探针、文档、gRPC 方法、SignalR Hub）不经内核管道。装配了授权能力（容器里有 `PolicyCatalog`）时，`UseXiHan()` 在宿主建请求管道时核对全部端点元数据上的授权要求：`RequireXiHanPermission` 的权限码未登记、`RequireXiHanPolicy` 的策略未注册，即抛出 `SECURITY_VALIDATION_004`（一次列出全部），`app.StartAsync()` / `app.Run()` 失败（ADR-0080）。
+宿主不认证、不解析租户、不判定授权，只做协议到内核的翻译。`UseXiHan()` 是一个 ASP.NET Core 中间件：对每个请求，它从 `traceparent`、`baggage`、`xihan-deadline`（或 `grpc-timeout`）、`Accept-Language`、`Authorization` 建调用上下文，记下调用来源，把端点元数据上的授权要求与操作描述放进上下文，然后让其余的 ASP.NET Core 管道作为内核管道的 Handle 阶段执行；调用失败且响应尚未开始时写 Problem Details；调用成功而端点没有执行（幂等回放）时，用端点元数据上的 `OperationResponseWriter` 写出上下文里的响应，响应写不出时与端点里写不出一样回 `KERNEL_UNEXPECTED_001` 的 Problem Details，并记一条 Error 日志（ADR-0357）。应用未就绪时直接回 503，带 `PipelineBypassMetadata` 的端点（探针、文档、gRPC 方法、SignalR Hub）不经内核管道。装配了授权能力（容器里有 `PolicyCatalog`）时，`UseXiHan()` 在宿主建请求管道时核对全部端点元数据上的授权要求：`RequireXiHanPermission` 的权限码未登记、`RequireXiHanPolicy` 的策略未注册，即抛出 `SECURITY_VALIDATION_004`（一次列出全部），`app.StartAsync()` / `app.Run()` 失败（ADR-0080）。
 
 包里还有三块面向特定场景的能力：`AddAuthentication().AddXiHan(...)` 登记的 ASP.NET Core 认证方案 `XiHan`，让绕过管道的端点也用内核的认证处理器（ADR-0051）；`MapXiHanHealth()` 的三个探针；`HostedBlobUrlFeature` 与 `MapXiHanBlobs()`，给没有原生签名的对象存储（文件系统）签预签名地址并代为收发（ADR-0049）。
 

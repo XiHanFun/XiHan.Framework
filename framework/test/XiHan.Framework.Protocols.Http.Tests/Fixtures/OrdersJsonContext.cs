@@ -17,4 +17,5 @@ namespace XiHan.Framework.Protocols.Http.Tests.Fixtures;
 [JsonSerializable(typeof(OrderFilterRequest))]
 [JsonSerializable(typeof(OrderSearchRequest))]
 [JsonSerializable(typeof(OrderReply))]
+[JsonSerializable(typeof(FlakyReply))]
 internal sealed partial class OrdersJsonContext : JsonSerializerContext;

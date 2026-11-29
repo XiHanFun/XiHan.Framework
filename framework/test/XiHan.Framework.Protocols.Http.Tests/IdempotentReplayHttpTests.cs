@@ -6,10 +6,13 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Logging;
 using XiHan.Framework.Caching.InMemory;
 using XiHan.Framework.Hosting.AspNetCore;
+using XiHan.Framework.Kernel;
 using XiHan.Framework.Protocols.Http.Routing;
 using XiHan.Framework.Protocols.Http.Tests.Fixtures;
+using XiHan.Framework.Testing;
 
 namespace XiHan.Framework.Protocols.Http.Tests;
 
@@ -57,14 +60,52 @@ public sealed class IdempotentReplayHttpTests
         Assert.Contains("CACHING_CONFLICT_003", await reused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Replay_WhoseResponseCannotBeWritten_IsAnUnexpectedProblem_LoggedOnce()
+    {
+        var logs = new LogCapture();
+        var (app, client) = await StartAsync(logs);
+        await using var _ = app;
+        using var first = await client.SendAsync(Post("/flaky-replies", """{"name":"first"}""", "flaky-1"));
+        Assert.True(first.IsSuccessStatusCode, first.StatusCode.ToString());
+
+        // 回放时端点不执行，响应在管道之后由 UseXiHan() 编码：修之前写不出的异常抛出到 ASP.NET Core，没有 Problem Details
+        FlakyTextConverter.Broken = true;
+        try
+        {
+            using var replayed = await client.SendAsync(Post("/flaky-replies", """{"name":"second"}""", "flaky-1"));
+
+            Assert.Equal(HttpStatusCode.InternalServerError, replayed.StatusCode);
+            Assert.Equal("application/problem+json", replayed.Content.Headers.ContentType?.MediaType);
+            using var problem = JsonDocument.Parse(await replayed.Content.ReadAsStringAsync());
+            Assert.Equal(KernelErrors.Unexpected, problem.RootElement.GetProperty("code").GetString());
+        }
+        finally
+        {
+            FlakyTextConverter.Broken = false;
+        }
+
+        // 只记一条，带操作 ID 与错误码，不带响应的内容
+        var entry = Assert.Single(logs.Entries, static entry => entry.Level == LogLevel.Error);
+        Assert.Contains(FlakyReplyOperation.Id, entry.Message, StringComparison.Ordinal);
+        Assert.Contains(KernelErrors.Unexpected, entry.Message, StringComparison.Ordinal);
+        Assert.IsType<InvalidOperationException>(entry.Exception);
+    }
+
     /// <summary>
     /// 启动装配了 HTTP 协议、内存缓存（含幂等中间件）与订单操作的测试宿主
     /// </summary>
-    private static async Task<(WebApplication App, HttpClient Client)> StartAsync()
+    /// <param name="logs">收日志的捕获器；为空时照宿主缺省</param>
+    private static async Task<(WebApplication App, HttpClient Client)> StartAsync(LogCapture? logs = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.AddXiHan(static xihan => xihan.UseFeature<HttpProtocolFeature>().UseFeature<InMemoryCachingFeature>().UseFeature<OrdersFeature>());
+        if (logs is not null)
+        {
+            builder.Logging.ClearProviders().AddProvider(logs);
+        }
+
+        builder.AddXiHan(static xihan => xihan.UseFeature<HttpProtocolFeature>().UseFeature<InMemoryCachingFeature>().UseFeature<OrdersFeature>().UseFeature<FlakyReplyFeature>());
         var app = builder.Build();
         app.UseXiHan();
         app.MapXiHanOperations();
