@@ -176,7 +176,7 @@ cp target/wasm32-wasip1/release/echo_wasm_plugin.wasm plugin/echo.wasm
 | 导入 `invoke`、`publish` 的请求不是合法的 JSON 消息（同上，非法 UTF-8 与没过 JSON 文本的共同检查也算） | 以 `PLUGINS_VALIDATION_005`（`plugins.module.invalid`）应答，回调不陷阱，实例不变 |
 | 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002` |
-| 中间件陷阱、超时或无响应 | 调用以 `PLUGINS_UNAVAILABLE_001` 失败（失败即关闭），插件按崩溃重建 |
+| 中间件钩子陷阱、返回 `0` 或超时 | 失败即关闭，码与操作调用相同：陷阱与返回 `0` 是 `PLUGINS_UNEXPECTED_002`（`plugins.module.trapped`），超时是 `KERNEL_TIMEOUT_001`；插件按崩溃重建（ADR-0355） |
 | 中间件 before 短路却没给失败结果 | 按 `KERNEL_VALIDATION_001` 处理 |
 | 运行期 `LoadAsync` 含 `contributes.pipeline` 的插件 | 中间件与消息目录、代理操作、声明的权限码一次登记、全进或全不进（ADR-0088、ADR-0252）；次序约束在加载时核对，目标未登记、有歧义、跨阶段（`KERNEL_PIPELINE_003`）或成环（`KERNEL_PIPELINE_001`）时返回该错误，插件不登记、管道不变 |
 | `UnloadAsync` | 先按归属撤回插件贡献的中间件、代理操作、声明的权限码与消息目录，再停止实例、等在途调用离开后释放（ADR-0085、ADR-0088、ADR-0252）：之后开始的调用不再经过它的中间件、调用它的操作返回 `KERNEL_NOTFOUND_001`；在途调用照常完成或以 `PLUGINS_UNAVAILABLE_001` 结束；同一插件可以直接再加载，中间件回到原来的位置，不用重启宿主 |

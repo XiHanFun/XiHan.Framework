@@ -124,6 +124,18 @@ internal sealed class WatPlugin : IDisposable
         => Create("invoke", new JsonObject { ["operation"] = "pings.create", ["payload"] = Convert.ToBase64String("{}"u8) }, [], pipeline, customBody: "{ok}", middlewareResponse: response);
 
     /// <summary>
+    /// 生成一个贡献中间件、<c>xihan_middleware</c> 的函数体由用例给出的插件
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="body"/> 是返回 <c>i64</c> 的 WAT 函数体（如 <c>unreachable</c>、<c>(i64.const 0)</c>），其中的 <c>{continue}</c> 换成回 <c>CONTINUE</c> 的表达式，用来核对钩子陷阱、返回 <c>0</c> 与超时时调用的结果（<c>spec/plugin/wasm.md</c> §6）；<c>xihan_invoke</c> 回成功
+    /// </remarks>
+    /// <param name="pipeline">清单的 <c>contributes.pipeline</c></param>
+    /// <param name="body"><c>xihan_middleware</c> 的函数体</param>
+    /// <param name="fields">额外的模块字段（如函数体用到的全局变量）</param>
+    public static WatPlugin WithMiddlewareBody(JsonArray pipeline, string body, string fields = "")
+        => Create("invoke", new JsonObject { ["operation"] = "pings.create", ["payload"] = Convert.ToBase64String("{}"u8) }, [], pipeline, customBody: "{ok}", fields: fields, middlewareBody: body);
+
+    /// <summary>
     /// 生成一个经 <c>xihan.publish</c> 发布一条消息的插件
     /// </summary>
     public static WatPlugin Publishing(string topic, IReadOnlyList<string> permissions)
@@ -258,7 +270,8 @@ internal sealed class WatPlugin : IDisposable
         IReadOnlyDictionary<string, string>? middlewareBaggage = null,
         JsonArray? bindings = null,
         string? configureExpects = null,
-        string? middlewareResponse = null)
+        string? middlewareResponse = null,
+        string? middlewareBody = null)
     {
         var contributes = new JsonObject { ["operations"] = new JsonArray(operation) };
         if (pipeline is not null)
@@ -342,10 +355,11 @@ internal sealed class WatPlugin : IDisposable
             : import == "invoke"
                 ? $"(call $callback (i32.const {requestData.Offset}) (i32.const {requestData.Length}))"
                 : $"(drop (call $callback (i32.const {requestData.Offset}) (i32.const {requestData.Length}))) {ok}";
-        // 贡献了中间件才导出 xihan_middleware：总是回 CONTINUE
+        // 贡献了中间件才导出 xihan_middleware：用例给了函数体时用它，否则总是回 CONTINUE
+        var proceed = $"(call $pack (i32.const {continueData.Offset}) (i32.const {continueData.Length}))";
         var middleware = pipeline is null
             ? string.Empty
-            : $"(func (export \"xihan_middleware\") (param i32 i32) (result i64) (call $pack (i32.const {continueData.Offset}) (i32.const {continueData.Length})))";
+            : $"(func (export \"xihan_middleware\") (param i32 i32) (result i64) {middlewareBody?.Replace("{continue}", proceed, StringComparison.Ordinal) ?? proceed})";
         // 核对绑定的插件：请求里找得到期望的文本才回成功
         var configure = configureExpects is null
             ? ok

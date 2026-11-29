@@ -354,3 +354,4 @@
 | [0352](0352-Oracle夹具删用户前先锁账户.md) | Oracle 测试夹具删用户前先锁账户，再清池、结束会话（清池之后驱动会补建连接，杀到正在登录的会话要过几秒才消失）；更正 ADR-0350 修订的判断 | 已采纳 |
 | [0353](0353-内核在宿主的StartingAsync里启动特性.md) | 内核在宿主的 `StartingAsync` 里执行启动核对并启动特性、`StoppedAsync` 里停止：普通宿主服务（含 `BackgroundService`）在特性就绪之后开始、特性停止之前停下，核对不过时一个都不开始；OpenTelemetry 的提供者改在启动核对里建出 | 已采纳 |
 | [0354](0354-内核提供后台循环辅助.md) | 内核提供后台循环辅助 `BackgroundLoop`（Preview）：`Periodic` 按间隔逐个周期调用、`Continuous` 由执行体自己循环，周期抛出记日志后继续，停止只在调用方的期限内等；各包十处手写的常驻循环改用它 | 已采纳 |
+| [0355](0355-Wasm中间件钩子失败的错误码照规范第5节更正.md) | 规范 `wasm.md` §6 更正 Wasm 中间件钩子失败的码，与 §5 和 .NET 一致：陷阱与返回 0 是 `PLUGINS_UNEXPECTED_002`、超时是 `KERNEL_TIMEOUT_001`，插件不可用才是 `PLUGINS_UNAVAILABLE_001`；`plugins.process.failed` 的「phase 一律小写」只说 SDK 一侧 | 已采纳 |

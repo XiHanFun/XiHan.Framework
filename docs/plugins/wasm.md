@@ -165,7 +165,7 @@ Wasm 插件清单 `contributes.pipeline` 的每一项在对应阶段插入一个
 | before | `SHORT_CIRCUIT` | 把应答里的失败结果写为调用结果，不进入下游；结果缺失或不是失败按 `KERNEL_VALIDATION_001` 处理 |
 | after | 任意 | 只观察下游结果，动作与 Baggage 忽略 |
 
-中间件只看得到元数据、操作 ID 与结果，看不到也改不了载荷，需要载荷的逻辑写成操作。每次钩子调用的时限是 `MiddlewareTimeoutMilliseconds`（缺省 100 毫秒）。中间件陷阱、超时或无响应时调用以 `PLUGINS_UNAVAILABLE_001` 失败，插件按崩溃处理并重建：安全相关的阶段不能失败即放行。
+中间件只看得到元数据、操作 ID 与结果，看不到也改不了载荷，需要载荷的逻辑写成操作。每次钩子调用的时限是 `MiddlewareTimeoutMilliseconds`（缺省 100 毫秒）。钩子失败时调用随之失败（失败即关闭），码与操作调用的同一种失败相同：陷阱或返回 `0` 是 `PLUGINS_UNEXPECTED_002`，超时是 `KERNEL_TIMEOUT_001`，响应读不出是 `PLUGINS_UNEXPECTED_001`，这三种插件都按崩溃处理并重建；插件退避重建中或已停止时是 `PLUGINS_UNAVAILABLE_001`。安全相关的阶段不能失败即放行。
 
 排序按[执行管道](/startup/pipeline)的规则：每个中间件以 `<清单 ID>:<middleware>` 为名登记在所在阶段（基准位置是阶段末尾），清单项的 `before` / `after` 每一项先按本插件 `contributes.pipeline` 里的中间件名解析，否则原样作为管道里的中间件名，即另一个插件的 `<清单 ID>:<middleware>` 或只登记一次的宿主中间件类型全名。目标未登记、有歧义或跨阶段为 `KERNEL_PIPELINE_003`，成环为 `KERNEL_PIPELINE_001`：配置阶段发现的插件在宿主构建或打印管道时报出，运行期 `LoadAsync` 的插件在加载时报出、整个插件不登记。
 
@@ -194,7 +194,7 @@ Wasm 插件清单 `contributes.pipeline` 的每一项在对应阶段插入一个
 | 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
 | 内存超过上限 | `memory.grow` 失败或陷阱，按崩溃重建 |
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002`，实例不变 |
-| 中间件陷阱、超时或无响应 | 调用以 `PLUGINS_UNAVAILABLE_001` 失败，插件按崩溃重建 |
+| 中间件钩子陷阱、返回 `0` 或超时 | 失败即关闭，码与操作调用相同：陷阱与返回 `0` 是 `PLUGINS_UNEXPECTED_002`，超时是 `KERNEL_TIMEOUT_001`；插件按崩溃重建（ADR-0355） |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入重启次数；运行期加载的失败照样返回给调用方，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`（ADR-0337） |
 | 上下文的已登记 Baggage（只有幂等键可能）有孤立的代理项 | 这次调用、投递或中间件钩子不交给插件，以 `PLUGINS_UNEXPECTED_001` 结束（`reason` 为 `baggage '<键>' has a lone surrogate and cannot be encoded as UTF-8`），中间件随之关闭调用，实例不变（ADR-0334） |
 | 宿主写给插件的错误文案（回调与发布的结果、中间件 `after` 阶段的 `outcome`）有孤立的代理项 | 各换成一个 U+FFFD 照写，其余字段照写，插件不再因此陷阱，`after` 阶段的调用拿到的仍是下游自己的失败（ADR-0339） |
