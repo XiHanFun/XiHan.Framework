@@ -121,6 +121,8 @@ SignalR Hub 的认证与在 Hub 里调用操作见[实时通信](/web/realtime)�
 | 情形 | 状态码 | 错误码 |
 | --- | --- | --- |
 | 应用未就绪或正在停止 | 503 | `KERNEL_UNAVAILABLE_001` |
+| 操作被限流 | 429，带 `Retry-After` | `KERNEL_UNAVAILABLE_002` |
+| 并发上限 / 熔断打开 | 503；熔断带 `Retry-After` | `KERNEL_UNAVAILABLE_003` / `KERNEL_UNAVAILABLE_004` |
 | 进入管道时截止时间已过 | 504 | `KERNEL_TIMEOUT_001` |
 | 端点抛出未处理异常 | 500 | `KERNEL_UNEXPECTED_001` |
 | 未认证 / 凭据无效 | 401，带 `WWW-Authenticate` | `SECURITY_DENIED_001` / `SECURITY_DENIED_003` |

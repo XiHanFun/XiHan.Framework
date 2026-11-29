@@ -41,7 +41,7 @@
 
 只有 KIND 为 `UNAVAILABLE`、`TIMEOUT`、`UNEXPECTED` 的结果与未处理异常算熔断意义上的失败；校验不通过、找不到、无权限这类调用方错误不算。熔断打开期间仍在执行的调用结束时不改变熔断器状态。
 
-拒绝都以 `UNAVAILABLE` 种类结束调用（HTTP 503），不进入后续阶段，`details` 带 `id`（操作 ID）；限流与熔断另带 `retryAfter`（秒，向上取整，至少 1）。排队等待受调用的取消令牌约束，截止时间到了按 `KERNEL_TIMEOUT_001` 结束，不会无限等待。限流与并发使用 BCL 的 `System.Threading.RateLimiting`，熔断是内核自己的三态状态机。
+拒绝都以 `UNAVAILABLE` 种类结束调用，不进入后续阶段，`details` 带 `id`（操作 ID）；限流与熔断另带 `retryAfter`（秒，向上取整，至少 1）。HTTP 上限流是 429，并发上限与熔断是 503；带 `retryAfter` 的同时写 `Retry-After` 头。排队等待受调用的取消令牌约束，截止时间到了按 `KERNEL_TIMEOUT_001` 结束，不会无限等待。限流与并发使用 BCL 的 `System.Threading.RateLimiting`，熔断是内核自己的三态状态机。
 
 ## 最小示例
 
@@ -72,13 +72,13 @@ for i in 1 2 3; do
 done
 ```
 
-前两次 201，第三次 503，响应体是 Problem Details：
+前两次 201，第三次 429，带 `Retry-After: 60`，响应体是 Problem Details：
 
 ```json
 {
   "type": "urn:xihan:error:KERNEL_UNAVAILABLE_002",
   "title": "UNAVAILABLE",
-  "status": 503,
+  "status": 429,
   "detail": "Operation 'orders.create' is rate limited; retry after 60 seconds.",
   "instance": "/orders",
   "code": "KERNEL_UNAVAILABLE_002",
@@ -170,7 +170,7 @@ HTTP 层面的连接数、请求体大小与反向代理限流仍用 ASP.NET Cor
 
 ### 怎样给操作加重试
 
-内核不做重试：重试要由了解幂等性的一方决定。调用方按 503 的 `retryAfter` 与 504 的幂等键重试；操作内部调用下游时用下游客户端自己的重试策略，并把 `context.CancellationToken` 传下去，让截止时间约束整个重试过程。
+内核不做重试：重试要由了解幂等性的一方决定。调用方按 429 与 503 的 `Retry-After`（与 `details.retryAfter` 相同）和 504 的幂等键重试；操作内部调用下游时用下游客户端自己的重试策略，并把 `context.CancellationToken` 传下去，让截止时间约束整个重试过程。
 
 ## 相关包与下一步
 

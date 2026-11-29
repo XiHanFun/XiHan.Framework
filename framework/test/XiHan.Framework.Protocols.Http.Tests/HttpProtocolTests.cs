@@ -288,6 +288,24 @@ public sealed class HttpProtocolTests
     }
 
     [Fact]
+    public async Task RateLimitedOperation_Answers429_WithRetryAfterFromTheDetails()
+    {
+        var (app, client, _) = await StartAsync(("XiHan:Kernel:Resilience:Operations:orders.get:PermitLimit", "1"), ("XiHan:Kernel:Resilience:Operations:orders.get:WindowSeconds", "60"));
+        await using var _ = app;
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/orders/42?page=1")).StatusCode);
+        var rejected = await client.GetAsync("/orders/42?page=1");
+
+        // 以前是 503 且不带 Retry-After：网关与客户端把调用方自己用超的额度当成服务故障
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+        Assert.Equal("KERNEL_UNAVAILABLE_002", await CodeOf(rejected));
+        using var problem = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
+        var retryAfter = problem.RootElement.GetProperty("details").GetProperty("retryAfter").GetInt32();
+        Assert.InRange(retryAfter, 1, 60);
+        Assert.Equal(TimeSpan.FromSeconds(retryAfter), rejected.Headers.RetryAfter?.Delta);
+    }
+
+    [Fact]
     public async Task Failures_BecomeProblemDetails_AndUnexposedOperationsAreNotMapped()
     {
         var (app, client, _) = await StartAsync();

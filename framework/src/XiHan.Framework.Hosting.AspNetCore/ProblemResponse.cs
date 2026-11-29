@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using XiHan.Framework.Kernel;
 using XiHan.Framework.Kernel.Validation;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Security.Abstractions;
@@ -78,6 +79,14 @@ public sealed record ProblemResponse
     public const string ErrorsKey = "errors";
 
     /// <summary>
+    /// 细节里给出重试等待秒数的键
+    /// </summary>
+    /// <remarks>
+    /// 内核的限流与熔断都带它；写 <c>Retry-After</c> 头时读它
+    /// </remarks>
+    private const string RetryAfterKey = "retryAfter";
+
+    /// <summary>
     /// 从错误构造响应体
     /// </summary>
     /// <remarks>
@@ -125,6 +134,9 @@ public sealed record ProblemResponse
     /// <summary>
     /// 错误码 KIND 段到 HTTP 状态码的映射
     /// </summary>
+    /// <remarks>
+    /// 两处按错误码细分：DENIED 里的认证失败是 401（<see cref="IsAuthenticationFailure"/>），UNAVAILABLE 里的限流 <see cref="KernelErrors.RateLimited"/> 是 429
+    /// </remarks>
     public static int StatusCodeFor(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -136,7 +148,9 @@ public sealed record ProblemResponse
             // 认证失败给 401：SECURITY_DENIED_001 未认证、SECURITY_DENIED_003 凭据无效 / 过期 / 签名不符（RFC 6750 §3.1 的 invalid_token）；
             // 其余 DENIED 都是已认证但无权限，给 403。客户端与网关按 401 触发刷新、按 403 判定越权
             "DENIED" => IsAuthenticationFailure(error) ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden,
-            "UNAVAILABLE" => StatusCodes.Status503ServiceUnavailable,
+            // 限流是调用方在一段时间里用超了额度，给 429（RFC 6585 §4）；并发上限、熔断与存储不可达是服务端暂时接不住，给 503。
+            // 网关按 503 摘实例、监控按 503 记故障，限流混在里面会把调用方自己的问题当成服务故障（ADR-0360）
+            "UNAVAILABLE" => string.Equals(error.Code, KernelErrors.RateLimited, StringComparison.Ordinal) ? StatusCodes.Status429TooManyRequests : StatusCodes.Status503ServiceUnavailable,
             "TIMEOUT" => StatusCodes.Status504GatewayTimeout,
             "CANCELLED" => StatusCodes.Status408RequestTimeout,
             // 未知 KIND（含 UNEXPECTED 与内核 HOSTING 等）一律视为服务端错误
@@ -265,6 +279,44 @@ public sealed record ProblemResponse
         }
 
         writer.WriteEndObject();
+    }
+
+    /// <summary>
+    /// <c>Retry-After</c> 头的秒数
+    /// </summary>
+    /// <remarks>
+    /// 状态码是 429 或 503、<see cref="Error.Details"/> 的 <c>retryAfter</c> 是非负数值时给出，带小数的向上取整；没有、为负、不是数值或超出 <see cref="int"/> 时为空，其余状态码也为空（ADR-0360）
+    /// </remarks>
+    internal static int? RetryAfterSecondsOf(Error error, int status)
+    {
+        if (status is not (StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable) || error.Details is not { } details || !details.TryGetValue(RetryAfterKey, out var value))
+        {
+            return null;
+        }
+
+        // 详情可能来自插件或线上还原，数值类型不定：整数原样，浮点与十进制向上取整，不让客户端提前重试
+        var seconds = value switch
+        {
+            int number => number,
+            long number => number,
+            short number => number,
+            byte number => number,
+            sbyte number => number,
+            uint number => number,
+            ulong number => number,
+            ushort number => number,
+            double number => number,
+            float number => number,
+            decimal number => (double)number,
+            _ => double.NaN,
+        };
+        if (!double.IsFinite(seconds) || seconds < 0)
+        {
+            return null;
+        }
+
+        var whole = Math.Ceiling(seconds);
+        return whole <= int.MaxValue ? (int)whole : null;
     }
 
     /// <summary>

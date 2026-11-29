@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Buffers;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -253,6 +254,12 @@ public static partial class ApplicationBuilderExtensions
         var problem = ProblemResponse.FromError(error, httpContext.Request.Path.ToString(), traceId, detail, translate);
         httpContext.Response.StatusCode = problem.Status;
         httpContext.Response.ContentType = "application/problem+json";
+        // 429 与 503 按错误详情的 retryAfter 写 Retry-After：标准的 HTTP 客户端与重试库只认这个头，读不到 details（ADR-0360）
+        if (ProblemResponse.RetryAfterSecondsOf(error, problem.Status) is { } retryAfter)
+        {
+            httpContext.Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+        }
+
         // 401 带质询：凭据无效时质询被拒的方案（Bearer 带 error="invalid_token"），没有凭据时质询全部已装配的方案
         if (problem.Status == StatusCodes.Status401Unauthorized)
         {

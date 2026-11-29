@@ -359,3 +359,4 @@
 | [0357](0357-ASP.NET-Core宿主幂等回放写不出时写ProblemDetails.md) | ASP.NET Core 宿主幂等回放的响应写不出时，照端点里写不出的结果回 `KERNEL_UNEXPECTED_001` 的 Problem Details 并记一条 Error 日志，不再把异常抛给 ASP.NET Core | 已采纳 |
 | [0358](0358-Kubernetes领导选举的命名空间核对RFC1123标签.md) | Kubernetes 领导选举配置的 `Namespace` 在构造选项或读配置时核对 RFC 1123 标签，不合即启动失败；按 Pod 约定解析出的值不核对 | 已采纳 |
 | [0359](0359-Rust的运行时收尾时关闭回调客户端.md) | Rust SDK 在运行时收尾时关闭回调客户端：之后的回调不发请求、不重连，进行中的被切断，`reason` 与另五个 SDK 相同；补上 ADR-0328、0349 里 Rust 那一项 | 已采纳 |
+| [0360](0360-限流的HTTP状态码改为429并带Retry-After.md) | 限流 `KERNEL_UNAVAILABLE_002` 的 HTTP 状态码由 503 改为 429；429 与 503 的错误详情带 `retryAfter` 时写 `Retry-After` 头，带小数的向上取整；gRPC 映射不变 | 已采纳 |

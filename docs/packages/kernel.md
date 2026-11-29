@@ -164,7 +164,7 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 | `KERNEL_HOSTING_004` | 应用状态不允许该操作（重复构建、未就绪时调用） |
 | `KERNEL_HOSTING_005` | 绑定目录超过大小或条目数的上限（一个文件 524288 字节、一个绑定合计 1048576 字节，一个绑定 128 个文件、根目录下 128 个绑定），装配时启动失败 |
 | `KERNEL_UNAVAILABLE_001` | 应用未就绪或正在停止（HTTP 503） |
-| `KERNEL_UNAVAILABLE_002` / `003` / `004` | 限流 / 并发上限 / 熔断拒绝 |
+| `KERNEL_UNAVAILABLE_002` / `003` / `004` | 限流 / 并发上限 / 熔断拒绝（HTTP 429 / 503 / 503，限流与熔断带 `Retry-After`） |
 | `KERNEL_UNAVAILABLE_005` | 周期健康探针失败或超时 |
 | `KERNEL_TIMEOUT_001` / `KERNEL_CANCELLED_001` | 超过截止时间（截止令牌已触发时下游抛出或写下的取消都报超时，调用方同时取消也一样）/ 截止时间到达之前调用方取消 |
 | `KERNEL_UNEXPECTED_001` | 调用期间的未处理异常 |

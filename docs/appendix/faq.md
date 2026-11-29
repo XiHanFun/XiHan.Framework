@@ -57,9 +57,9 @@
 
 应用还没有就绪或正在停止。看 `/health/startup` 与 `/health/ready` 响应里的 `state`（应用的聚合状态，探针不列各特性）；哪个特性没有就绪、启动失败的原因记录在启动日志里。
 
-### 返回 503 与 KERNEL_UNAVAILABLE_002、003 或 004
+### 返回 429 与 KERNEL_UNAVAILABLE_002，或 503 与 003、004
 
-分别是限流、并发上限与熔断拒绝，来自 `XiHan:Kernel:Resilience` 的配置。响应的 `details.retryAfter` 给出建议的重试秒数，见[弹性与限流](/common/resilience)。
+分别是限流、并发上限与熔断拒绝，来自 `XiHan:Kernel:Resilience` 的配置。限流是 429，另外两种是 503；限流与熔断的响应带 `Retry-After` 头，与 `details.retryAfter` 相同，给出建议的重试秒数，见[弹性与限流](/common/resilience)。
 
 ### Problem Details 的 detail 总是英文
 

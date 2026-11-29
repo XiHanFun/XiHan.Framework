@@ -56,7 +56,7 @@ Sequence  = 三位数字，域内唯一，发布后不复用
 
 示例：`PERSISTENCE_CONFLICT_001`、`SECURITY_DENIED_003`、`SHOP_NOTFOUND_001`。`ErrorCode.IsValid`、`ErrorCode.KindOf`、`ErrorCode.DomainOf` 解析与校验错误码，`ErrorCode.Validate` 不合法时抛出 `ArgumentException`。框架已登记的错误码以 XiHan Spec 的 `conventions/error-codes.md` 为准，各包参考页列出本包会返回的错误码。
 
-KIND 决定每种协议上的状态。三个宿主的映射都只看 KIND，应用自定义的域（如 `SHOP`）自动适用：
+KIND 决定每种协议上的状态。三个宿主的映射都按 KIND，应用自定义的域（如 `SHOP`）自动适用；HTTP 另有两处按错误码细分，见表里的 `DENIED` 与 `UNAVAILABLE`：
 
 | KIND | HTTP 状态 | gRPC 状态 | 命令行退出码 |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ KIND 决定每种协议上的状态。三个宿主的映射都只看 KIND，应�
 | `NOTFOUND` | 404 | `NotFound` | 3 |
 | `CONFLICT` | 409 | `Aborted` | 5 |
 | `DENIED` | 403；未认证 `SECURITY_DENIED_001` 与凭据无效 `SECURITY_DENIED_003` 为 401 并带 `WWW-Authenticate` 质询 | `PermissionDenied`；同样两个码为 `Unauthenticated` | 4 |
-| `UNAVAILABLE` | 503 | `Unavailable` | 6 |
+| `UNAVAILABLE` | 503；限流 `KERNEL_UNAVAILABLE_002` 为 429。详情带 `retryAfter` 时两者都写 `Retry-After` 头 | `Unavailable` | 6 |
 | `TIMEOUT` | 504 | `DeadlineExceeded` | 7 |
 | `CANCELLED` | 408 | `Cancelled` | 8 |
 | `UNEXPECTED` 与其他 | 500 | `Internal` | 1 |

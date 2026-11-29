@@ -155,7 +155,7 @@ curl -s -X POST "localhost:5000/orders/0f8fad5b-d9cb-469f-a165-70867728950e:canc
 
 ## 状态码与错误映射
 
-成功时 `create` 返回 201，其余动词返回 200，正文是响应类型的 JSON，`Content-Type: application/json; charset=utf-8`。失败时写 RFC 9457 Problem Details，状态码由错误码的 KIND 段决定（`ProblemResponse.StatusCodeFor`），对照表见[结果与错误处理](/web/errors#错误码)。`DENIED` 是 403，只有 `SECURITY_DENIED_001`（未认证）与 `SECURITY_DENIED_003`（凭据无效、过期或签名不符）是 401。
+成功时 `create` 返回 201，其余动词返回 200，正文是响应类型的 JSON，`Content-Type: application/json; charset=utf-8`。失败时写 RFC 9457 Problem Details，状态码由错误码的 KIND 段决定（`ProblemResponse.StatusCodeFor`），对照表见[结果与错误处理](/web/errors#错误码)。`DENIED` 是 403，只有 `SECURITY_DENIED_001`（未认证）与 `SECURITY_DENIED_003`（凭据无效、过期或签名不符）是 401。`UNAVAILABLE` 是 503，只有限流 `KERNEL_UNAVAILABLE_002` 是 429（调用方用超了额度，RFC 6585）；429 与 503 的错误详情带 `retryAfter`（秒）时写 `Retry-After` 头，带小数的向上取整。
 
 401 与 403 的分界按 RFC 6750：凭据无效是认证失败，客户端与网关据 401 刷新令牌或重新登录，据 403 判定越权。每个 401 都带 `WWW-Authenticate` 质询：
 

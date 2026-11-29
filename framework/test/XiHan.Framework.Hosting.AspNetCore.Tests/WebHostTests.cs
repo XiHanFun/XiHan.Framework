@@ -439,9 +439,61 @@ public sealed class WebHostTests
         Assert.Equal(403, ProblemResponse.StatusCodeFor(Error.Literal("ORDERS_DENIED_001", "x")));
         Assert.Equal(409, ProblemResponse.StatusCodeFor(Error.Literal("ORDERS_CONFLICT_001", "x")));
         Assert.Equal(503, ProblemResponse.StatusCodeFor(Error.Literal("ORDERS_UNAVAILABLE_001", "x")));
+        // 限流是调用方用超了额度：429（RFC 6585）；并发上限与熔断是服务端暂时接不住：仍是 503
+        Assert.Equal(429, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_UNAVAILABLE_002", "x")));
+        Assert.Equal(503, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_UNAVAILABLE_003", "x")));
+        Assert.Equal(503, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_UNAVAILABLE_004", "x")));
         Assert.Equal(504, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_TIMEOUT_001", "x")));
         Assert.Equal(500, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_HOSTING_004", "x")));
     }
+
+    [Fact]
+    public async Task RetryAfter_IsWrittenFromTheDetails_OnlyOn429And503()
+    {
+        var (app, client, _) = await StartAsync(beforeXiHan: static web =>
+        {
+            MapFailure(web, "/limited", Error.Literal("KERNEL_UNAVAILABLE_002", "Rate limited.", RetryAfter(7)));
+            MapFailure(web, "/open", Error.Literal("KERNEL_UNAVAILABLE_004", "Circuit open.", RetryAfter(30L)));
+            MapFailure(web, "/fraction", Error.Literal("ORDERS_UNAVAILABLE_001", "Busy.", RetryAfter(2.5d)));
+            MapFailure(web, "/plain", Error.Literal("ORDERS_UNAVAILABLE_001", "Busy."));
+            MapFailure(web, "/negative", Error.Literal("ORDERS_UNAVAILABLE_001", "Busy.", RetryAfter(-1)));
+            MapFailure(web, "/text", Error.Literal("ORDERS_UNAVAILABLE_001", "Busy.", RetryAfter("soon")));
+            MapFailure(web, "/conflict", Error.Literal("ORDERS_CONFLICT_001", "Taken.", RetryAfter(5)));
+        });
+        await using var _ = app;
+
+        var limited = await client.GetAsync("/limited");
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(7), limited.Headers.RetryAfter?.Delta);
+        var open = await client.GetAsync("/open");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, open.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(30), open.Headers.RetryAfter?.Delta);
+        // Retry-After 只能写整秒：不足一秒的部分向上取整，不让客户端提前重试
+        Assert.Equal(TimeSpan.FromSeconds(3), (await client.GetAsync("/fraction")).Headers.RetryAfter?.Delta);
+
+        // 没有、为负、不是数字的 retryAfter 不写头；429 与 503 之外的状态码即使带了也不写
+        foreach (var path in new[] { "/plain", "/negative", "/text", "/conflict" })
+        {
+            var response = await client.GetAsync(path);
+            Assert.Null(response.Headers.RetryAfter);
+            Assert.False(response.Headers.Contains("Retry-After"), path);
+        }
+    }
+
+    /// <summary>
+    /// 映射一个把调用结果设成给定失败的端点
+    /// </summary>
+    private static void MapFailure(WebApplication web, string pattern, Error error)
+        => web.MapGet(pattern, (HttpContext http) =>
+        {
+            http.FindXiHanContext().ValueOrThrow().SetOutcome(error);
+            return Results.Empty;
+        });
+
+    /// <summary>
+    /// 只带 <c>retryAfter</c> 的错误细节
+    /// </summary>
+    private static Dictionary<string, object?> RetryAfter(object? value) => new(StringComparer.Ordinal) { ["retryAfter"] = value };
 
     [Fact]
     public void AuthenticationChallenge_NamesTheRejectedScheme_OrEveryRegisteredScheme()

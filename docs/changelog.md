@@ -4,6 +4,10 @@
 
 ## 未发布
 
+::: warning 升级须知
+- 被限流的 HTTP 调用改为 429（以前 503）：按 503 识别限流的网关、监控与客户端改看 429 或 `Retry-After`
+:::
+
 ### 内核与原语
 
 - **新增** `BackgroundLoop`（Preview）管好常驻循环的停止信号、循环任务与停止等待：`Periodic` 按间隔逐个周期调用，`Continuous` 由执行体自己循环，周期抛出记日志后继续（ADR-0354）
@@ -12,6 +16,7 @@
 
 ### 宿主、协议与插件
 
+- **调整** 限流（`KERNEL_UNAVAILABLE_002`）的 HTTP 状态码由 503 改为 429；429 与 503 的错误详情带 `retryAfter` 时写 `Retry-After` 头，熔断也带上了（ADR-0360）
 - **修复** ASP.NET Core 宿主幂等回放的响应写不出时回 `KERNEL_UNEXPECTED_001` 的 Problem Details 并记一条 Error 日志，异常不再抛给 ASP.NET Core（ADR-0357）
 
 ### 持久化与消息
