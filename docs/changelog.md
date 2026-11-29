@@ -18,6 +18,10 @@
 
 - **修复** 雪花机器位的续约周期里漏出不是停止引起的取消时，续约循环不再悄悄停掉（ADR-0354）
 
+### 调度
+
+- **调整** Kubernetes 领导选举配置的 `Namespace` 不是 RFC 1123 标签时启动失败（`ArgumentException`），不再等到请求 API Server 时才失败；代码里给 `Namespace = ""` 的改为不给或给 `null`（ADR-0358）
+
 ## v5.0.0-rc.8（2026-11-29）
 
 ::: warning 候选版须知

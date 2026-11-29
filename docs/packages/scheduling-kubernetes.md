@@ -90,7 +90,7 @@ rules:
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `XiHan:Scheduling:Kubernetes:Lease` | DNS 标签 | `xihan-scheduler` | 调度器租约的 Lease 名 |
-| `XiHan:Scheduling:Kubernetes:Namespace` | 字符串 | 按 Pod 约定解析 | 命名空间 |
+| `XiHan:Scheduling:Kubernetes:Namespace` | RFC 1123 标签 | 按 Pod 约定解析 | 命名空间：小写字母、数字与连字符，首尾是字母或数字，至多 63 个字符；空白视为没配，不合文法时启动失败（`ArgumentException`，ADR-0358）；按 Pod 约定解析出的值不核对 |
 | `XiHan:Scheduling:Kubernetes:Holder` | 字符串 | 按 Pod 约定解析 | 持有者标识，写进 Lease 的 `holderIdentity`；空白视为没配，有孤立的代理项时启动失败（`ArgumentException`，ADR-0348）；按 Pod 约定解析出的值不核对 |
 | `XiHan:Scheduling:Kubernetes:ApiServer` | 绝对 URI | 按 Pod 约定解析 | API Server 地址 |
 | `XiHan:Scheduling:Kubernetes:TokenPath` | 路径 | `/var/run/secrets/kubernetes.io/serviceaccount/token` | ServiceAccount 令牌文件 |
@@ -100,7 +100,7 @@ rules:
 { "XiHan": { "Scheduling": { "Kubernetes": { "Lease": "orders-scheduler" } } } }
 ```
 
-租约的存活时间与资源名是引擎选项 `XiHan:Scheduling:LeaseTimeToLiveSeconds`（缺省 30）与 `XiHan:Scheduling:LeaseResource`（缺省 `scheduling.jobs`），见 [Scheduling.Abstractions](./scheduling-abstractions#配置)。`Lease` 不是 DNS 标签、`ApiServer` 不是绝对 URI 时启动抛 `ArgumentException`。
+租约的存活时间与资源名是引擎选项 `XiHan:Scheduling:LeaseTimeToLiveSeconds`（缺省 30）与 `XiHan:Scheduling:LeaseResource`（缺省 `scheduling.jobs`），见 [Scheduling.Abstractions](./scheduling-abstractions#配置)。`Lease` 不是 DNS 标签、`Namespace` 不是 RFC 1123 标签、`ApiServer` 不是绝对 URI 时启动抛 `ArgumentException`。
 
 ## 主要类型
 

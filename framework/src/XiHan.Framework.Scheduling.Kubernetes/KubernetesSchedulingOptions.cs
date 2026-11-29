@@ -52,9 +52,13 @@ public sealed partial record KubernetesSchedulingOptions
     /// 命名空间
     /// </summary>
     /// <remarks>
-    /// 为空时解析 ServiceAccount 挂载的 namespace 文件、环境变量 <c>POD_NAMESPACE</c>，最后 <c>default</c>
+    /// 为 <see langword="null"/> 时解析 ServiceAccount 挂载的 namespace 文件、环境变量 <c>POD_NAMESPACE</c>，最后 <c>default</c>。给出时必须是 RFC 1123 标签（小写字母、数字与连字符，首尾是字母或数字，至多 63 个字符），否则抛出 <see cref="ArgumentException"/>（ADR-0358）：它写进 Lease 的请求路径，不合文法的值到请求时才失败。按 Pod 约定解析出的值不核对
     /// </remarks>
-    public string? Namespace { get; init; }
+    public string? Namespace
+    {
+        get => field;
+        init => field = value is null || NamespaceLabel().IsMatch(value) ? value : throw new ArgumentException($"The namespace '{value}' must be an RFC 1123 DNS label.", nameof(value));
+    }
 
     /// <summary>
     /// 持有者标识
@@ -145,7 +149,8 @@ public sealed partial record KubernetesSchedulingOptions
     /// </summary>
     internal string ResolveNamespace()
     {
-        if (!string.IsNullOrWhiteSpace(Namespace))
+        // 给出的值在 init 时已按 RFC 1123 标签核对过，不会是空白
+        if (Namespace is not null)
         {
             return Namespace;
         }
@@ -212,6 +217,15 @@ public sealed partial record KubernetesSchedulingOptions
     /// </summary>
     [GeneratedRegex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?\\z")]
     private static partial Regex DnsLabel();
+
+    /// <summary>
+    /// 命名空间的 RFC 1123 标签
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="DnsLabel"/> 只差在可以以数字开头：Kubernetes 的命名空间按 RFC 1123 标签核对
+    /// </remarks>
+    [GeneratedRegex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\z")]
+    private static partial Regex NamespaceLabel();
 
     /// <summary>
     /// 打印成员，凭据以 <see cref="Redaction.Mask"/> 代替

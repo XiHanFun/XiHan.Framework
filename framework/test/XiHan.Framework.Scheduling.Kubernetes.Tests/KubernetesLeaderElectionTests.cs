@@ -117,6 +117,30 @@ public sealed class KubernetesLeaderElectionTests
     }
 
     [Fact]
+    public void Namespace_ThatIsNotAnRfc1123Label_IsRejected()
+    {
+        // Kubernetes 的命名空间是 RFC 1123 标签（ADR-0358）：修之前照收，孤立的代理项经 Uri.EscapeDataString 变成 %EF%BF%BD，到请求时才失败
+        foreach (var name in new[] { "Shop", "shop_1", "shop.prod", "-shop", "shop-", "shop\uD800", "", " ", new string('a', 64) })
+        {
+            var thrown = Assert.Throws<ArgumentException>(() => new KubernetesSchedulingOptions { Namespace = name });
+            Assert.Equal($"The namespace '{name}' must be an RFC 1123 DNS label. (Parameter 'value')", thrown.Message);
+        }
+
+        var configured = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["XiHan:Scheduling:Kubernetes:Namespace"] = "Shop" }).Build();
+        Assert.Throws<ArgumentException>(() => KubernetesSchedulingOptions.FromConfiguration(configured));
+
+        // 可以以数字开头（与 Lease 名不同）；配置里的空白照旧视为没配，按 Pod 约定解析
+        foreach (var name in new[] { "shop", "1shop", "a", "shop-prod-2", new string('a', 63) })
+        {
+            Assert.Equal(name, new KubernetesSchedulingOptions { Namespace = name }.ResolveNamespace());
+        }
+
+        var blank = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["XiHan:Scheduling:Kubernetes:Namespace"] = "  " }).Build();
+        Assert.Null(KubernetesSchedulingOptions.FromConfiguration(blank).Namespace);
+        Assert.Null(new KubernetesSchedulingOptions { Namespace = null }.Namespace);
+    }
+
+    [Fact]
     public async Task Holder_WithALoneSurrogate_IsRejected_AndAPairIsKept()
     {
         // RFC-0013「领导选举」（ADR-0348）：持有者标识写进 Lease 的 holderIdentity，JSON 写出器把孤立的代理项换成 U+FFFD，Lease 上看到的不是配置的持有者；修之前照收
