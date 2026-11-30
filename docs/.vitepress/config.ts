@@ -149,6 +149,7 @@ const chapters: Chapter[] = [
       ["gRPC", "grpc"],
       ["MCP", "mcp"],
       ["CloudEvents", "cloudevents"],
+      ["入站 Webhook", "webhooks"],
       ["命令行宿主", "command-line"],
     ],
   },
@@ -378,6 +379,7 @@ const packagesGroup: DefaultTheme.SidebarItem = {
         pkg("Protocols.Grpc", "protocols-grpc"),
         pkg("Protocols.Mcp", "protocols-mcp"),
         pkg("Protocols.CloudEvents", "protocols-cloudevents"),
+        pkg("Protocols.Webhooks", "protocols-webhooks"),
       ],
     },
     {

@@ -1,0 +1,12 @@
+{
+  "protocols.webhooks.receiver_unknown": "类型 '{kind}' 没有登记 Webhook 接收方。",
+  "protocols.webhooks.address_denied": "来源地址不允许投递类型 '{kind}' 的 Webhook。",
+  "protocols.webhooks.body_too_large": "类型 '{kind}' 的 Webhook 请求体超过 {max} 字节。",
+  "protocols.webhooks.signature_invalid": "类型 '{kind}' 的 Webhook 签名无效。",
+  "protocols.webhooks.store_unavailable": "类型 '{kind}' 的 Webhook 无法存下，没有处理。",
+  "protocols.webhooks.store_unreadable": "无法读取存下的 Webhook。",
+  "protocols.webhooks.deferred_full": "Webhook 的后台队列已满（{capacity}），类型 '{kind}' 的 Webhook 没有被接受。",
+  "protocols.webhooks.record_not_found": "找不到入站 Webhook '{id}'。",
+  "protocols.webhooks.replay_too_large": "不能一次重放 {count} 条 Webhook，上限是 {max}。",
+  "protocols.webhooks.receiver_failed": "类型 '{kind}' 的 Webhook 接收方在 '{stage}' 时出错。"
+}

@@ -758,6 +758,7 @@ const XiHan.Framework.Kernel.Pipeline.InvocationProtocols.Http = "http" -> strin
 const XiHan.Framework.Kernel.Pipeline.InvocationProtocols.Job = "job" -> string!
 const XiHan.Framework.Kernel.Pipeline.InvocationProtocols.Mcp = "mcp" -> string!
 const XiHan.Framework.Kernel.Pipeline.InvocationProtocols.Messaging = "messaging" -> string!
+const XiHan.Framework.Kernel.Pipeline.InvocationProtocols.Webhooks = "webhooks" -> string!
 const XiHan.Framework.Kernel.Pipeline.InvocationProtocols.Workflow = "workflow" -> string!
 const XiHan.Framework.Kernel.Pipeline.PipelineBuilder.AppOwner = "app" -> string!
 const XiHan.Framework.Kernel.Plugins.PluginPermissions.BindingPrefix = "binding:" -> string!

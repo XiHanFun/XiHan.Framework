@@ -1125,6 +1125,21 @@
       ]
     },
     {
+      "id": "XiHan.Framework.Protocols.Webhooks",
+      "ring": "5",
+      "summary": "入站 Webhook：第三方回调按接收方验签后以服务身份调用内部操作，按对方格式应答，报文可存下与重放",
+      "description": "曦寒框架入站 Webhook 协议适配器",
+      "references": [
+        "XiHan.Framework.Kernel",
+        "XiHan.Framework.Hosting.AspNetCore",
+        "XiHan.Framework.Localization.Abstractions"
+      ],
+      "dependencies": [],
+      "frameworkReferences": [
+        "Microsoft.AspNetCore.App"
+      ]
+    },
+    {
       "id": "XiHan.Framework.Scheduling.Abstractions",
       "ring": "2",
       "summary": "调度契约与引擎：作业与触发器、计划（间隔 / Quartz 文法 cron / 一次 / 手动，起止窗口与日历）、misfire 策略、经管道的派发、作业存储契约 `IJobStore`、集群分发引擎 `JobSchedulerEngine`（抢占、独占、失联恢复、历史）、租约式领导选举",
@@ -2548,6 +2563,30 @@
       ],
       "bindings": [],
       "config": "XiHan:Protocols:Mcp",
+      "pipeline": [],
+      "operations": [],
+      "permissions": [],
+      "health": []
+    },
+    {
+      "type": "XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature",
+      "package": "XiHan.Framework.Protocols.Webhooks",
+      "id": "xihan.protocols.webhooks",
+      "kind": "protocol",
+      "role": "provider",
+      "stability": "preview",
+      "provides": [
+        "protocols.webhooks@1"
+      ],
+      "requires": [
+        {
+          "id": "kernel.hosting",
+          "version": 1,
+          "optional": false
+        }
+      ],
+      "bindings": [],
+      "config": "XiHan:Protocols:Webhooks",
       "pipeline": [],
       "operations": [],
       "permissions": [],

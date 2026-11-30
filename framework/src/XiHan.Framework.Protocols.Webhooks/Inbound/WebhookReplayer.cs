@@ -1,0 +1,144 @@
+// Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
+// See the LICENSE file in the project root for full license text.
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using XiHan.Framework.Primitives;
+using XiHan.Framework.Protocols.Webhooks.Storage;
+
+namespace XiHan.Framework.Protocols.Webhooks.Inbound;
+
+/// <summary>
+/// 按存储的标识重放入站报文
+/// </summary>
+/// <remarks>
+/// 用存下的原始报文再走一遍接收方：重新验签，通过后派发并以服务身份调用操作，验签与处理结果都回写存储（<c>spec/protocol/webhooks.md</c>「重放」）。处理方必须幂等。单例，由 <see cref="WebhooksProtocolFeature"/> 登记
+/// </remarks>
+[ApiLevel(Stability.Preview, "5.0")]
+public sealed partial class WebhookReplayer
+{
+    /// <summary>
+    /// 共用的处理流程
+    /// </summary>
+    private readonly WebhookProcessor _processor;
+
+    /// <summary>
+    /// 日志器
+    /// </summary>
+    private readonly ILogger _logger;
+
+    /// <summary>
+    /// 创建
+    /// </summary>
+    internal WebhookReplayer(WebhookProcessor processor, ILoggerFactory loggerFactory)
+    {
+        _processor = processor ?? throw new ArgumentNullException(nameof(processor));
+        _logger = (loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory))).CreateLogger<WebhookReplayer>();
+    }
+
+    /// <summary>
+    /// 重放一批报文
+    /// </summary>
+    /// <remarks>
+    /// 批量优先：逐项给出结果，顺序同入参首次出现的顺序，重复的标识只处理一次，空集合返回空结果。去重后超过 <see cref="WebhooksProtocolOptions.MaxReplayBatchSize"/> 即整次失败 <see cref="WebhooksErrors.ReplayTooLarge"/>，存储读不出即整次失败 <see cref="WebhooksErrors.StoreUnavailable"/>，都一项也不处理。逐项依次处理，一项失败不影响其余；取消在两项之间生效，已处理的照常回写，以 <see cref="OperationCanceledException"/> 结束
+    /// </remarks>
+    /// <param name="ids">报文标识</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <exception cref="ArgumentException"><paramref name="ids"/> 里有空或空白的标识</exception>
+    public async ValueTask<Result<IReadOnlyList<WebhookReplayResult>>> ReplayAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var distinct = new List<string>(ids.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                throw new ArgumentException("Webhook IDs to replay must not be null, empty or whitespace.", nameof(ids));
+            }
+
+            if (seen.Add(id))
+            {
+                distinct.Add(id);
+            }
+        }
+
+        if (distinct.Count == 0)
+        {
+            return Result.Success<IReadOnlyList<WebhookReplayResult>>([]);
+        }
+
+        var max = _processor.Options.MaxReplayBatchSize;
+        if (distinct.Count > max)
+        {
+            return Error.Validation(WebhooksErrors.ReplayTooLarge, WebhooksMessages.ReplayTooLarge, MessageArguments.Of(("count", distinct.Count), ("max", max)));
+        }
+
+        // 一次批量取出全部报文，不逐项读存储
+        Dictionary<string, InboundWebhookRecord> records;
+        await using (var lookup = _processor.CreateScope())
+        {
+            try
+            {
+                var found = await lookup.ServiceProvider.GetRequiredService<IInboundWebhookStore>().FindManyAsync(distinct, cancellationToken).ConfigureAwait(false);
+                records = new Dictionary<string, InboundWebhookRecord>(StringComparer.Ordinal);
+                foreach (var record in found)
+                {
+                    records[record.Webhook.Id] = record;
+                }
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                LogFindFailed(_logger, exception, distinct.Count);
+                return Error.Unavailable(WebhooksErrors.StoreUnavailable, WebhooksMessages.StoreUnreadable);
+            }
+        }
+
+        var results = new List<WebhookReplayResult>(distinct.Count);
+        foreach (var id in distinct)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            results.Add(await ReplayOneAsync(id, records, cancellationToken).ConfigureAwait(false));
+        }
+
+        return Result.Success<IReadOnlyList<WebhookReplayResult>>(results);
+    }
+
+    /// <summary>
+    /// 重放一项
+    /// </summary>
+    /// <remarks>
+    /// 新作用域里解析接收方；处理的次数在存储记下的上一次之上加 1
+    /// </remarks>
+    private async ValueTask<WebhookReplayResult> ReplayOneAsync(string id, Dictionary<string, InboundWebhookRecord> records, CancellationToken cancellationToken)
+    {
+        if (!records.TryGetValue(id, out var record))
+        {
+            return new WebhookReplayResult { Id = id, Outcome = Error.NotFound(WebhooksErrors.RecordNotFound, WebhooksMessages.RecordNotFound, MessageArguments.Of(("id", id))) };
+        }
+
+        var webhook = record.Webhook;
+        if (!_processor.Receivers.Find(webhook.Kind).TryGetValue(out var registration))
+        {
+            return new WebhookReplayResult { Id = id, Outcome = Error.NotFound(WebhooksErrors.ReceiverUnknown, WebhooksMessages.ReceiverUnknown, MessageArguments.Of(("kind", webhook.Kind))) };
+        }
+
+        await using var scope = _processor.CreateScope();
+        var receiver = registration.Resolve(scope.ServiceProvider);
+        var verified = await _processor.VerifyAsync(scope.ServiceProvider, receiver, webhook, cancellationToken).ConfigureAwait(false);
+        if (verified.IsFailure)
+        {
+            return new WebhookReplayResult { Id = id, Outcome = verified };
+        }
+
+        var attempt = (record.Processing?.Attempt ?? 0) + 1;
+        var processed = await _processor.ProcessAsync(scope.ServiceProvider, receiver, webhook, attempt, live: false, cancellationToken).ConfigureAwait(false);
+        return new WebhookReplayResult { Id = id, Outcome = processed.Result.Outcome, BusinessKey = processed.Result.BusinessKey };
+    }
+
+    /// <summary>
+    /// 记录重放时存储读不出报文
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Error, Message = "The webhook store could not read {Count} webhooks to replay.")]
+    private static partial void LogFindFailed(ILogger logger, Exception exception, int count);
+}

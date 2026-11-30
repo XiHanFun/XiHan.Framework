@@ -186,6 +186,7 @@ SDK 仓库按 `framework-sdk-<语言>` 命名（ADR-0010）。除 .NET 参考实
 | [0022](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0022-ai.md) | AI：聊天、嵌入、工具与知识 | 2026-11-27 修订：文档 ID 不含孤立的代理项；2026-11-24 修订：提示词模板的渲染、工具名的文法与超长时的前缀写明，固定窗口分块按码位计并去掉每块首尾的空白；参考实现 `AI.Abstractions`、`AI.OpenAI`、`AI.VectorData`，套件 `AI.Conformance` |
 | [0023](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0023-observability.md) | 可观测性：导出与运行信息 | 2026-11-27 修订：服务名不含孤立的代理项；同日写明：「内核的遥测」第 3 条的结果以调用方拿到的为准，XGI 入口在管道之后写不出响应时 `xihan.invoke` 状态 Error、说明 `KERNEL_UNEXPECTED_001`，`xihan.outcome` 与两个指标记 `failure`，.NET 的 Span 与耗时包括编码；2026-11-24 修订：新增「内核的遥测」：Span `xihan.invoke` 与 `xihan.plugin.invoke`、计数器与直方图，标签 `xihan.operation` 只取登记表里的操作 ID；「平台读取路径」逐条写明 Linux 与 Windows 各项的取法；参考实现 `Observability.Abstractions`、`Observability.Host`、`Observability.OpenTelemetry`；运行信息不启动外部命令，取不到的项见正文 |
 | [0024](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0024-versions-and-profiles.md) | 规范的版本与一致性档 | 2026-11-24 修订：新增「规范用语」，定义在 `conventions/normative-language.md`；档表 `conformance/profiles.json`，由 `tools/speccheck` 与 conformance 模块的测试核对；.NET 由架构测试 `SpecVectorCoverageTests` 按认领的档核对向量 |
+| [0025](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0025-webhooks.md) | 入站 Webhook 协议适配 | 2026-11-30 新增：第三方回调按接收方类型进来，存下、验签后以服务身份调用内部操作并按对方格式应答，两种处理方式与按标识批量重放；规范 `protocol/webhooks.md`；参考实现 `Protocols.Webhooks` |
 
 ## 下一步
 

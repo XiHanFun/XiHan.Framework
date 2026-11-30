@@ -8,7 +8,7 @@
 XiHan.Framework.Primitives | Kernel[.Analyzers|.Generators] | Domain | Testing | Cli
 XiHan.Framework.<子系统>.<Abstractions|Conformance|Generators|机制|技术>
 XiHan.Framework.Hosting.<AspNetCore|CommandLine>
-XiHan.Framework.Protocols.<Http|Grpc|Mcp|CloudEvents>
+XiHan.Framework.Protocols.<Http|Grpc|Mcp|CloudEvents|Webhooks>
 XiHan.Framework.Plugins.<InProcess|OutOfProcess|Wasm>
 XiHan.Framework.Profiles.<Minimal|Standard|Full>
 ```

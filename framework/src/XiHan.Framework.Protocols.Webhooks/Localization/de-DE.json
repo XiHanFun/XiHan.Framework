@@ -1,0 +1,12 @@
+{
+  "protocols.webhooks.receiver_unknown": "Für die Art '{kind}' ist kein Webhook-Empfänger registriert.",
+  "protocols.webhooks.address_denied": "Die Quelladresse darf keine Webhooks der Art '{kind}' zustellen.",
+  "protocols.webhooks.body_too_large": "Der Anfragetext des Webhooks der Art '{kind}' ist größer als {max} Bytes.",
+  "protocols.webhooks.signature_invalid": "Die Signatur des Webhooks der Art '{kind}' ist ungültig.",
+  "protocols.webhooks.store_unavailable": "Der Webhook der Art '{kind}' konnte nicht gespeichert werden und wurde nicht verarbeitet.",
+  "protocols.webhooks.store_unreadable": "Die gespeicherten Webhooks konnten nicht gelesen werden.",
+  "protocols.webhooks.deferred_full": "Die Hintergrundwarteschlange für Webhooks ist voll ({capacity}); der Webhook der Art '{kind}' wurde nicht angenommen.",
+  "protocols.webhooks.record_not_found": "Eingehender Webhook '{id}' wurde nicht gefunden.",
+  "protocols.webhooks.replay_too_large": "{count} Webhooks können nicht auf einmal erneut ausgeführt werden; die Grenze ist {max}.",
+  "protocols.webhooks.receiver_failed": "Der Webhook-Empfänger der Art '{kind}' ist bei '{stage}' fehlgeschlagen."
+}

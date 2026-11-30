@@ -45,4 +45,12 @@ public static class InvocationProtocols
     /// 工作流活动的一次执行
     /// </summary>
     public const string Workflow = "workflow";
+
+    /// <summary>
+    /// 入站 Webhook 以服务身份调用的内部操作
+    /// </summary>
+    /// <remarks>
+    /// 请求目标是接收方类型；请求内的调用带来源地址与 User-Agent，后台处理与重放没有（RFC-0025，ADR-0368）
+    /// </remarks>
+    public const string Webhooks = "webhooks";
 }

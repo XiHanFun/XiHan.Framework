@@ -25,7 +25,7 @@ internal static partial class PackageGrammar
     {
         ["Kernel"] = ["Analyzers", "Generators"],
         ["Hosting"] = ["AspNetCore", "CommandLine"],
-        ["Protocols"] = ["Http", "Grpc", "Mcp", "CloudEvents"],
+        ["Protocols"] = ["Http", "Grpc", "Mcp", "CloudEvents", "Webhooks"],
         ["Plugins"] = ["InProcess", "OutOfProcess", "Wasm", "Protocol", "Conformance"],
         ["Profiles"] = ["Minimal", "Standard", "Full"],
     };

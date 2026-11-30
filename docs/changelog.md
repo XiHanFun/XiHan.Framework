@@ -29,6 +29,7 @@
 
 ### 宿主、协议与插件
 
+- **新增** 入站 Webhook 协议适配器 `Protocols.Webhooks`（Preview）：第三方回调按 `services.AddWebhookReceiver<T>(kind)` 登记的接收方进来，`MapXiHanWebhooks()` 映射 `/webhooks/{kind}`，原始报文先进存储钩子 `IInboundWebhookStore`（缺省有上限的内存环形缓冲）再验签，验过以服务身份经完整管道调用内部操作并按对方格式应答；`Dispatch` 与 `Defer` 两种处理方式，`WebhookReplayer` 按标识批量重放；内核 `InvocationProtocols.Webhooks`（ADR-0368）
 - **新增** 为运行期才加载的插件预先订阅主题：`AddOutOfProcessPluginSubscription` / `AddWasmPluginSubscription`（Preview）；`PluginStatus.Subscriptions` 带上插件握手声明的订阅（ADR-0363）
 - **调整** 配置阶段之后才登记的插件，握手里宿主没订阅的主题在登记时记一条列出主题与方式的警告；以前运行期 `LoadAsync` 不记，重试成功那一路说「重启后生效」（ADR-0363）
 - **修复** 宿主调用插件时元数据里的 `xihan.principal` 取认证过的主体 ID：以前只复制 Baggage，经 HTTP、gRPC、MCP 认证的调用到了插件不带主体，插件不知道调用方是谁；进程外与 Wasm 插件都是（ADR-0362）

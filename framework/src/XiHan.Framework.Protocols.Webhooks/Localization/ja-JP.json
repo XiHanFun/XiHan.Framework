@@ -1,0 +1,12 @@
+{
+  "protocols.webhooks.receiver_unknown": "種類 '{kind}' の Webhook 受信者が登録されていません。",
+  "protocols.webhooks.address_denied": "送信元アドレスは種類 '{kind}' の Webhook を送信できません。",
+  "protocols.webhooks.body_too_large": "種類 '{kind}' の Webhook のリクエスト本文が {max} バイトを超えています。",
+  "protocols.webhooks.signature_invalid": "種類 '{kind}' の Webhook の署名が無効です。",
+  "protocols.webhooks.store_unavailable": "種類 '{kind}' の Webhook を保存できなかったため、処理していません。",
+  "protocols.webhooks.store_unreadable": "保存された Webhook を読み取れませんでした。",
+  "protocols.webhooks.deferred_full": "Webhook のバックグラウンドキューが満杯です（{capacity}）。種類 '{kind}' の Webhook は受け付けられませんでした。",
+  "protocols.webhooks.record_not_found": "受信 Webhook '{id}' が見つかりません。",
+  "protocols.webhooks.replay_too_large": "{count} 件の Webhook を一度に再実行できません。上限は {max} です。",
+  "protocols.webhooks.receiver_failed": "種類 '{kind}' の Webhook 受信者が '{stage}' で失敗しました。"
+}

@@ -1,0 +1,39 @@
+// Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
+// See the LICENSE file in the project root for full license text.
+
+using System.Collections.Frozen;
+using XiHan.Framework.Primitives;
+
+namespace XiHan.Framework.Protocols.Webhooks.Receivers;
+
+/// <summary>
+/// 类型到接收方的登记表
+/// </summary>
+/// <remarks>
+/// 容器建好后第一次解析时由全部 <see cref="WebhookReceiverRegistration"/> 建成，之后只读；同一类型只能登记一次，在登记时就已核对
+/// </remarks>
+internal sealed class WebhookReceiverTable
+{
+    /// <summary>
+    /// 类型到登记
+    /// </summary>
+    private readonly FrozenDictionary<string, WebhookReceiverRegistration> _registrations;
+
+    /// <summary>
+    /// 创建
+    /// </summary>
+    public WebhookReceiverTable(IEnumerable<WebhookReceiverRegistration> registrations)
+    {
+        ArgumentNullException.ThrowIfNull(registrations);
+        _registrations = registrations.ToFrozenDictionary(static r => r.Kind, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// 取类型登记的接收方
+    /// </summary>
+    /// <remarks>
+    /// 没有登记时无值
+    /// </remarks>
+    public Maybe<WebhookReceiverRegistration> Find(string kind)
+        => _registrations.TryGetValue(kind, out var registration) ? Maybe.Some(registration) : Maybe.None<WebhookReceiverRegistration>();
+}

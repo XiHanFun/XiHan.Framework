@@ -1800,6 +1800,37 @@
       ]
     },
     {
+      "section": "XiHan:Protocols:Webhooks",
+      "options": "XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions",
+      "package": "XiHan.Framework.Protocols.Webhooks",
+      "keys": [
+        {
+          "key": "StoreCapacity",
+          "type": "integer",
+          "default": "1000",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "summary": "缺省内存存储保留的入站报文条数，满了淘汰最早的一条；应用替换了存储时不起作用"
+        },
+        {
+          "key": "DeferredCapacity",
+          "type": "integer",
+          "default": "1000",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "summary": "先存后应答（Defer）方式的后台队列容量，满了按失败应答，处理结果为 PROTOCOLS_UNAVAILABLE_004"
+        },
+        {
+          "key": "MaxReplayBatchSize",
+          "type": "integer",
+          "default": "100",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "summary": "一次重放的标识数上限（去重后），超过为 PROTOCOLS_VALIDATION_018"
+        }
+      ]
+    },
+    {
       "section": "XiHan:Protocols:Grpc",
       "options": "XiHan.Framework.Protocols.Grpc.GrpcProtocolOptions",
       "package": "XiHan.Framework.Protocols.Grpc",

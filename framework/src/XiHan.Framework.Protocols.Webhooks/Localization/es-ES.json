@@ -1,0 +1,12 @@
+{
+  "protocols.webhooks.receiver_unknown": "No hay ningún receptor de webhooks registrado para el tipo '{kind}'.",
+  "protocols.webhooks.address_denied": "La dirección de origen no puede entregar webhooks del tipo '{kind}'.",
+  "protocols.webhooks.body_too_large": "El cuerpo de la solicitud del webhook del tipo '{kind}' supera los {max} bytes.",
+  "protocols.webhooks.signature_invalid": "La firma del webhook del tipo '{kind}' no es válida.",
+  "protocols.webhooks.store_unavailable": "No se pudo guardar el webhook del tipo '{kind}'; no se ha procesado.",
+  "protocols.webhooks.store_unreadable": "No se pudieron leer los webhooks guardados.",
+  "protocols.webhooks.deferred_full": "La cola en segundo plano de webhooks está llena ({capacity}); no se aceptó el webhook del tipo '{kind}'.",
+  "protocols.webhooks.record_not_found": "No se encontró el webhook entrante '{id}'.",
+  "protocols.webhooks.replay_too_large": "No se pueden reproducir {count} webhooks a la vez; el límite es {max}.",
+  "protocols.webhooks.receiver_failed": "El receptor de webhooks del tipo '{kind}' falló durante '{stage}'."
+}

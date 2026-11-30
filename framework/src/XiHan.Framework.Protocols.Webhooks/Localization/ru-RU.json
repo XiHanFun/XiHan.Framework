@@ -1,0 +1,12 @@
+{
+  "protocols.webhooks.receiver_unknown": "Для типа '{kind}' не зарегистрирован получатель веб-хуков.",
+  "protocols.webhooks.address_denied": "С исходного адреса нельзя доставлять веб-хуки типа '{kind}'.",
+  "protocols.webhooks.body_too_large": "Тело запроса веб-хука типа '{kind}' больше {max} байт.",
+  "protocols.webhooks.signature_invalid": "Подпись веб-хука типа '{kind}' недействительна.",
+  "protocols.webhooks.store_unavailable": "Не удалось сохранить веб-хук типа '{kind}'; он не обработан.",
+  "protocols.webhooks.store_unreadable": "Не удалось прочитать сохранённые веб-хуки.",
+  "protocols.webhooks.deferred_full": "Фоновая очередь веб-хуков заполнена ({capacity}); веб-хук типа '{kind}' не принят.",
+  "protocols.webhooks.record_not_found": "Входящий веб-хук '{id}' не найден.",
+  "protocols.webhooks.replay_too_large": "Нельзя повторно обработать {count} веб-хуков за раз; предел — {max}.",
+  "protocols.webhooks.receiver_failed": "Получатель веб-хуков типа '{kind}' завершился ошибкой на этапе '{stage}'."
+}

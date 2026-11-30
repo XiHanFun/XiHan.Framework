@@ -190,6 +190,7 @@ builder.Services.AddOptions<BannerOptions>()
 | `XiHan:Protocols:Grpc` | [Protocols.Grpc](/packages/protocols-grpc) | proto 包名与按操作的方法名覆盖 |
 | `XiHan:Protocols:Mcp` | [Protocols.Mcp](/packages/protocols-mcp) | 服务端名字、版本、说明与按操作的 tool 名覆盖 |
 | `XiHan:Protocols:CloudEvents` | [Protocols.CloudEvents](/packages/protocols-cloudevents) | 入站与出站开关、事件类型到主题、主题到 Webhook |
+| `XiHan:Protocols:Webhooks` | [Protocols.Webhooks](/packages/protocols-webhooks) | 缺省内存存储与后台队列的容量、一次重放的上限 |
 | `XiHan:Plugins:OutOfProcess` | [Plugins.OutOfProcess](/packages/plugins-outofprocess) | 插件目录、授予、握手与启停超时、健康与重启限制 |
 | `XiHan:Plugins:Wasm` | [Plugins.Wasm](/packages/plugins-wasm) | 插件目录、授予、挂载、内存与栈上限、调用超时 |
 
