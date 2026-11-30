@@ -25,7 +25,7 @@ namespace XiHan.Framework.Workflow.Database;
 /// 数据库工作流特性（<c>role: provider</c>）
 /// </summary>
 /// <remarks>
-/// 提供 <c>workflow.execution@1</c>，依赖 <c>persistence.relational@1</c>——定义、实例、节点实例与书签在调用方的工作单元里经仓储读写（随业务提交或回滚），按分区落表：租户的记录实现 <c>IMultiTenant</c>、随租户分库，平台的记录在平台库；实例锁与轮询领导权以平台库里的租约行实现，应用进入服务状态后由持有领导权的节点逐个分区（平台与租户目录里启用的租户）轮询到期书签。可选依赖 <c>multitenancy.context@1</c>：装配了多租户时轮询器从它的租户目录取租户。装配后顶替默认的内存工作流。健康项 <see cref="HealthName"/> 按 <see cref="DatabaseWorkflowOptions.HealthProbeInterval"/> 周期读一次轮询领导权的租约行，租约表不可达时条目 Degraded
+/// 提供 <c>workflow.execution@1</c>，依赖 <c>persistence.relational@1</c>——定义、实例、节点实例与书签在调用方的工作单元里经仓储读写（随业务提交或回滚），按分区落表：租户的记录实现 <c>IMultiTenant</c>、随租户分库，平台的记录在平台库；实例锁与轮询领导权以平台库里的租约行实现，应用进入服务状态后由持有领导权的节点逐个分区（平台与租户目录里启用的租户）轮询到期书签，没有 worker 角色的节点不轮询、不拿领导权（ADR-0370）。可选依赖 <c>multitenancy.context@1</c>：装配了多租户时轮询器从它的租户目录取租户。装配后顶替默认的内存工作流。健康项 <see cref="HealthName"/> 按 <see cref="DatabaseWorkflowOptions.HealthProbeInterval"/> 周期读一次轮询领导权的租约行，租约表不可达时条目 Degraded
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed class DatabaseWorkflowFeature : IHostedFeature

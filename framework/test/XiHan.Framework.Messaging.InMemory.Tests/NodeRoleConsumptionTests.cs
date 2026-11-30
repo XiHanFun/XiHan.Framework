@@ -6,8 +6,12 @@ using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Messaging.Abstractions;
 using XiHan.Framework.Messaging.Abstractions.Envelopes;
 using XiHan.Framework.Messaging.Abstractions.Handlers;
+using XiHan.Framework.Messaging.Abstractions.Outbox;
 using XiHan.Framework.Messaging.Abstractions.Publishing;
 using XiHan.Framework.Messaging.Conformance;
+using XiHan.Framework.Persistence.Abstractions.Queries;
+using XiHan.Framework.Persistence.Abstractions.Repositories;
+using XiHan.Framework.Persistence.InMemory;
 using XiHan.Framework.Testing;
 
 namespace XiHan.Framework.Messaging.InMemory.Tests;
@@ -16,7 +20,7 @@ namespace XiHan.Framework.Messaging.InMemory.Tests;
 /// 按节点角色消费消息
 /// </summary>
 /// <remarks>
-/// 没有 worker 角色的节点不消费消息、发布照常（RFC-0009「投递」第 8 条，ADR-0370）
+/// 没有 worker 角色的节点不消费消息、发布照常，发件箱的投递循环属于发布、照常运行（RFC-0009「投递」第 8 条，ADR-0370）
 /// </remarks>
 public sealed class NodeRoleConsumptionTests
 {
@@ -52,6 +56,38 @@ public sealed class NodeRoleConsumptionTests
     }
 
     [Fact]
+    public async Task HttpOnlyNode_StillDeliversItsOutbox_ButConsumesNothing()
+    {
+        var log = new DeliveryLog();
+        await using var host = await TestHost.StartAsync(
+            static b => b.UseFeature<InMemoryPersistenceFeature>().UseFeature<InMemoryMessagingFeature>().UseFeature<OutboxFeature>(),
+            [new("XiHan:Hosting:Roles:0", NodeRoles.Http), new("XiHan:Messaging:Outbox:PollIntervalSeconds", "0.05")],
+            services =>
+            {
+                services.AddSingleton(log);
+                services.AddMessageHandler<RecordingHandler>(Topic);
+                services.AddMessageHandler<RecordingHandler>(Topic, SubscriptionMode.Broadcast);
+            });
+        var broker = host.Services.GetRequiredService<InMemoryMessageBroker>();
+
+        // 在工作单元里发布：消息先进发件箱表，由投递循环发给代理
+        (await host.InvokeAsync(async ctx =>
+        {
+            Assert.IsType<OutboxPublisher>(ctx.Services.GetRequiredService<IMessagePublisher>());
+            (await ctx.Services.GetRequiredService<IMessagePublisher>().PublishAsync(Topic, Envelope("outboxed"), ctx.CancellationToken)).ThrowIfFailure();
+        })).ThrowIfFailure();
+
+        // 投递循环把它发给了代理：竞争与广播各一份排在队列里，本节点不消费
+        Assert.True(SpinWait.SpinUntil(() => broker.QueuedCount(Topic) == 2, TimeSpan.FromSeconds(10)), "The outbox loop must publish on a node without the worker role.");
+        var row = await WaitDispatchedAsync(host);
+        Assert.Equal(1, row.Attempts);
+        Assert.Null(row.LastError);
+        await Task.Delay(300);
+        Assert.Empty(log.All);
+        Assert.Equal(0, broker.DeliveredCount(Topic));
+    }
+
+    [Fact]
     public async Task WorkerNode_ConsumesAsBefore()
     {
         var log = new DeliveryLog();
@@ -62,6 +98,33 @@ public sealed class NodeRoleConsumptionTests
 
         await log.WaitAsync(static r => r.Delivery.Envelope.Id == "1", 2, TimeSpan.FromSeconds(10));
         Assert.Equal(2, broker.DeliveredCount(Topic));
+    }
+
+    /// <summary>
+    /// 等发件箱里唯一的一行记下投递时间
+    /// </summary>
+    /// <remarks>
+    /// 投递循环先发布、再在同一轮的工作单元里写回投递时间；10 秒真实时间只是防止用例挂死的上限
+    /// </remarks>
+    private static async Task<OutboxMessage> WaitDispatchedAsync(TestHost host)
+    {
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
+        while (true)
+        {
+            OutboxMessage? row = null;
+            (await host.InvokeAsync(async ctx =>
+            {
+                var rows = await ctx.Services.GetRequiredService<IRepository<OutboxMessage, Guid>>().ListAsync(EntityQuery.All<OutboxMessage>(), ctx.CancellationToken);
+                row = Assert.Single(rows);
+            })).ThrowIfFailure();
+            if (row?.DispatchedAt is not null)
+            {
+                return row;
+            }
+
+            Assert.True(DateTimeOffset.UtcNow < deadline, "The outbox row was not marked as dispatched.");
+            await Task.Delay(50);
+        }
     }
 
     /// <summary>

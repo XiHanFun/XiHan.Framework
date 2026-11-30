@@ -15,7 +15,8 @@ namespace XiHan.Framework.Workflow.Abstractions.Engine;
 /// 到期书签轮询
 /// </summary>
 /// <remarks>
-/// 覆盖平台与每个租户的分区：每个周期从租户目录（<see cref="ITenantStore"/>，装配了多租户时）取启用的租户，逐个分区取到期书签，合并后按到期时间取一批，逐条在以书签租户开的调用里经引擎恢复——每次恢复一个事务，Tenant 阶段为它绑定租户的分片；实例不在运行中的把到期时间后推 <see cref="WorkflowOptions.NotResumableBackoff"/>。停用的租户不轮询，它的到期书签等重新启用后再接续；新租户在它进入租户目录后的下一个周期纳入。Provider 的特性启动时就起循环，但每个周期（<see cref="RunCycleAsync"/>）先看应用是否在服务状态：启动中与排空中管道不接受调用，这时的周期什么也不做、不记日志；周期开始之后才离开服务状态的，某个分区的调用失败时发现应用已不在服务状态，就停下这个周期，剩下的分区不再调用、不记告警。多实例部署时由 Provider 保证只有一个节点在轮询
+/// 覆盖平台与每个租户的分区：每个周期从租户目录（<see cref="ITenantStore"/>，装配了多租户时）取启用的租户，逐个分区取到期书签，合并后按到期时间取一批，逐条在以书签租户开的调用里经引擎恢复——每次恢复一个事务，Tenant 阶段为它绑定租户的分片；实例不在运行中的把到期时间后推 <see cref="WorkflowOptions.NotResumableBackoff"/>。停用的租户不轮询，它的到期书签等重新启用后再接续；新租户在它进入租户目录后的下一个周期纳入。Provider 的特性启动时就起循环，但每个周期（<see cref="RunCycleAsync"/>）先看应用是否在服务状态：启动中与排空中管道不接受调用，这时的周期什么也不做、不记日志；周期开始之后才离开服务状态的，某个分区的调用失败时发现应用已不在服务状态，就停下这个周期，剩下的分区不再调用、不记告警。多实例部署时由 Provider 保证只有一个节点在轮询。
+/// 本节点没有 <see cref="NodeRoles.Worker"/> 角色时不起循环、周期什么也不做；手动调用的 <see cref="PollOnceAsync"/> 与 <see cref="HousekeepAsync(CancellationToken)"/> 不看角色（RFC-0021「能力」，ADR-0370）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed partial class DueBookmarkPoller : IDisposable
@@ -87,12 +88,22 @@ public sealed partial class DueBookmarkPoller : IDisposable
     /// <summary>
     /// 启动循环：每 <paramref name="interval"/> 执行一个周期（<see cref="RunCycleAsync"/>），每次最多恢复 <paramref name="batchSize"/> 条
     /// </summary>
+    /// <remarks>
+    /// 本节点没有 <see cref="NodeRoles.Worker"/> 角色时不起循环，记一条 Information（ADR-0370）
+    /// </remarks>
     public Task StartAsync(TimeSpan interval, int batchSize, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
         if (_loop is not null)
         {
+            return Task.CompletedTask;
+        }
+
+        // 到期书签的推进是后台工作：只在 worker 节点上轮询，其余节点的到期书签留给 worker 节点
+        if (!IsWorker)
+        {
+            LogNotWorker(_logger);
             return Task.CompletedTask;
         }
 
@@ -124,10 +135,16 @@ public sealed partial class DueBookmarkPoller : IDisposable
     /// 一个周期：轮询一次，到了维护周期再按保留期清理
     /// </summary>
     /// <remarks>
-    /// Provider 自己驱动循环时（例如先判定轮询领导权）每个周期调用它。应用不在服务状态（启动中、排空中）时直接返回 0，不轮询、不清理、不记日志。周期中途离开服务状态（排空在扫描、恢复或清理进行中开始）时，下一个失败的分区调用就让周期停下：不再调用剩下的分区，这些失败不记告警。返回成功恢复的书签数
+    /// Provider 自己驱动循环时（例如先判定轮询领导权）每个周期调用它。本节点没有 <see cref="NodeRoles.Worker"/> 角色，或应用不在服务状态（启动中、排空中）时直接返回 0，不轮询、不清理、不记日志。周期中途离开服务状态（排空在扫描、恢复或清理进行中开始）时，下一个失败的分区调用就让周期停下：不再调用剩下的分区，这些失败不记告警。返回成功恢复的书签数
     /// </remarks>
     public async ValueTask<int> RunCycleAsync(int batchSize, CancellationToken cancellationToken)
     {
+        // 没有 worker 角色的节点从不推进到期书签：Provider 自己驱动的循环与手动调用的周期同样什么也不做
+        if (!IsWorker)
+        {
+            return 0;
+        }
+
         // 与调度引擎一样先看应用状态：不在服务状态时每个分区的调用都会被管道拒绝，按存储不可达逐个告警只是噪声；
         // 这时也不推进维护时刻，进入服务状态后的第一个周期照常清理
         if (!IsServing)
@@ -172,6 +189,14 @@ public sealed partial class DueBookmarkPoller : IDisposable
     /// 应用当前是否在服务状态
     /// </summary>
     private bool IsServing => _services.GetRequiredService<App>().State.IsServing();
+
+    /// <summary>
+    /// 本节点是否承担 worker 角色
+    /// </summary>
+    /// <remarks>
+    /// 构建应用时定下，之后不变；没有配置节点角色时是全部角色
+    /// </remarks>
+    private bool IsWorker => _services.GetRequiredService<App>().NodeRoles.Has(NodeRoles.Worker);
 
     /// <summary>
     /// 周期里的一次分区调用失败后，是否该停下这个周期
@@ -400,6 +425,12 @@ public sealed partial class DueBookmarkPoller : IDisposable
         _lastHousekeeping = now;
         await HousekeepAsync(inCycle: true, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 本节点没有 worker 角色，不起轮询循环
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "This node does not have the 'worker' role; due workflow bookmarks are not polled here.")]
+    private static partial void LogNotWorker(ILogger logger);
 
     /// <summary>
     /// 清理失败

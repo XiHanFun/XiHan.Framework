@@ -12,7 +12,7 @@
 
 ### 内核与原语
 
-- **新增** 按节点角色装配（Preview）：节点在 `XiHan:Hosting:Roles` 声明角色，不写就是全部角色、行为不变；没有 `http` 的节点不映射协议端点（探针照常），没有 `worker` 的节点不消费消息、调度不轮询也不参与选主；清单的 `NodeRoles` 让特性只在角色相交的节点上启动，`NodeRoles`、`FeatureContext.NodeRoles` 供应用决定登记哪些宿主服务；配置写错即构建失败（`KERNEL_HOSTING_006`），插件清单不能声明（ADR-0370）
+- **新增** 按节点角色装配（Preview）：节点在 `XiHan:Hosting:Roles` 声明角色，不写就是全部角色、行为不变；没有 `http` 的节点不映射协议端点（探针照常），没有 `worker` 的节点不消费消息、调度不轮询也不参与选主、工作流不轮询到期书签，发件箱的投递循环照常运行；清单的 `NodeRoles` 让特性只在角色相交的节点上启动，`NodeRoles`、`FeatureContext.NodeRoles` 供应用决定登记哪些宿主服务；配置写错即构建失败（`KERNEL_HOSTING_006`），插件清单不能声明（ADR-0370）
 - **新增** `BackgroundLoop`（Preview）管好常驻循环的停止信号、循环任务与停止等待：`Periodic` 按间隔逐个周期调用，`Continuous` 由执行体自己循环，周期抛出记日志后继续（ADR-0354）
 - **修复** 发件箱、数据库审计与数据库翻译的后台循环停止时只在宿主给的期限内等，执行体漏出的异常不再在停止时抛给宿主（ADR-0354）
 - **调整** 调度引擎与工作流书签轮询的周期抛出改记 `BackgroundLoop` 类别的一条 Error 日志，带循环名；按原消息配的告警跟着改（ADR-0354）

@@ -12,9 +12,10 @@ namespace XiHan.Framework.Workflow.Database.Polling;
 /// 到期书签的轮询循环（单例）
 /// </summary>
 /// <remarks>
-/// 按 <see cref="DatabaseWorkflowOptions.PollInterval"/> 定时，每个周期先经 <see cref="PollerLeadership"/> 拿或续领导权，只有持有时才调用 <see cref="DueBookmarkPoller.RunCycleAsync"/>（覆盖平台与每个启用的租户分区，到了维护周期再按保留期清理）。应用不在服务状态（启动中、排空中）的周期不拿也不续领导权，持有就立即释放：排空开始后最多一个轮询周期，另一个在服务的实例就能接手，不用等本节点的特性停止或租约到期。领导权是全局一份：平台库里的租约行 <see cref="PollerLeadership.Resource"/>，领导节点逐个分区轮询。不用 <see cref="DueBookmarkPoller.StartAsync"/> 的内置循环，领导权判定才能插在每个周期之前
+/// 按 <see cref="DatabaseWorkflowOptions.PollInterval"/> 定时，每个周期先经 <see cref="PollerLeadership"/> 拿或续领导权，只有持有时才调用 <see cref="DueBookmarkPoller.RunCycleAsync"/>（覆盖平台与每个启用的租户分区，到了维护周期再按保留期清理）。应用不在服务状态（启动中、排空中）的周期不拿也不续领导权，持有就立即释放：排空开始后最多一个轮询周期，另一个在服务的实例就能接手，不用等本节点的特性停止或租约到期。领导权是全局一份：平台库里的租约行 <see cref="PollerLeadership.Resource"/>，领导节点逐个分区轮询。不用 <see cref="DueBookmarkPoller.StartAsync"/> 的内置循环，领导权判定才能插在每个周期之前。
+/// 本节点没有 <see cref="NodeRoles.Worker"/> 角色时不起循环，周期什么也不做，从不拿轮询领导权（ADR-0370）
 /// </remarks>
-internal sealed class DueBookmarkPollingLoop : IDisposable
+internal sealed partial class DueBookmarkPollingLoop : IDisposable
 {
     /// <summary>
     /// 轮询器
@@ -32,9 +33,14 @@ internal sealed class DueBookmarkPollingLoop : IDisposable
     private readonly DatabaseWorkflowOptions _options;
 
     /// <summary>
-    /// 应用：每个周期先看它是否在服务状态
+    /// 应用：每个周期先看它是否在服务状态，启动时看本节点角色
     /// </summary>
     private readonly App _app;
+
+    /// <summary>
+    /// 日志
+    /// </summary>
+    private readonly ILogger _logger;
 
     /// <summary>
     /// 同一时刻只有一个周期在跑（循环的刻度与手动调用互斥）：领导权对象不做并发保护
@@ -57,6 +63,7 @@ internal sealed class DueBookmarkPollingLoop : IDisposable
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _app = app ?? throw new ArgumentNullException(nameof(app));
         ArgumentNullException.ThrowIfNull(clock);
+        _logger = loggerFactory.CreateLogger<DueBookmarkPollingLoop>();
         _loop = BackgroundLoop.Periodic("workflow.database.bookmarks", _options.PollInterval, async stopping => await RunCycleAsync(stopping).ConfigureAwait(false), clock, loggerFactory);
     }
 
@@ -74,10 +81,17 @@ internal sealed class DueBookmarkPollingLoop : IDisposable
     /// 启动循环
     /// </summary>
     /// <remarks>
-    /// 已在跑时什么也不做
+    /// 已在跑时什么也不做；本节点没有 <see cref="NodeRoles.Worker"/> 角色时不起循环，记一条 Information
     /// </remarks>
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        // 到期书签的推进是后台工作：只在 worker 节点上轮询，其余节点不进领导权的竞争
+        if (!_app.NodeRoles.Has(NodeRoles.Worker))
+        {
+            LogNotWorker(_logger);
+            return Task.CompletedTask;
+        }
+
         _loop.Start();
         return Task.CompletedTask;
     }
@@ -113,10 +127,16 @@ internal sealed class DueBookmarkPollingLoop : IDisposable
     /// 执行一个周期：拿或续领导权并轮询，不在服务状态时释放领导权
     /// </summary>
     /// <remarks>
-    /// 应用在服务状态时拿或续领导权，持有时轮询一次；不在服务状态时释放领导权（没持有时什么也不做）。循环的每个刻度调用它；测试推进注入的时钟后调用一次即可断言，不必等计时器。与循环互斥。返回成功恢复的书签数
+    /// 应用在服务状态时拿或续领导权，持有时轮询一次；不在服务状态时释放领导权（没持有时什么也不做）。本节点没有 <see cref="NodeRoles.Worker"/> 角色时直接返回 0、不碰领导权。循环的每个刻度调用它；测试推进注入的时钟后调用一次即可断言，不必等计时器。与循环互斥。返回成功恢复的书签数
     /// </remarks>
     public async ValueTask<int> RunCycleAsync(CancellationToken cancellationToken)
     {
+        // 没有 worker 角色的节点从不参与：手动调用的周期同样什么也不做，也就从不持有轮询领导权
+        if (!_app.NodeRoles.Has(NodeRoles.Worker))
+        {
+            return 0;
+        }
+
         await _cycle.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -149,4 +169,10 @@ internal sealed class DueBookmarkPollingLoop : IDisposable
         _loop.Dispose();
         _cycle.Dispose();
     }
+
+    /// <summary>
+    /// 本节点没有 worker 角色，不起轮询循环
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "This node does not have the 'worker' role; due workflow bookmarks are not polled here and the poller leadership is never taken.")]
+    private static partial void LogNotWorker(ILogger logger);
 }

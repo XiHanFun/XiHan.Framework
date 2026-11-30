@@ -188,7 +188,7 @@ public sealed class ReportCleaner
 | 角色 | 没有它的节点 |
 | --- | --- |
 | `http` | `MapXiHanOperations`、`MapXiHanOpenApi`、`MapXiHanGrpc`、`MapXiHanProto`、`MapXiHanMcp`、`MapXiHanCloudEvents`、`MapXiHanBlobs` 不映射端点，返回空的路由组；`MapXiHanHealth` 与 `MapXiHanHealthDetails` 照常映射，探针照常可用 |
-| `worker` | 不消费消息：消息代理照常连接，发布与发件箱照常；调度引擎不轮询：不参与选主、不运行作业，`TriggerAsync` 返回 `SCHEDULING_UNAVAILABLE_001`，增删改作业与 `EnqueueAsync` 照常 |
+| `worker` | 不消费消息：消息代理照常连接，发布照常，发件箱的投递循环是发布的后半段、照常运行；调度引擎不轮询：不参与选主、不运行作业，`TriggerAsync` 返回 `SCHEDULING_UNAVAILABLE_001`，增删改作业与 `EnqueueAsync` 照常；工作流不轮询到期书签：不起轮询循环、不竞争轮询领导权，引擎的其他调用与手动的 `PollOnceAsync`、`HousekeepAsync` 照常 |
 
 其余角色名由应用自己定义（小写字母开头，只有小写字母、数字与连字符，不超过 64 个字符），框架不认识也不报错。写成单个值（如 `"http,worker"`）、写错文法或重复，构建应用时即失败（`KERNEL_HOSTING_006`）。
 
@@ -219,7 +219,7 @@ public void Configure(FeatureContext context)
 
 不经特性登记时，在 `AddXiHan` 之前用 `NodeRoles.FromConfiguration(builder.Configuration)` 读同一份配置；运行期从容器取 `NodeRoles` 或 `App.NodeRoles`。`AppBuilder.UseNodeRoles(NodeRoles.Of("worker"))` 在代码里覆盖配置。没有配置时 `Has` 对任何角色都为真。
 
-内存实现只在本进程里投递与调度：没有 `worker` 的进程里，发布到有订阅的主题的消息只排队不投递，到容量后发布返回队列已满。分角色部署要用 Redis、RabbitMQ、Kafka 与数据库调度这类共享的实现。
+内存实现只在本进程里投递、调度与推进工作流：没有 `worker` 的进程里，发布到有订阅的主题的消息只排队不投递，到容量后发布返回队列已满，工作流的到期书签也不推进。分角色部署要用 Redis、RabbitMQ、Kafka、数据库调度与数据库工作流这类共享的实现。
 
 ## 内核选项
 

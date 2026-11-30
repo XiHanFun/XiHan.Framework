@@ -18,7 +18,7 @@ namespace XiHan.Framework.Messaging.Abstractions.Outbox;
 /// 事务性发件箱特性
 /// </summary>
 /// <remarks>
-/// 需要 <c>messaging.queue@1</c> 与 <c>persistence.relational@1</c>；把 <see cref="IMessagePublisher"/> 换成 <see cref="OutboxPublisher"/>（Provider 提供延迟投递时把 <see cref="IMessageScheduler"/> 换成 <see cref="OutboxScheduler"/>，ADR-0366），登记 <see cref="OutboxMessage"/> 实体，启动后运行投递循环。
+/// 需要 <c>messaging.queue@1</c> 与 <c>persistence.relational@1</c>；把 <see cref="IMessagePublisher"/> 换成 <see cref="OutboxPublisher"/>（Provider 提供延迟投递时把 <see cref="IMessageScheduler"/> 换成 <see cref="OutboxScheduler"/>，ADR-0366），登记 <see cref="OutboxMessage"/> 实体，启动后运行投递循环。投递循环是发布的后半段、不消费，在每个节点上运行，不看节点角色（RFC-0009「投递」第 8 条，ADR-0370）。
 /// 健康项 <see cref="HealthName"/> 按 <see cref="OutboxOptions.HealthProbeInterval"/> 周期数一遍发件箱：该投递的未投递行数或最老一条的等待时间超过阈值、或死信行数超过阈值时 Degraded，读不出时同样 Degraded；死信用 <see cref="OutboxDeadLetters"/> 重投（ADR-0272）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
@@ -94,6 +94,8 @@ public sealed class OutboxFeature : IHostedFeature, IDisposable
     public async Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 不看 worker 角色：发件箱里的行是本节点发布的消息，投递是发布的后半段；只在 worker 节点上投递的话，
+        // 只有 http 节点、或发件箱表不共享（内存持久化）的部署里消息永远发不出去，「发布照常」就不成立
         _loop = BackgroundLoop.Continuous("messaging.outbox", services.GetRequiredService<OutboxDispatcher>().RunAsync, services.GetRequiredService<ILoggerFactory>());
         _loop.Start();
         _health = services.GetRequiredKeyedService<PeriodicHealthContributor>(HealthName);
