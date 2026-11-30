@@ -610,7 +610,7 @@ public abstract class CacheStoreConformance
     /// 用例 18：锁条目被他人取得之后，下一次续期发现失锁
     /// </summary>
     /// <remarks>
-    /// 触发失锁通知、不再续约，原句柄既续不回来也删不掉新持有者的锁（ADR-0369）
+    /// 带选项获取的句柄触发失锁通知、不再续约，原句柄既续不回来也删不掉新持有者的锁；不带选项获取的句柄见用例 22（ADR-0369）
     /// </remarks>
     [Fact]
     public async Task DistributedLock_SignalsLost_WhenAnotherHolderTookTheLock()
@@ -642,7 +642,7 @@ public abstract class CacheStoreConformance
     /// 用例 19：续期时存储不可达即失锁
     /// </summary>
     /// <remarks>
-    /// 不重试；存储恢复之后句柄仍然无效，释放照常比较删（ADR-0369）
+    /// 带选项获取的句柄不重试；存储恢复之后句柄仍然无效，释放照常比较删。不带选项获取的句柄见用例 22（ADR-0369）
     /// </remarks>
     [Fact]
     public async Task DistributedLock_SignalsLost_WhenTheStoreFailsDuringRenewal()
@@ -737,6 +737,42 @@ public abstract class CacheStoreConformance
         await using var acquired = (await waiting.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(resource, acquired.Resource);
         Assert.Equal(clock.GetUtcNow() + LockTimeToLive, acquired.ExpiresAt);
+    }
+
+    /// <summary>
+    /// 用例 22：不带选项获取的句柄续约失败不留状态
+    /// </summary>
+    /// <remarks>
+    /// 续约时存储不可达只是抛出，锁条目被他人取得之后续约返回 <see langword="false"/>；两者都不算失锁，之后的续约照常访问存储，条目仍是自己的就续得上（ADR-0215、ADR-0369）
+    /// </remarks>
+    [Fact]
+    public async Task DistributedLock_HandleWithoutOptions_KeepsExtendingAfterAFailure()
+    {
+        SkipUnlessRefreshSupported();
+        var store = new ObservedCacheStore(CreateStore());
+        var locks = new StoreDistributedLock(store);
+        var resource = Key();
+        var held = (await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Null(held.ExpiresAt);
+
+        store.FailRefresh = true;
+        var failure = await Assert.ThrowsAsync<FrameworkException>(async () => await held.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+        Assert.Equal(CachingErrors.StoreUnavailable, failure.Code);
+        store.FailRefresh = false;
+        Assert.True(await held.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false), "A store failure must not invalidate a handle acquired without options.");
+        Assert.False(held.Lost.IsCancellationRequested, "A handle acquired without options never signals lost.");
+
+        // 模拟存储侧到期后被他人取得：删掉锁条目，另一个持有者随即取得
+        Assert.True(await store.RemoveAsync(new CacheKey("lock:" + resource.Value), CancellationToken.None).ConfigureAwait(false));
+        await using var successor = (await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+        var calls = store.RefreshCalls;
+        Assert.False(await held.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false), "Extending must not take the lock back from its new holder.");
+        Assert.False(await held.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false));
+        // 每次续约都访问存储：返回过 false 也照常再去
+        Assert.Equal(calls + 2, store.RefreshCalls);
+        Assert.False(held.Lost.IsCancellationRequested, "A handle acquired without options never signals lost.");
+        Assert.False(await held.ReleaseAsync(CancellationToken.None).ConfigureAwait(false), "The old handle must not remove the successor's lock.");
+        Assert.True(await successor.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false));
     }
 
     /// <summary>

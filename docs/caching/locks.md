@@ -16,12 +16,12 @@
 | `DistributedLockExtensions.AcquireAsync(resource, timeToLive, ct)` | 结果式版本，返回 `Result<LockHandle>`；被占用返回 `CACHING_CONFLICT_001` |
 | `TryAcquireAsync` / `AcquireAsync(resource, options, clock, loggerFactory, ct)` | 带 `LockOptions` 的获取（Preview）：可等待、自动续期，句柄带本地到期与失锁通知，见下文[等待获取与自动续期](#等待获取与自动续期) |
 | `LockHandle.Resource` / `LockHandle.Token` | 锁定的资源键与本次获取的令牌 |
-| `LockHandle.TryExtendAsync(ttl, ct)` | 续约；返回 `false` 或抛出（调用方的取消除外）时句柄失锁 |
-| `LockHandle.Lost` / `LockHandle.ExpiresAt` | 失锁通知（`CancellationToken`）与本地到期时刻（Preview）；不带选项获取的句柄 `ExpiresAt` 为 `null` |
+| `LockHandle.TryExtendAsync(ttl, ct)` | 续约；不带选项获取的句柄返回 `false` 或抛出之后照常可以再续，带选项获取的句柄这时失锁 |
+| `LockHandle.Lost` / `LockHandle.ExpiresAt` | 失锁通知（`CancellationToken`）与本地到期时刻（Preview），只用于带选项获取的句柄；不带选项获取的句柄 `Lost` 是永不触发的 `CancellationToken.None`，`ExpiresAt` 为 `null` |
 | `LockHandle.ReleaseAsync(ct)` / `DisposeAsync()` | 按令牌比较删除；只释放一次（并发释放也只执行一次），重复释放返回 `false`；自动续期的句柄先停续期再删除 |
 | 自己实现 `IDistributedLock` | 派生抽象类 `LockHandle`（受保护构造收资源与令牌），实现 `ReleaseCoreAsync` 与 `ExtendCoreAsync`；基类保证释放只调用它一次，等待、续期与失锁通知不用另外实现 |
 
-锁不可重入：同一个实例第二次获取，在第一把释放或到期之前同样返回无值，需要嵌套时把句柄沿调用链传下去。持有期间可以用 `LockHandle.TryExtendAsync(ttl)` 续约：仍持有时把到期时刻重设为现在加 `ttl` 并返回 `true`，锁在续约期间一直被持有；已到期、被他人持有或已释放时返回 `false`（ADR-0215），句柄随即失锁，之后再续也返回 `false`、不再访问存储（ADR-0369）。到期后别人可以获取，原持有者再释放返回 `false`，不会误删别人的锁。`IDistributedLock` 由被选中提供 `caching.distributed` 的 Provider（内存、Redis、远程）登记在容器里，用的 `ICacheStore` 与 `ISharedCache.Store` 是同一个实例。存储不可达时锁与幂等中间件都抛出携带 `CACHING_UNAVAILABLE_001` 的 `FrameworkException`，不会当作「没拿到锁」或「没有记录」。
+锁不可重入：同一个实例第二次获取，在第一把释放或到期之前同样返回无值，需要嵌套时把句柄沿调用链传下去。持有期间可以用 `LockHandle.TryExtendAsync(ttl)` 续约：仍持有时把到期时刻重设为现在加 `ttl` 并返回 `true`，锁在续约期间一直被持有；已到期、被他人持有或已释放时返回 `false`（ADR-0215）。返回 `false` 与存储不可达时的抛出都不改变句柄，之后可以再续，每次都访问存储，只有释放过的句柄直接返回 `false`；失锁只用于带 `LockOptions` 获取的句柄，见下文（ADR-0369）。到期后别人可以获取，原持有者再释放返回 `false`，不会误删别人的锁。`IDistributedLock` 由被选中提供 `caching.distributed` 的 Provider（内存、Redis、远程）登记在容器里，用的 `ICacheStore` 与 `ISharedCache.Store` 是同一个实例。存储不可达时锁与幂等中间件都抛出携带 `CACHING_UNAVAILABLE_001` 的 `FrameworkException`，不会当作「没拿到锁」或「没有记录」。
 
 ## 幂等的概念
 
@@ -97,7 +97,9 @@ await using (handle)
 - **等待**：先试一次，被占用就隔 `RetryInterval` 再试，最后一次在截止时刻（开始时刻加 `WaitTime`）。截止时仍被占用：`TryAcquireAsync` 无值；`AcquireAsync` 在 `WaitTime` 为 0 时返回 `CACHING_CONFLICT_001`，大于 0 时返回 `CACHING_CONFLICT_004`（HTTP 409，消息键 `caching.lock.wait_timed_out`，参数 `resource` 与 `waitTime` 毫秒数）。等待不排队，不保证先到先得；存储不可达照样抛出、不重试，取消令牌中止等待。
 - **本地到期**：句柄的 `ExpiresAt` 是取得锁的那次请求发出之前的时刻加存活时间，每次成功续约往后挪，不晚于存储侧的到期。到点还没续上，句柄失锁。
 - **自动续期**：给了 `RenewInterval`，句柄按间隔以存活时间续约。续约返回 `false`（已到期或被他人持有）或存储不可达，不重试，直接失锁并停止续期。释放时先停续期、等进行中的一次结束，再删除。
-- **失锁通知**：`LockHandle.Lost` 在句柄失锁时取消，至多一次。释放不触发；失锁之后 `TryExtendAsync` 返回 `false`，释放照常按令牌比较删。回调在线程池上执行，回调里可以直接释放句柄。
+- **失锁通知**：`LockHandle.Lost` 在句柄失锁时取消，至多一次。失锁是指续约（自动或手动 `TryExtendAsync`）返回 `false` 或抛出（调用方的取消除外），或到了本地到期还没续上。释放不触发；失锁之后 `TryExtendAsync` 返回 `false`、不再访问存储，释放照常按令牌比较删。回调在线程池上执行，回调里可以直接释放句柄。
+
+本地到期、自动续期、失锁通知与失锁后续约即返回 `false` 都只用于带 `LockOptions` 获取的句柄。不带选项获取的句柄保持上一节的约定：续约失败不留状态，`Lost` 永不触发。要失锁通知就用带选项的获取，`new LockOptions(ttl)` 只给存活时间即可。
 
 把 `Lost` 和调用方自己的取消令牌连起来，锁一丢工作就停：
 

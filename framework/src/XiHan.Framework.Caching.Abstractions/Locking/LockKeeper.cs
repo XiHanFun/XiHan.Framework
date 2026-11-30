@@ -7,11 +7,12 @@ using XiHan.Framework.Kernel.Hosting;
 namespace XiHan.Framework.Caching.Abstractions.Locking;
 
 /// <summary>
-/// 带选项获取的锁句柄的本地到期与自动续期
+/// 带选项获取的锁句柄的失锁通知、本地到期与自动续期
 /// </summary>
 /// <remarks>
 /// 本地到期由按时钟计时的看门狗守着，到了还没续上即让句柄失锁；给了续期间隔时另有一个 <see cref="BackgroundLoop"/> 按间隔调用句柄的 <see cref="LockHandle.TryExtendAsync"/>。
-/// 关闭（失锁或释放）之后看门狗与续期都不再动作；同一个句柄的续约经 <see cref="EnterAsync"/> 排队串行，本地到期按完成的先后更新（ADR-0369）
+/// 关闭（失锁或释放）之后看门狗与续期都不再动作；同一个句柄的续约经 <see cref="EnterAsync"/> 排队串行，本地到期按完成的先后更新。
+/// 不带选项获取的句柄没有守护者，续约照 Stable 的约定，不会失锁（ADR-0369）
 /// </remarks>
 internal sealed partial class LockKeeper
 {
@@ -83,16 +84,34 @@ internal sealed partial class LockKeeper
     private bool _closed;
 
     /// <summary>
+    /// 是否已经失锁
+    /// </summary>
+    /// <remarks>
+    /// 0 持有、1 已失锁；原子交换保证失锁通知只触发一次
+    /// </remarks>
+    private int _lost;
+
+    /// <summary>
+    /// 失锁通知的来源
+    /// </summary>
+    /// <remarks>
+    /// 归句柄所有，本守护者只负责取消它
+    /// </remarks>
+    private readonly CancellationTokenSource _lostSignal;
+
+    /// <summary>
     /// 创建
     /// </summary>
     /// <param name="handle">被守着的句柄</param>
+    /// <param name="lostSignal">句柄的失锁通知来源</param>
     /// <param name="options">获取选项；取存活时间与续期间隔</param>
     /// <param name="expiresAt">本地到期时刻：取得锁的那次尝试发出请求之前的时刻加存活时间</param>
     /// <param name="clock">时钟</param>
     /// <param name="loggerFactory">日志工厂</param>
-    public LockKeeper(LockHandle handle, LockOptions options, DateTimeOffset expiresAt, TimeProvider clock, ILoggerFactory loggerFactory)
+    public LockKeeper(LockHandle handle, CancellationTokenSource lostSignal, LockOptions options, DateTimeOffset expiresAt, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         _handle = handle;
+        _lostSignal = lostSignal;
         _clock = clock;
         _logger = loggerFactory.CreateLogger<LockKeeper>();
         _timeToLive = options.TimeToLive;
@@ -124,6 +143,50 @@ internal sealed partial class LockKeeper
                 return _expiresAt;
             }
         }
+    }
+
+    /// <summary>
+    /// 失锁通知
+    /// </summary>
+    public CancellationToken Lost => _lostSignal.Token;
+
+    /// <summary>
+    /// 是否已经失锁
+    /// </summary>
+    public bool IsLost => Volatile.Read(ref _lost) == 1;
+
+    /// <summary>
+    /// 失锁
+    /// </summary>
+    /// <remarks>
+    /// 句柄已开始释放或已失锁时什么也不做、返回 <see langword="false"/>；否则关闭本守护者，触发 <see cref="Lost"/>，返回 <see langword="true"/>
+    /// </remarks>
+    public bool TrySignalLost()
+    {
+        // 释放是持有方主动放手，不算失锁
+        if (_handle.IsReleased || Interlocked.Exchange(ref _lost, 1) == 1)
+        {
+            return false;
+        }
+
+        Close();
+        // 回调放到线程池上：回调里释放句柄会等续期循环退出，而失锁可能就发生在续期的周期里
+        var cancelled = _lostSignal.CancelAsync();
+        if (!cancelled.IsCompletedSuccessfully)
+        {
+            _ = cancelled.ContinueWith(
+                static (task, state) =>
+                {
+                    // OnlyOnFaulted 保证有异常；读出它即算观察过，不留给终结器报未观察的异常
+                    ((LockKeeper)state!).LogCallbackFailed(task.Exception!);
+                },
+                this,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -251,7 +314,7 @@ internal sealed partial class LockKeeper
     /// <summary>
     /// 失锁通知上登记的回调抛出
     /// </summary>
-    public void LogCallbackFailed(Exception exception) => LogLostCallbackFailed(_logger, _handle.Resource.Value, exception);
+    private void LogCallbackFailed(Exception exception) => LogLostCallbackFailed(_logger, _handle.Resource.Value, exception);
 
     /// <summary>
     /// 距 <paramref name="expiresAt"/> 还有多久，截到计时器的范围内
@@ -288,7 +351,7 @@ internal sealed partial class LockKeeper
         }
 
         // 失锁要回头关闭本守护者，不能在锁里做
-        if (_handle.TrySignalLost())
+        if (TrySignalLost())
         {
             LogLockExpired(_logger, _handle.Resource.Value);
         }

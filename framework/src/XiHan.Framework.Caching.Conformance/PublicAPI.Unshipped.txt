@@ -3,6 +3,7 @@ XiHan.Framework.Caching.Conformance.CacheStoreConformance
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.BatchMethods_EmptyInput_ReturnEmpty() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.CacheStoreConformance() -> void
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_Extends_WhileHeld_AndNotAfterReleaseOrExpiry() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_HandleWithoutOptions_KeepsExtendingAfterAFailure() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_IsExclusive_ReleasableAndExpiring() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_RenewsAtTheInterval_UntilReleased() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_SignalsLost_WhenAnotherHolderTookTheLock() -> System.Threading.Tasks.Task!

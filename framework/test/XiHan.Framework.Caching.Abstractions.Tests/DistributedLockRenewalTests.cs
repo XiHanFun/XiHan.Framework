@@ -13,7 +13,7 @@ namespace XiHan.Framework.Caching.Abstractions.Tests;
 /// 锁句柄的失锁通知、本地到期、自动续期与带等待的获取
 /// </summary>
 /// <remarks>
-/// 用脚本化的锁实现控制每次续约的结果，假时钟驱动续期、本地到期与等待；存储相关的行为在一致性套件里（ADR-0369）
+/// 用脚本化的锁实现控制每次续约的结果，假时钟驱动续期、本地到期与等待；存储相关的行为在一致性套件里。不带选项获取的句柄续约照 Stable 的约定，不失锁（ADR-0369）
 /// </remarks>
 public sealed class DistributedLockRenewalTests
 {
@@ -38,11 +38,41 @@ public sealed class DistributedLockRenewalTests
     private static readonly CacheKey _resource = new("orders:1");
 
     [Fact]
-    public async Task TryExtendAsync_ReturningFalse_SignalsLost_AndTheHandleStaysInvalid()
+    public async Task PlainHandle_KeepsTheStableContract_AFailedExtensionLeavesNoState()
     {
         var locks = new ScriptedLock();
         var held = (await locks.TryAcquireAsync(_resource, _timeToLive, CancellationToken.None)).ValueOrThrow();
         Assert.Null(held.ExpiresAt);
+        Assert.False(held.Lost.CanBeCanceled, "A handle acquired without options has no lost signal.");
+        Assert.True(await held.TryExtendAsync(_timeToLive, CancellationToken.None));
+
+        // 返回 false 不算失锁：下一次照常访问存储，存储里续得上就续上
+        locks.Extend = static _ => ValueTask.FromResult(false);
+        Assert.False(await held.TryExtendAsync(_timeToLive, CancellationToken.None));
+        locks.Extend = static _ => ValueTask.FromResult(true);
+        Assert.True(await held.TryExtendAsync(_timeToLive, CancellationToken.None));
+        Assert.Equal(3, locks.ExtendCalls);
+
+        // 抛出只是抛出：之后照常续约
+        locks.Extend = static _ => throw new FrameworkException(CachingErrors.StoreUnavailable, "The lock store is unreachable.");
+        var exception = await Assert.ThrowsAsync<FrameworkException>(async () => await held.TryExtendAsync(_timeToLive, CancellationToken.None));
+        Assert.Equal(CachingErrors.StoreUnavailable, exception.Code);
+        locks.Extend = static _ => ValueTask.FromResult(true);
+        Assert.True(await held.TryExtendAsync(_timeToLive, CancellationToken.None));
+        Assert.Equal(5, locks.ExtendCalls);
+        Assert.False(held.Lost.IsCancellationRequested);
+
+        // 只有释放过的句柄不再续：不访问存储
+        Assert.True(await held.ReleaseAsync(CancellationToken.None));
+        Assert.False(await held.TryExtendAsync(_timeToLive, CancellationToken.None));
+        Assert.Equal(5, locks.ExtendCalls);
+    }
+
+    [Fact]
+    public async Task TryExtendAsync_ReturningFalse_SignalsLost_AndTheHandleStaysInvalid()
+    {
+        var locks = new ScriptedLock();
+        var held = (await locks.TryAcquireAsync(_resource, new LockOptions(_timeToLive), new FakeTimeProvider(_start), NullLoggerFactory.Instance, CancellationToken.None)).ValueOrThrow();
         Assert.True(await held.TryExtendAsync(_timeToLive, CancellationToken.None));
         Assert.False(held.Lost.IsCancellationRequested);
 
@@ -62,7 +92,7 @@ public sealed class DistributedLockRenewalTests
     public async Task TryExtendAsync_Throwing_SignalsLost_UnlessTheCallerCancelled()
     {
         var locks = new ScriptedLock();
-        var held = (await locks.TryAcquireAsync(_resource, _timeToLive, CancellationToken.None)).ValueOrThrow();
+        var held = (await locks.TryAcquireAsync(_resource, new LockOptions(_timeToLive), new FakeTimeProvider(_start), NullLoggerFactory.Instance, CancellationToken.None)).ValueOrThrow();
 
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
@@ -78,6 +108,12 @@ public sealed class DistributedLockRenewalTests
         var exception = await Assert.ThrowsAsync<FrameworkException>(async () => await held.TryExtendAsync(_timeToLive, CancellationToken.None));
         Assert.Equal(CachingErrors.StoreUnavailable, exception.Code);
         Assert.True(held.Lost.IsCancellationRequested);
+
+        // 存储恢复之后句柄仍然无效，不再去续
+        locks.Extend = static _ => ValueTask.FromResult(true);
+        var calls = locks.ExtendCalls;
+        Assert.False(await held.TryExtendAsync(_timeToLive, CancellationToken.None));
+        Assert.Equal(calls, locks.ExtendCalls);
     }
 
     [Fact]
