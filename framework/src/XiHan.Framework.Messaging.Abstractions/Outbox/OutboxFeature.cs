@@ -18,7 +18,8 @@ namespace XiHan.Framework.Messaging.Abstractions.Outbox;
 /// 事务性发件箱特性
 /// </summary>
 /// <remarks>
-/// 需要 <c>messaging.queue@1</c> 与 <c>persistence.relational@1</c>；把 <see cref="IMessagePublisher"/> 换成 <see cref="OutboxPublisher"/>，登记 <see cref="OutboxMessage"/> 实体，启动后运行投递循环。健康项 <see cref="HealthName"/> 按 <see cref="OutboxOptions.HealthProbeInterval"/> 周期数一遍发件箱：未投递的行数或最老一条的等待时间超过阈值、或死信行数超过阈值时 Degraded，读不出时同样 Degraded；死信用 <see cref="OutboxDeadLetters"/> 重投（ADR-0272）
+/// 需要 <c>messaging.queue@1</c> 与 <c>persistence.relational@1</c>；把 <see cref="IMessagePublisher"/> 换成 <see cref="OutboxPublisher"/>（Provider 提供延迟投递时把 <see cref="IMessageScheduler"/> 换成 <see cref="OutboxScheduler"/>，ADR-0366），登记 <see cref="OutboxMessage"/> 实体，启动后运行投递循环。
+/// 健康项 <see cref="HealthName"/> 按 <see cref="OutboxOptions.HealthProbeInterval"/> 周期数一遍发件箱：该投递的未投递行数或最老一条的等待时间超过阈值、或死信行数超过阈值时 Degraded，读不出时同样 Degraded；死信用 <see cref="OutboxDeadLetters"/> 重投（ADR-0272）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed class OutboxFeature : IHostedFeature, IDisposable
@@ -73,6 +74,12 @@ public sealed class OutboxFeature : IHostedFeature, IDisposable
         context.Services.AddRepository<OutboxMessage, Guid>();
         // 用 Replace 而不是 TryAdd：Provider 已注册的 DirectPublisher 必须让位给发件箱发布者
         context.Services.Replace(ServiceDescriptor.Scoped<IMessagePublisher, OutboxPublisher>());
+        // 排期同理，但只在 Provider 提供了延迟投递（已注册排期入口）时替换：发件箱不替不提供它的 Provider 补上这项能力
+        if (context.Services.Any(static descriptor => descriptor.ServiceType == typeof(IMessageScheduler)))
+        {
+            context.Services.Replace(ServiceDescriptor.Scoped<IMessageScheduler, OutboxScheduler>());
+        }
+
         // 投递循环、健康探针与死信重投共用一份库的清单：分片清单只读一份，三处覆盖的库总是同一批
         context.Services.TryAddSingleton(static sp => new OutboxDatabases(sp, sp.GetRequiredService<OutboxOptions>(), sp.GetRequiredService<TimeProvider>()));
         context.Services.TryAddSingleton(static sp => new OutboxDispatcher(sp.GetRequiredService<OutboxDatabases>(), sp.GetRequiredService<IMessageBroker>(), sp.GetRequiredService<OutboxOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>()));

@@ -104,7 +104,7 @@ public class FakeRabbitChannel : DispatchProxy
                 var queue = (string)args[0]!;
                 lock (Declared)
                 {
-                    Declared.Add(new QueueDeclaration(queue, (bool)args[1]!, (bool)args[2]!, (bool)args[3]!));
+                    Declared.Add(new QueueDeclaration(queue, (bool)args[1]!, (bool)args[2]!, (bool)args[3]!) { Arguments = args[4] is IDictionary<string, object?> arguments ? new Dictionary<string, object?>(arguments, StringComparer.Ordinal) : null });
                 }
 
                 return Task.FromResult(new QueueDeclareOk(queue, 0, 0));

@@ -17,11 +17,28 @@ namespace XiHan.Framework.Messaging.Redis;
 /// 基于 Redis Streams 的消息代理
 /// </summary>
 /// <remarks>
-/// 每个主题一条流 <c>&lt;KeyPrefix&gt;&lt;topic&gt;</c>，条目字段 <c>envelope</c> 是 CloudEvents 结构化 JSON（ADR-0130）。流只由订阅方建立：发布以 <c>NOMKSTREAM</c> 与 <c>MAXLEN ~</c> 写入，流不存在（没有订阅者）时丢弃并记 Debug 日志，发布照常成功；批量发布在一个 <c>MULTI</c> / <c>EXEC</c> 事务里，整批写入或整批不写入。每个订阅一个消费循环，竞争订阅在消费组 <see cref="RedisMessagingOptions.ConsumerGroup"/> 里，广播订阅在本实例独占的组 <c>&lt;ConsumerGroup&gt;@&lt;InstanceId&gt;</c> 里；失败原位重试，到上限竞争订阅进死信流，广播订阅丢弃；超时未确认的条目由 <c>XAUTOCLAIM</c> 回收
+/// 每个主题一条流 <c>&lt;KeyPrefix&gt;&lt;topic&gt;</c>，条目字段 <c>envelope</c> 是 CloudEvents 结构化 JSON（ADR-0130）。流只由订阅方建立：发布以 <c>NOMKSTREAM</c> 与 <c>MAXLEN ~</c> 写入，流不存在（没有订阅者）时丢弃并记 Debug 日志，发布照常成功；批量发布在一个 <c>MULTI</c> / <c>EXEC</c> 事务里，整批写入或整批不写入。每个订阅一个消费循环，竞争订阅在消费组 <see cref="RedisMessagingOptions.ConsumerGroup"/> 里，广播订阅在本实例独占的组 <c>&lt;ConsumerGroup&gt;@&lt;InstanceId&gt;</c> 里；失败原位重试，到上限竞争订阅进死信流，广播订阅丢弃；超时未确认的条目由 <c>XAUTOCLAIM</c> 回收。
+/// 延迟投递（ADR-0366）：每个主题一个与流同槽的有序集合，分数是最早投递时刻的 Unix 毫秒数；各订阅的消费循环每次读取之前以服务端时间把到期的搬进流
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
-public sealed partial class RedisMessageBroker : IMessageBroker, IAsyncDisposable
+public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessageBroker, IAsyncDisposable
 {
+    /// <summary>
+    /// 一次搬进流的延迟消息条数上限
+    /// </summary>
+    /// <remarks>
+    /// 一段脚本里逐条 <c>XADD</c>，搬满就接着搬：大量同时到期时按批处理，单段脚本不会长时间占住 Redis
+    /// </remarks>
+    internal const int MoveBatchSize = 100;
+
+    /// <summary>
+    /// 延迟集合成员里随机前缀的长度
+    /// </summary>
+    /// <remarks>
+    /// 有序集合的成员不能重复：同一个信封排两次靠前缀区分；搬进流时去掉
+    /// </remarks>
+    internal const int MemberPrefixLength = 32;
+
     /// <summary>
     /// 条目里信封的字段名
     /// </summary>
@@ -154,6 +171,18 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IAsyncDisposabl
     /// 主题对应的流键
     /// </summary>
     internal static RedisKey KeyOf(RedisMessagingOptions options, string topic) => options.KeyPrefix + topic;
+
+    /// <summary>
+    /// 主题对应的延迟集合键
+    /// </summary>
+    /// <remarks>
+    /// 与流落在同一个集群槽，搬运的脚本才能同时操作两个键：流键不带花括号时整个流键写成延迟集合键的哈希标签；带花括号时由前缀的哈希标签决定槽，延迟集合键是流键加后缀（前缀要自带合法的哈希标签）。<c>:</c> 不在主题文法里，不会与别的主题的流重名
+    /// </remarks>
+    internal static RedisKey DelayedKeyOf(RedisMessagingOptions options, string topic)
+    {
+        var stream = options.KeyPrefix + topic;
+        return stream.Contains('{', StringComparison.Ordinal) || stream.Contains('}', StringComparison.Ordinal) ? stream + ":delayed" : "{" + stream + "}:delayed";
+    }
 
     /// <summary>
     /// 把选项换成客户端的连接选项
@@ -309,6 +338,80 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IAsyncDisposabl
         var results = new Result[ids.Length];
         Array.Fill(results, Result.Success());
         return results;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<Result> ScheduleAsync(string topic, ScheduledMessage message, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return (await ScheduleManyAsync(topic, [message], cancellationToken).ConfigureAwait(false))[0];
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// 一段脚本放进主题的延迟集合，Redis 应答了才是成功：流不存在（没有订阅者）时与发布一样丢弃并成功；集合的条数加上这一批超过 <see cref="RedisMessagingOptions.MaxScheduledMessages"/> 时整批返回 <see cref="MessagingErrors.ScheduleFull"/>。连接或超时异常整批抛出携带 <see cref="MessagingErrors.BrokerUnavailable"/> 的 <see cref="FrameworkException"/>
+    /// </remarks>
+    public async ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        TopicName.Validate(topic);
+        if (messages.Count == 0)
+        {
+            return [];
+        }
+
+        // 先把全部消息编码好：任一消息为空在触及 Redis 前就失败
+        var arguments = new RedisValue[1 + (messages.Count * 2)];
+        arguments[0] = _options.MaxScheduledMessages;
+        for (var index = 0; index < messages.Count; index++)
+        {
+            ArgumentNullException.ThrowIfNull(messages[index]);
+            var body = CloudEventsFormat.Encode(messages[index].Envelope);
+            var member = new byte[MemberPrefixLength + body.Length];
+            System.Text.Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N"), member);
+            body.CopyTo(member, MemberPrefixLength);
+            arguments[1 + (index * 2)] = DueMilliseconds(messages[index].NotBefore);
+            arguments[2 + (index * 2)] = member;
+        }
+
+        await ConnectAsync(cancellationToken).ConfigureAwait(false);
+        long scheduled;
+        try
+        {
+            scheduled = (long)await _connection!.GetDatabase().ScriptEvaluateAsync(RedisStreamScripts.Schedule, [KeyOf(_options, topic), DelayedKeyOf(_options, topic)], arguments).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        {
+            throw Unavailable($"Failed to schedule messages for topic '{topic}'", exception);
+        }
+
+        var results = new Result[messages.Count];
+        if (scheduled == -2)
+        {
+            Array.Fill(results, Error.Unavailable(MessagingErrors.ScheduleFull, MessagingMessages.ScheduleFull, MessageArguments.Of(("topic", topic), ("capacity", _options.MaxScheduledMessages))));
+            return results;
+        }
+
+        if (scheduled == -1)
+        {
+            LogDropped(_logger, messages.Count, topic);
+        }
+
+        Array.Fill(results, Result.Success());
+        return results;
+    }
+
+    /// <summary>
+    /// 最早投递时刻的 Unix 毫秒数
+    /// </summary>
+    /// <remarks>
+    /// 不足一毫秒的部分向上取整：服务端按毫秒判定到期，取整之后只会晚到、不会早到
+    /// </remarks>
+    internal static long DueMilliseconds(DateTimeOffset notBefore)
+    {
+        var ticks = notBefore.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
+        var milliseconds = ticks / TimeSpan.TicksPerMillisecond;
+        return ticks % TimeSpan.TicksPerMillisecond > 0 ? milliseconds + 1 : milliseconds;
     }
 
     /// <inheritdoc />

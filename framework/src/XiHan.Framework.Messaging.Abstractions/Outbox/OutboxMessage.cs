@@ -13,10 +13,11 @@ namespace XiHan.Framework.Messaging.Abstractions.Outbox;
 /// 发件箱里的一条消息：与业务数据同事务写入，提交后投递
 /// </summary>
 /// <remarks>
-/// 状态由三个时间决定：<see cref="DispatchedAt"/> 非空为已投递（保留 <see cref="OutboxOptions.DispatchedRetention"/> 后删除），<see cref="DeadLetteredAt"/> 非空为死信（不再投递），都为空时到了 <see cref="NextAttemptAt"/>（为空即已到）才会被取到。索引 <c>(DispatchedAt, DeadLetteredAt, CreatedAt)</c>：投递循环取「未投递、未进死信」的行按创建时间排序，保留期清理按投递时间范围删除，都走它
+/// 状态由三个时间决定：<see cref="DispatchedAt"/> 非空为已投递（保留 <see cref="OutboxOptions.DispatchedRetention"/> 后删除），<see cref="DeadLetteredAt"/> 非空为死信（不再投递），都为空时到了 <see cref="NextAttemptAt"/>（为空即已到）才会被取到。
+/// 索引 <c>(DispatchedAt, DeadLetteredAt, NextAttemptAt, CreatedAt)</c>：投递循环取「未投递、未进死信、到期」的行在前三列上取范围，还没到期的排期行不被扫过；保留期清理按投递时间范围删除，死信计数落在前两列上（ADR-0366）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
-[EntityIndex(nameof(DispatchedAt), nameof(DeadLetteredAt), nameof(CreatedAt))]
+[EntityIndex(nameof(DispatchedAt), nameof(DeadLetteredAt), nameof(NextAttemptAt), nameof(CreatedAt))]
 public sealed class OutboxMessage : IEntity<Guid>, IHasCreationTime
 {
     /// <inheritdoc />
@@ -44,9 +45,18 @@ public sealed class OutboxMessage : IEntity<Guid>, IHasCreationTime
     /// 下一次可以投递的时间
     /// </summary>
     /// <remarks>
-    /// 写入时等于创建时间；投递失败后按退避推后，到了这个时间才会再被取到。为 <see langword="null"/> 视为已到（列加在已有数据的表上时旧行为空）
+    /// 立即发布的行写入时等于创建时间，排期的行等于 <see cref="NotBefore"/>；投递失败后按退避推后，到了这个时间才会再被取到。为 <see langword="null"/> 视为已到（列加在已有数据的表上时旧行为空）
     /// </remarks>
     public DateTimeOffset? NextAttemptAt { get; set; }
+
+    /// <summary>
+    /// 开始该投递的时刻
+    /// </summary>
+    /// <remarks>
+    /// 经 <see cref="OutboxScheduler"/> 排期写入的行是 <see cref="Publishing.ScheduledMessage.NotBefore"/> 与写入时刻中较晚的那个，此后不变；立即发布的行为 <see langword="null"/>（列加在已有数据的表上时旧行同样为空）。
+    /// 健康项只把到了这个时刻的行算作积压，等待时间从它起算，为空时从创建时间起算（ADR-0366）
+    /// </remarks>
+    public DateTimeOffset? NotBefore { get; set; }
 
     /// <summary>
     /// 投递成功时间

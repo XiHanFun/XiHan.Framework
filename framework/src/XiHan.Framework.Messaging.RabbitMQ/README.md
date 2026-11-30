@@ -9,6 +9,7 @@
 * 发布到持久的 direct 交换机，订阅方声明持久队列
 * 发布确认，手动确认，失败重试后进死信队列
 * 广播订阅用每个实例独占的队列
+* 延迟投递：按档位（`DelayTiersSeconds`）的 TTL 队列加死信交换机，到期回到路由队列再分档，队列与消息持久
 
 ## 如何使用
 
@@ -39,8 +40,9 @@ builder.AddXiHan(xihan => xihan
 此库提供的主要类型：
 
 * `RabbitMQMessagingFeature`：特性入口
-* `RabbitMQMessagingOptions`：连接、交换机、队列前缀与预取
+* `RabbitMQMessagingOptions`：连接、交换机、队列前缀、预取与延迟档位
 * `RabbitMQMessageBroker`：`IMessageBroker` 的实现
+* `RabbitMQMessageScheduler`：`IDelayedMessageBroker` 的实现，与代理共用连接
 
 ## 更多文档
 

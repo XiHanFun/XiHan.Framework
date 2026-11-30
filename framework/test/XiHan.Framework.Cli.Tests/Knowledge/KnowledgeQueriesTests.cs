@@ -63,7 +63,7 @@ public sealed class KnowledgeQueriesTests
         Assert.Equal($"dotnet add package XiHan.Framework.Messaging.Kafka --version {FrameworkInfo.Version}", package.Install);
         Assert.Contains(package.Dependencies, static d => d.Id == "Confluent.Kafka" && d.Version.Length > 0);
         var feature = Assert.Single(package.Features);
-        Assert.Equal(["messaging.queue@1", "messaging.stream@1"], feature.Provides);
+        Assert.Equal(["messaging.queue@1", "messaging.stream@1", "messaging.delayed@1"], feature.Provides);
         Assert.Equal("stream", Assert.Single(feature.Bindings).Name);
         Assert.Equal(["messaging.kafka.connection"], feature.Health);
         Assert.Equal(["XiHan:Messaging:Kafka"], package.Sections);
@@ -97,7 +97,7 @@ public sealed class KnowledgeQueriesTests
         var response = KnowledgeQueries.Config(Knowledge, " ").ValueOrThrow();
 
         Assert.Equal(Knowledge.Sections.Count, response.Index!.Count);
-        Assert.Contains(response.Index, static s => s.Section == "XiHan:Messaging:Kafka" && s.Package == "XiHan.Framework.Messaging.Kafka" && s.Keys == 6);
+        Assert.Contains(response.Index, static s => s.Section == "XiHan:Messaging:Kafka" && s.Package == "XiHan.Framework.Messaging.Kafka" && s.Keys == 7);
     }
 
     [Fact]

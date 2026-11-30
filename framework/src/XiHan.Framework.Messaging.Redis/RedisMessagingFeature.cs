@@ -18,7 +18,7 @@ namespace XiHan.Framework.Messaging.Redis;
 /// Redis Streams 消息的能力包入口
 /// </summary>
 /// <remarks>
-/// 显式 Provider，提供 <c>messaging.queue@1</c>（不提供 <c>messaging.stream@1</c>，ADR-0130）；启动时连接 Redis、为订阅建好消费组再开始消费，停止时先停消费、清理本实例的消费者与广播组，再关闭连接。健康项 <see cref="HealthName"/> 按 <see cref="RedisMessagingOptions.HealthProbeInterval"/> 周期 <c>PING</c>
+/// 显式 Provider，提供 <c>messaging.queue@1</c> 与 <c>messaging.delayed@1</c>（延迟集合按服务端时间搬进流，ADR-0366；不提供 <c>messaging.stream@1</c>，ADR-0130）；启动时连接 Redis、为订阅建好消费组再开始消费，停止时先停消费、清理本实例的消费者与广播组，再关闭连接。健康项 <see cref="HealthName"/> 按 <see cref="RedisMessagingOptions.HealthProbeInterval"/> 周期 <c>PING</c>
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed class RedisMessagingFeature : IHostedFeature
@@ -67,7 +67,7 @@ public sealed class RedisMessagingFeature : IHostedFeature
         Stability = Stability.Preview,
         Kind = ManifestKind.Provider,
         Role = ManifestRole.Provider,
-        Provides = [new CapabilityDeclaration(MessagingCapabilities.Queue, MessagingCapabilities.Version)],
+        Provides = [new CapabilityDeclaration(MessagingCapabilities.Queue, MessagingCapabilities.Version), new CapabilityDeclaration(MessagingCapabilities.Delayed, MessagingCapabilities.Version)],
         Requires = [new CapabilityRequirement(KernelCapabilities.Hosting, KernelCapabilities.Version)],
         Bindings = [new Binding(ConnectionBinding, "cache:distributed") { Required = false }],
         Contributes = new Contributions
@@ -94,6 +94,12 @@ public sealed class RedisMessagingFeature : IHostedFeature
         if (context.Node.IsSelectedFor(MessagingCapabilities.Queue))
         {
             context.Services.TryAddSingleton<IMessageBroker>(static sp => sp.GetRequiredService<RedisMessageBroker>());
+        }
+
+        // 延迟投递同理：本包被选中提供它时才绑定，公共装配据此登记排期入口
+        if (context.Node.IsSelectedFor(MessagingCapabilities.Delayed))
+        {
+            context.Services.TryAddSingleton<IDelayedMessageBroker>(static sp => sp.GetRequiredService<RedisMessageBroker>());
         }
 
         MessagingRegistration.Configure(context);

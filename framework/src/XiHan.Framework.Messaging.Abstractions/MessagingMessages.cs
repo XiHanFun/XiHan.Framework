@@ -108,6 +108,15 @@ public static class MessagingMessages
     public const string QueueFull = "messaging.queue.full";
 
     /// <summary>
+    /// 延迟投递的排期已满
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>topic</c>、<c>capacity</c>
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public const string ScheduleFull = "messaging.schedule.full";
+
+    /// <summary>
     /// 处理器抛出未处理异常
     /// </summary>
     /// <remarks>

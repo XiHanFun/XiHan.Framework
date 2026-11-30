@@ -9,8 +9,11 @@ using XiHan.Framework.Messaging.Abstractions;
 using XiHan.Framework.Messaging.Abstractions.CloudEvents;
 using XiHan.Framework.Messaging.Abstractions.Envelopes;
 using XiHan.Framework.Messaging.Abstractions.Outbox;
+using XiHan.Framework.Messaging.Abstractions.Publishing;
+using XiHan.Framework.Persistence.Abstractions.Identifiers;
 using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Persistence.Abstractions.Repositories;
+using XiHan.Framework.Persistence.Abstractions.UnitOfWork;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Testing;
 using Xunit;
@@ -21,7 +24,7 @@ namespace XiHan.Framework.Messaging.Conformance;
 /// 发件箱投递循环在持久化 Provider 上的一致性套件
 /// </summary>
 /// <remarks>
-/// 出处：RFC-0009「发件箱」，ADR-0064、ADR-0108、ADR-0272。继承并实现 <see cref="CreateFeature"/>（提供 <c>persistence.relational@1</c> 的持久化特性），全部用例随之执行；内存持久化与数据库 Provider 跑同一套用例，行为一致。套件登记 <see cref="OutboxMessage"/> 的仓储与可推进的时钟，用脚本代理逐轮调用 <see cref="OutboxDispatcher.RunOnceAsync"/>：不装配发件箱特性、不起后台循环、不等真实时间。行按载荷里的事件 ID 区分；每条行单独写入、写入之间推进时钟，创建时间各不相同，投递顺序在任何数据库上都确定
+/// 出处：RFC-0009「发件箱」与「延迟投递」，ADR-0064、ADR-0108、ADR-0272、ADR-0366。继承并实现 <see cref="CreateFeature"/>（提供 <c>persistence.relational@1</c> 的持久化特性），全部用例随之执行；内存持久化与数据库 Provider 跑同一套用例，行为一致。套件登记 <see cref="OutboxMessage"/> 的仓储与可推进的时钟，用脚本代理逐轮调用 <see cref="OutboxDispatcher.RunOnceAsync"/>：不装配发件箱特性、不起后台循环、不等真实时间。行按载荷里的事件 ID 区分；每条行单独写入、写入之间推进时钟，创建时间各不相同，投递顺序在任何数据库上都确定
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public abstract class OutboxConformance
@@ -299,12 +302,146 @@ public abstract class OutboxConformance
     }
 
     /// <summary>
+    /// 用例 6：工作单元内排期写进发件箱，到期之前不发布，到期之后按主题成批发布
+    /// </summary>
+    /// <remarks>
+    /// 行的 <see cref="OutboxMessage.NotBefore"/> 与 <see cref="OutboxMessage.NextAttemptAt"/> 是给定的最早投递时刻，已经过去的按写入时刻记；排期不交给 Provider（ADR-0366）
+    /// </remarks>
+    [Fact]
+    public async Task ScheduledInAUnitOfWork_IsWrittenToTheOutbox_AndDispatchedOnlyWhenDue()
+    {
+        var clock = new FakeTimeProvider(_start);
+        await using var host = await StartAsync(clock).ConfigureAwait(false);
+        var delayed = new RecordingDelayedBroker();
+        var t0 = clock.GetUtcNow();
+        IReadOnlyList<Result> results = [];
+
+        (await host.InvokeAsync(async ctx => results = await Scheduler(ctx.Services, delayed, clock).ScheduleManyAsync(OrdersTopic, [Scheduled("later-1", t0.AddSeconds(60)), Scheduled("later-2", t0.AddSeconds(60)), Scheduled("overdue", t0.AddSeconds(-10))], ctx.CancellationToken).ConfigureAwait(false)).ConfigureAwait(false)).ThrowIfFailure();
+
+        Assert.Equal(3, results.Count);
+        Assert.All(results, static r => Assert.True(r.IsSuccess, r.ToString()));
+        Assert.Empty(delayed.Calls);
+        var rows = await RowsAsync(host).ConfigureAwait(false);
+        Assert.Equal(t0.AddSeconds(60), rows["later-1"].NotBefore);
+        Assert.Equal(t0.AddSeconds(60), rows["later-1"].NextAttemptAt);
+        Assert.Equal(t0, rows["overdue"].NotBefore);
+        Assert.Equal(t0, rows["overdue"].NextAttemptAt);
+
+        // 到期之前只发出已经过去的那条；差一秒仍不发；到了一起按主题成批发出
+        var broker = new ScriptedOutboxBroker(static (_, envelopes) => ScriptedOutboxBroker.Succeeded(envelopes));
+        var dispatcher = Dispatcher(host, broker, clock, new OutboxOptions { DispatchedRetention = TimeSpan.FromHours(1) });
+        Assert.Equal(1, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
+
+        Assert.Equal(2, broker.Calls.Count);
+        Assert.Equal("overdue", broker.Calls[0]);
+        Assert.Equal(["later-1", "later-2"], broker.Calls[1].Split(',').Order(StringComparer.Ordinal));
+        rows = await RowsAsync(host).ConfigureAwait(false);
+        Assert.Equal(t0.AddSeconds(60), rows["later-1"].DispatchedAt);
+        Assert.Equal(t0.AddSeconds(60), rows["later-1"].NotBefore);
+    }
+
+    /// <summary>
+    /// 用例 7：没有活动工作单元时排期直接交给 Provider，不写行
+    /// </summary>
+    [Fact]
+    public async Task ScheduledOutsideAUnitOfWork_GoesToTheProvider_WithoutARow()
+    {
+        var clock = new FakeTimeProvider(_start);
+        await using var host = await StartAsync(clock).ConfigureAwait(false);
+        var delayed = new RecordingDelayedBroker();
+        var notBefore = clock.GetUtcNow().AddMinutes(5);
+
+        IReadOnlyList<Result> results;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            results = await Scheduler(scope.ServiceProvider, delayed, clock).ScheduleManyAsync(OrdersTopic, [Scheduled("direct-1", notBefore)], CancellationToken.None).ConfigureAwait(false);
+        }
+
+        Assert.True(Assert.Single(results).IsSuccess);
+        var (topic, messages) = Assert.Single(delayed.Calls);
+        Assert.Equal(OrdersTopic, topic);
+        var message = Assert.Single(messages);
+        Assert.Equal("direct-1", message.Envelope.Id);
+        Assert.Equal(notBefore, message.NotBefore);
+        Assert.Empty(await RowsAsync(host).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// 用例 8：时钟回拨之后排期的行不提前发出
+    /// </summary>
+    /// <remarks>
+    /// 投递循环以此刻的时钟判定到期：回拨 1 小时之后要再走过这 1 小时才取到它
+    /// </remarks>
+    [Fact]
+    public async Task ClockTurnedBack_DoesNotDispatchScheduledRowsEarly()
+    {
+        var clock = new RewindableTimeProvider(_start);
+        await using var host = await StartAsync(clock).ConfigureAwait(false);
+        var t0 = clock.GetUtcNow();
+        (await host.InvokeAsync(async ctx => (await Scheduler(ctx.Services, new RecordingDelayedBroker(), clock).ScheduleManyAsync(OrdersTopic, [Scheduled("rewound", t0.AddSeconds(60))], ctx.CancellationToken).ConfigureAwait(false))[0].ThrowIfFailure()).ConfigureAwait(false)).ThrowIfFailure();
+        var broker = new ScriptedOutboxBroker(static (_, envelopes) => ScriptedOutboxBroker.Succeeded(envelopes));
+        var dispatcher = Dispatcher(host, broker, clock, new OutboxOptions { DispatchedRetention = TimeSpan.FromHours(1) });
+
+        clock.Rewind(TimeSpan.FromHours(1));
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
+        clock.Advance(TimeSpan.FromMinutes(59));
+        Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
+        Assert.Equal(["rewound"], broker.Calls);
+    }
+
+    /// <summary>
+    /// 用例 9：还没到期的排期行不算积压，到了之后从最早投递时刻起算等待时间
+    /// </summary>
+    /// <remarks>
+    /// 装配发件箱特性，经健康项 <c>messaging.outbox.backlog</c> 的数据核对；投递循环与周期探测都配成一天一次，用例里只显式探测（ADR-0366）
+    /// </remarks>
+    [Fact]
+    public async Task RowsNotYetDue_AreNotBacklog_AndWaitFromNotBefore()
+    {
+        var clock = new FakeTimeProvider(_start);
+        var configuration = new List<KeyValuePair<string, string?>>(Configuration)
+        {
+            new($"{OutboxOptions.ConfigurationSection}:PollIntervalSeconds", "86400"),
+            new($"{OutboxOptions.ConfigurationSection}:HealthProbeIntervalSeconds", "86400"),
+        };
+        await using var host = await TestHost.StartAsync(
+            builder => builder.UseFeature(CreateFeature()).UseFeature(new ScriptedMessagingFeature()).UseFeature<OutboxFeature>(),
+            configuration,
+            services => services.AddSingleton<TimeProvider>(clock)).ConfigureAwait(false);
+        var t0 = clock.GetUtcNow();
+        (await host.InvokeAsync(async ctx =>
+        {
+            foreach (var result in await Scheduler(ctx.Services, new RecordingDelayedBroker(), clock).ScheduleManyAsync(OrdersTopic, [Scheduled("tomorrow", t0.AddDays(1)), Scheduled("in-a-minute", t0.AddSeconds(60))], ctx.CancellationToken).ConfigureAwait(false))
+            {
+                result.ThrowIfFailure();
+            }
+        }).ConfigureAwait(false)).ThrowIfFailure();
+
+        var before = await ProbeAsync(host).ConfigureAwait(false);
+        Assert.Equal(LifecycleState.Ready, before.State);
+        Assert.Equal(0L, before.Data["pending"]);
+        Assert.Null(before.Data["oldestPendingSeconds"]);
+
+        clock.Advance(TimeSpan.FromSeconds(90));
+        var after = await ProbeAsync(host).ConfigureAwait(false);
+        Assert.Equal(1L, after.Data["pending"]);
+        Assert.Equal(30L, after.Data["oldestPendingSeconds"]);
+    }
+
+    /// <summary>
     /// 启动装配了被测 Provider、发件箱仓储与给定时钟的宿主
     /// </summary>
     /// <remarks>
     /// 时钟也是仓储记创建时间用的时间源
     /// </remarks>
-    private async Task<TestHost> StartAsync(FakeTimeProvider clock)
+    private async Task<TestHost> StartAsync(TimeProvider clock)
         => await TestHost.StartAsync(
             builder => builder.UseFeature(CreateFeature()),
             Configuration,
@@ -317,8 +454,28 @@ public abstract class OutboxConformance
     /// <summary>
     /// 以给定代理、时钟与选项创建投递循环
     /// </summary>
-    private static OutboxDispatcher Dispatcher(TestHost host, ScriptedOutboxBroker broker, FakeTimeProvider clock, OutboxOptions options)
+    private static OutboxDispatcher Dispatcher(TestHost host, ScriptedOutboxBroker broker, TimeProvider clock, OutboxOptions options)
         => new(host.Services, broker, options, clock, NullLoggerFactory.Instance);
+
+    /// <summary>
+    /// 以当前作用域的工作单元、发件箱仓储与 ID 生成器创建事务性排期
+    /// </summary>
+    private static OutboxScheduler Scheduler(IServiceProvider services, IDelayedMessageBroker delayed, TimeProvider clock)
+        => new(services.GetRequiredService<IUnitOfWork>(), services.GetRequiredService<IRepository<OutboxMessage, Guid>>(), services.GetRequiredService<IIdGenerator<Guid>>(), delayed, clock);
+
+    /// <summary>
+    /// 套件的排期消息
+    /// </summary>
+    private static ScheduledMessage Scheduled(string id, DateTimeOffset notBefore) => new(new MessageEnvelope { Id = id, Source = "/conformance", Type = "conformance.outbox" }, notBefore);
+
+    /// <summary>
+    /// 立即探一次发件箱的健康项，返回探测之后的状态
+    /// </summary>
+    private static async Task<ContributorStatus> ProbeAsync(TestHost host)
+    {
+        await host.Services.GetRequiredKeyedService<PeriodicHealthContributor>(OutboxFeature.HealthName).ProbeAsync(CancellationToken.None).ConfigureAwait(false);
+        return Assert.Single(host.App.Health().Contributions, static c => c.Name == OutboxFeature.HealthName);
+    }
 
     /// <summary>
     /// 在一次调用里写入一条可解码的发件箱行

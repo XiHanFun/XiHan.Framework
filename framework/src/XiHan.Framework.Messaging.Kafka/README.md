@@ -11,6 +11,7 @@
 * 位点在投递完成后才提交，至少一次
 * 失败原位重试，仍失败发布到死信主题
 * 停止或应用排空期间不重试、不进死信、不提交位点，重启后重新投递
+* 延迟投递：按档位（`DelayTiersSeconds`）的延迟主题 `<TopicPrefix>_delay.<毫秒数>`，未到期的分区暂停到时再转发；关闭了自动建主题时要预建
 
 ## 如何使用
 
@@ -42,7 +43,7 @@ builder.AddXiHan(xihan => xihan
 
 * `KafkaMessagingFeature`：特性入口
 * `KafkaMessagingOptions`：引导地址、消费组、主题前缀等
-* `KafkaMessageBroker`：同时实现 `IMessageBroker` 与 `IMessageReplayer`
+* `KafkaMessageBroker`：同时实现 `IMessageBroker`、`IMessageReplayer` 与 `IDelayedMessageBroker`
 
 ## 更多文档
 

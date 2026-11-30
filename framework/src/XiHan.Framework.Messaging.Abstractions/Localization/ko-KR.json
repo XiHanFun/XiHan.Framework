@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "아웃박스 메시지 '{id}'이(가) 존재하지 않습니다.",
   "messaging.outbox.not_dead_lettered": "아웃박스 메시지 '{id}'은(는) 데드 레터가 아닙니다. 데드 레터만 다시 전달할 수 있습니다.",
   "messaging.queue.full": "토픽 '{topic}'의 메모리 내 큐가 가득 찼습니다(용량 {capacity}).",
+  "messaging.schedule.full": "토픽 '{topic}'의 지연 메시지가 상한 {capacity}에 도달하여 이 배치는 예약되지 않았습니다.",
   "messaging.topic.invalid": "토픽 '{topic}'이(가) 올바르지 않습니다."
 }

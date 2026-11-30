@@ -12,7 +12,7 @@ namespace XiHan.Framework.Messaging.Abstractions.Outbox;
 /// 健康项 <see cref="OutboxFeature.HealthName"/> 的探针
 /// </summary>
 /// <remarks>
-/// 在默认库与每个分片库上各开一个只读工作单元（与投递循环覆盖同一批库，<see cref="OutboxDatabases"/>），数出未投递的行数、最老一条未投递的行的创建时间与死信行数，各库相加后与 <see cref="OutboxOptions"/> 的三个阈值比较（ADR-0272）。不经管道：启动期应用还不在服务状态时也要能探。只读工作单元配了从库时读从库，数字落后一个复制延迟
+/// 在默认库与每个分片库上各开一个只读工作单元（与投递循环覆盖同一批库，<see cref="OutboxDatabases"/>），数出该投递的未投递行数（还没到 <see cref="OutboxMessage.NotBefore"/> 的排期行不算，退避中的算）、其中最老一条开始等待的时刻（<see cref="OutboxMessage.NotBefore"/>，为空时取创建时间）与死信行数，各库相加后与 <see cref="OutboxOptions"/> 的三个阈值比较（ADR-0272、ADR-0366）。不经管道：启动期应用还不在服务状态时也要能探。只读工作单元配了从库时读从库，数字落后一个复制延迟
 /// <para>
 /// 任何一个库读不出（连不上、没有发件箱表、探测超时）即整次探测失败：异常原样抛出，由探针宿主记成 Degraded（<c>KERNEL_UNAVAILABLE_005</c>），上一次数出的数字随之作废，不再作为健康数据展示
 /// </para>
@@ -129,15 +129,23 @@ internal sealed class OutboxBacklogProbe
             var counted = await _databases.RunAsync(
                 shard,
                 readOnly: true,
-                static async (outbox, ct) =>
+                async (outbox, ct) =>
                 {
-                    var undelivered = EntityQuery.All<OutboxMessage>().Where(new Specification<OutboxMessage>(static m => m.DispatchedAt == null && m.DeadLetteredAt == null));
-                    var pendingRows = await outbox.CountAsync(undelivered, ct).ConfigureAwait(false);
-                    // 最老的一条走与投递循环相同的索引顺序，只取一行；没有未投递的行就不查
-                    var first = pendingRows == 0 ? [] : await outbox.ListAsync(undelivered.OrderBy(static m => m.CreatedAt).Page(0, 1), ct).ConfigureAwait(false);
-                    // 死信行从没有投递成功过：带上「未投递」这个条件，计数与上面两次查询一样落在 (DispatchedAt, DeadLetteredAt, CreatedAt) 索引的前缀上
+                    // 该投递的才是积压：还没到 NotBefore 的排期行不算；失败退避中的照样算，消息正在发不出去（ADR-0366）
+                    var due = EntityQuery.All<OutboxMessage>().Where(new Specification<OutboxMessage>(m => m.DispatchedAt == null && m.DeadLetteredAt == null && (m.NotBefore == null || m.NotBefore <= now)));
+                    var pendingRows = await outbox.CountAsync(due, ct).ConfigureAwait(false);
+                    DateTimeOffset? since = null;
+                    if (pendingRows > 0)
+                    {
+                        // 立即发布的从创建时间起算，排期的从 NotBefore 起算：两类各取等得最久的一行，取较早的
+                        var immediate = await outbox.ListAsync(EntityQuery.All<OutboxMessage>().Where(new Specification<OutboxMessage>(static m => m.DispatchedAt == null && m.DeadLetteredAt == null && m.NotBefore == null)).OrderBy(static m => m.CreatedAt).Page(0, 1), ct).ConfigureAwait(false);
+                        var scheduled = await outbox.ListAsync(EntityQuery.All<OutboxMessage>().Where(new Specification<OutboxMessage>(m => m.DispatchedAt == null && m.DeadLetteredAt == null && m.NotBefore != null && m.NotBefore <= now)).OrderBy(static m => m.NotBefore).Page(0, 1), ct).ConfigureAwait(false);
+                        since = Earlier(immediate.Count == 0 ? null : immediate[0].CreatedAt, scheduled.Count == 0 ? null : scheduled[0].NotBefore);
+                    }
+
+                    // 死信行从没有投递成功过：带上「未投递」这个条件，计数落在 (DispatchedAt, DeadLetteredAt, …) 索引的前缀上
                     var deadRows = await outbox.CountAsync(EntityQuery.All<OutboxMessage>().Where(new Specification<OutboxMessage>(static m => m.DispatchedAt == null && m.DeadLetteredAt != null)), ct).ConfigureAwait(false);
-                    return Result.Success((Pending: pendingRows, Oldest: first.Count == 0 ? (DateTimeOffset?)null : first[0].CreatedAt, DeadLettered: deadRows));
+                    return Result.Success((Pending: pendingRows, Oldest: since, DeadLettered: deadRows));
                 },
                 _logger,
                 cancellationToken).ConfigureAwait(false);
@@ -146,16 +154,22 @@ internal sealed class OutboxBacklogProbe
             var (pendingRows, oldestRow, deadRows) = counted.ValueOrThrow();
             pending += pendingRows;
             deadLettered += deadRows;
-            if (oldestRow is { } created && (oldest is not { } known || created < known))
-            {
-                oldest = created;
-            }
+            oldest = Earlier(oldest, oldestRow);
         }
 
         // 时钟回拨或行的创建时间在未来时等待时间不取负数
         var age = oldest is { } since ? (now > since ? now - since : TimeSpan.Zero) : (TimeSpan?)null;
         return new OutboxBacklog(pending, age, deadLettered, databases.Count);
     }
+
+    /// <summary>
+    /// 两个可空时刻里较早的那个
+    /// </summary>
+    /// <remarks>
+    /// 都为空时为空
+    /// </remarks>
+    private static DateTimeOffset? Earlier(DateTimeOffset? left, DateTimeOffset? right)
+        => left is not { } l ? right : right is not { } r ? l : (l <= r ? l : r);
 
     /// <summary>
     /// 把数出的状态与阈值比较

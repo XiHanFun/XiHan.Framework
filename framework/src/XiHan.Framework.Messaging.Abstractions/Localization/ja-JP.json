@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "アウトボックスメッセージ '{id}' は存在しません。",
   "messaging.outbox.not_dead_lettered": "アウトボックスメッセージ '{id}' はデッドレターではありません。再配信できるのはデッドレターのみです。",
   "messaging.queue.full": "トピック '{topic}' のインメモリキューが満杯です (容量 {capacity})。",
+  "messaging.schedule.full": "トピック '{topic}' の遅延メッセージが上限 {capacity} に達したため、このバッチはスケジュールされませんでした。",
   "messaging.topic.invalid": "トピック '{topic}' が不正です。"
 }

@@ -18,7 +18,7 @@ namespace XiHan.Framework.Messaging.Kafka;
 /// Kafka 消息的能力包入口
 /// </summary>
 /// <remarks>
-/// 显式 Provider，同时提供 <c>messaging.queue@1</c> 与 <c>messaging.stream@1</c>；启动时连接集群并开始消费订阅的主题，停止时先停消费再释放生产者。健康项 <see cref="HealthName"/> 按 <see cref="KafkaMessagingOptions.HealthProbeInterval"/> 周期经生产者的连接描述集群
+/// 显式 Provider，同时提供 <c>messaging.queue@1</c>、<c>messaging.stream@1</c> 与 <c>messaging.delayed@1</c>（按档位预建的延迟主题，ADR-0366）；启动时连接集群并开始消费订阅的主题，停止时先停消费再释放生产者。健康项 <see cref="HealthName"/> 按 <see cref="KafkaMessagingOptions.HealthProbeInterval"/> 周期经生产者的连接描述集群
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed class KafkaMessagingFeature : IHostedFeature
@@ -71,6 +71,7 @@ public sealed class KafkaMessagingFeature : IHostedFeature
         [
             new CapabilityDeclaration(MessagingCapabilities.Queue, MessagingCapabilities.Version),
             new CapabilityDeclaration(MessagingCapabilities.Stream, MessagingCapabilities.Version),
+            new CapabilityDeclaration(MessagingCapabilities.Delayed, MessagingCapabilities.Version),
         ],
         Requires = [new CapabilityRequirement(KernelCapabilities.Hosting, KernelCapabilities.Version)],
         Bindings = [new Binding(ConnectionBinding, "stream") { Required = false }],
@@ -103,6 +104,11 @@ public sealed class KafkaMessagingFeature : IHostedFeature
         if (context.Node.IsSelectedFor(MessagingCapabilities.Stream))
         {
             context.Services.TryAddSingleton<IMessageReplayer>(static sp => sp.GetRequiredService<KafkaMessageBroker>());
+        }
+
+        if (context.Node.IsSelectedFor(MessagingCapabilities.Delayed))
+        {
+            context.Services.TryAddSingleton<IDelayedMessageBroker>(static sp => sp.GetRequiredService<KafkaMessageBroker>());
         }
 
         MessagingRegistration.Configure(context);

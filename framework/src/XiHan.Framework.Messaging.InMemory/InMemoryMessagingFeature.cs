@@ -17,7 +17,7 @@ namespace XiHan.Framework.Messaging.InMemory;
 /// 内存消息的能力包入口
 /// </summary>
 /// <remarks>
-/// 默认提供 <c>messaging.queue@1</c>；启动时消费全部订阅主题，停止时等待进行中的投递结束
+/// 默认提供 <c>messaging.queue@1</c> 与 <c>messaging.delayed@1</c>（<see cref="InMemoryMessageScheduler"/>，ADR-0366）；启动时消费全部订阅主题，停止时等待进行中的投递结束
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class InMemoryMessagingFeature : IHostedFeature
@@ -45,7 +45,7 @@ public sealed class InMemoryMessagingFeature : IHostedFeature
         Stability = Stability.Preview,
         Kind = ManifestKind.Provider,
         Role = ManifestRole.Default,
-        Provides = [new CapabilityDeclaration(MessagingCapabilities.Queue, MessagingCapabilities.Version)],
+        Provides = [new CapabilityDeclaration(MessagingCapabilities.Queue, MessagingCapabilities.Version), new CapabilityDeclaration(MessagingCapabilities.Delayed, MessagingCapabilities.Version)],
         Requires = [new CapabilityRequirement(KernelCapabilities.Hosting, KernelCapabilities.Version)],
         Contributes = new Contributions
         {
@@ -66,6 +66,9 @@ public sealed class InMemoryMessagingFeature : IHostedFeature
         context.Services.TryAddSingleton<IMessageBroker>(static sp => sp.GetRequiredService<InMemoryMessageBroker>());
         // 代理自己就是健康项的贡献者：它持有各主题的队列，直接看排队条数
         context.Services.AddSingleton<IHealthContributor>(static sp => sp.GetRequiredService<InMemoryMessageBroker>());
+        // 延迟投递：排期到期后交给同一个代理发布；先于公共装配注册，公共装配据此登记排期入口
+        context.Services.AddSingleton<InMemoryMessageScheduler>();
+        context.Services.TryAddSingleton<IDelayedMessageBroker>(static sp => sp.GetRequiredService<InMemoryMessageScheduler>());
         MessagingRegistration.Configure(context);
     }
 

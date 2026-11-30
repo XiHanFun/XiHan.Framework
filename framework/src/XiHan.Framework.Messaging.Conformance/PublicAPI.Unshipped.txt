@@ -31,16 +31,33 @@ XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.ThrowingHandler_I
 XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.Topics_AreIsolated() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.WaitForDeadLetterAsync(XiHan.Framework.Testing.TestHost! host, string! topic, string! messageId, System.TimeSpan timeout) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Messaging.Abstractions.Envelopes.MessageEnvelope!>!>!
 XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.WarmUpBroadcastAsync(XiHan.Framework.Testing.TestHost! publisher, System.Collections.Generic.IReadOnlyList<XiHan.Framework.Messaging.Conformance.DeliveryLog!>! logs) -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.FullSchedule_RejectsTheWholeBatch_AndKeepsWhatIsScheduled() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.HostClockTurnedBack_DoesNotDeliverEarly() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.HostClock_DeliversOnlyOnceItReachesNotBefore() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.ManyMessagesDueTogether_AreAllDelivered() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.MessageSchedulerConformance() -> void
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.NotBeforeInThePast_IsDeliveredPromptly() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.ScheduleMany_ReturnsOneResultPerItemInOrder() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.ScheduledMessage_ArrivesIntact_NotBeforeItsTime() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.ScheduledMessages_SurviveARestart() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.StartAsync(XiHan.Framework.Messaging.Conformance.DeliveryLog! log, System.TimeProvider? clock) -> System.Threading.Tasks.Task<XiHan.Framework.Testing.TestHost!>!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.StartAsync(XiHan.Framework.Messaging.Conformance.DeliveryLog! log, System.TimeProvider? clock, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>! extra) -> System.Threading.Tasks.Task<XiHan.Framework.Testing.TestHost!>!
+XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.UnsubscribedTopic_IsAccepted() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.MessageStreamConformance
 XiHan.Framework.Messaging.Conformance.MessageStreamConformance.MessageStreamConformance() -> void
 XiHan.Framework.Messaging.Conformance.MessageStreamConformance.PartitionKey_PreservesOrder_PerKey() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.MessageStreamConformance.Replay_RedeliversMessagesSince() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.OutboxConformance
 XiHan.Framework.Messaging.Conformance.OutboxConformance.Cancellation_RollsTheRoundBack_WithoutCountingAttempts() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.OutboxConformance.ClockTurnedBack_DoesNotDispatchScheduledRowsEarly() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.OutboxConformance.DeadLetteredRows_AreRedriven_PerItemInOrder_AndDispatchedOnTheNextRound() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.OutboxConformance.FailedAndThrownPublishes_FollowTheSameRetryRules() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.OutboxConformance.OperationCanceled_NotRequestedByTheCaller_CountsAsAFailedAttempt() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.OutboxConformance.OutboxConformance() -> void
+XiHan.Framework.Messaging.Conformance.OutboxConformance.RowsNotYetDue_AreNotBacklog_AndWaitFromNotBefore() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.OutboxConformance.ScheduledInAUnitOfWork_IsWrittenToTheOutbox_AndDispatchedOnlyWhenDue() -> System.Threading.Tasks.Task!
+XiHan.Framework.Messaging.Conformance.OutboxConformance.ScheduledOutsideAUnitOfWork_GoesToTheProvider_WithoutARow() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.OutboxConformance.ThrowingMessage_IsRetriedWithBackoff_AndDeadLettered_WithoutHoldingBackOthers() -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Conformance.ReceivedMessage
 XiHan.Framework.Messaging.Conformance.ReceivedMessage.<Clone>$() -> XiHan.Framework.Messaging.Conformance.ReceivedMessage!
@@ -52,6 +69,8 @@ XiHan.Framework.Messaging.Conformance.ReceivedMessage.Delivery.init -> void
 XiHan.Framework.Messaging.Conformance.ReceivedMessage.Equals(XiHan.Framework.Messaging.Conformance.ReceivedMessage? other) -> bool
 XiHan.Framework.Messaging.Conformance.ReceivedMessage.Origin.get -> XiHan.Framework.Kernel.Pipeline.InvocationOrigin?
 XiHan.Framework.Messaging.Conformance.ReceivedMessage.Origin.init -> void
+XiHan.Framework.Messaging.Conformance.ReceivedMessage.ReceivedAt.get -> System.DateTimeOffset?
+XiHan.Framework.Messaging.Conformance.ReceivedMessage.ReceivedAt.init -> void
 XiHan.Framework.Messaging.Conformance.ReceivedMessage.ReceivedMessage(XiHan.Framework.Messaging.Abstractions.Handlers.MessageDelivery! Delivery, System.Collections.Generic.IReadOnlyDictionary<string!, string!>! Baggage, string! TraceId) -> void
 XiHan.Framework.Messaging.Conformance.ReceivedMessage.TraceFlags.get -> System.Diagnostics.ActivityTraceFlags?
 XiHan.Framework.Messaging.Conformance.ReceivedMessage.TraceFlags.init -> void
@@ -60,26 +79,51 @@ XiHan.Framework.Messaging.Conformance.ReceivedMessage.TraceId.init -> void
 XiHan.Framework.Messaging.Conformance.RecordingHandler
 XiHan.Framework.Messaging.Conformance.RecordingHandler.HandleAsync(XiHan.Framework.Messaging.Abstractions.Handlers.MessageDelivery! delivery, XiHan.Framework.Primitives.InvocationContext! context) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
 XiHan.Framework.Messaging.Conformance.RecordingHandler.RecordingHandler(XiHan.Framework.Messaging.Conformance.DeliveryLog! log) -> void
+XiHan.Framework.Messaging.Conformance.RewindableTimeProvider
+XiHan.Framework.Messaging.Conformance.RewindableTimeProvider.Advance(System.TimeSpan delta) -> void
+XiHan.Framework.Messaging.Conformance.RewindableTimeProvider.Rewind(System.TimeSpan delta) -> void
+XiHan.Framework.Messaging.Conformance.RewindableTimeProvider.RewindableTimeProvider(System.DateTimeOffset start) -> void
 abstract XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.CreateFeature() -> XiHan.Framework.Kernel.Hosting.IFeature!
 abstract XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.ReadDeadLettersAsync(XiHan.Framework.Testing.TestHost! host, string! topic, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Messaging.Abstractions.Envelopes.MessageEnvelope!>!>
+abstract XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.CreateFeature() -> XiHan.Framework.Kernel.Hosting.IFeature!
 abstract XiHan.Framework.Messaging.Conformance.OutboxConformance.CreateFeature() -> XiHan.Framework.Kernel.Hosting.IFeature!
 const XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.MaxAttempts = 2 -> int
 const XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.NoticesTopic = "conformance.notices" -> string!
 const XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.OrdersTopic = "conformance.orders" -> string!
 const XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.ShipmentsTopic = "conformance.shipments" -> string!
 const XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.UnsubscribedTopic = "conformance.unsubscribed" -> string!
+const XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.OrdersTopic = "conformance.delayed.orders" -> string!
+const XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.UnsubscribedTopic = "conformance.delayed.unsubscribed" -> string!
 const XiHan.Framework.Messaging.Conformance.OutboxConformance.OrdersTopic = "conformance.outbox.orders" -> string!
 const XiHan.Framework.Messaging.Conformance.OutboxConformance.ShipmentsTopic = "conformance.outbox.shipments" -> string!
 override XiHan.Framework.Messaging.Conformance.ReceivedMessage.Equals(object? obj) -> bool
 override XiHan.Framework.Messaging.Conformance.ReceivedMessage.GetHashCode() -> int
 override XiHan.Framework.Messaging.Conformance.ReceivedMessage.ToString() -> string!
+override XiHan.Framework.Messaging.Conformance.RewindableTimeProvider.CreateTimer(System.Threading.TimerCallback! callback, object? state, System.TimeSpan dueTime, System.TimeSpan period) -> System.Threading.ITimer!
+override XiHan.Framework.Messaging.Conformance.RewindableTimeProvider.GetTimestamp() -> long
+override XiHan.Framework.Messaging.Conformance.RewindableTimeProvider.GetUtcNow() -> System.DateTimeOffset
+override XiHan.Framework.Messaging.Conformance.RewindableTimeProvider.TimestampFrequency.get -> long
 static XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.Envelope(string! id, string! type) -> XiHan.Framework.Messaging.Abstractions.Envelopes.MessageEnvelope!
 static XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.PublishAsync(XiHan.Framework.Testing.TestHost! host, string! topic, XiHan.Framework.Messaging.Abstractions.Envelopes.MessageEnvelope! envelope) -> System.Threading.Tasks.Task<XiHan.Framework.Primitives.Result>!
 static XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.PublishManyAsync(XiHan.Framework.Testing.TestHost! host, string! topic, System.Collections.Generic.IReadOnlyList<XiHan.Framework.Messaging.Abstractions.Envelopes.MessageEnvelope!>! envelopes) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>!
+static XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.Envelope(string! id) -> XiHan.Framework.Messaging.Abstractions.Envelopes.MessageEnvelope!
+static XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.Message(string! id, System.DateTimeOffset notBefore) -> XiHan.Framework.Messaging.Abstractions.Publishing.ScheduledMessage!
+static XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.ScheduleAsync(XiHan.Framework.Testing.TestHost! host, string! topic, XiHan.Framework.Messaging.Abstractions.Publishing.ScheduledMessage! message) -> System.Threading.Tasks.Task<XiHan.Framework.Primitives.Result>!
+static XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.ScheduleManyAsync(XiHan.Framework.Testing.TestHost! host, string! topic, System.Collections.Generic.IReadOnlyList<XiHan.Framework.Messaging.Abstractions.Publishing.ScheduledMessage!>! messages) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>!
+static XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.WaitForIdsAsync(XiHan.Framework.Messaging.Conformance.DeliveryLog! log, System.Collections.Generic.IReadOnlyCollection<string!>! ids, System.TimeSpan timeout) -> System.Threading.Tasks.Task!
 static XiHan.Framework.Messaging.Conformance.ReceivedMessage.operator !=(XiHan.Framework.Messaging.Conformance.ReceivedMessage? left, XiHan.Framework.Messaging.Conformance.ReceivedMessage? right) -> bool
 static XiHan.Framework.Messaging.Conformance.ReceivedMessage.operator ==(XiHan.Framework.Messaging.Conformance.ReceivedMessage? left, XiHan.Framework.Messaging.Conformance.ReceivedMessage? right) -> bool
 virtual XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.Configuration.get -> System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>!
 virtual XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.DeliveryTimeout.get -> System.TimeSpan
 virtual XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.RedeliveryTimeout.get -> System.TimeSpan
 virtual XiHan.Framework.Messaging.Conformance.MessageBrokerConformance.SupportsMultipleInstances.get -> bool
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.BurstSize.get -> int
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.Capacity.get -> int?
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.CapacityConfiguration.get -> System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>!
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.Configuration.get -> System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>!
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.Delay.get -> System.TimeSpan
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.DeliveryTimeout.get -> System.TimeSpan
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.FarDelay.get -> System.TimeSpan
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.IsDurable.get -> bool
+virtual XiHan.Framework.Messaging.Conformance.MessageSchedulerConformance.UsesHostClock.get -> bool
 virtual XiHan.Framework.Messaging.Conformance.OutboxConformance.Configuration.get -> System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>!

@@ -2,7 +2,7 @@
 
 ## 关于
 
-`XiHan.Framework.Messaging.Redis` 是消息的 Redis Streams 提供程序：顶替内存代理，让只有 Redis、没有 RabbitMQ 或 Kafka 的部署也能在多个实例之间收发消息。只提供 `messaging.queue@1`，不提供流能力。
+`XiHan.Framework.Messaging.Redis` 是消息的 Redis Streams 提供程序：顶替内存代理，让只有 Redis、没有 RabbitMQ 或 Kafka 的部署也能在多个实例之间收发消息。提供 `messaging.queue@1` 与 `messaging.delayed@1`，不提供流能力。
 
 ## 主要特性
 
@@ -11,6 +11,7 @@
 * 停止或应用排空期间不重试、不进死信，条目留给回收；被停止打断的那一次不计尝试，回收之后仍是原来的尝试号，别的实例下一次维护就接手，不用等满回收阈值
 * 收到停止信号之后不再读取新条目，没读走的留在流里由别的实例读到
 * 超时未确认的条目由 `XAUTOCLAIM` 回收，实例崩溃后由别的实例接着投递
+* 延迟投递：每个主题一个与流同槽的有序集合，消费循环读取之前以 Lua 按服务端时间把到期的搬进流，每个主题有上限（`MaxScheduledMessages`）
 * 流长度以 `MAXLEN ~` 封顶，已被全部组确认的条目定期整理掉
 * 没人订阅的主题不建流，消息丢弃
 
@@ -43,8 +44,8 @@ builder.AddXiHan(xihan => xihan
 此库提供的主要类型：
 
 * `RedisMessagingFeature`：特性入口
-* `RedisMessagingOptions`：连接、键前缀、消费组、批量、轮询、回收阈值与长度上限
-* `RedisMessageBroker`：`IMessageBroker` 的实现
+* `RedisMessagingOptions`：连接、键前缀、消费组、批量、轮询、回收阈值、长度上限与排期上限
+* `RedisMessageBroker`：`IMessageBroker` 与 `IDelayedMessageBroker` 的实现
 
 ## 更多文档
 

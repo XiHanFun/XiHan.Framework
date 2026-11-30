@@ -51,6 +51,31 @@ internal static class InvocationEnvelopes
     }
 
     /// <summary>
+    /// 补齐一批排期消息的信封
+    /// </summary>
+    /// <remarks>
+    /// 最早投递时刻原样保留；从调用取值只做一次，不在调用内时返回原列表（RFC-0009「延迟投递」第 2 条）
+    /// </remarks>
+    public static IReadOnlyList<ScheduledMessage> Enrich(IReadOnlyList<ScheduledMessage> messages, IInvocationAccessor? invocation)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count == 0 || Current(invocation) is not { } context)
+        {
+            return messages;
+        }
+
+        var extensions = FromContext(context);
+        var enriched = new ScheduledMessage[messages.Count];
+        for (var index = 0; index < messages.Count; index++)
+        {
+            ArgumentNullException.ThrowIfNull(messages[index]);
+            enriched[index] = new ScheduledMessage(Merge(messages[index].Envelope, extensions), messages[index].NotBefore);
+        }
+
+        return enriched;
+    }
+
+    /// <summary>
     /// 当前调用的上下文
     /// </summary>
     /// <remarks>

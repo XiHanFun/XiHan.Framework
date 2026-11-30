@@ -26,15 +26,14 @@ public sealed class RedisMessagingFeatureTests : IAsyncDisposable
     private readonly string _prefix = RedisTestServer.NewPrefix();
 
     [Fact]
-    public void Manifest_ProvidesOnlyTheQueue_AndReadsTheQueueBindingAsARedisServer()
+    public void Manifest_ProvidesTheQueueAndDelayedDelivery_AndReadsTheQueueBindingAsARedisServer()
     {
         var manifest = new RedisMessagingFeature().Manifest;
 
         Assert.Equal("xihan.messaging.redis", manifest.Id);
         Assert.Equal(ManifestRole.Provider, manifest.Role);
-        var provided = Assert.Single(manifest.Provides);
-        Assert.Equal(MessagingCapabilities.Queue, provided.Id);
-        Assert.Equal(MessagingCapabilities.Version, provided.Version);
+        // 不提供流（ADR-0130）；延迟投递按服务端时间搬进流（ADR-0366）
+        Assert.Equal([(MessagingCapabilities.Queue, MessagingCapabilities.Version), (MessagingCapabilities.Delayed, MessagingCapabilities.Version)], manifest.Provides.Select(static p => (p.Id, p.Version)));
         var binding = Assert.Single(manifest.Bindings);
         Assert.Equal("queue", binding.Name);
         Assert.Equal("cache:distributed", binding.Type);

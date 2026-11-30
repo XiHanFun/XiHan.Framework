@@ -1942,7 +1942,8 @@
       "role": "default",
       "stability": "preview",
       "provides": [
-        "messaging.queue@1"
+        "messaging.queue@1",
+        "messaging.delayed@1"
       ],
       "requires": [
         {
@@ -1969,7 +1970,8 @@
       "stability": "preview",
       "provides": [
         "messaging.queue@1",
-        "messaging.stream@1"
+        "messaging.stream@1",
+        "messaging.delayed@1"
       ],
       "requires": [
         {
@@ -2001,7 +2003,8 @@
       "role": "provider",
       "stability": "preview",
       "provides": [
-        "messaging.queue@1"
+        "messaging.queue@1",
+        "messaging.delayed@1"
       ],
       "requires": [
         {
@@ -2033,7 +2036,8 @@
       "role": "provider",
       "stability": "preview",
       "provides": [
-        "messaging.queue@1"
+        "messaging.queue@1",
+        "messaging.delayed@1"
       ],
       "requires": [
         {

@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "El mensaje '{id}' de la bandeja de salida no existe.",
   "messaging.outbox.not_dead_lettered": "El mensaje '{id}' de la bandeja de salida no es un mensaje fallido; solo los mensajes fallidos pueden volver a enviarse.",
   "messaging.queue.full": "La cola en memoria del tema '{topic}' está llena (capacidad {capacity}).",
+  "messaging.schedule.full": "Los mensajes diferidos del tema '{topic}' alcanzaron su capacidad de {capacity}; no se programó nada de este lote.",
   "messaging.topic.invalid": "El tema '{topic}' no es válido."
 }

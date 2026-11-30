@@ -21,11 +21,35 @@ namespace XiHan.Framework.Messaging.Kafka;
 /// Kafka 消息代理
 /// </summary>
 /// <remarks>
-/// 主题映射为 <c>&lt;TopicPrefix&gt;&lt;topic&gt;</c>，信封按 CloudEvents 结构化 JSON 编码为消息值，分区键取扩展属性 <c>xihankey</c>。生产者幂等且 <c>acks=all</c>；每个订阅（主题加方式）一个消费者，单线程按分区顺序派发，失败在原位重试到 <see cref="MessagingOptions.MaxAttempts"/>。竞争订阅在消费组 <see cref="KafkaMessagingOptions.ConsumerGroup"/> 里分摊，重试耗尽后发布到死信主题，投递完成后提交位点；广播订阅用本实例独占的消费组 <c>&lt;ConsumerGroup&gt;@&lt;InstanceId&gt;</c>，从最新位点开始、不提交位点，重试耗尽或无法解码时丢弃并记日志（RFC-0009「订阅方式」）；死信发布没有得到确认（或投递因异常没有完成）时不提交、回退到这条消息，等 <see cref="KafkaMessagingOptions.RedeliveryDelay"/> 后重新投递，消费循环只在停止时退出。重放用独立消费组从指定时刻的位点读到调用时的高水位，再投递一遍
+/// 主题映射为 <c>&lt;TopicPrefix&gt;&lt;topic&gt;</c>，信封按 CloudEvents 结构化 JSON 编码为消息值，分区键取扩展属性 <c>xihankey</c>。生产者幂等且 <c>acks=all</c>；每个订阅（主题加方式）一个消费者，单线程按分区顺序派发，失败在原位重试到 <see cref="MessagingOptions.MaxAttempts"/>。竞争订阅在消费组 <see cref="KafkaMessagingOptions.ConsumerGroup"/> 里分摊，重试耗尽后发布到死信主题，投递完成后提交位点；广播订阅用本实例独占的消费组 <c>&lt;ConsumerGroup&gt;@&lt;InstanceId&gt;</c>，从最新位点开始、不提交位点，重试耗尽或无法解码时丢弃并记日志（RFC-0009「订阅方式」）；死信发布没有得到确认（或投递因异常没有完成）时不提交、回退到这条消息，等 <see cref="KafkaMessagingOptions.RedeliveryDelay"/> 后重新投递，消费循环只在停止时退出。重放用独立消费组从指定时刻的位点读到调用时的高水位，再投递一遍。
+/// 延迟投递（ADR-0366）：按档位写进延迟主题 <c>&lt;TopicPrefix&gt;_delay.&lt;毫秒数&gt;</c>，各实例以消费组 <c>&lt;ConsumerGroup&gt;:delay</c> 按正则订阅全部延迟主题，档位消息在时间戳加档位之前暂停它的分区，到了按剩余延迟转发到目标主题或下一个档位；剩余延迟按应用的时钟算。档位主题同样要预建（ADR-0085）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
-public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplayer, IAsyncDisposable
+public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplayer, IDelayedMessageBroker, IAsyncDisposable
 {
+    /// <summary>
+    /// 延迟消息携带主题的消息头
+    /// </summary>
+    private const string TopicHeader = "x-xihan-topic";
+
+    /// <summary>
+    /// 延迟消息携带最早投递时刻（Unix 毫秒数的十进制文本）的消息头
+    /// </summary>
+    private const string NotBeforeHeader = "x-xihan-not-before";
+
+    /// <summary>
+    /// 延迟主题名里前缀之后的标记
+    /// </summary>
+    private const string DelayTopicMarker = "_delay.";
+
+    /// <summary>
+    /// 转发循环一次取消息的最长等待
+    /// </summary>
+    /// <remarks>
+    /// 停止信号与暂停分区的恢复至多晚这么久生效
+    /// </remarks>
+    private static readonly TimeSpan _maxForwardWait = TimeSpan.FromSeconds(1);
+
     /// <summary>
     /// 尝试次数的消息头（重新发布到死信时携带最后一次的次数）
     /// </summary>
@@ -94,6 +118,14 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     private readonly Func<ConsumerConfig, IConsumer<string?, byte[]>> _createConsumer;
 
     /// <summary>
+    /// 按消费者配置创建转发延迟主题的消费者
+    /// </summary>
+    /// <remarks>
+    /// 为 <see langword="null"/> 时不转发：只测订阅消费的打桩代理不必另备一个延迟消费者
+    /// </remarks>
+    private readonly Func<ConsumerConfig, IConsumer<string?, byte[]>>? _createDelayConsumer;
+
+    /// <summary>
     /// 每个订阅的消费者与它的消费循环
     /// </summary>
     private readonly List<(IConsumer<string?, byte[]> Consumer, Task Loop)> _consumers = [];
@@ -123,7 +155,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// 创建
     /// </summary>
     public KafkaMessageBroker(KafkaMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory)
-        : this(options, messaging, instance, app, timeProvider, loggerFactory, null, null)
+        : this(options, messaging, instance, app, timeProvider, loggerFactory, null, null, static config => new ConsumerBuilder<string?, byte[]>(config).Build())
     {
     }
 
@@ -134,7 +166,19 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// 委托为 <see langword="null"/> 时按选项连接与创建
     /// </remarks>
     internal KafkaMessageBroker(KafkaMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory, Func<IProducer<string?, byte[]>>? connect, Func<ConsumerConfig, IConsumer<string?, byte[]>>? createConsumer)
+        : this(options, messaging, instance, app, timeProvider, loggerFactory, connect, createConsumer, null)
     {
+    }
+
+    /// <summary>
+    /// 创建，生产者、订阅的消费者与转发延迟主题的消费者都由给定的委托建立
+    /// </summary>
+    /// <remarks>
+    /// 生产者与订阅消费者的委托为 <see langword="null"/> 时按选项连接与创建；延迟消费者的委托为 <see langword="null"/> 时不转发延迟主题
+    /// </remarks>
+    internal KafkaMessageBroker(KafkaMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory, Func<IProducer<string?, byte[]>>? connect, Func<ConsumerConfig, IConsumer<string?, byte[]>>? createConsumer, Func<ConsumerConfig, IConsumer<string?, byte[]>>? createDelayConsumer)
+    {
+        _createDelayConsumer = createDelayConsumer;
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _messaging = messaging ?? throw new ArgumentNullException(nameof(messaging));
@@ -289,6 +333,9 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
                 throw Unavailable($"Failed to subscribe to topic '{subscription.Topic}' ({subscription.Mode})", exception);
             }
         }
+
+        // 每个实例都转发延迟主题：档位到期的消息不论排期的是哪个实例，都有人接着转发
+        StartForwarding(_stopping.Token);
     }
 
     /// <inheritdoc />
@@ -421,6 +468,322 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             _producer.Dispose();
             _producer = null;
         }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<Result> ScheduleAsync(string topic, ScheduledMessage message, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return (await ScheduleManyAsync(topic, [message], cancellationToken).ConfigureAwait(false))[0];
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// 按应用的时钟算剩余延迟：已到期的照发布；其余写进所选档位的延迟主题 <c>&lt;TopicPrefix&gt;_delay.&lt;毫秒数&gt;</c>（键是分区键，消息头带主题与最早投递时刻，时间戳是此刻），连续交给生产者后一次等待全部投递报告，任一失败整批抛出（ADR-0366）
+    /// </remarks>
+    public async ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        TopicName.Validate(topic);
+        if (messages.Count == 0)
+        {
+            return [];
+        }
+
+        foreach (var message in messages)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+        }
+
+        var results = new Result[messages.Count];
+        var now = _timeProvider.GetUtcNow();
+        var due = new List<int>();
+        var delayed = new List<(string KafkaTopic, Message<string?, byte[]> Message)>();
+        for (var index = 0; index < messages.Count; index++)
+        {
+            if (MessageDelayTiers.Select(_options.DelayTiers, messages[index].NotBefore - now) is { } tier)
+            {
+                var envelope = messages[index].Envelope;
+                delayed.Add((DelayTopicOf(tier), DelayedMessage(envelope.Extension(EnvelopeExtensions.PartitionKey).TryGetValue(out var key) ? key : null, CloudEventsFormat.Encode(envelope), topic, UnixMillisecondsCeiling(messages[index].NotBefore), now)));
+                results[index] = Result.Success();
+            }
+            else
+            {
+                due.Add(index);
+            }
+        }
+
+        if (due.Count > 0)
+        {
+            var published = await PublishManyAsync(topic, [.. due.Select(index => messages[index].Envelope)], cancellationToken).ConfigureAwait(false);
+            for (var position = 0; position < due.Count; position++)
+            {
+                results[due[position]] = published[position];
+            }
+        }
+
+        if (delayed.Count > 0)
+        {
+            await ConnectAsync(cancellationToken).ConfigureAwait(false);
+            // 全部交给生产者再一次等待投递报告：librdkafka 合并成批次发出；没有落盘的整批抛出
+            var reports = delayed.Select(item => ProduceAsync(item.KafkaTopic, item.Message, cancellationToken)).ToList();
+            await Task.WhenAll(reports).ConfigureAwait(false);
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// 延迟主题上的一条消息
+    /// </summary>
+    /// <remarks>
+    /// 键与值原样，消息头带内容类型、主题与最早投递时刻；时间戳是写入时应用的时钟，档位里的停留从它算起
+    /// </remarks>
+    private static Message<string?, byte[]> DelayedMessage(string? key, byte[] body, string topic, long notBefore, DateTimeOffset now) => new()
+    {
+        Key = key,
+        Value = body,
+        Timestamp = new Timestamp(now),
+        Headers = new Headers
+        {
+            { ContentTypeHeader, Encoding.UTF8.GetBytes(CloudEventsFormat.ContentType) },
+            { TopicHeader, Encoding.UTF8.GetBytes(topic) },
+            { NotBeforeHeader, Encoding.UTF8.GetBytes(notBefore.ToString(CultureInfo.InvariantCulture)) },
+        },
+    };
+
+    /// <summary>
+    /// 时刻的 Unix 毫秒数，不足一毫秒向上取整
+    /// </summary>
+    /// <remarks>
+    /// 消息头按毫秒携带最早投递时刻：向上取整之后只会晚到、不会早到
+    /// </remarks>
+    internal static long UnixMillisecondsCeiling(DateTimeOffset instant)
+    {
+        var ticks = instant.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
+        var milliseconds = ticks / TimeSpan.TicksPerMillisecond;
+        return ticks % TimeSpan.TicksPerMillisecond > 0 ? milliseconds + 1 : milliseconds;
+    }
+
+    /// <summary>
+    /// 一个档位的延迟主题
+    /// </summary>
+    /// <remarks>
+    /// 主题文法不以 <c>_</c> 开头，不会与应用的主题重名
+    /// </remarks>
+    internal string DelayTopicOf(TimeSpan tier) => _options.TopicPrefix + DelayTopicMarker + ((long)tier.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// 延迟主题的订阅正则
+    /// </summary>
+    /// <remarks>
+    /// 按正则订阅：不存在的档位主题不报错，建出之后在下一次元数据刷新时加入；主题名里只有 <c>.</c> 要转义
+    /// </remarks>
+    internal string DelayTopicPattern => "^" + _options.TopicPrefix.Replace(".", "\\.", StringComparison.Ordinal) + DelayTopicMarker.Replace(".", "\\.", StringComparison.Ordinal) + "[0-9]+$";
+
+    /// <summary>
+    /// 开始转发延迟主题上到期的消息
+    /// </summary>
+    /// <remarks>
+    /// 每个实例一个消费者，消费组 <c>&lt;ConsumerGroup&gt;:delay</c>（竞争），没有已提交位点时从最早位点开始；没有给出创建延迟消费者的委托时不转发
+    /// </remarks>
+    private void StartForwarding(CancellationToken stopping)
+    {
+        if (_createDelayConsumer is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var config = ConsumerConfig($"{_options.ConsumerGroup}:delay", AutoOffsetReset.Earliest);
+            config.AllowAutoCreateTopics = false;
+            // 档位主题第一次被写入时才自动建出：缩短元数据刷新间隔，新建的主题半分钟内就被正则订阅接上
+            if (!_options.Properties.ContainsKey("topic.metadata.refresh.interval.ms"))
+            {
+                config.TopicMetadataRefreshIntervalMs = 30_000;
+            }
+
+            var consumer = _createDelayConsumer(config);
+            consumer.Subscribe(DelayTopicPattern);
+            var loop = Task.Factory.StartNew(() => ForwardLoopAsync(consumer, stopping), stopping, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+            _consumers.Add((consumer, loop));
+        }
+        catch (KafkaException exception)
+        {
+            throw Unavailable("Failed to subscribe to the delay topics", exception);
+        }
+    }
+
+    /// <summary>
+    /// 延迟主题的转发循环
+    /// </summary>
+    /// <remarks>
+    /// 一条档位消息在 <c>时间戳 + 档位</c> 之前不处理：暂停它所在的分区、把位点退回这条，到时恢复，别的分区照常走。到了时间按剩余延迟转发，得到投递报告之后才提交位点；没有完成时回退到这条，等 <see cref="KafkaMessagingOptions.RedeliveryDelay"/> 再来。只有停止信号让它退出
+    /// </remarks>
+    private async Task ForwardLoopAsync(IConsumer<string?, byte[]> consumer, CancellationToken stopping)
+    {
+        var paused = new Dictionary<TopicPartition, DateTimeOffset>();
+        while (!stopping.IsCancellationRequested)
+        {
+            var now = _timeProvider.GetUtcNow();
+            ResumeDue(consumer, paused, now);
+            // 取消息至多等到最早暂停的分区该恢复的时候（且不超过 1 秒）：停止信号与恢复都按时生效
+            var wait = paused.Count == 0 ? _maxForwardWait : paused.Values.Min() - now;
+            wait = wait <= TimeSpan.Zero ? TimeSpan.Zero : wait > _maxForwardWait ? _maxForwardWait : wait;
+            ConsumeResult<string?, byte[]>? consumed;
+            try
+            {
+                consumed = consumer.Consume(wait);
+            }
+            catch (ConsumeException exception)
+            {
+                LogConsumeFailed(_logger, DelayTopicPattern, exception);
+                continue;
+            }
+            catch (KafkaException exception)
+            {
+                LogConsumeFailed(_logger, DelayTopicPattern, exception);
+                if (!await WaitAsync(stopping).ConfigureAwait(false))
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            if (consumed?.Message is null)
+            {
+                continue;
+            }
+
+            // 档位里的停留按时间戳算：没到就停下这个分区，后面的消息时间戳不早于它，一起等
+            if (TierOf(consumed.Topic) is { } tier && consumed.Message.Timestamp.Type != TimestampType.NotAvailable && consumed.Message.Timestamp.UtcDateTime + tier > _timeProvider.GetUtcNow().UtcDateTime)
+            {
+                try
+                {
+                    consumer.Pause([consumed.TopicPartition]);
+                    consumer.Seek(consumed.TopicPartitionOffset);
+                    paused[consumed.TopicPartition] = new DateTimeOffset(consumed.Message.Timestamp.UtcDateTime, TimeSpan.Zero) + tier;
+                }
+                catch (KafkaException exception)
+                {
+                    // 分区已被再均衡收回：位点没有提交，分区的新主人会从上次提交处接着读
+                    LogConsumeFailed(_logger, consumed.Topic, exception);
+                }
+
+                continue;
+            }
+
+            try
+            {
+                await ForwardAsync(consumed, stopping).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                LogRedelivering(_logger, consumed.TopicPartitionOffset.ToString(), consumed.Topic, _options.RedeliveryDelay, exception);
+                if (!await RewindAsync(consumer, consumed, consumed.Topic, stopping).ConfigureAwait(false))
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            try
+            {
+                consumer.Commit(consumed);
+            }
+            catch (KafkaException exception)
+            {
+                // 提交失败不重转：分区的新主人从上次提交处重新转发，仍是至少一次
+                LogConsumeFailed(_logger, consumed.Topic, exception);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 恢复到了时间的分区
+    /// </summary>
+    /// <remarks>
+    /// 分区已被再均衡收回时恢复失败：记日志、不再跟踪它，新的主人会重新判定
+    /// </remarks>
+    private void ResumeDue(IConsumer<string?, byte[]> consumer, Dictionary<TopicPartition, DateTimeOffset> paused, DateTimeOffset now)
+    {
+        List<TopicPartition> ready = [.. paused.Where(pair => pair.Value <= now).Select(static pair => pair.Key)];
+        if (ready.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var partition in ready)
+        {
+            paused.Remove(partition);
+        }
+
+        try
+        {
+            consumer.Resume(ready);
+        }
+        catch (KafkaException exception)
+        {
+            LogConsumeFailed(_logger, DelayTopicPattern, exception);
+        }
+    }
+
+    /// <summary>
+    /// 按剩余延迟转发一条到了时间的档位消息
+    /// </summary>
+    /// <remarks>
+    /// 到期即写进目标主题（尝试号 1，键与值原样），没到写进下一个档位；缺少主题或最早投递时刻的消息记 Error 后丢弃，由调用方提交过去
+    /// </remarks>
+    private async Task ForwardAsync(ConsumeResult<string?, byte[]> consumed, CancellationToken cancellationToken)
+    {
+        var headers = consumed.Message.Headers;
+        var topic = headers is not null && headers.TryGetLastBytes(TopicHeader, out var topicBytes) ? Encoding.UTF8.GetString(topicBytes) : null;
+        long? notBefore = headers is not null && headers.TryGetLastBytes(NotBeforeHeader, out var notBeforeBytes) && long.TryParse(Encoding.UTF8.GetString(notBeforeBytes), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds() ? parsed : null;
+        if (topic is null || !TopicName.IsValid(topic) || notBefore is not { } due)
+        {
+            LogUnroutable(_logger, consumed.TopicPartitionOffset.ToString());
+            return;
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        if (MessageDelayTiers.Select(_options.DelayTiers, DateTimeOffset.FromUnixTimeMilliseconds(due) - now) is { } tier)
+        {
+            await ProduceAsync(DelayTopicOf(tier), DelayedMessage(consumed.Message.Key, consumed.Message.Value, topic, due, now), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var message = new Message<string?, byte[]>
+        {
+            Key = consumed.Message.Key,
+            Value = consumed.Message.Value,
+            Headers = new Headers
+            {
+                { ContentTypeHeader, Encoding.UTF8.GetBytes(CloudEventsFormat.ContentType) },
+                { AttemptHeader, Encoding.UTF8.GetBytes("1") },
+            },
+        };
+        await ProduceAsync(TopicOf(topic), message, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 延迟主题名里的档位
+    /// </summary>
+    /// <remarks>
+    /// 不是本前缀下的延迟主题时为空
+    /// </remarks>
+    private TimeSpan? TierOf(string kafkaTopic)
+    {
+        var prefix = _options.TopicPrefix + DelayTopicMarker;
+        return kafkaTopic.StartsWith(prefix, StringComparison.Ordinal) && long.TryParse(kafkaTopic.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var milliseconds) && milliseconds <= (long)TimeSpan.MaxValue.TotalMilliseconds
+            ? TimeSpan.FromMilliseconds(milliseconds)
+            : null;
     }
 
     /// <summary>
@@ -691,6 +1054,15 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// </remarks>
     private static FrameworkException Unavailable(string what, Exception exception)
         => new(MessagingErrors.BrokerUnavailable, $"{what}.", exception);
+
+    /// <summary>
+    /// 记录延迟主题上一条缺少主题或最早投递时刻的消息被丢弃
+    /// </summary>
+    /// <remarks>
+    /// 不是本框架排期写进档位的消息（被外部写进了延迟主题），无从转发；位点照常提交
+    /// </remarks>
+    [LoggerMessage(Level = LogLevel.Error, Message = "The message at {Position} on a delay topic has no valid topic or not-before header and was discarded.")]
+    private static partial void LogUnroutable(ILogger logger, string position);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Consuming topic {Topic} failed; the consumer keeps running.")]
     private static partial void LogConsumeFailed(ILogger logger, string topic, Exception exception);

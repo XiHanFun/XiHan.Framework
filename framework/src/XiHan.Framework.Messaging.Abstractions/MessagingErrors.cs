@@ -45,6 +45,15 @@ public static class MessagingErrors
     public const string QueueFull = "MESSAGING_UNAVAILABLE_002";
 
     /// <summary>
+    /// 延迟投递的排期已满
+    /// </summary>
+    /// <remarks>
+    /// 内存实现排着的消息达到上限，或 Redis 上一个主题的延迟集合加上这一批超过上限；整批每一项同一个错误，不写入半批
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public const string ScheduleFull = "MESSAGING_UNAVAILABLE_006";
+
+    /// <summary>
     /// 发件箱的积压超过健康阈值（未投递的行数，或最老一条等待的时间）
     /// </summary>
     /// <remarks>

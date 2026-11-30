@@ -18,7 +18,7 @@ namespace XiHan.Framework.Messaging.RabbitMQ;
 /// RabbitMQ 消息的能力包入口
 /// </summary>
 /// <remarks>
-/// 提供 <c>messaging.queue@1</c>；启动时连接并消费全部订阅主题，停止时关闭。健康项 <see cref="HealthName"/> 按 <see cref="RabbitMQMessagingOptions.HealthProbeInterval"/> 周期检查连接与发布通道是否打开
+/// 提供 <c>messaging.queue@1</c> 与 <c>messaging.delayed@1</c>（按档位的 TTL 队列加死信交换机，ADR-0366）；启动时连接并消费全部订阅主题与延迟的路由队列，停止时关闭。健康项 <see cref="HealthName"/> 按 <see cref="RabbitMQMessagingOptions.HealthProbeInterval"/> 周期检查连接与发布通道是否打开
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class RabbitMQMessagingFeature : IHostedFeature
@@ -64,7 +64,7 @@ public sealed class RabbitMQMessagingFeature : IHostedFeature
         Stability = Stability.Preview,
         Kind = ManifestKind.Provider,
         Role = ManifestRole.Provider,
-        Provides = [new CapabilityDeclaration(MessagingCapabilities.Queue, MessagingCapabilities.Version)],
+        Provides = [new CapabilityDeclaration(MessagingCapabilities.Queue, MessagingCapabilities.Version), new CapabilityDeclaration(MessagingCapabilities.Delayed, MessagingCapabilities.Version)],
         Requires = [new CapabilityRequirement(KernelCapabilities.Hosting, KernelCapabilities.Version)],
         Bindings = [new Binding(ConnectionBinding, "queue") { Required = false }],
         Contributes = new Contributions
@@ -85,6 +85,9 @@ public sealed class RabbitMQMessagingFeature : IHostedFeature
         context.Services.AddSingleton(options);
         context.Services.AddSingleton<RabbitMQMessageBroker>();
         context.Services.TryAddSingleton<IMessageBroker>(static sp => sp.GetRequiredService<RabbitMQMessageBroker>());
+        // 延迟投递：按档位的 TTL 队列加死信交换机，到期回到路由队列再分档（ADR-0366）；先于公共装配注册，公共装配据此登记排期入口
+        context.Services.AddSingleton<RabbitMQMessageScheduler>();
+        context.Services.TryAddSingleton<IDelayedMessageBroker>(static sp => sp.GetRequiredService<RabbitMQMessageScheduler>());
         MessagingRegistration.Configure(context);
         // 健康项按名字作键登记：几个 Provider 的探针各自独立，内核经 IHealthContributor 统一采集
         context.Services.AddKeyedSingleton(HealthName, (sp, _) => new PeriodicHealthContributor(HealthName, _ => ValueTask.FromResult(sp.GetRequiredService<RabbitMQMessageBroker>().CheckConnection()), options.HealthProbeInterval, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>()));

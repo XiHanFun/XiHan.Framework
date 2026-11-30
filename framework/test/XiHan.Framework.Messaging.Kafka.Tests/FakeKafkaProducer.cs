@@ -10,7 +10,7 @@ namespace XiHan.Framework.Messaging.Kafka.Tests;
 /// 打桩的生产者
 /// </summary>
 /// <remarks>
-/// 以 <see cref="DispatchProxy"/> 生成，只实现代理用到的成员：记录每次 <c>ProduceAsync</c> 的主题，按 <see cref="Respond"/> 给出投递报告（可抛异常）。其余成员抛 <see cref="NotSupportedException"/>
+/// 以 <see cref="DispatchProxy"/> 生成，只实现代理用到的成员：记录每次 <c>ProduceAsync</c> 与批量发布的 <c>Produce</c> 的主题，按 <see cref="Respond"/> 给出投递报告（<c>ProduceAsync</c> 可抛异常）。其余成员抛 <see cref="NotSupportedException"/>
 /// </remarks>
 public class FakeKafkaProducer : DispatchProxy
 {
@@ -66,6 +66,18 @@ public class FakeKafkaProducer : DispatchProxy
                     return Task.FromException<DeliveryResult<string?, byte[]>>(exception);
                 }
 
+            case "Produce" when args[0] is string topic && args[2] is Action<DeliveryReport<string?, byte[]>> handler:
+                // 批量发布：同样记下主题、按应答给出投递报告，交给回调
+                int position;
+                lock (Topics)
+                {
+                    position = Topics.Count;
+                    Topics.Add(topic);
+                }
+
+                var result = Respond(position, topic, (Message<string?, byte[]>)args[1]!);
+                handler(new DeliveryReport<string?, byte[]> { Topic = result.Topic, Message = result.Message, Status = result.Status, Error = new Confluent.Kafka.Error(ErrorCode.NoError) });
+                return null;
             case "Flush":
                 return 0;
             case "Dispose":

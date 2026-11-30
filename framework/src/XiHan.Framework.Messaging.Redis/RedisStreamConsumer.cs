@@ -91,6 +91,14 @@ internal sealed partial class RedisStreamConsumer
     private readonly RedisKey _deadLetterKey;
 
     /// <summary>
+    /// 主题的延迟集合
+    /// </summary>
+    /// <remarks>
+    /// 每次读取之前把到期的搬进流（ADR-0366）
+    /// </remarks>
+    private readonly RedisKey _delayedKey;
+
+    /// <summary>
     /// 本订阅的消费组
     /// </summary>
     private readonly string _group;
@@ -137,6 +145,7 @@ internal sealed partial class RedisStreamConsumer
         _key = RedisMessageBroker.KeyOf(options, subscription.Topic);
         _stream = options.KeyPrefix + subscription.Topic;
         _deadLetterKey = RedisMessageBroker.KeyOf(options, subscription.Topic + messaging.DeadLetterSuffix);
+        _delayedKey = RedisMessageBroker.DelayedKeyOf(options, subscription.Topic);
         _ownBroadcastGroup = options.ConsumerGroup + "@" + instance.Id;
         _group = IsBroadcast ? _ownBroadcastGroup : options.ConsumerGroup;
         _consumer = instance.Id;
@@ -222,6 +231,8 @@ internal sealed partial class RedisStreamConsumer
                     }
                 }
 
+                // 读之前先把到期的延迟消息搬进流：搬进来的这一次读取就能读到
+                await MoveDueAsync(stopping).ConfigureAwait(false);
                 var entries = await _database.StreamReadGroupAsync(_key, _group, _consumer, StreamPosition.NewMessages, _options.BatchSize).ConfigureAwait(false);
                 for (var index = 0; index < entries.Length; index++)
                 {
@@ -257,6 +268,24 @@ internal sealed partial class RedisStreamConsumer
                 // 正在处理的条目没有确认，留在待确认列表里，恢复后由回收接着投递；循环不退出，否则这个订阅再也没人消费
                 LogConsumeFailed(_logger, Subscription.Topic, _group, _errorDelay, exception);
                 await DelayQuietlyAsync(_errorDelay, stopping).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把主题到期的延迟消息搬进流
+    /// </summary>
+    /// <remarks>
+    /// 每段脚本至多搬 <see cref="RedisMessageBroker.MoveBatchSize"/> 条，搬满就接着搬，直到不满或收到停止信号；判定到期用服务端时间（ADR-0366）。Redis 出错照常抛给消费循环
+    /// </remarks>
+    private async Task MoveDueAsync(CancellationToken stopping)
+    {
+        while (!stopping.IsCancellationRequested)
+        {
+            var moved = (long)await _database.ScriptEvaluateAsync(RedisStreamScripts.MoveDue, [_delayedKey, _key], [RedisMessageBroker.MoveBatchSize, _options.MaxLength]).ConfigureAwait(false);
+            if (moved < RedisMessageBroker.MoveBatchSize)
+            {
+                return;
             }
         }
     }

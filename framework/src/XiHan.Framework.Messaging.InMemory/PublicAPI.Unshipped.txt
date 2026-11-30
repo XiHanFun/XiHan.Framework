@@ -11,6 +11,12 @@ XiHan.Framework.Messaging.InMemory.InMemoryMessageBroker.QueuedCount(string! top
 XiHan.Framework.Messaging.InMemory.InMemoryMessageBroker.StartAsync(System.Collections.Generic.IReadOnlyCollection<XiHan.Framework.Messaging.Abstractions.Handlers.MessageSubscription!>! subscriptions, XiHan.Framework.Messaging.Abstractions.Handlers.MessageDispatch! dispatch, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.InMemory.InMemoryMessageBroker.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.InMemory.InMemoryMessageBroker.TopicCount.get -> int
+XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler
+XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.Dispose() -> void
+XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.InMemoryMessageScheduler(XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions! options, XiHan.Framework.Messaging.Abstractions.Publishing.IMessageBroker! broker, System.TimeProvider! timeProvider, Microsoft.Extensions.Logging.ILoggerFactory! loggerFactory) -> void
+XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.ScheduleAsync(string! topic, XiHan.Framework.Messaging.Abstractions.Publishing.ScheduledMessage! message, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
+XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.ScheduleManyAsync(string! topic, System.Collections.Generic.IReadOnlyList<XiHan.Framework.Messaging.Abstractions.Publishing.ScheduledMessage!>! messages, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>
+XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.ScheduledCount.get -> int
 XiHan.Framework.Messaging.InMemory.InMemoryMessagingFeature
 XiHan.Framework.Messaging.InMemory.InMemoryMessagingFeature.Configure(XiHan.Framework.Kernel.Hosting.FeatureContext! context) -> void
 XiHan.Framework.Messaging.InMemory.InMemoryMessagingFeature.InMemoryMessagingFeature() -> void
@@ -23,6 +29,9 @@ XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.Equals(XiHan.Framewo
 XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.InMemoryMessagingOptions() -> void
 XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.MaxQueuedMessages.get -> int
 XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.MaxQueuedMessages.init -> void
+XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.MaxScheduledMessages.get -> int
+XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.MaxScheduledMessages.init -> void
+const XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.PublishBatchSize = 1000 -> int
 const XiHan.Framework.Messaging.InMemory.InMemoryMessagingFeature.HealthName = "messaging.inmemory.capacity" -> string!
 const XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.ConfigurationSection = "XiHan:Messaging:InMemory" -> string!
 override XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.Equals(object? obj) -> bool
@@ -31,3 +40,5 @@ override XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.ToString() 
 static XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration) -> XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions!
 static XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.operator !=(XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions? left, XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions? right) -> bool
 static XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions.operator ==(XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions? left, XiHan.Framework.Messaging.InMemory.InMemoryMessagingOptions? right) -> bool
+static readonly XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.MaxWait -> System.TimeSpan
+static readonly XiHan.Framework.Messaging.InMemory.InMemoryMessageScheduler.RetryDelay -> System.TimeSpan

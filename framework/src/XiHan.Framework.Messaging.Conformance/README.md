@@ -8,7 +8,8 @@
 
 * `MessageBrokerConformance`：队列语义（顺序、重试、死信、竞争与广播订阅，停止打断的投递不进死信、重新开始消费后重新投递，赶上最后一次尝试时也一样）
 * `MessageStreamConformance`：在队列用例之上验证同键有序与按时刻重放
-* `OutboxConformance`：发件箱的退避、死信、取消语义与死信重投
+* `MessageSchedulerConformance`：延迟投递（不早投、逐项结果、大量同时到期、重启不丢、容量满、宿主时钟推进与回拨）
+* `OutboxConformance`：发件箱的退避、死信、取消语义与死信重投，工作单元内外的排期与未到期不算积压
 
 ## 如何使用
 
@@ -37,7 +38,7 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 
 `ReadDeadLettersAsync` 不取走死信、可以反复调用，还没有死信时返回空列表。没有确认的消息要等超时才重新可见的代理，覆写 `RedeliveryTimeout` 或在 `Configuration` 里把那个超时调小。
 
-提供流能力的提供程序继承 `MessageStreamConformance`，不必再继承队列套件；持久化提供程序继承 `OutboxConformance`。
+提供流能力的提供程序继承 `MessageStreamConformance`，不必再继承队列套件；提供延迟投递的提供程序另继承 `MessageSchedulerConformance`；持久化提供程序继承 `OutboxConformance`。
 
 ## 主要类型
 
@@ -45,6 +46,7 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 
 * `MessageBrokerConformance`
 * `MessageStreamConformance`
+* `MessageSchedulerConformance`、`RewindableTimeProvider`（墙上时钟可以往回拨的测试时钟）
 * `OutboxConformance`
 
 ## 更多文档

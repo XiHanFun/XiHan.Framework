@@ -10,6 +10,7 @@
 * 失败重新入队，超过上限进有界死信列表
 * 停止时把没处理完的投递按原尝试号放回通道，不算一次失败
 * 通道排满时发布返回 `MESSAGING_UNAVAILABLE_002` 并让健康项 Degraded
+* 延迟投递：有容量上限（`MaxScheduledMessages`）的最小堆加一个计时器，按宿主时钟判定到期，排满时整批返回 `MESSAGING_UNAVAILABLE_006`
 
 ## 如何使用
 
@@ -39,7 +40,8 @@ builder.AddXiHan(xihan => xihan.UseFeature<InMemoryMessagingFeature>());
 
 * `InMemoryMessagingFeature`：特性入口
 * `InMemoryMessageBroker`：内存代理
-* `InMemoryMessagingOptions`：通道容量等选项
+* `InMemoryMessagingOptions`：通道容量、排期上限等选项
+* `InMemoryMessageScheduler`：`IDelayedMessageBroker` 的实现
 
 ## 更多文档
 

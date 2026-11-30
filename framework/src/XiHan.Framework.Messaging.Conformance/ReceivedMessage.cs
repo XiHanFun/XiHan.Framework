@@ -29,4 +29,12 @@ public sealed record ReceivedMessage(MessageDelivery Delivery, IReadOnlyDictiona
     /// 信封没有合法的 <c>traceparent</c> 时为 <see langword="null"/>
     /// </remarks>
     public ActivityTraceFlags? TraceFlags { get; init; }
+
+    /// <summary>
+    /// 处理器收到这次投递时的系统时钟
+    /// </summary>
+    /// <remarks>
+    /// 延迟投递的用例拿它与最早投递时刻比较（ADR-0366）；套件之外构造的记录没有时为 <see langword="null"/>
+    /// </remarks>
+    public DateTimeOffset? ReceivedAt { get; init; }
 }

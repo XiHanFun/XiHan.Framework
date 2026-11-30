@@ -10,7 +10,7 @@ namespace XiHan.Framework.Messaging.Redis.Tests;
 /// 打桩的 <see cref="IDatabase"/>：一条流上预置的新条目，记录确认、认领、写入与退回的投递次数
 /// </summary>
 /// <remarks>
-/// 以 <see cref="DispatchProxy"/> 生成，只实现消费循环用到的成员：<c>StreamReadGroupAsync</c> 把预置的条目一次交出、之后为空；<c>StreamAcknowledgeAsync</c>、<c>StreamClaimAsync</c> 与 <c>StreamAddAsync</c> 记下调用；退回投递次数的脚本记下回收阈值与每一对条目 ID 与次数，别的脚本（维护）返回空数组，设了 <see cref="MaintenanceGate"/> 时等它放行；<c>StreamAutoClaimAsync</c> 没有可回收的条目。读取与回收各记下调用的次数。其余成员抛 <see cref="NotSupportedException"/>。不模拟待确认列表与投递次数，回收的行为只在真实 Redis 上验证
+/// 以 <see cref="DispatchProxy"/> 生成，只实现消费循环用到的成员：<c>StreamReadGroupAsync</c> 把预置的条目一次交出、之后为空；<c>StreamAcknowledgeAsync</c>、<c>StreamClaimAsync</c> 与 <c>StreamAddAsync</c> 记下调用；退回投递次数的脚本记下回收阈值与每一对条目 ID 与次数，搬运延迟消息的脚本没有可搬的，别的脚本（维护）返回空数组，设了 <see cref="MaintenanceGate"/> 时等它放行；<c>StreamAutoClaimAsync</c> 没有可回收的条目。读取与回收各记下调用的次数。其余成员抛 <see cref="NotSupportedException"/>。不模拟待确认列表与投递次数，回收的行为只在真实 Redis 上验证
 /// </remarks>
 public class FakeRedisDatabase : DispatchProxy
 {
@@ -119,6 +119,9 @@ public class FakeRedisDatabase : DispatchProxy
                     }
 
                     return Task.FromResult(RedisResult.Create((RedisValue)((pairs.Length - 3) / 2)));
+                case "ScriptEvaluateAsync" when args[0] is RedisStreamScripts.MoveDue:
+                    // 延迟集合里没有到期的消息
+                    return Task.FromResult(RedisResult.Create((RedisValue)0));
                 case "ScriptEvaluateAsync":
                     // 维护脚本：没有清理或整理任何东西；有闸门时等它放行，不在锁里等
                     MaintenanceEntered.TrySetResult();

@@ -6,6 +6,7 @@
 
 ::: warning 升级须知
 - 被限流的 HTTP 调用改为 429（以前 503）：按 503 识别限流的网关、监控与客户端改看 429 或 `Retry-After`
+- 发件箱表加了可空列 `NotBefore`、索引换了列：SqlSugar 启动时按实体补列建索引，EF Core 的应用加一次迁移，旧索引 `IX_OutboxMessage_DiAt_DeLeAt_CrAt` 由运维删除
 - SqlSugar 的 PostgreSQL 连接会话时区固定为 UTC：连接串里写了 `Timezone` 或 `-c TimeZone` 为别的时区的，装配即失败，删掉或改成 `UTC`；原生 SQL 里按会话时区切日的（`now()::date`、`date_trunc` 等）改写 `AT TIME ZONE`
 :::
 
@@ -42,6 +43,8 @@
 ### 持久化与消息
 
 - **新增** 实体过滤器（Preview）：`AddEntityFilter<TEntity, TFilter>()` 按实体登记行级过滤（数据范围、归属等），三家仓储的查找、列表、计数与更新、删除自动施加，范围外的行视为不存在；过滤器失败时调用以它的错误结束；`EntityFilters.Suspend(name, reason)` 按名暂停、记日志并通知观察者；SqlSugar 的直查入口 `VisibleAsync<TEntity>(filters, ct)` 施加同一组条件（ADR-0367）
+- **新增** 消息延迟投递（Preview）：`IMessageScheduler.ScheduleManyAsync(topic, messages)` 让消息不早于给定时刻投递，能力 `messaging.delayed@1`，四个代理都提供（内存是有上限的最小堆，Redis 是与流同槽的有序集合按服务端时间搬进流，RabbitMQ 是按档位的 TTL 队列加死信交换机，Kafka 是按档位的延迟主题）；在工作单元里排期写进发件箱、随事务提交；没有提供它的 Provider 时启动失败，不退化成立即投递；排满时 `MESSAGING_UNAVAILABLE_006`；一致性套件 `MessageSchedulerConformance`（ADR-0366）
+- **调整** 发件箱表加可空列 `NotBefore`，取到期行的索引换成 `(DispatchedAt, DeadLetteredAt, NextAttemptAt, CreatedAt)`；健康项 `messaging.outbox.backlog` 不再把排在以后、还没到期的行算作积压，等待时间从最早投递时刻起算，立即发布的行与以前相同（ADR-0366）
 - **修复** SqlSugar 的 PostgreSQL 连接在连接串写上 `Timezone=UTC`，会话时区固定为 UTC：以前随服务器缺省，库装在非 UTC 时区的系统上时 `DateTimeOffset` 存下的时刻早了这个时区的偏移，读回的时间对不上、短时效的会话与令牌一建出就过期（ADR-0364）
 - **修复** 雪花机器位的续约周期里漏出不是停止引起的取消时，续约循环不再悄悄停掉（ADR-0354）
 - **优化** 雪花机器位租约改用自动续期的锁句柄：失锁即重新分配，不再等下一个续约周期；存储不可达时隔一个续约间隔再试（ADR-0369）

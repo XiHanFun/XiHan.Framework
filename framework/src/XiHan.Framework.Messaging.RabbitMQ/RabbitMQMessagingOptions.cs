@@ -4,6 +4,7 @@
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using XiHan.Framework.Kernel.Hosting;
+using XiHan.Framework.Messaging.Abstractions.Publishing;
 using XiHan.Framework.Primitives;
 
 namespace XiHan.Framework.Messaging.RabbitMQ;
@@ -100,10 +101,23 @@ public sealed record RabbitMQMessagingOptions
     } = TimeSpan.FromSeconds(15);
 
     /// <summary>
+    /// 延迟投递的档位（升序）
+    /// </summary>
+    /// <remarks>
+    /// 默认 <see cref="MessageDelayTiers.Default"/>。每个档位一个 TTL 队列 <c>&lt;QueuePrefix&gt;delay:&lt;毫秒数&gt;</c>，消息进不超过剩余延迟的最大档位，到期经死信交换机回到路由队列再分档（ADR-0366）。整秒，1 秒到 1 天，1 到 32 个，各不相同；赋值时排成升序
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public IReadOnlyList<TimeSpan> DelayTiers
+    {
+        get => field;
+        init => field = MessageDelayTiers.Normalize(value);
+    } = MessageDelayTiers.Default;
+
+    /// <summary>
     /// 从配置与绑定读取
     /// </summary>
     /// <remarks>
-    /// <c>Configuration</c>（绑定 <c>queue</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖 URI 里的用户名与密码）、<c>QueuePrefix</c>、<c>Exchange</c>、<c>PrefetchCount</c>、<c>HealthProbeIntervalSeconds</c>
+    /// <c>Configuration</c>（绑定 <c>queue</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖 URI 里的用户名与密码）、<c>QueuePrefix</c>、<c>Exchange</c>、<c>PrefetchCount</c>、<c>HealthProbeIntervalSeconds</c>、<c>DelayTiersSeconds</c>（数组，整秒）
     /// </remarks>
     public static RabbitMQMessagingOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding)
     {
@@ -141,6 +155,11 @@ public sealed record RabbitMQMessagingOptions
             options = options with { HealthProbeInterval = probe };
         }
 
+        if (MessageDelayTiers.FromConfiguration(section, "DelayTiersSeconds") is { } tiers)
+        {
+            options = options with { DelayTiers = tiers };
+        }
+
         return options;
     }
 
@@ -168,7 +187,15 @@ public sealed record RabbitMQMessagingOptions
             .Append(", QueuePrefix = ").Append(QueuePrefix)
             .Append(", Exchange = ").Append(Exchange)
             .Append(", PrefetchCount = ").Append(PrefetchCount)
-            .Append(", HealthProbeInterval = ").Append(HealthProbeInterval);
+            .Append(", HealthProbeInterval = ").Append(HealthProbeInterval)
+            .Append(", DelayTiers = [");
+        // 不经构造建出的实例（序列化、测试的未初始化对象）档位可能为空：照空列表打印，ToString 不抛出
+        if (DelayTiers is IReadOnlyList<TimeSpan> tiers)
+        {
+            builder.AppendJoin(", ", tiers);
+        }
+
+        builder.Append(']');
         return true;
     }
 }

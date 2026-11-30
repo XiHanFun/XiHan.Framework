@@ -1,12 +1,12 @@
 # XiHan.Framework.Messaging.Abstractions
 
-消息子系统的抽象包：CloudEvents 信封、发布者与代理契约、处理器订阅、经内核管道的派发、领域事件派发与事务性发件箱。能力 `messaging.queue@1` 与 `messaging.stream@1` 由 Provider 提供；发布或订阅消息、写消息 Provider 时引用它。
+消息子系统的抽象包：CloudEvents 信封、发布者与代理契约、处理器订阅、经内核管道的派发、领域事件派发与事务性发件箱。能力 `messaging.queue@1`、`messaging.stream@1` 与 `messaging.delayed@1` 由 Provider 提供；发布或订阅消息、写消息 Provider 时引用它。
 
 | 项 | 内容 |
 | --- | --- |
 | 包 ID | `XiHan.Framework.Messaging.Abstractions` |
 | 环层 | Ring 2（抽象） |
-| 能力 | 定义 `messaging.queue@1`、`messaging.stream@1`（`MessagingCapabilities`），本包不提供；`OutboxFeature` 依赖 `kernel.hosting@1`、`messaging.queue@1`、`persistence.relational@1` |
+| 能力 | 定义 `messaging.queue@1`、`messaging.stream@1`、`messaging.delayed@1`（`MessagingCapabilities`），本包不提供；`OutboxFeature` 依赖 `kernel.hosting@1`、`messaging.queue@1`、`persistence.relational@1` |
 | 特性入口 | `OutboxFeature`（清单 ID `xihan.messaging.outbox`，可选） |
 | 配置节 | `XiHan:Messaging`（`MaxAttempts`、`DeadLetterSuffix`、`InstanceId`、`DataSchemas`，由 Provider 读取）、`XiHan:Messaging:Outbox` |
 | 依赖 | `XiHan.Framework.Kernel`、`XiHan.Framework.Persistence.Abstractions`、`XiHan.Framework.Localization.Abstractions`、`XiHan.Framework.MultiTenancy.Abstractions`（发件箱投递覆盖分片库）；`Microsoft.Extensions.Configuration.Abstractions`、`Microsoft.Extensions.DependencyInjection.Abstractions`、`Microsoft.Extensions.Logging.Abstractions` |
@@ -19,8 +19,9 @@
 
 - 信封 `MessageEnvelope` 是 CloudEvents 1.0，`CloudEventsFormat` 做结构化 JSON 编解码（`application/cloudevents+json`）。
 - 应用经 `IMessagePublisher` 发布，Provider 实现 `IMessageBroker`（发布、按订阅消费、至少一次、重试、死信）；流 Provider 另实现 `IMessageReplayer`。
+- 应用经 `IMessageScheduler` 排期延迟消息（不早于 `ScheduledMessage.NotBefore` 投递），提供 `messaging.delayed@1` 的 Provider 实现 `IDelayedMessageBroker`；没有提供它的 Provider 时容器里没有排期入口，依赖它的特性启动失败，见[延迟投递](/messaging/delayed)（ADR-0366）。
 - 处理器实现 `IMessageHandler`，用 `AddMessageHandler<THandler>(topic, mode)` 订阅；订阅方式 `SubscriptionMode` 缺省 `Competing`（订阅了主题的实例里只有一个收到），`Broadcast` 是每个在线实例各收到一份（尽力而为、不进死信，[订阅方式](/messaging/pubsub)）。`MessageDispatcher` 为每条消息开新作用域、从扩展属性构造调用上下文、经完整管道执行与投递同一方式的处理器。
-- Provider 的特性先注册自己的 `IMessageBroker`，再调用 `MessagingRegistration.Configure(context)` 注册选项、派发器、`MessagingRuntime` 与缺省的 `DirectPublisher`，启停时调用 `MessagingRuntime.StartAsync` / `StopAsync`。
+- Provider 的特性先注册自己的 `IMessageBroker`（提供延迟投递的再注册 `IDelayedMessageBroker`），再调用 `MessagingRegistration.Configure(context)` 注册选项、派发器、`MessagingRuntime`、缺省的 `DirectPublisher` 与（有 `IDelayedMessageBroker` 时）`DirectScheduler`，启停时调用 `MessagingRuntime.StartAsync` / `StopAsync`。
 - 领域事件：`AddDomainEvent<TEvent>` 登记事件到主题与 CloudEvents `type`（最多 10000 种），本包实现持久化抽象的 `IDomainEventDispatcher`（登记表、映射与派发器是内部类型），在 Transaction 阶段提交前把聚合的事件发成信封。
 - 发件箱：`OutboxFeature` 把发布者换成 `OutboxPublisher`，有活动工作单元时写发件箱表，由 `OutboxDispatcher` 在提交后投递。
 
@@ -82,6 +83,9 @@ builder.AddXiHan(xihan => xihan
 | `TopicName` | 主题文法 `^[a-z0-9][a-z0-9._-]{0,127}$`；`IsValid`、`Validate`、`MaxLength`（128） |
 | `CloudEventsFormat` | 结构化 JSON 编解码：`Encode`、`Decode`（返回 `Result<MessageEnvelope>`）、`ContentType`。`Decode` 先过内核 `JsonText.FindProblem` 的共同检查，再按 RFC-0009「信封」读，规则见下文「行为与限制」；`Encode` 写完自己再过一遍检查，读不回来时抛出 `MESSAGING_VALIDATION_002`，字符串属性有孤立的代理项时写之前就抛出，JSON 数据的字符串里有不合法的 UTF-8 字节时同样抛出、不写成 U+FFFD（ADR-0323）；CloudEvents 的 binary 模式写头之前做同样的属性核对，声明为 JSON 且不空的数据也先经 `Encode` 核对 |
 | `IMessagePublisher`、`DirectPublisher` | 应用发布入口（作用域服务）：`PublishAsync`、`PublishManyAsync`，主题不合法逐项返回 `MESSAGING_VALIDATION_001`；在调用内发布时从当前调用补齐缺失的扩展 |
+| `IMessageScheduler`、`ScheduledMessage`、`DirectScheduler`、`OutboxScheduler` | 延迟投递的排期入口（Preview，作用域服务）：`ScheduleAsync`、`ScheduleManyAsync`，逐项结果同序等长；装配了发件箱时是 `OutboxScheduler`，有活动工作单元时写进发件箱 |
+| `IDelayedMessageBroker` | Provider 一侧的延迟投递（Preview）；排满整批返回 `MESSAGING_UNAVAILABLE_006` |
+| `MessageDelayTiers` | RabbitMQ 与 Kafka 的档位：缺省档位、`Select`（按剩余延迟选档）、`Normalize`、`TryParse`、`FromConfiguration`（`DelayTiersSeconds`） |
 | `IMessageBroker` | Provider 实现的传输：发布、`StartAsync(subscriptions, dispatch, ct)`（每个订阅一份消费）、`StopAsync` |
 | `IMessageReplayer` | 流能力：`ReplayAsync(topic, since, ct)` 按时刻重放 |
 | `IMessageHandler`、`MessageDelivery`、`MessageDispatch` | 处理器契约 `HandleAsync(delivery, context)`（取消与截止时间在 `context.CancellationToken` 上，不另收令牌）；一次投递的主题、信封、尝试号与订阅方式（`Mode`）；代理调用的派发委托 |
@@ -138,7 +142,7 @@ public sealed class DeliveryLoggingMiddleware(ILogger<DeliveryLoggingMiddleware>
 - 实例标识必须每个同时在线的实例唯一：重复时 Kafka 的广播退化成竞争，RabbitMQ 后启动的实例启动失败。
 - 发件箱一次发布抛出时每次记一条 Warning 日志。
 - 领域事件：未登记的事件类型让调用以 `MESSAGING_VALIDATION_003` 结束；重复登记或超过 10000 种时 `AddDomainEvent` 抛 `FrameworkException`（`MESSAGING_VALIDATION_004`）；同一主题的事件一次批量发布，任一失败即回滚。
-- 发件箱：投递至少一次；按创建时间每轮取 `BatchSize` 条到期的消息；首次投递按主题批量发布，重试逐条单独发布；失败（代理返回失败，或代理抛出，调用方取消除外）按指数退避重试，尝试达到 `MaxAttempts` 或载荷无法解码记 `DeadLetteredAt` 进死信、不再投递，退避中与死信的消息不占批次；一次发布抛出时这次调用的每条计一次尝试、本轮停止发布，余下的留到下一轮（ADR-0108）；宿主停止的一轮回滚、不计尝试；投递成功的行保留 `DispatchedRetention`（缺省 1 天）后删除，死信行不自动删除（ADR-0064），排除原因后经 `OutboxDeadLetters` 重投。`OutboxMessage` 需要在关系型 Provider 的模型里有表（`Topic` 长 128、`LastError` 长文本、`NextAttemptAt` 与 `DeadLetteredAt` 可空）；实体上的 `[EntityIndex]` 声明索引 `IX_OutboxMessage_DiAt_DeLeAt_CrAt`（`(DispatchedAt, DeadLetteredAt, CreatedAt)`，取到期消息与保留期清理共用，ADR-0072）。
+- 发件箱：投递至少一次；按创建时间每轮取 `BatchSize` 条到期的消息；首次投递按主题批量发布，重试逐条单独发布；失败（代理返回失败，或代理抛出，调用方取消除外）按指数退避重试，尝试达到 `MaxAttempts` 或载荷无法解码记 `DeadLetteredAt` 进死信、不再投递，退避中与死信的消息不占批次；一次发布抛出时这次调用的每条计一次尝试、本轮停止发布，余下的留到下一轮（ADR-0108）；宿主停止的一轮回滚、不计尝试；投递成功的行保留 `DispatchedRetention`（缺省 1 天）后删除，死信行不自动删除（ADR-0064），排除原因后经 `OutboxDeadLetters` 重投。`OutboxMessage` 需要在关系型 Provider 的模型里有表（`Topic` 长 128、`LastError` 长文本、`NextAttemptAt`、`NotBefore` 与 `DeadLetteredAt` 可空）；实体上的 `[EntityIndex]` 声明索引 `IX_OutboxMessage_DiAt_DeLeAt_NeAtAt_CrAt`（`(DispatchedAt, DeadLetteredAt, NextAttemptAt, CreatedAt)`，取到期消息在前三列上取范围、还没到期的排期行不被扫过，保留期清理共用，ADR-0072、ADR-0366）。排期的行 `NotBefore` 与 `NextAttemptAt` 是最早投递时刻，健康项只把到了 `NotBefore` 的行算作积压。
 - 死信重投（ADR-0272）：`OutboxDeadLetters.RedriveManyAsync(ids)` 的逐项结果与入参等长同序。死信行把 `DeadLetteredAt` 置空、`NextAttemptAt` 设为现在、`Attempts` 归零，`LastError` 保留到下一次投递的结果覆盖它，下一轮与首次投递的消息一样按主题成批发出；哪个库里都没有的行是 `MESSAGING_NOTFOUND_001`；不在死信里的行（待投递、退避中或已投递）不改动，是 `MESSAGING_CONFLICT_001`；重复的标识看见前一次的效果；空集合不触存储。覆盖的库与投递循环相同，按默认库、各分片库的顺序查找，全部标识有了着落即停。一个库的存储失败不挡其他库，还有标识没有着落时抛出（多个库失败抛出 `AggregateException`），否则照常返回、只记一条 Warning。
 - 发件箱的健康项 `messaging.outbox.backlog`（ADR-0272）：每个探测间隔在默认库与每个分片库（`IncludeShards`）上各开一个只读工作单元，数未投递的行数与最老一条的创建时间、死信行数，各库相加。超过阈值时条目 Degraded：积压是 `MESSAGING_UNAVAILABLE_004`，死信是 `MESSAGING_UNAVAILABLE_005`，都超过时报告积压；恰好等于阈值不算。任何一个库读不出（连不上、没有发件箱表、探测超时）时条目以 `KERNEL_UNAVAILABLE_005` 降级，不报告不完整的数字。条目的数据是 `pending`、`oldestPendingSeconds`、`deadLettered`、`databases`。条目降级时应用报告 Degraded，照常接收调用，就绪探针不受影响。SqlSugar 把发件箱行留在默认库，装配了租户分片时把 `IncludeShards` 设为 `false`，否则默认库的行按库数重复计数。
 
@@ -154,6 +158,7 @@ public sealed class DeliveryLoggingMiddleware(ILogger<DeliveryLoggingMiddleware>
 | `MESSAGING_VALIDATION_004` | 领域事件类型重复登记或登记表已满（装配时以 `FrameworkException` 抛出） |
 | `MESSAGING_UNAVAILABLE_001` | 代理不可达或操作失败；发布时以 `FrameworkException` 抛出，重放时作为失败结果返回 |
 | `MESSAGING_UNAVAILABLE_002` | 队列已满：内存代理的主题通道排满时发布返回（批量整批返回，不写入半批） |
+| `MESSAGING_UNAVAILABLE_006` | 延迟投递的排期已满：内存实现的 `MaxScheduledMessages`，或 Redis 上一个主题的延迟集合加上这一批超过 `MaxScheduledMessages`（整批每一项同一个错误，不写入半批） |
 | `MESSAGING_UNAVAILABLE_004` | 发件箱的积压超过健康阈值：未投递的行数或最老一条的等待时间（健康项 `messaging.outbox.backlog`） |
 | `MESSAGING_UNAVAILABLE_005` | 发件箱的死信行数超过健康阈值（健康项 `messaging.outbox.backlog`） |
 | `MESSAGING_NOTFOUND_001` | 发件箱消息不存在：重投死信时哪个库里都没有这一行 |

@@ -133,6 +133,19 @@ public sealed partial record RedisMessagingOptions
     } = 100_000;
 
     /// <summary>
+    /// 每个主题延迟集合的条目上限
+    /// </summary>
+    /// <remarks>
+    /// 默认 100000。排期时集合的条数加上这一批超过它即整批返回 <c>MESSAGING_UNAVAILABLE_006</c>，不写入半批；到期搬进流的条目从集合里删掉（ADR-0366）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public long MaxScheduledMessages
+    {
+        get => field;
+        init => field = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "The maximum number of scheduled messages must be positive.");
+    } = 100_000;
+
+    /// <summary>
     /// 健康项 <c>messaging.redis.connection</c> 的重探间隔
     /// </summary>
     /// <remarks>
@@ -148,7 +161,7 @@ public sealed partial record RedisMessagingOptions
     /// 从配置与绑定读取
     /// </summary>
     /// <remarks>
-    /// <c>Configuration</c>（绑定 <c>queue</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖连接字符串里的 <c>user</c> / <c>password</c>）、<c>KeyPrefix</c>、<c>ConsumerGroup</c>、<c>BatchSize</c>、<c>PollIntervalSeconds</c>、<c>ClaimIdleTimeSeconds</c>、<c>MaxLength</c>、<c>HealthProbeIntervalSeconds</c>；非法值抛出 <see cref="ArgumentException"/>
+    /// <c>Configuration</c>（绑定 <c>queue</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖连接字符串里的 <c>user</c> / <c>password</c>）、<c>KeyPrefix</c>、<c>ConsumerGroup</c>、<c>BatchSize</c>、<c>PollIntervalSeconds</c>、<c>ClaimIdleTimeSeconds</c>、<c>MaxLength</c>、<c>MaxScheduledMessages</c>、<c>HealthProbeIntervalSeconds</c>；非法值抛出 <see cref="ArgumentException"/>
     /// </remarks>
     public static RedisMessagingOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding)
     {
@@ -200,6 +213,11 @@ public sealed partial record RedisMessagingOptions
             options = options with { MaxLength = length };
         }
 
+        if (ConfigurationValues.ReadInt64(section, "MaxScheduledMessages", 1) is { } scheduled)
+        {
+            options = options with { MaxScheduledMessages = scheduled };
+        }
+
         if (ConfigurationValues.ReadSeconds(section, "HealthProbeIntervalSeconds") is { } probe)
         {
             options = options with { HealthProbeInterval = probe };
@@ -235,6 +253,7 @@ public sealed partial record RedisMessagingOptions
             .Append(", PollInterval = ").Append(PollInterval)
             .Append(", ClaimIdleTime = ").Append(ClaimIdleTime)
             .Append(", MaxLength = ").Append(MaxLength)
+            .Append(", MaxScheduledMessages = ").Append(MaxScheduledMessages)
             .Append(", HealthProbeInterval = ").Append(HealthProbeInterval);
         return true;
     }

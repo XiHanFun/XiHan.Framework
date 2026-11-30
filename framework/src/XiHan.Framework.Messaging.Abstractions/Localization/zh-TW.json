@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "寄件匣訊息 '{id}' 不存在。",
   "messaging.outbox.not_dead_lettered": "寄件匣訊息 '{id}' 不在死信中；只有死信可以重新投遞。",
   "messaging.queue.full": "主題 '{topic}' 的記憶體佇列已滿（容量 {capacity}）。",
+  "messaging.schedule.full": "主題 '{topic}' 的延遲訊息已達上限 {capacity}，這一批都沒有排程。",
   "messaging.topic.invalid": "主題 '{topic}' 不合法。"
 }

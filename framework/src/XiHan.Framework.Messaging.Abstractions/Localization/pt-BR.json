@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "A mensagem '{id}' da caixa de saída não existe.",
   "messaging.outbox.not_dead_lettered": "A mensagem '{id}' da caixa de saída não é uma mensagem morta; somente mensagens mortas podem ser reenviadas.",
   "messaging.queue.full": "A fila em memória do tópico '{topic}' está cheia (capacidade {capacity}).",
+  "messaging.schedule.full": "As mensagens atrasadas do tópico '{topic}' atingiram a capacidade de {capacity}; nada deste lote foi agendado.",
   "messaging.topic.invalid": "O tópico '{topic}' não é válido."
 }

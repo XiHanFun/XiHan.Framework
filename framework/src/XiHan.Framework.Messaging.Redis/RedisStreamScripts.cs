@@ -109,6 +109,50 @@ internal static class RedisStreamScripts
         """;
 
     /// <summary>
+    /// 排期：把一批消息放进主题的延迟集合
+    /// </summary>
+    /// <remarks>
+    /// <c>KEYS[1]</c> 流，<c>KEYS[2]</c> 延迟集合（与流同一个槽），<c>ARGV[1]</c> 集合的条目上限，之后每两项一对：分数（最早投递时刻的 Unix 毫秒数）与成员（32 个字符的随机前缀接信封）。
+    /// 流不存在即没有订阅者，与发布一样丢弃，返回 -1；集合的条数加上这一批超过上限时一条都不放，返回 -2；否则放入，返回放入的条数。<c>ZADD</c> 每次至多 500 对，参数再多也不会超出 Lua 的栈（ADR-0366）
+    /// </remarks>
+    public const string Schedule = """
+        if redis.call('EXISTS', KEYS[1]) == 0 then
+          return -1
+        end
+        local count = (#ARGV - 1) / 2
+        if redis.call('ZCARD', KEYS[2]) + count > tonumber(ARGV[1]) then
+          return -2
+        end
+        for i = 2, #ARGV, 1000 do
+          redis.call('ZADD', KEYS[2], unpack(ARGV, i, math.min(i + 999, #ARGV)))
+        end
+        return count
+        """;
+
+    /// <summary>
+    /// 把到期的延迟消息搬进流
+    /// </summary>
+    /// <remarks>
+    /// <c>KEYS[1]</c> 延迟集合，<c>KEYS[2]</c> 流，<c>ARGV[1]</c> 一次搬的条数上限，<c>ARGV[2]</c> 流的近似长度上限。以 Redis 的 <c>TIME</c> 判定到期：取分数不大于此刻毫秒数的条目，流还在时逐条 <c>XADD … MAXLEN ~</c>（字段 <c>envelope</c> 是去掉 32 个字符前缀的成员），再从集合里删掉；流不在了（订阅方都走了）时到期的消息丢弃。
+    /// 整段原子：同一主题的几个订阅、几个实例同时搬，每条只搬一次。返回搬的条数，等于上限时还有没搬完的（ADR-0366）
+    /// </remarks>
+    public const string MoveDue = """
+        local now = redis.call('TIME')
+        local ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+        local due = redis.call('ZRANGE', KEYS[1], '-inf', ms, 'BYSCORE', 'LIMIT', 0, tonumber(ARGV[1]))
+        if #due == 0 then
+          return 0
+        end
+        if redis.call('EXISTS', KEYS[2]) == 1 then
+          for _, member in ipairs(due) do
+            redis.call('XADD', KEYS[2], 'MAXLEN', '~', ARGV[2], '*', 'envelope', string.sub(member, 33))
+          end
+        end
+        redis.call('ZREM', KEYS[1], unpack(due))
+        return #due
+        """;
+
+    /// <summary>
     /// 把没有执行完的投递从待确认条目的投递次数里退掉
     /// </summary>
     /// <remarks>

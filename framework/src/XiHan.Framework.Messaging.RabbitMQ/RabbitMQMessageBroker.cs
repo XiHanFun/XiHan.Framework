@@ -1,7 +1,9 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -20,11 +22,22 @@ namespace XiHan.Framework.Messaging.RabbitMQ;
 /// 基于 RabbitMQ.Client 的代理
 /// </summary>
 /// <remarks>
-/// 发布方只声明交换机：消息发到持久的 direct 交换机 <see cref="RabbitMQMessagingOptions.Exchange"/>，路由键是前缀加主题；队列只由订阅方声明并绑定（ADR-0079）。发布到没有队列绑定的路由（mandatory 退回，即没有订阅者）丢弃并记 Debug 日志，发布照常成功。竞争订阅每主题一个持久队列，广播订阅每个实例一个独占、随连接删除的队列（<c>&lt;QueuePrefix&gt;&lt;topic&gt;@&lt;InstanceId&gt;</c>），都以主题的路由键绑定；手动确认，失败经默认交换机重新发布到所消费队列的队尾，竞争订阅到上限进死信队列，广播订阅到上限丢弃。发布通道开启发布确认，每次发布（含重试与死信的重新发布）都等代理确认，代理拒绝（nack）按失败处理。批量发布在同一通道上连续发布、一次持锁，再一次等待全部确认
+/// 发布方只声明交换机：消息发到持久的 direct 交换机 <see cref="RabbitMQMessagingOptions.Exchange"/>，路由键是前缀加主题；队列只由订阅方声明并绑定（ADR-0079）。发布到没有队列绑定的路由（mandatory 退回，即没有订阅者）丢弃并记 Debug 日志，发布照常成功。竞争订阅每主题一个持久队列，广播订阅每个实例一个独占、随连接删除的队列（<c>&lt;QueuePrefix&gt;&lt;topic&gt;@&lt;InstanceId&gt;</c>），都以主题的路由键绑定；手动确认，失败经默认交换机重新发布到所消费队列的队尾，竞争订阅到上限进死信队列，广播订阅到上限丢弃。发布通道开启发布确认，每次发布（含重试与死信的重新发布）都等代理确认，代理拒绝（nack）按失败处理。批量发布在同一通道上连续发布、一次持锁，再一次等待全部确认。
+/// 延迟投递（ADR-0366）：按档位的 TTL 队列 <c>&lt;QueuePrefix&gt;delay:&lt;毫秒数&gt;</c> 加死信交换机，档位到期回到路由队列 <c>&lt;QueuePrefix&gt;delay:route</c>，由各实例按剩余延迟发到主题或下一个档位；剩余延迟按应用的时钟算。排期的入口是 <see cref="RabbitMQMessageScheduler"/>
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDisposable
 {
+    /// <summary>
+    /// 延迟消息携带主题的消息头
+    /// </summary>
+    private const string TopicHeader = "x-xihan-topic";
+
+    /// <summary>
+    /// 延迟消息携带最早投递时刻（Unix 毫秒数）的消息头
+    /// </summary>
+    private const string NotBeforeHeader = "x-xihan-not-before";
+
     /// <summary>
     /// 携带尝试次数的消息头
     /// </summary>
@@ -63,6 +76,14 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// 日志
     /// </summary>
     private readonly ILogger _logger;
+
+    /// <summary>
+    /// 时间源
+    /// </summary>
+    /// <remarks>
+    /// 算延迟消息的剩余延迟（ADR-0366）
+    /// </remarks>
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>
     /// 建立连接
@@ -127,7 +148,19 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// 连接在 <see cref="ConnectAsync"/> 时建立
     /// </remarks>
     public RabbitMQMessageBroker(RabbitMQMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, ILoggerFactory loggerFactory)
-        : this(options, messaging, instance, app, loggerFactory, null)
+        : this(options, messaging, instance, app, TimeProvider.System, loggerFactory, null)
+    {
+    }
+
+    /// <summary>
+    /// 创建代理，延迟投递按给定的时钟算剩余延迟
+    /// </summary>
+    /// <remarks>
+    /// 连接在 <see cref="ConnectAsync"/> 时建立
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public RabbitMQMessageBroker(RabbitMQMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory)
+        : this(options, messaging, instance, app, timeProvider, loggerFactory, null)
     {
     }
 
@@ -138,7 +171,19 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// 委托为 <see langword="null"/> 时按选项连接
     /// </remarks>
     internal RabbitMQMessageBroker(RabbitMQMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, ILoggerFactory loggerFactory, Func<CancellationToken, Task<IConnection>>? connect)
+        : this(options, messaging, instance, app, TimeProvider.System, loggerFactory, connect)
     {
+    }
+
+    /// <summary>
+    /// 创建代理，时钟与连接都由调用方给出
+    /// </summary>
+    /// <remarks>
+    /// 委托为 <see langword="null"/> 时按选项连接
+    /// </remarks>
+    internal RabbitMQMessageBroker(RabbitMQMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory, Func<CancellationToken, Task<IConnection>>? connect)
+    {
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _messaging = messaging ?? throw new ArgumentNullException(nameof(messaging));
@@ -371,6 +416,9 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
                 throw Unavailable($"Failed to subscribe to topic '{subscription.Topic}' ({subscription.Mode})", exception);
             }
         }
+
+        // 每个实例都消费延迟投递的路由队列：档位到期回来的消息不论排期的是哪个实例，都有人接着路由
+        await StartRoutingAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -471,6 +519,311 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
                 return;
         }
     }
+
+    /// <summary>
+    /// 批量排期到同一主题
+    /// </summary>
+    /// <remarks>
+    /// 由 <see cref="RabbitMQMessageScheduler"/> 调用。按应用的时钟算剩余延迟：已到期的照发布、一次批量发到交换机；其余经默认交换机定向发布到所选档位的 TTL 队列（消息头带主题与最早投递时刻），在发布通道上一次等待全部确认。逐项结果与发布相同：确认为成功，代理拒绝或档位队列被删除（退回）为 <see cref="MessagingErrors.BrokerUnavailable"/>；连接或通道异常让整批抛出（ADR-0366）
+    /// </remarks>
+    internal async ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        TopicName.Validate(topic);
+        if (messages.Count == 0)
+        {
+            return [];
+        }
+
+        foreach (var message in messages)
+        {
+            ArgumentNullException.ThrowIfNull(message);
+        }
+
+        var results = new Result[messages.Count];
+        var now = _timeProvider.GetUtcNow();
+        var due = new List<int>();
+        var delayed = new List<(int Index, string Queue, long NotBefore, byte[] Body, string Id)>();
+        for (var index = 0; index < messages.Count; index++)
+        {
+            if (MessageDelayTiers.Select(_options.DelayTiers, messages[index].NotBefore - now) is { } tier)
+            {
+                delayed.Add((index, TierQueueOf(tier), UnixMillisecondsCeiling(messages[index].NotBefore), CloudEventsFormat.Encode(messages[index].Envelope), messages[index].Envelope.Id));
+            }
+            else
+            {
+                due.Add(index);
+            }
+        }
+
+        if (due.Count > 0)
+        {
+            var published = await PublishManyAsync(topic, [.. due.Select(index => messages[index].Envelope)], cancellationToken).ConfigureAwait(false);
+            for (var position = 0; position < due.Count; position++)
+            {
+                results[due[position]] = published[position];
+            }
+        }
+
+        if (delayed.Count > 0)
+        {
+            // 档位队列与路由队列由排期的一方声明：档位到期的消息要经死信交换机回到路由队列，路由队列不在时会被丢掉
+            await EnsureDelayQueuesAsync(cancellationToken).ConfigureAwait(false);
+            await _publishGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var pending = new Task[delayed.Count];
+                var started = 0;
+                Exception? failure = null;
+                try
+                {
+                    for (; started < delayed.Count; started++)
+                    {
+                        var item = delayed[started];
+                        pending[started] = _publishChannel!.BasicPublishAsync(string.Empty, item.Queue, mandatory: true, DelayedProperties(topic, item.NotBefore, item.Id), item.Body, cancellationToken).AsTask();
+                    }
+                }
+                catch (Exception exception) when (exception is RabbitMQClientException or IOException or OperationCanceledException)
+                {
+                    failure = exception;
+                }
+
+                // 已发出的每一项都要等到；连接、通道异常或取消等完已发出的再让整批抛出，不伪装成部分成功
+                for (var position = 0; position < started; position++)
+                {
+                    try
+                    {
+                        await pending[position].ConfigureAwait(false);
+                        results[delayed[position].Index] = Result.Success();
+                    }
+                    catch (PublishException exception)
+                    {
+                        results[delayed[position].Index] = NotConfirmed(delayed[position].Queue, delayed[position].Id, exception);
+                    }
+                    catch (Exception exception) when (exception is RabbitMQClientException or IOException or OperationCanceledException)
+                    {
+                        failure ??= exception;
+                    }
+                }
+
+                if (failure is OperationCanceledException)
+                {
+                    ExceptionDispatchInfo.Throw(failure);
+                }
+
+                if (failure is not null)
+                {
+                    throw Unavailable($"Failed to schedule messages for topic '{topic}'", failure);
+                }
+            }
+            finally
+            {
+                _publishGate.Release();
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// 声明延迟投递的路由队列与各档位的 TTL 队列
+    /// </summary>
+    /// <remarks>
+    /// 在发布通道上声明，按名缓存；档位队列持久，<c>x-message-ttl</c> 是档位，到期经默认交换机回到路由队列。队列名带档位的毫秒数，同名的队列参数总是相同，重复声明不会冲突。档位队列被外部删除时发布被退回，<see cref="NotConfirmed"/> 清掉缓存，下一次重新声明
+    /// </remarks>
+    private async Task EnsureDelayQueuesAsync(CancellationToken cancellationToken)
+    {
+        var missing = new List<(string Queue, TimeSpan? Tier)> { (RouteQueue, null) };
+        missing.AddRange(_options.DelayTiers.Select(tier => (TierQueueOf(tier), (TimeSpan?)tier)));
+        lock (_declared)
+        {
+            missing.RemoveAll(queue => _declared.Contains(queue.Queue));
+        }
+
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        if (_publishChannel is null)
+        {
+            await ConnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await _publishGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // 路由队列排在前面：档位队列的死信要有地方去
+            foreach (var (queue, tier) in missing)
+            {
+                await _publishChannel!.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false, arguments: tier is { } ttl ? TierArguments(ttl) : null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is RabbitMQClientException or IOException)
+        {
+            throw Unavailable("Failed to declare the delay queues", exception);
+        }
+        finally
+        {
+            _publishGate.Release();
+        }
+
+        lock (_declared)
+        {
+            foreach (var (queue, _) in missing)
+            {
+                _declared.Add(queue);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 档位队列的参数：TTL 与死信到路由队列
+    /// </summary>
+    private Dictionary<string, object?> TierArguments(TimeSpan tier) => new(StringComparer.Ordinal)
+    {
+        ["x-message-ttl"] = (int)tier.TotalMilliseconds,
+        ["x-dead-letter-exchange"] = string.Empty,
+        ["x-dead-letter-routing-key"] = RouteQueue,
+    };
+
+    /// <summary>
+    /// 开始消费延迟投递的路由队列
+    /// </summary>
+    /// <remarks>
+    /// 每个实例一个消费者（竞争）：档位到期回来的消息按剩余延迟发到主题或下一个档位
+    /// </remarks>
+    private async Task StartRoutingAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var channel = await _connection!.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            await channel.QueueDeclareAsync(RouteQueue, durable: true, exclusive: false, autoDelete: false, arguments: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await channel.BasicQosAsync(0, _options.PrefetchCount, global: false, cancellationToken).ConfigureAwait(false);
+            var consumer = new AsyncEventingBasicConsumer(channel);
+            consumer.ReceivedAsync += (_, received) => OnDelayedAsync(channel, received, _stopping!.Token);
+            var tag = await channel.BasicConsumeAsync(RouteQueue, autoAck: false, consumer, cancellationToken).ConfigureAwait(false);
+            _consumers.Add((channel, tag));
+        }
+        catch (Exception exception) when (exception is RabbitMQClientException or IOException)
+        {
+            throw Unavailable($"Failed to consume the delay route queue '{RouteQueue}'", exception);
+        }
+    }
+
+    /// <summary>
+    /// 路由一条档位到期回来的消息
+    /// </summary>
+    /// <remarks>
+    /// 按应用的时钟算剩余延迟：到了即发到主题的交换机（尝试号 1；没有订阅者退回即丢弃），没到即定向发到下一个档位；发布得到确认之后才确认它，否则退回路由队列。缺少主题或最早投递时刻的消息记 Error 后确认掉
+    /// </remarks>
+    private async Task OnDelayedAsync(IChannel channel, BasicDeliverEventArgs received, CancellationToken stopping)
+    {
+        var headers = received.BasicProperties.Headers;
+        // 线上的字符串头读回来是字节；经别的客户端或打桩写进来的也可能还是字符串
+        var topic = headers?.TryGetValue(TopicHeader, out var rawTopic) == true ? rawTopic switch { byte[] bytes => Encoding.UTF8.GetString(bytes), string text => text, _ => null } : null;
+        long? notBefore = headers?.TryGetValue(NotBeforeHeader, out var rawNotBefore) == true ? rawNotBefore switch { long value => value, int value => value, _ => null } : null;
+        var messageId = received.BasicProperties.MessageId ?? "?";
+        if (topic is null || !TopicName.IsValid(topic) || notBefore is not { } due || due < DateTimeOffset.MinValue.ToUnixTimeMilliseconds() || due > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
+        {
+            LogUnroutable(_logger, messageId, RouteQueue);
+            await channel.BasicAckAsync(received.DeliveryTag, multiple: false, stopping).ConfigureAwait(false);
+            return;
+        }
+
+        var body = received.Body.ToArray();
+        await SettleAsync(channel, received.DeliveryTag, topic, messageId, () => RouteAsync(topic, due, body, messageId, stopping), stopping).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 把一条延迟消息发到主题或下一个档位
+    /// </summary>
+    private async ValueTask<Result> RouteAsync(string topic, long notBefore, byte[] body, string messageId, CancellationToken cancellationToken)
+    {
+        if (MessageDelayTiers.Select(_options.DelayTiers, DateTimeOffset.FromUnixTimeMilliseconds(notBefore) - _timeProvider.GetUtcNow()) is { } tier)
+        {
+            await EnsureDelayQueuesAsync(cancellationToken).ConfigureAwait(false);
+            return await PublishDirectAsync(string.Empty, TierQueueOf(tier), DelayedProperties(topic, notBefore, messageId), body, messageId, droppedTopic: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        // 到期：与发布一样发到主题的交换机，没有订阅者（退回）丢弃
+        return await PublishDirectAsync(_options.Exchange, QueueOf(topic), Properties(attempt: 1, messageId), body, messageId, droppedTopic: topic, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 在发布通道上发出一条并等代理确认
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="droppedTopic"/> 不为空时退回（路由键上没有队列，即这个主题没有订阅者）按丢弃成功处理，否则与拒绝一样是失败；连接或通道异常抛出
+    /// </remarks>
+    private async ValueTask<Result> PublishDirectAsync(string exchange, string routingKey, BasicProperties properties, byte[] body, string messageId, string? droppedTopic, CancellationToken cancellationToken)
+    {
+        if (_publishChannel is null)
+        {
+            await ConnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await _publishGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _publishChannel!.BasicPublishAsync(exchange, routingKey, mandatory: true, properties, body, cancellationToken).ConfigureAwait(false);
+            return Result.Success();
+        }
+        catch (PublishException exception) when (exception.IsReturn && droppedTopic is not null)
+        {
+            LogDropped(_logger, 1, droppedTopic);
+            return Result.Success();
+        }
+        catch (PublishException exception)
+        {
+            return NotConfirmed(routingKey, messageId, exception);
+        }
+        catch (Exception exception) when (exception is RabbitMQClientException or IOException)
+        {
+            throw Unavailable($"Failed to publish to '{routingKey}'", exception);
+        }
+        finally
+        {
+            _publishGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 延迟消息的属性：持久化投递、CloudEvents 内容类型、消息 ID、主题与最早投递时刻头
+    /// </summary>
+    private static BasicProperties DelayedProperties(string topic, long notBefore, string? messageId) => new()
+    {
+        ContentType = CloudEventsFormat.ContentType,
+        DeliveryMode = DeliveryModes.Persistent,
+        MessageId = messageId,
+        Headers = new Dictionary<string, object?>(StringComparer.Ordinal) { [TopicHeader] = topic, [NotBeforeHeader] = notBefore },
+    };
+
+    /// <summary>
+    /// 时刻的 Unix 毫秒数，不足一毫秒向上取整
+    /// </summary>
+    /// <remarks>
+    /// 消息头按毫秒携带最早投递时刻：向上取整之后只会晚到、不会早到
+    /// </remarks>
+    internal static long UnixMillisecondsCeiling(DateTimeOffset instant)
+    {
+        var ticks = instant.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
+        var milliseconds = ticks / TimeSpan.TicksPerMillisecond;
+        return ticks % TimeSpan.TicksPerMillisecond > 0 ? milliseconds + 1 : milliseconds;
+    }
+
+    /// <summary>
+    /// 延迟投递的路由队列
+    /// </summary>
+    /// <remarks>
+    /// <c>:</c> 不在主题文法与实例标识文法里，不会与主题、死信与广播的队列重名
+    /// </remarks>
+    internal string RouteQueue => _options.QueuePrefix + "delay:route";
+
+    /// <summary>
+    /// 一个档位的 TTL 队列
+    /// </summary>
+    internal string TierQueueOf(TimeSpan tier) => _options.QueuePrefix + "delay:" + ((long)tier.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// 了结一条投递：需要重新发布时先发布并等确认，确认了才确认原消息
@@ -716,4 +1069,13 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// </remarks>
     [LoggerMessage(Level = LogLevel.Warning, Message = "An error occurred while stopping the RabbitMQ consumer.")]
     private static partial void LogStopFailed(ILogger logger, Exception exception);
+
+    /// <summary>
+    /// 记录路由队列上一条缺少主题或最早投递时刻的消息被确认掉
+    /// </summary>
+    /// <remarks>
+    /// 不是本框架排期写进档位的消息（被外部发到了路由队列），无从路由
+    /// </remarks>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Message {MessageId} on the delay route queue {Queue} has no valid topic or not-before header and was discarded.")]
+    private static partial void LogUnroutable(ILogger logger, string messageId, string queue);
 }

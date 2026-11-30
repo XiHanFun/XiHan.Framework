@@ -6,7 +6,7 @@
 | --- | --- |
 | 包 ID | `XiHan.Framework.Messaging.InMemory` |
 | 环层 | Ring 3（实现） |
-| 能力 | 提供 `messaging.queue@1`（`role: default`）；依赖 `kernel.hosting@1` |
+| 能力 | 提供 `messaging.queue@1` 与 `messaging.delayed@1`（`role: default`，延迟投递见[延迟投递](/messaging/delayed)）；依赖 `kernel.hosting@1` |
 | 特性入口 | `InMemoryMessagingFeature`（清单 ID `xihan.messaging.inmemory`） |
 | 配置节 | `XiHan:Messaging:InMemory`、`XiHan:Messaging` |
 | 依赖 | `XiHan.Framework.Messaging.Abstractions`；无第三方依赖 |
@@ -52,6 +52,7 @@ builder.AddXiHan(xihan => xihan.UseFeature<InMemoryMessagingFeature>());
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `XiHan:Messaging:InMemory:MaxQueuedMessages` | 正整数 | 10000 | 每个主题的通道容量，也是该主题死信列表的容量 |
+| `XiHan:Messaging:InMemory:MaxScheduledMessages` | 正整数 | 10000 | 延迟投递排期里的条目上限（全部主题共用），排满时整批返回 `MESSAGING_UNAVAILABLE_006` |
 
 ```json
 { "XiHan": { "Messaging": { "MaxAttempts": 5, "InMemory": { "MaxQueuedMessages": 50000 } } } }
@@ -64,7 +65,8 @@ builder.AddXiHan(xihan => xihan.UseFeature<InMemoryMessagingFeature>());
 | 类型 | 说明 |
 | --- | --- |
 | `InMemoryMessagingFeature` | 特性入口（`IHostedFeature`）；常量 `HealthName` 为 `messaging.inmemory.capacity` |
-| `InMemoryMessagingOptions` | `MaxQueuedMessages`；`FromConfiguration` |
+| `InMemoryMessagingOptions` | `MaxQueuedMessages`、`MaxScheduledMessages`；`FromConfiguration` |
+| `InMemoryMessageScheduler` | 延迟投递（`messaging.delayed@1`）：有上限的最小堆加一个计时器，到期按主题成批交给内存代理，见[延迟投递](/messaging/delayed) |
 | `InMemoryMessageBroker` | 内存代理；诊断方法 `QueuedCount(topic)`、`DeliveredCount(topic)`、`DeadLetters(topic)`（主题不存在时为 0 或空，不创建主题）与 `TopicCount`，健康检查 `Check()` |
 
 ## 使用示例

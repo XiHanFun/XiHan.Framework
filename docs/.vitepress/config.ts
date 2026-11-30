@@ -139,6 +139,7 @@ const chapters: Chapter[] = [
     pages: [
       ["发布与订阅", "pubsub"],
       ["领域事件与发件箱", "domain-events"],
+      ["延迟投递", "delayed"],
       ["队列与流", "streams"],
     ],
   },

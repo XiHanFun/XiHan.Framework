@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "Le message '{id}' de la boîte d'envoi n'existe pas.",
   "messaging.outbox.not_dead_lettered": "Le message '{id}' de la boîte d'envoi n'est pas en lettres mortes ; seuls les messages en lettres mortes peuvent être renvoyés.",
   "messaging.queue.full": "La file d'attente en mémoire du sujet '{topic}' est pleine (capacité {capacity}).",
+  "messaging.schedule.full": "Les messages différés du sujet '{topic}' ont atteint leur capacité de {capacity} ; rien de ce lot n'a été planifié.",
   "messaging.topic.invalid": "Le sujet '{topic}' n'est pas valide."
 }

@@ -34,7 +34,20 @@ public sealed record InMemoryMessagingOptions
     } = 10_000;
 
     /// <summary>
-    /// 从配置读取：<c>MaxQueuedMessages</c>
+    /// 延迟投递排期里的条目上限
+    /// </summary>
+    /// <remarks>
+    /// 默认 10000，全部主题共用；排满时整批返回 <c>MESSAGING_UNAVAILABLE_006</c>，不写入半批（ADR-0366）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public int MaxScheduledMessages
+    {
+        get => field;
+        init => field = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "The maximum number of scheduled messages must be positive.");
+    } = 10_000;
+
+    /// <summary>
+    /// 从配置读取：<c>MaxQueuedMessages</c>、<c>MaxScheduledMessages</c>
     /// </summary>
     /// <remarks>
     /// 主题数不另设上限（ADR-0082）：通道只为订阅表里的主题创建，订阅表在装配时定好、之后只读，发布到没人订阅的主题直接丢弃
@@ -46,6 +59,11 @@ public sealed record InMemoryMessagingOptions
         if (ConfigurationValues.ReadInt32(configuration.GetSection(ConfigurationSection), "MaxQueuedMessages", 1) is { } queued)
         {
             options = options with { MaxQueuedMessages = queued };
+        }
+
+        if (ConfigurationValues.ReadInt32(configuration.GetSection(ConfigurationSection), "MaxScheduledMessages", 1) is { } scheduled)
+        {
+            options = options with { MaxScheduledMessages = scheduled };
         }
 
         return options;

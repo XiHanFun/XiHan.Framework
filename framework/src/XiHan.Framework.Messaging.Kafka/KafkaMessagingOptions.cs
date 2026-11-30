@@ -3,6 +3,7 @@
 
 using Microsoft.Extensions.Configuration;
 using XiHan.Framework.Kernel.Hosting;
+using XiHan.Framework.Messaging.Abstractions.Publishing;
 using XiHan.Framework.Primitives;
 
 namespace XiHan.Framework.Messaging.Kafka;
@@ -97,10 +98,23 @@ public sealed record KafkaMessagingOptions
     } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// 延迟投递的档位（升序）
+    /// </summary>
+    /// <remarks>
+    /// 默认 <see cref="MessageDelayTiers.Default"/>。每个档位一个延迟主题 <c>&lt;TopicPrefix&gt;_delay.&lt;毫秒数&gt;</c>，消息进不超过剩余延迟的最大档位，到了时间按剩余延迟转发到目标主题或下一个档位（ADR-0366）。整秒，1 秒到 1 天，1 到 32 个，各不相同；赋值时排成升序。关闭了自动建主题的集群要预建全部档位主题，保留期要大于最大的档位
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public IReadOnlyList<TimeSpan> DelayTiers
+    {
+        get => field;
+        init => field = MessageDelayTiers.Normalize(value);
+    } = MessageDelayTiers.Default;
+
+    /// <summary>
     /// 从配置与绑定读取
     /// </summary>
     /// <remarks>
-    /// <c>BootstrapServers</c>（绑定 <c>stream</c> 的主值优先于配置，RFC-0016）、<c>ConsumerGroup</c>、<c>TopicPrefix</c>、<c>HealthProbeIntervalSeconds</c>、<c>RedeliveryDelaySeconds</c>、<c>Properties:*</c>；绑定的属性 <c>security.protocol</c>、<c>sasl.mechanism</c>、<c>sasl.username</c>、<c>sasl.password</c> 各自覆盖 <c>Properties</c> 里的同名键，空白的不算给出
+    /// <c>BootstrapServers</c>（绑定 <c>stream</c> 的主值优先于配置，RFC-0016）、<c>ConsumerGroup</c>、<c>TopicPrefix</c>、<c>HealthProbeIntervalSeconds</c>、<c>RedeliveryDelaySeconds</c>、<c>DelayTiersSeconds</c>（数组，整秒）、<c>Properties:*</c>；绑定的属性 <c>security.protocol</c>、<c>sasl.mechanism</c>、<c>sasl.username</c>、<c>sasl.password</c> 各自覆盖 <c>Properties</c> 里的同名键，空白的不算给出
     /// </remarks>
     public static KafkaMessagingOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding)
     {
@@ -130,6 +144,11 @@ public sealed record KafkaMessagingOptions
         if (ConfigurationValues.ReadSeconds(section, "RedeliveryDelaySeconds") is { } redelivery)
         {
             options = options with { RedeliveryDelay = redelivery };
+        }
+
+        if (MessageDelayTiers.FromConfiguration(section, "DelayTiersSeconds") is { } tiers)
+        {
+            options = options with { DelayTiers = tiers };
         }
 
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);

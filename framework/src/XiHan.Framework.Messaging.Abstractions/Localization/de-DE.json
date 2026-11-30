@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "Die Postausgangsnachricht '{id}' ist nicht vorhanden.",
   "messaging.outbox.not_dead_lettered": "Die Postausgangsnachricht '{id}' ist keine Dead-Letter-Nachricht; nur Dead-Letter-Nachrichten können erneut zugestellt werden.",
   "messaging.queue.full": "Die In-Memory-Warteschlange für das Thema '{topic}' ist voll (Kapazität {capacity}).",
+  "messaging.schedule.full": "Die verzögerten Nachrichten für das Thema '{topic}' haben ihre Kapazität von {capacity} erreicht; aus diesem Stapel wurde nichts eingeplant.",
   "messaging.topic.invalid": "Das Thema '{topic}' ist ungültig."
 }

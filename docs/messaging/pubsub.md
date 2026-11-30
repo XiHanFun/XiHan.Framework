@@ -12,6 +12,7 @@
 | --- | --- | --- | --- |
 | `messaging.queue@1` | 工作队列：发布、按主题消费、至少一次、重试、死信 | `Messaging.InMemory`（单进程） | `Messaging.RabbitMQ`、`Messaging.Kafka`、`Messaging.Redis` |
 | `messaging.stream@1` | 有序分区流：在队列之上按分区键有序、按消费组保存位点、按时刻重放 | — | `Messaging.Kafka` |
+| `messaging.delayed@1` | 延迟投递：消息不早于给定时刻投递，见[延迟投递](/messaging/delayed) | `Messaging.InMemory`（单进程） | `Messaging.Redis`、`Messaging.RabbitMQ`、`Messaging.Kafka` |
 
 `Profiles.Standard` 装配了 `Messaging.InMemory`，不加 Provider 时消息只在本进程内流转、进程退出即丢失；内存代理只为本进程订阅了的主题缓冲消息。再 `UseFeature` 一个显式 Provider 就顶替它：
 
@@ -251,4 +252,5 @@ context.Services.AddMessageHandler<SessionRevokedHandler>("sessions.revoked", Su
 - 包参考：[Messaging.Abstractions](/packages/messaging-abstractions)、[Messaging.InMemory](/packages/messaging-inmemory)、[Messaging.RabbitMQ](/packages/messaging-rabbitmq)、[Messaging.Kafka](/packages/messaging-kafka)、[Messaging.Redis](/packages/messaging-redis)
 - 处理器的调用上下文、Baggage 与追踪见[调用上下文](/startup/invocation-context)与[日志与可观测性](/common/observability)；租户解析见[租户解析与隔离](/multi-tenancy/resolution)
 - Provider 要通过的一致性套件见[一致性套件与门禁](/testing/conformance)
+- 某个时刻之后才投递的消息见[延迟投递](/messaging/delayed)
 - 下一步：[领域事件与发件箱](/messaging/domain-events)，让聚合里记录的事件随事务一起发出

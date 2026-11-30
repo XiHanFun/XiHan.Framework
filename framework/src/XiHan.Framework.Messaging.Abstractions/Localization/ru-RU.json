@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "Исходящее сообщение '{id}' не существует.",
   "messaging.outbox.not_dead_lettered": "Исходящее сообщение '{id}' не относится к недоставленным; повторно отправить можно только недоставленные сообщения.",
   "messaging.queue.full": "Очередь в памяти для темы '{topic}' заполнена (ёмкость {capacity}).",
+  "messaging.schedule.full": "Отложенные сообщения темы '{topic}' достигли предела {capacity}; ничего из этого пакета не запланировано.",
   "messaging.topic.invalid": "Недопустимая тема '{topic}'."
 }

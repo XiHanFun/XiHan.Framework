@@ -39,7 +39,7 @@ public sealed class FullProfileTests
         ["xihan.caching.inmemory"] = ["caching.distributed", "caching.local"],
         ["xihan.multitenancy.inmemory"] = ["multitenancy.context", "multitenancy.sharding"],
         ["xihan.security.inmemory"] = ["security.authentication", "security.authorization"],
-        ["xihan.messaging.inmemory"] = ["messaging.queue"],
+        ["xihan.messaging.inmemory"] = ["messaging.delayed", "messaging.queue"],
         ["xihan.objectstorage.filesystem"] = ["objectstorage.blob", "objectstorage.multipart"],
         ["xihan.scheduling.inmemory"] = ["scheduling.jobs", "scheduling.leader"],
         ["xihan.auditing.inmemory"] = ["auditing.trail"],

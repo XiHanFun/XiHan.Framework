@@ -49,7 +49,7 @@ public sealed class KnowledgeCatalogTests
         var projects = Directory.GetDirectories(Path.Combine(FrameworkWorkspace.Root, "src")).Where(static d => File.Exists(Path.Combine(d, Path.GetFileName(d) + ".csproj"))).Select(Path.GetFileName).Order(StringComparer.Ordinal);
 
         Assert.Equal(projects, knowledge.Packages.Select(static p => p.Id));
-        Assert.Contains(knowledge.Features, static f => f.Type == "XiHan.Framework.Messaging.Kafka.KafkaMessagingFeature" && f.Provides.SequenceEqual(["messaging.queue@1", "messaging.stream@1"]));
+        Assert.Contains(knowledge.Features, static f => f.Type == "XiHan.Framework.Messaging.Kafka.KafkaMessagingFeature" && f.Provides.SequenceEqual(["messaging.queue@1", "messaging.stream@1", "messaging.delayed@1"]));
         Assert.Contains(knowledge.Features, static f => f.Type == "XiHan.Framework.Persistence.EntityFrameworkCore.EntityFrameworkCorePersistenceFeature<TContext>");
         // 排除名单上的特性必须真实存在，名单不会悄悄失效
         foreach (var excluded in CatalogBuilder.ExcludedFeatures)

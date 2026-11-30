@@ -22,6 +22,15 @@ public static class MessagingCapabilities
     public const string Stream = "messaging.stream";
 
     /// <summary>
+    /// 延迟投递：消息不早于给定时刻投递
+    /// </summary>
+    /// <remarks>
+    /// 提供它的 Provider 同时提供 <see cref="Queue"/>，并注册 <see cref="Publishing.IDelayedMessageBroker"/>；用到 <see cref="Publishing.IMessageScheduler"/> 的特性在清单里依赖它（RFC-0009「延迟投递」，ADR-0366）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public const string Delayed = "messaging.delayed";
+
+    /// <summary>
     /// 当前接口版本
     /// </summary>
     public const int Version = 1;

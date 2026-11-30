@@ -57,9 +57,10 @@ public sealed class SqlSugarOutboxTests : IDisposable
             Assert.Equal(128, columns.Single(static c => c.PropertyName == nameof(OutboxMessage.Topic)).Length);
             Assert.Equal(StaticConfig.CodeFirst_BigString, columns.Single(static c => c.PropertyName == nameof(OutboxMessage.LastError)).DataType);
             Assert.True(columns.Single(static c => c.PropertyName == nameof(OutboxMessage.NextAttemptAt)).IsNullable);
-            // 投递循环（未投递、未进死信，按创建时间）与保留期清理（按投递时间范围）共用的索引在建表时建出
+            Assert.True(columns.Single(static c => c.PropertyName == nameof(OutboxMessage.NotBefore)).IsNullable);
+            // 投递循环（未投递、未进死信、到期）与保留期清理（按投递时间范围）共用的索引在建表时建出，到期在前三列上取范围（ADR-0366）
             Assert.Equal(
-                [("IX_OutboxMessage_DiAt_DeLeAt_CrAt", false, "DispatchedAt,DeadLetteredAt,CreatedAt")],
+                [("IX_OutboxMessage_DiAt_DeLeAt_NeAtAt_CrAt", false, "DispatchedAt,DeadLetteredAt,NextAttemptAt,CreatedAt")],
                 SqliteSchema.Indexes(scope.ServiceProvider.GetRequiredService<ISqlSugarClient>(), nameof(OutboxMessage)).Select(static i => (i.Name, i.IsUnique, string.Join(',', i.Columns))));
         }
 

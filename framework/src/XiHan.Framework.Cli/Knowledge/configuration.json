@@ -782,6 +782,13 @@
           "default": "10000",
           "minimum": 1,
           "summary": "每个主题（含其死信列表）的条目上限"
+        },
+        {
+          "key": "MaxScheduledMessages",
+          "type": "integer",
+          "default": "10000",
+          "minimum": 1,
+          "summary": "延迟投递排期里的条目上限（全部主题共用）；排满时整批 MESSAGING_UNAVAILABLE_006，不写入半批"
         }
       ]
     },
@@ -823,6 +830,14 @@
           "default": "5",
           "exclusiveMinimum": 0,
           "summary": "投递没有完成时重新投递前的等待（秒），期间该分区不往后读"
+        },
+        {
+          "key": "DelayTiersSeconds:{index}",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "sample": "30",
+          "summary": "延迟投递的档位（整秒，1 到 32 个、各不相同，次序不限）；每个档位一个延迟主题 <TopicPrefix>_delay.<毫秒数>，关闭了自动建主题时要预建，保留期要大于最大的档位；不写用缺省的 1、5、10、30 秒，1、5、10、30 分钟，1、2、6、12 小时，1 天"
         },
         {
           "key": "Properties:{key}",
@@ -962,6 +977,14 @@
           "default": "15",
           "exclusiveMinimum": 0,
           "summary": "健康项 messaging.rabbitmq.connection 的重探间隔（秒），也是单次探测的超时"
+        },
+        {
+          "key": "DelayTiersSeconds:{index}",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "sample": "30",
+          "summary": "延迟投递的档位（整秒，1 到 32 个、各不相同，次序不限）；每个档位一个 TTL 队列 <QueuePrefix>delay:<毫秒数>，到期经死信交换机回到路由队列 <QueuePrefix>delay:route；不写用缺省的 1、5、10、30 秒，1、5、10、30 分钟，1、2、6、12 小时，1 天"
         }
       ]
     },
@@ -1018,6 +1041,13 @@
           "default": "100000",
           "minimum": 1,
           "summary": "每条流（主题与死信）的近似长度上限（MAXLEN ~）；消费者落后超过它时最旧的条目在投递前被裁掉"
+        },
+        {
+          "key": "MaxScheduledMessages",
+          "type": "integer",
+          "default": "100000",
+          "minimum": 1,
+          "summary": "每个主题延迟集合的条目上限；集合的条数加上这一批超过它时整批 MESSAGING_UNAVAILABLE_006，不写入半批"
         },
         {
           "key": "HealthProbeIntervalSeconds",

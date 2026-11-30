@@ -16,5 +16,6 @@
   "messaging.outbox.message_not_found": "发件箱消息 '{id}' 不存在。",
   "messaging.outbox.not_dead_lettered": "发件箱消息 '{id}' 不在死信里；只有死信可以重投。",
   "messaging.queue.full": "主题 '{topic}' 的内存队列已满（容量 {capacity}）。",
+  "messaging.schedule.full": "主题 '{topic}' 的延迟消息已达上限 {capacity}，这一批都没有排期。",
   "messaging.topic.invalid": "主题 '{topic}' 不合法。"
 }
