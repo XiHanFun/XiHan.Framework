@@ -16,7 +16,7 @@ internal static class GrpcStatusMapping
     /// 映射
     /// </summary>
     /// <remarks>
-    /// VALIDATION → InvalidArgument，NOTFOUND → NotFound，CONFLICT → Aborted，DENIED → PermissionDenied（未认证与凭据无效 → Unauthenticated），UNAVAILABLE → Unavailable，TIMEOUT → DeadlineExceeded，CANCELLED → Cancelled，其他 → Internal
+    /// VALIDATION → InvalidArgument，NOTFOUND → NotFound，CONFLICT → Aborted，DENIED → PermissionDenied（未认证、凭据无效与需要二次验证 → Unauthenticated），UNAVAILABLE → Unavailable，TIMEOUT → DeadlineExceeded，CANCELLED → Cancelled，其他 → Internal
     /// </remarks>
     public static StatusCode StatusCodeFor(Error error)
     {
@@ -26,8 +26,8 @@ internal static class GrpcStatusMapping
             "VALIDATION" => StatusCode.InvalidArgument,
             "NOTFOUND" => StatusCode.NotFound,
             "CONFLICT" => StatusCode.Aborted,
-            // 认证失败（未认证、凭据无效）的判定与 HTTP 的 401 同一处
-            "DENIED" => ProblemResponse.IsAuthenticationFailure(error) ? StatusCode.Unauthenticated : StatusCode.PermissionDenied,
+            // 认证失败（未认证、凭据无效）与需要二次验证的判定与 HTTP 的 401 同一处（ADR-0365）
+            "DENIED" => ProblemResponse.IsAuthenticationFailure(error) || ProblemResponse.IsStepUpRequired(error) ? StatusCode.Unauthenticated : StatusCode.PermissionDenied,
             "UNAVAILABLE" => StatusCode.Unavailable,
             "TIMEOUT" => StatusCode.DeadlineExceeded,
             "CANCELLED" => StatusCode.Cancelled,

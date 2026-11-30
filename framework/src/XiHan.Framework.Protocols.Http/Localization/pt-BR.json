@@ -4,6 +4,7 @@
   "protocols.http.openapi_permission_code_required": "Requer a permissão {permission}.",
   "protocols.http.openapi_permission_required": "Requer a permissão {permission} ({name}).",
   "protocols.http.openapi_policy_required": "Requer a política {policy}.",
+  "protocols.http.openapi_step_up_required": "Requer verificação de identidade nos últimos {maxAge} segundos.",
   "protocols.http.openapi_success": "Sucesso",
   "protocols.http.openapi_ungrouped": "Outros",
   "protocols.http.request_body_not_json": "O corpo da requisição da operação '{id}' deve ser JSON (Content-Type application/json), recebido '{type}'.",

@@ -148,6 +148,7 @@ static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.FromError(XiHan.Framew
 static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.FromError(XiHan.Framework.Primitives.Error! error, string! instance, string! traceId, string? detail) -> XiHan.Framework.Hosting.AspNetCore.ProblemResponse!
 static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.FromError(XiHan.Framework.Primitives.Error! error, string! instance, string! traceId, string? detail, System.Func<XiHan.Framework.Kernel.Validation.SchemaViolation!, string!>? translate) -> XiHan.Framework.Hosting.AspNetCore.ProblemResponse!
 static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.IsAuthenticationFailure(XiHan.Framework.Primitives.Error! error) -> bool
+static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.IsStepUpRequired(XiHan.Framework.Primitives.Error! error) -> bool
 static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.ScalarDetailsOf(XiHan.Framework.Primitives.Error! error) -> System.Collections.Generic.IReadOnlyDictionary<string!, object?>?
 static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.StatusCodeFor(XiHan.Framework.Primitives.Error! error) -> int
 static XiHan.Framework.Hosting.AspNetCore.ProblemResponse.operator !=(XiHan.Framework.Hosting.AspNetCore.ProblemResponse? left, XiHan.Framework.Hosting.AspNetCore.ProblemResponse? right) -> bool

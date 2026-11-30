@@ -68,4 +68,13 @@ public sealed class OperationAttribute : Attribute
     /// 与 <see cref="Policy"/> 二选一
     /// </remarks>
     public string? Permission { get; init; }
+
+    /// <summary>
+    /// 二次验证的有效期（秒）
+    /// </summary>
+    /// <remarks>
+    /// 调用者最近一次认证（令牌的 <c>auth_time</c>）距今不得超过这么多秒，与权限码或策略一同判定（RFC-0008「二次验证」，ADR-0365）。0 是缺省、表示没有要求；负数由生成器报 <c>XHG007</c>
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public int StepUpMaxAge { get; init; }
 }

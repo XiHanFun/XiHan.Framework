@@ -135,7 +135,7 @@ public sealed record ProblemResponse
     /// 错误码 KIND 段到 HTTP 状态码的映射
     /// </summary>
     /// <remarks>
-    /// 两处按错误码细分：DENIED 里的认证失败是 401（<see cref="IsAuthenticationFailure"/>），UNAVAILABLE 里的限流 <see cref="KernelErrors.RateLimited"/> 是 429
+    /// 两处按错误码细分：DENIED 里的认证失败（<see cref="IsAuthenticationFailure"/>）与需要二次验证（<see cref="IsStepUpRequired"/>）是 401，UNAVAILABLE 里的限流 <see cref="KernelErrors.RateLimited"/> 是 429
     /// </remarks>
     public static int StatusCodeFor(Error error)
     {
@@ -146,8 +146,9 @@ public sealed record ProblemResponse
             "NOTFOUND" => StatusCodes.Status404NotFound,
             "CONFLICT" => StatusCodes.Status409Conflict,
             // 认证失败给 401：SECURITY_DENIED_001 未认证、SECURITY_DENIED_003 凭据无效 / 过期 / 签名不符（RFC 6750 §3.1 的 invalid_token）；
+            // 需要二次验证同为 401（RFC 9470 的 insufficient_user_authentication），客户端据质询让用户重新验证；
             // 其余 DENIED 都是已认证但无权限，给 403。客户端与网关按 401 触发刷新、按 403 判定越权
-            "DENIED" => IsAuthenticationFailure(error) ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden,
+            "DENIED" => IsAuthenticationFailure(error) || IsStepUpRequired(error) ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden,
             // 限流是调用方在一段时间里用超了额度，给 429（RFC 6585 §4）；并发上限、熔断与存储不可达是服务端暂时接不住，给 503。
             // 网关按 503 摘实例、监控按 503 记故障，限流混在里面会把调用方自己的问题当成服务故障（ADR-0360）
             "UNAVAILABLE" => string.Equals(error.Code, KernelErrors.RateLimited, StringComparison.Ordinal) ? StatusCodes.Status429TooManyRequests : StatusCodes.Status503ServiceUnavailable,
@@ -169,6 +170,19 @@ public sealed record ProblemResponse
         ArgumentNullException.ThrowIfNull(error);
         return string.Equals(error.Code, SecurityErrors.NotAuthenticated, StringComparison.Ordinal)
             || string.Equals(error.Code, SecurityErrors.InvalidCredential, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 是否需要二次验证（HTTP 401）
+    /// </summary>
+    /// <remarks>
+    /// <see cref="SecurityErrors.StepUpRequired"/>：已认证，但最近一次认证超过了操作声明的有效期（RFC 9470，ADR-0365）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public static bool IsStepUpRequired(Error error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        return string.Equals(error.Code, SecurityErrors.StepUpRequired, StringComparison.Ordinal);
     }
 
     /// <summary>

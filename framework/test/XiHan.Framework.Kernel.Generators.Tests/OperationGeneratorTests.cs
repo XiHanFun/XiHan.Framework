@@ -364,6 +364,26 @@ public sealed class OperationGeneratorTests
     }
 
     [Fact]
+    public void StepUpMaxAge_IsEmitted_ZeroMeansNone_AndNegativeIsReported()
+    {
+        var source = DefaultsSource.Replace("ASSEMBLY_DEFAULTS", string.Empty, StringComparison.Ordinal)
+            .Replace("[Operation(\"pings.create\")]", "[Operation(\"pings.create\", StepUpMaxAge = 300)]", StringComparison.Ordinal)
+            .Replace("[Operation(\"pings.get\", Expose = Expose.Http | Expose.Mcp)]", "[Operation(\"pings.get\", Expose = Expose.Http | Expose.Mcp, StepUpMaxAge = 0)]", StringComparison.Ordinal);
+        var (compile, generator, generated) = Run(source);
+
+        Assert.Empty(generator);
+        Assert.Empty(compile);
+        // 有效期原样进契约；0 是特性的缺省，不写初始化器（ADR-0365）
+        Assert.Contains(ContractOf("pings.create", "StepUpMaxAge = 300") + ",", generated, StringComparison.Ordinal);
+        Assert.Contains(ContractOf("pings.get", "Expose = global::XiHan.Framework.Kernel.Operations.Expose.Http | global::XiHan.Framework.Kernel.Operations.Expose.Mcp") + ",", generated, StringComparison.Ordinal);
+
+        // 负数在运行期构造契约时抛出，这里提前到编译期，该操作不生成登记代码
+        var (_, negative, _) = Run(DefaultsSource.Replace("ASSEMBLY_DEFAULTS", string.Empty, StringComparison.Ordinal)
+            .Replace("[Operation(\"pings.create\")]", "[Operation(\"pings.create\", StepUpMaxAge = -1)]", StringComparison.Ordinal));
+        Assert.Equal(["XHG007"], negative.Select(static d => d.Id));
+    }
+
+    [Fact]
     public void Reports_MissingInterface_MissingContext_AndInvalidId()
     {
         var (_, generator, generated) = Run("""

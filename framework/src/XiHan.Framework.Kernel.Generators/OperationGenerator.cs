@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
@@ -183,6 +184,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
         string? policy = null;
         string? permission = null;
         var readOnly = false;
+        var stepUpMaxAge = 0;
         foreach (var argument in attribute.NamedArguments)
         {
             switch (argument.Key)
@@ -202,6 +204,9 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 case "ReadOnly" when argument.Value.Value is bool r:
                     readOnly = r;
                     break;
+                case "StepUpMaxAge" when argument.Value.Value is int m:
+                    stepUpMaxAge = m;
+                    break;
             }
         }
 
@@ -213,13 +218,20 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return null;
         }
 
+        // 有效期为负的契约在运行期构造时抛出，这里提前到编译期；0 是特性的缺省，表示没有要求
+        if (stepUpMaxAge < 0)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.NegativeStepUpMaxAge, location, id, stepUpMaxAge));
+            return null;
+        }
+
         if (explicitExpose is null && defaultExpose is null)
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.ImplicitExposeAll, location, id));
         }
 
         var expose = explicitExpose ?? defaultExpose ?? ExposeAll;
-        var model = new OperationModel(symbol, id, stability, expose, policy, permission, readOnly, implemented.TypeArguments[0], implemented.TypeArguments[1]);
+        var model = new OperationModel(symbol, id, stability, expose, policy, permission, readOnly, stepUpMaxAge, implemented.TypeArguments[0], implemented.TypeArguments[1]);
         if (!Resolve(contexts, model.RequestType, out var requestContext, out var requestProperty))
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.MissingJsonTypeInfo, location, model.RequestType.ToDisplayString(), id));
@@ -353,6 +365,11 @@ public sealed class OperationGenerator : IIncrementalGenerator
         if (model.ReadOnly)
         {
             members.Add("IsReadOnly = true");
+        }
+
+        if (model.StepUpMaxAge > 0)
+        {
+            members.Add("StepUpMaxAge = " + model.StepUpMaxAge.ToString(CultureInfo.InvariantCulture));
         }
 
         var construction = "new global::XiHan.Framework.Kernel.Operations.OperationContract(" + Literal(model.Id) + ")";

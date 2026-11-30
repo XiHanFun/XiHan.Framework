@@ -50,6 +50,14 @@ public static class HttpMessages
     public const string OpenApiAuthenticationRequired = "protocols.http.openapi_authentication_required";
 
     /// <summary>
+    /// 操作说明末尾的二次验证要求
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>maxAge</c>（秒）
+    /// </remarks>
+    public const string OpenApiStepUpRequired = "protocols.http.openapi_step_up_required";
+
+    /// <summary>
     /// 成功响应的说明
     /// </summary>
     public const string OpenApiSuccess = "protocols.http.openapi_success";

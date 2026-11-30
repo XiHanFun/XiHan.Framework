@@ -36,6 +36,7 @@ XiHan.Framework.Security.Abstractions.Authorization.PolicyCatalog.EnforceOn(XiHa
 XiHan.Framework.Security.Abstractions.Authorization.PolicyCatalog.Find(string! name) -> XiHan.Framework.Primitives.Maybe<XiHan.Framework.Kernel.Security.IPolicy!>
 XiHan.Framework.Security.Abstractions.Authorization.PolicyCatalog.Names.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
 XiHan.Framework.Security.Abstractions.Authorization.PolicyCatalog.PolicyCatalog(System.Collections.Generic.IEnumerable<XiHan.Framework.Kernel.Security.IPolicy!>! policies, XiHan.Framework.Kernel.Security.PermissionRegistry! permissions, XiHan.Framework.Security.Abstractions.Permissions.IPermissionChecker! checker) -> void
+XiHan.Framework.Security.Abstractions.Authorization.StepUpAuthentication
 XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionClause
 XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionClause.Error.get -> XiHan.Framework.Primitives.Error?
 XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionClause.Resolution.get -> XiHan.Framework.Security.Abstractions.Conditions.ConditionAttributeResolution?
@@ -335,6 +336,8 @@ XiHan.Framework.Security.Abstractions.SecurityOptions.RoleClaim.init -> void
 XiHan.Framework.Security.Abstractions.SecurityOptions.SecurityOptions() -> void
 const XiHan.Framework.Security.Abstractions.Authorization.AuthenticatedPolicy.PolicyName = "authenticated" -> string!
 const XiHan.Framework.Security.Abstractions.Authorization.PermissionPolicy.Prefix = "permission:" -> string!
+const XiHan.Framework.Security.Abstractions.Authorization.StepUpAuthentication.ActorClaim = "act" -> string!
+const XiHan.Framework.Security.Abstractions.Authorization.StepUpAuthentication.AuthTimeClaim = "auth_time" -> string!
 const XiHan.Framework.Security.Abstractions.Permissions.GrantSubject.Role = "role" -> string!
 const XiHan.Framework.Security.Abstractions.Permissions.GrantSubject.User = "user" -> string!
 const XiHan.Framework.Security.Abstractions.Permissions.PermissionGrant.All = "*" -> string!
@@ -360,6 +363,8 @@ const XiHan.Framework.Security.Abstractions.SecurityErrors.PermissionMissing = "
 const XiHan.Framework.Security.Abstractions.SecurityErrors.PolicyDenied = "SECURITY_DENIED_002" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityErrors.PolicyNotFound = "SECURITY_NOTFOUND_001" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityErrors.RequirementBypassed = "SECURITY_VALIDATION_008" -> string!
+const XiHan.Framework.Security.Abstractions.SecurityErrors.StepUpDelegated = "SECURITY_DENIED_008" -> string!
+const XiHan.Framework.Security.Abstractions.SecurityErrors.StepUpRequired = "SECURITY_DENIED_007" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityErrors.StoreUnavailable = "SECURITY_UNAVAILABLE_001" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityErrors.UnregisteredPolicy = "SECURITY_VALIDATION_004" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityErrors.UnsupportedScheme = "SECURITY_VALIDATION_001" -> string!
@@ -399,6 +404,8 @@ const XiHan.Framework.Security.Abstractions.SecurityMessages.PermissionMissing =
 const XiHan.Framework.Security.Abstractions.SecurityMessages.PlatformGrantNotFound = "security.grant.platform_not_found" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityMessages.PolicyNotFound = "security.policy.not_found" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityMessages.PrincipalStoreCapacityExceeded = "security.principal_store.capacity_exceeded" -> string!
+const XiHan.Framework.Security.Abstractions.SecurityMessages.StepUpDelegated = "security.step_up.delegated" -> string!
+const XiHan.Framework.Security.Abstractions.SecurityMessages.StepUpRequired = "security.step_up.required" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityMessages.TokenSubjectMissing = "security.token.subject_missing" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityMessages.UnsupportedScheme = "security.authentication.unsupported_scheme" -> string!
 const XiHan.Framework.Security.Abstractions.SecurityMessages.WebAuthnAlgorithmUnsupported = "security.webauthn.algorithm_unsupported" -> string!
@@ -475,6 +482,8 @@ static XiHan.Framework.Security.Abstractions.Authorization.AuthorizationRequirem
 static XiHan.Framework.Security.Abstractions.Authorization.AuthorizationRequirement.operator ==(XiHan.Framework.Security.Abstractions.Authorization.AuthorizationRequirement? left, XiHan.Framework.Security.Abstractions.Authorization.AuthorizationRequirement? right) -> bool
 static XiHan.Framework.Security.Abstractions.Authorization.PermissionPolicy.CodeOf(string! policyName) -> string?
 static XiHan.Framework.Security.Abstractions.Authorization.PermissionPolicy.NameFor(string! permissionCode) -> string!
+static XiHan.Framework.Security.Abstractions.Authorization.StepUpAuthentication.Evaluate(XiHan.Framework.Kernel.Security.Principal! principal, int maxAge, System.DateTimeOffset now) -> XiHan.Framework.Primitives.Result
+static XiHan.Framework.Security.Abstractions.Authorization.StepUpAuthentication.TryReadAuthTime(XiHan.Framework.Kernel.Security.Principal! principal, out double seconds) -> bool
 static XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionGroup.operator !=(XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionGroup? left, XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionGroup? right) -> bool
 static XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionGroup.operator ==(XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionGroup? left, XiHan.Framework.Security.Abstractions.Conditions.CompiledConditionGroup? right) -> bool
 static XiHan.Framework.Security.Abstractions.Conditions.ConditionAttributeDescriptor.operator !=(XiHan.Framework.Security.Abstractions.Conditions.ConditionAttributeDescriptor? left, XiHan.Framework.Security.Abstractions.Conditions.ConditionAttributeDescriptor? right) -> bool

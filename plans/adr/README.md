@@ -364,3 +364,4 @@
 | [0362](0362-宿主写给插件的主体取认证过的主体.md) | 宿主写给插件的元数据里 `xihan.principal` 取认证过的主体 ID，没有认证时原样传递携带的值；以前只复制 Baggage，经 HTTP、gRPC、MCP 认证的调用到了插件不带主体；回调仍以插件身份执行 | 已采纳 |
 | [0363](0363-为运行期加载的插件预先订阅主题.md) | 应用在配置阶段为运行期才加载的插件预先订阅（主题，方式）（`AddOutOfProcessPluginSubscription` / `AddWasmPluginSubscription`）；运行期登记的插件里宿主没订阅的记警告、加载照常；`PluginStatus` 带上握手声明的订阅 | 已采纳 |
 | [0364](0364-SqlSugar的PostgreSQL连接固定会话时区UTC.md) | SqlSugar 的 PostgreSQL 连接固定会话时区 UTC：约定在连接串写 Npgsql 的 `Timezone=UTC`，时刻按 UTC 写成的 `timestamp` 参数不再被服务器按当地时区换算（会话时区随服务器缺省时，非 UTC 的库存下的时刻早了时区偏移，30 分钟的模仿会话一建出就过期）；连接串写成别的时区装配即失败 | 已采纳 |
+| [0365](0365-敏感操作的二次验证.md) | 敏感操作的二次验证：`[Operation]` 与契约增加 `StepUpMaxAge`（秒），Authorize 阶段在权限之后按 `auth_time` 判定，带 `act` 的模仿身份一律不满足（`SECURITY_DENIED_008`），不满足为 `SECURITY_DENIED_007`、HTTP 401 带 RFC 9470 的质询、gRPC `Unauthenticated`；OpenAPI 带 `x-xihan-step-up-max-age`，负数报 `XHG007` | 已采纳 |

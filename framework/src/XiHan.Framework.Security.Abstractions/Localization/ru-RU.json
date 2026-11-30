@@ -30,6 +30,8 @@
   "security.policy.not_found": "Политика '{policy}' не существует.",
   "security.policy.operation_unregistered": "Операция '{id}' из '{owner}' требует политику '{policy}', которая не существует.",
   "security.principal_store.capacity_exceeded": "Хранилище субъектов в памяти достигло предела ёмкости {capacity}.",
+  "security.step_up.delegated": "Эту операцию нельзя выполнить, действуя от имени другого пользователя.",
+  "security.step_up.required": "Для этой операции нужно подтвердить личность в течение последних {maxAge} секунд.",
   "security.token.invalid": "Токен недействителен, просрочен или имеет неверную подпись.",
   "security.token.subject_missing": "В токене отсутствует утверждение субъекта '{claim}'.",
   "security.webauthn.algorithm_unsupported": "Ключ доступа использует неподдерживаемый алгоритм {algorithm}; принимаются только ES256 (P-256), PS256 и RS256.",

@@ -97,4 +97,19 @@ internal static class GeneratorRules
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         helpLinkUri: HelpLink);
+
+    /// <summary>
+    /// XHG007：<c>StepUpMaxAge</c> 是负数
+    /// </summary>
+    /// <remarks>
+    /// 二次验证的有效期是正的秒数，0 是缺省、表示没有要求（RFC-0008「二次验证」，ADR-0365）
+    /// </remarks>
+    public static readonly DiagnosticDescriptor NegativeStepUpMaxAge = new(
+        "XHG007",
+        "StepUpMaxAge must not be negative",
+        "Operation '{0}' declares StepUpMaxAge = {1}; use a positive number of seconds, or 0 for no step-up requirement",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        helpLinkUri: HelpLink);
 }

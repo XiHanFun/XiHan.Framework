@@ -30,6 +30,8 @@
   "security.policy.not_found": "A política '{policy}' não existe.",
   "security.policy.operation_unregistered": "A operação '{id}' de '{owner}' exige a política '{policy}', que não existe.",
   "security.principal_store.capacity_exceeded": "O armazenamento de principais em memória atingiu sua capacidade de {capacity}.",
+  "security.step_up.delegated": "Esta operação não pode ser realizada enquanto você atua em nome de outro usuário.",
+  "security.step_up.required": "Esta operação exige que você tenha verificado sua identidade nos últimos {maxAge} segundos.",
   "security.token.invalid": "O token é inválido, expirou ou tem uma assinatura inválida.",
   "security.token.subject_missing": "O token não contém a declaração de sujeito '{claim}'.",
   "security.webauthn.algorithm_unsupported": "A chave de acesso usa o algoritmo não suportado {algorithm}; só são aceitos ES256 (P-256), PS256 e RS256.",

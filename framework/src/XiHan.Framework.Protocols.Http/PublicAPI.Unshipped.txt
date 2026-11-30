@@ -111,6 +111,7 @@ const XiHan.Framework.Protocols.Http.HttpMessages.OpenApiError = "protocols.http
 const XiHan.Framework.Protocols.Http.HttpMessages.OpenApiPermissionCodeRequired = "protocols.http.openapi_permission_code_required" -> string!
 const XiHan.Framework.Protocols.Http.HttpMessages.OpenApiPermissionRequired = "protocols.http.openapi_permission_required" -> string!
 const XiHan.Framework.Protocols.Http.HttpMessages.OpenApiPolicyRequired = "protocols.http.openapi_policy_required" -> string!
+const XiHan.Framework.Protocols.Http.HttpMessages.OpenApiStepUpRequired = "protocols.http.openapi_step_up_required" -> string!
 const XiHan.Framework.Protocols.Http.HttpMessages.OpenApiSuccess = "protocols.http.openapi_success" -> string!
 const XiHan.Framework.Protocols.Http.HttpMessages.OpenApiUngrouped = "protocols.http.openapi_ungrouped" -> string!
 const XiHan.Framework.Protocols.Http.HttpMessages.RequestBodyNotJson = "protocols.http.request_body_not_json" -> string!

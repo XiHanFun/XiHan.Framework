@@ -113,6 +113,14 @@ public sealed class GrpcProtocolTests
     }
 
     [Fact]
+    public void StepUp_MapsToUnauthenticated_AndDelegationToPermissionDenied()
+    {
+        // 与 HTTP 的 401 / 403 对应（ADR-0365）
+        Assert.Equal(StatusCode.Unauthenticated, GrpcStatusMapping.StatusCodeFor(Error.Literal("SECURITY_DENIED_007", "x")));
+        Assert.Equal(StatusCode.PermissionDenied, GrpcStatusMapping.StatusCodeFor(Error.Literal("SECURITY_DENIED_008", "x")));
+    }
+
+    [Fact]
     public async Task UnaryCall_DropsTheTenantAndPrincipal_TheCallerClaimsInBaggage()
     {
         // 调用方自报的租户与主体不进上下文，其余已登记的键照常进（RFC-0003 规则 3、ADR-0121）

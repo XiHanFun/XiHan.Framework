@@ -30,6 +30,8 @@
   "security.policy.not_found": "정책 '{policy}'이(가) 없습니다.",
   "security.policy.operation_unregistered": "'{owner}'의 작업 '{id}'에 필요한 정책 '{policy}'이(가) 없습니다.",
   "security.principal_store.capacity_exceeded": "메모리 내 주체 저장소가 용량 한도 {capacity}에 도달했습니다.",
+  "security.step_up.delegated": "다른 사용자를 대신하여 작업하는 동안에는 이 작업을 수행할 수 없습니다.",
+  "security.step_up.required": "이 작업을 수행하려면 최근 {maxAge}초 이내에 본인 확인을 해야 합니다.",
   "security.token.invalid": "토큰이 유효하지 않거나 만료되었거나 서명이 잘못되었습니다.",
   "security.token.subject_missing": "토큰에 주체 클레임 '{claim}'이(가) 없습니다.",
   "security.webauthn.algorithm_unsupported": "패스키가 지원하지 않는 알고리즘 {algorithm}을(를) 사용합니다. ES256(P-256), PS256, RS256만 허용됩니다.",

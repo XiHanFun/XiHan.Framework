@@ -13,7 +13,8 @@ namespace XiHan.Framework.Security.Abstractions.Authorization;
 /// Authorize 阶段的中间件
 /// </summary>
 /// <remarks>
-/// 判定的要求是写入上下文的全部 <see cref="AuthorizationRequirement"/>（宿主端点元数据等）加上操作契约推导出的那一条，按顺序逐条判定，全部满足才放行，第一条不满足即结束；都没有则放行（ADR-0174）。策略不存在以 <see cref="SecurityErrors.PolicyNotFound"/> 拒绝（宁可拒绝，不可放行）；策略判定失败（如 <see cref="SecurityErrors.StoreUnavailable"/>）以该失败结束调用，不当作拒绝
+/// 判定的要求是写入上下文的全部 <see cref="AuthorizationRequirement"/>（宿主端点元数据等）加上操作契约推导出的那一条，按顺序逐条判定，全部满足才放行，第一条不满足即结束；都没有则放行（ADR-0174）。策略不存在以 <see cref="SecurityErrors.PolicyNotFound"/> 拒绝（宁可拒绝，不可放行）；策略判定失败（如 <see cref="SecurityErrors.StoreUnavailable"/>）以该失败结束调用，不当作拒绝。
+/// 契约声明了二次验证的有效期时，上面全部满足之后再按 <see cref="StepUpAuthentication.Evaluate"/> 判定，现在取容器里的 <see cref="TimeProvider"/>（RFC-0008「二次验证」，ADR-0365）
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class AuthorizationMiddleware : IPipelineMiddleware
@@ -55,6 +56,18 @@ public sealed class AuthorizationMiddleware : IPipelineMiddleware
             if (!decision.IsAllowed)
             {
                 context.SetOutcome(decision.ToResult());
+                return;
+            }
+        }
+
+        // 二次验证排在权限之后：没有权限的调用者先得到 403，不会被引导去重新验证一个本来就做不了的操作
+        if (operation?.Contract.StepUpMaxAge is { } maxAge)
+        {
+            var now = (context.Services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+            var stepUp = StepUpAuthentication.Evaluate(context.GetSecurity().Principal, maxAge, now);
+            if (!stepUp.IsSuccess)
+            {
+                context.SetOutcome(stepUp);
                 return;
             }
         }

@@ -20,6 +20,7 @@ using XiHan.Framework.Security.Abstractions.Authentication;
 using XiHan.Framework.Security.Abstractions.Authorization;
 using XiHan.Framework.Security.InMemory;
 using XiHan.Framework.Testing;
+using XiHan.Framework.Testing.Workspace;
 
 namespace XiHan.Framework.Hosting.AspNetCore.Tests;
 
@@ -445,6 +446,9 @@ public sealed class WebHostTests
         Assert.Equal(503, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_UNAVAILABLE_004", "x")));
         Assert.Equal(504, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_TIMEOUT_001", "x")));
         Assert.Equal(500, ProblemResponse.StatusCodeFor(Error.Literal("KERNEL_HOSTING_004", "x")));
+        // 需要二次验证是 401（RFC 9470），代为操作的身份不满足二次验证是 403（ADR-0365）
+        Assert.Equal(401, ProblemResponse.StatusCodeFor(Error.Literal("SECURITY_DENIED_007", "x")));
+        Assert.Equal(403, ProblemResponse.StatusCodeFor(Error.Literal("SECURITY_DENIED_008", "x")));
     }
 
     [Fact]
@@ -515,4 +519,38 @@ public sealed class WebHostTests
         Assert.True(ProblemResponse.IsAuthenticationFailure(invalid));
         Assert.False(ProblemResponse.IsAuthenticationFailure(Error.Literal("SECURITY_DENIED_002", "x")));
     }
+
+    [Fact]
+    public void StepUpChallenges_FollowTheVectors()
+    {
+        // 回放 step-up.json 的质询样例：只质询出示的方案，Bearer 带 RFC 9470 的参数（ADR-0365）
+        var vectors = SpecVectors.Read<StepUpVectors>("security", "step-up.json");
+        Assert.NotEmpty(vectors.Challenges);
+        foreach (var c in vectors.Challenges)
+        {
+            var error = Error.Denied("SECURITY_DENIED_007", "security.step_up.required", MessageArguments.Of(("maxAge", c.MaxAge)));
+            Assert.True(new[] { c.Challenge }.SequenceEqual(AuthenticationChallenge.For(error, Maybe.Some(new AuthenticationCredential(c.Presented, "t")), c.Schemes)), c.Name);
+        }
+
+        // 详情里的整数经线上还原可能是 long 或 double，照样写出；不是整数时不写 max_age
+        Assert.Equal(["Bearer error=\"insufficient_user_authentication\", max_age=\"60\""], AuthenticationChallenge.For(Error.Literal("SECURITY_DENIED_007", "x", new Dictionary<string, object?> { ["maxAge"] = 60d }), Maybe.Some(new AuthenticationCredential("Bearer", "t")), ["Bearer"]));
+        Assert.Equal(["Bearer error=\"insufficient_user_authentication\""], AuthenticationChallenge.For(Error.Literal("SECURITY_DENIED_007", "x", new Dictionary<string, object?> { ["maxAge"] = 1.5d }), Maybe.Some(new AuthenticationCredential("Bearer", "t")), ["Bearer"]));
+        Assert.True(ProblemResponse.IsStepUpRequired(Error.Literal("SECURITY_DENIED_007", "x")));
+        Assert.False(ProblemResponse.IsStepUpRequired(Error.Literal("SECURITY_DENIED_008", "x")));
+    }
+
+    /// <summary>
+    /// 一条质询样例
+    /// </summary>
+    private sealed record StepUpChallenge(string Name, string Presented, string[] Schemes, int MaxAge, string Challenge);
+
+    /// <summary>
+    /// 一次判定样例（这里不回放，只为严格读取认得这个成员）
+    /// </summary>
+    private sealed record StepUpEvaluation(string Name, bool Authenticated, string[] AuthTime, string[] Actor, long Now, int MaxAge, bool Satisfied = false, string? Code = null);
+
+    /// <summary>
+    /// <c>step-up.json</c> 的内容
+    /// </summary>
+    private sealed record StepUpVectors(StepUpEvaluation[] Evaluations, StepUpChallenge[] Challenges);
 }

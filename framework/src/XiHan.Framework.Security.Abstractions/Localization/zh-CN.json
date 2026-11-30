@@ -30,6 +30,8 @@
   "security.policy.not_found": "策略 '{policy}' 不存在。",
   "security.policy.operation_unregistered": "'{owner}' 的操作 '{id}' 要求的策略 '{policy}' 不存在。",
   "security.principal_store.capacity_exceeded": "内存主体存储已达到容量上限 {capacity}。",
+  "security.step_up.delegated": "以他人身份操作时不能执行此操作。",
+  "security.step_up.required": "此操作要求在最近 {maxAge} 秒内验证过身份。",
   "security.token.invalid": "令牌无效、已过期或签名不符。",
   "security.token.subject_missing": "令牌缺少主体声明 '{claim}'。",
   "security.webauthn.algorithm_unsupported": "通行密钥使用了不支持的算法 {algorithm}，只认 ES256（P-256）、PS256 与 RS256。",

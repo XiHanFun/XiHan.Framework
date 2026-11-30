@@ -107,6 +107,8 @@ public sealed class CommandLineRunnerTests : IAsyncLifetime
         var (_, operations, _) = await RunAsync("operations");
         Assert.Contains("orders.create\tStable\tHttp, CommandLine\tpermission=orders.write", operations, StringComparison.Ordinal);
         Assert.Contains("orders.get\tStable\tCommandLine\t-", operations, StringComparison.Ordinal);
+        // 二次验证与权限同列、逗号分隔（ADR-0365）
+        Assert.Contains("orders.purge\tStable\tCommandLine\tpermission=orders.write,stepUpMaxAge=300", operations, StringComparison.Ordinal);
 
         var (unknown, _, unknownError) = await RunAsync("nope");
         Assert.Equal(CommandLineExitCodes.Usage, unknown);

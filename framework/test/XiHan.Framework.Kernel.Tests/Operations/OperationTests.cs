@@ -423,6 +423,35 @@ public sealed class OperationTests
     }
 
     [Fact]
+    public void Contract_StepUpMaxAge_MustBePositive_AndCombinesWithAPermission()
+    {
+        // 二次验证与权限码一同声明，不互相排斥（ADR-0365）；不声明为空
+        var contract = new OperationContract("orders.export") { Permission = "orders.read", StepUpMaxAge = 300 };
+        Assert.Equal(300, contract.StepUpMaxAge);
+        Assert.Equal("orders.read", contract.Permission);
+        Assert.Null(new OperationContract("orders.list").StepUpMaxAge);
+        Assert.Equal(0, new OperationAttribute("orders.list").StepUpMaxAge);
+
+        Assert.Throws<ArgumentOutOfRangeException>(static () => new OperationContract("orders.export") { StepUpMaxAge = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(static () => new OperationContract("orders.export") { StepUpMaxAge = -5 });
+    }
+
+    [Fact]
+    public async Task WithoutAnAuthorizeStage_StepUpOperations_AreRejected_LikePermissions()
+    {
+        // 只声明了二次验证的操作同样要有判定者，否则等于敞开（ADR-0365）
+        var (provider, app) = await StartAsync(new PermissionsFeature("xihan.test.permissions", "echoes.write"));
+        var registry = provider.GetRequiredService<OperationRegistry>();
+        var stepUp = new OperationDescriptor<EchoOperation, EchoRequest, EchoResponse>(new("echoes.purge") { StepUpMaxAge = 60 }, "xihan.test.plugin", EchoJsonContext.Default.EchoRequest, EchoJsonContext.Default.EchoResponse);
+
+        var rejected = registry.Add(stepUp);
+        Assert.Equal(KernelErrors.AuthorizationMissing, rejected.Error?.Code);
+        Assert.False(registry.Find("echoes.purge").HasValue);
+        await app.StopAsync(CancellationToken.None);
+        await provider.DisposeAsync();
+    }
+
+    [Fact]
     public void Contract_IsReadOnly_ForGetAndList_AndDeclaredQueryVerbs()
     {
         // get / list 天生只读；非标准动词默认不是，声明后才是

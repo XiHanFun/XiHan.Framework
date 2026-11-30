@@ -22,6 +22,10 @@
 - **新增** 限流存储 `IRateLimitStore`（GCRA）与内存实现 `InMemoryRateLimitStore`、Redis 实现 `RedisRateLimitStore`，应用可按数据库里的额度自己限流；一致性套件 `RateLimitStoreConformance`（ADR-0361）
 - **调整** 远程缓存 Provider 被选中时配置了限流规则即启动失败，它不提供限流存储（ADR-0361）
 
+### 安全
+
+- **新增** 敏感操作的二次验证（Preview）：`[Operation(..., StepUpMaxAge = 300)]` 要求调用者最近 300 秒内认证过（令牌的 `auth_time`），与权限一同判定；不满足是 `SECURITY_DENIED_007`，HTTP 401 带 RFC 9470 的 `insufficient_user_authentication` 质询；带 `act` 声明的模仿身份一律不满足（`SECURITY_DENIED_008`，403）；OpenAPI 带 `x-xihan-step-up-max-age`，写负数是编译错误 `XHG007`（ADR-0365）
+
 ### 宿主、协议与插件
 
 - **新增** 为运行期才加载的插件预先订阅主题：`AddOutOfProcessPluginSubscription` / `AddWasmPluginSubscription`（Preview）；`PluginStatus.Subscriptions` 带上插件握手声明的订阅（ADR-0363）

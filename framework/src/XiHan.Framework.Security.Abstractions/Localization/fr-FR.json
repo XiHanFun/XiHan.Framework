@@ -30,6 +30,8 @@
   "security.policy.not_found": "La stratégie '{policy}' n'existe pas.",
   "security.policy.operation_unregistered": "L'opération '{id}' de '{owner}' requiert la stratégie '{policy}', qui n'existe pas.",
   "security.principal_store.capacity_exceeded": "Le magasin de principaux en mémoire a atteint sa capacité de {capacity}.",
+  "security.step_up.delegated": "Cette opération est impossible lorsque vous agissez au nom d'un autre utilisateur.",
+  "security.step_up.required": "Cette opération exige que vous ayez confirmé votre identité au cours des {maxAge} dernières secondes.",
   "security.token.invalid": "Le jeton est invalide, expiré ou sa signature est incorrecte.",
   "security.token.subject_missing": "Le jeton ne contient pas la revendication de sujet '{claim}'.",
   "security.webauthn.algorithm_unsupported": "La clé d’accès utilise l’algorithme non pris en charge {algorithm} ; seuls ES256 (P-256), PS256 et RS256 sont acceptés.",

@@ -14,7 +14,7 @@ internal sealed class OperationModel
     /// <summary>
     /// 创建模型
     /// </summary>
-    public OperationModel(INamedTypeSymbol operationType, string id, int stability, int expose, string? policy, string? permission, bool readOnly, ITypeSymbol requestType, ITypeSymbol responseType)
+    public OperationModel(INamedTypeSymbol operationType, string id, int stability, int expose, string? policy, string? permission, bool readOnly, int stepUpMaxAge, ITypeSymbol requestType, ITypeSymbol responseType)
     {
         OperationType = operationType;
         Id = id;
@@ -23,6 +23,7 @@ internal sealed class OperationModel
         Policy = policy;
         Permission = permission;
         ReadOnly = readOnly;
+        StepUpMaxAge = stepUpMaxAge;
         RequestType = requestType;
         ResponseType = responseType;
     }
@@ -31,6 +32,14 @@ internal sealed class OperationModel
     /// 是否声明为只读（非标准动词）
     /// </summary>
     public bool ReadOnly { get; }
+
+    /// <summary>
+    /// 二次验证的有效期（秒）
+    /// </summary>
+    /// <remarks>
+    /// 0 表示没有要求
+    /// </remarks>
+    public int StepUpMaxAge { get; }
 
     /// <summary>
     /// 操作实现类型

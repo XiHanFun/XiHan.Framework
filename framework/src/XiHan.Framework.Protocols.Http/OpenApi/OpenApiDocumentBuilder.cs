@@ -300,7 +300,7 @@ public static partial class OpenApiDocumentBuilder
             writer.WriteString("summary", summary);
         }
 
-        if (Join(context.Text(OperationKey(descriptor.Id, ".description")), AuthorizationText(descriptor.Contract.Permission, descriptor.Contract.Policy, context)) is { } description)
+        if (Join(Join(context.Text(OperationKey(descriptor.Id, ".description")), AuthorizationText(descriptor.Contract.Permission, descriptor.Contract.Policy, context)), StepUpText(descriptor.Contract.StepUpMaxAge, context)) is { } description)
         {
             writer.WriteString("description", description);
         }
@@ -319,6 +319,12 @@ public static partial class OpenApiDocumentBuilder
         // 契约里权限与策略二选一（OperationContract 构造时已校验），都没有则是无授权要求的操作，不写扩展字段
         // 权限码不是 OAuth scope、策略名更不是，所以不落到标准的 security / securitySchemes，留给认证方案用
         var authorized = WriteAuthorization(writer, descriptor.Contract.Permission, descriptor.Contract.Policy, context);
+        // 二次验证与权限并列写：客户端据它在调用前就知道要先让用户验证，不必等到 401（ADR-0365）
+        if (descriptor.Contract.StepUpMaxAge is { } maxAge)
+        {
+            writer.WriteNumber("x-xihan-step-up-max-age", maxAge);
+        }
+
         if (context.Bearer && !authorized)
         {
             WriteSecurity(writer, required: false);
@@ -531,6 +537,15 @@ public static partial class OpenApiDocumentBuilder
     /// </remarks>
     private static PermissionDefinition? DefinitionOf(PermissionRegistry? permissions, string code)
         => permissions is not null && permissions.Find(code).TryGetValue(out var definition) ? definition : null;
+
+    /// <summary>
+    /// 操作说明末尾的二次验证要求
+    /// </summary>
+    /// <remarks>
+    /// 没有声明为 <see langword="null"/>
+    /// </remarks>
+    private static string? StepUpText(int? maxAge, BuildContext context)
+        => maxAge is { } seconds ? context.Text(HttpMessages.OpenApiStepUpRequired, new Dictionary<string, object?>(StringComparer.Ordinal) { ["maxAge"] = seconds }) : null;
 
     /// <summary>
     /// 两段说明之间空一行

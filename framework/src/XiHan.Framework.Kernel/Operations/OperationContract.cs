@@ -9,7 +9,7 @@ namespace XiHan.Framework.Kernel.Operations;
 /// 操作契约的运行期形态
 /// </summary>
 /// <remarks>
-/// 操作 ID、稳定性、暴露的协议、授权要求与是否只读。与 <see cref="OperationAttribute"/> 字段一一对应，由登记代码（手写或生成）提供。
+/// 操作 ID、稳定性、暴露的协议、授权要求、是否只读与二次验证的有效期。与 <see cref="OperationAttribute"/> 字段一一对应，由登记代码（手写或生成）提供。
 /// 构造函数只收 ID，其余字段是 <c>init</c> 属性：以后加字段只加属性，已编译的登记代码不受影响（ADR-0136）；字段之间的约束在赋值时校验，违反即抛出 <see cref="ArgumentException"/>
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
@@ -29,6 +29,11 @@ public sealed record OperationContract
     /// 声明的只读
     /// </summary>
     private readonly bool _declaredReadOnly;
+
+    /// <summary>
+    /// 二次验证有效期的存储
+    /// </summary>
+    private readonly int? _stepUpMaxAge;
 
     /// <summary>
     /// 创建契约
@@ -129,6 +134,27 @@ public sealed record OperationContract
             }
 
             _declaredReadOnly = value;
+        }
+    }
+
+    /// <summary>
+    /// 二次验证的有效期（秒）
+    /// </summary>
+    /// <remarks>
+    /// 调用者最近一次认证距今不得超过这么多秒，与 <see cref="Permission"/> / <see cref="Policy"/> 一同在 Authorize 阶段判定，不互相顶替（RFC-0008「二次验证」，ADR-0365）；为 <see langword="null"/> 时没有要求。必须是正数，否则赋值时抛出 <see cref="ArgumentOutOfRangeException"/>
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public int? StepUpMaxAge
+    {
+        get => _stepUpMaxAge;
+        init
+        {
+            if (value is <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(StepUpMaxAge), value, "The step-up max age must be a positive number of seconds.");
+            }
+
+            _stepUpMaxAge = value;
         }
     }
 

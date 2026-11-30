@@ -271,6 +271,8 @@ XiHan.Framework.Kernel.Operations.OperationAttribute.ReadOnly.get -> bool
 XiHan.Framework.Kernel.Operations.OperationAttribute.ReadOnly.init -> void
 XiHan.Framework.Kernel.Operations.OperationAttribute.Stability.get -> XiHan.Framework.Primitives.Stability
 XiHan.Framework.Kernel.Operations.OperationAttribute.Stability.init -> void
+XiHan.Framework.Kernel.Operations.OperationAttribute.StepUpMaxAge.get -> int
+XiHan.Framework.Kernel.Operations.OperationAttribute.StepUpMaxAge.init -> void
 XiHan.Framework.Kernel.Operations.OperationContract
 XiHan.Framework.Kernel.Operations.OperationContract.<Clone>$() -> XiHan.Framework.Kernel.Operations.OperationContract!
 XiHan.Framework.Kernel.Operations.OperationContract.Equals(XiHan.Framework.Kernel.Operations.OperationContract? other) -> bool
@@ -288,6 +290,8 @@ XiHan.Framework.Kernel.Operations.OperationContract.Policy.init -> void
 XiHan.Framework.Kernel.Operations.OperationContract.Resource.get -> string!
 XiHan.Framework.Kernel.Operations.OperationContract.Stability.get -> XiHan.Framework.Primitives.Stability
 XiHan.Framework.Kernel.Operations.OperationContract.Stability.init -> void
+XiHan.Framework.Kernel.Operations.OperationContract.StepUpMaxAge.get -> int?
+XiHan.Framework.Kernel.Operations.OperationContract.StepUpMaxAge.init -> void
 XiHan.Framework.Kernel.Operations.OperationContract.Verb.get -> string!
 XiHan.Framework.Kernel.Operations.OperationDefaultsAttribute
 XiHan.Framework.Kernel.Operations.OperationDefaultsAttribute.Expose.get -> XiHan.Framework.Kernel.Operations.Expose

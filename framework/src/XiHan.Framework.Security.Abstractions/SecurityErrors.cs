@@ -125,6 +125,22 @@ public static class SecurityErrors
     public const string WebAuthnCounterRegressed = "SECURITY_DENIED_006";
 
     /// <summary>
+    /// 需要二次验证
+    /// </summary>
+    /// <remarks>
+    /// 操作声明了二次验证的有效期，主体没有 <c>auth_time</c>、它不合文法或距今超过有效期；参数 <c>maxAge</c>（秒）。HTTP 401 带 RFC 9470 的质询（RFC-0008「二次验证」，ADR-0365）
+    /// </remarks>
+    public const string StepUpRequired = "SECURITY_DENIED_007";
+
+    /// <summary>
+    /// 代为操作的身份不能执行要求二次验证的操作
+    /// </summary>
+    /// <remarks>
+    /// 主体带 <c>act</c> 声明（模仿登录等），一律不满足二次验证；HTTP 403（RFC-0008「二次验证」，ADR-0365）
+    /// </remarks>
+    public const string StepUpDelegated = "SECURITY_DENIED_008";
+
+    /// <summary>
     /// WebAuthn 响应解析不了
     /// </summary>
     /// <remarks>

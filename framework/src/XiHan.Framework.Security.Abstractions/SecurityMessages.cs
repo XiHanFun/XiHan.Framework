@@ -58,6 +58,19 @@ public static class SecurityMessages
     public const string PermissionMissing = "security.permission.missing";
 
     /// <summary>
+    /// 需要二次验证
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>maxAge</c>（秒）
+    /// </remarks>
+    public const string StepUpRequired = "security.step_up.required";
+
+    /// <summary>
+    /// 代为操作的身份不能执行要求二次验证的操作
+    /// </summary>
+    public const string StepUpDelegated = "security.step_up.delegated";
+
+    /// <summary>
     /// 要撤销的权限授予不存在
     /// </summary>
     /// <remarks>
