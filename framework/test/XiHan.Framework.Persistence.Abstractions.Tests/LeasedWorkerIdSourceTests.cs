@@ -15,7 +15,7 @@ namespace XiHan.Framework.Persistence.Abstractions.Tests;
 /// <see cref="LeasedWorkerIdSource"/>
 /// </summary>
 /// <remarks>
-/// 多个实例共用一个锁存储时取最小空位、本地到期、续约保持机器位、空位被抢后重新分配、存储不可达按丢失处理、机器位全被占时启动失败、后台循环按周期续约
+/// 多个实例共用一个锁存储时取最小空位、续约没完成即本地到期、租约句柄按三分之一存活时间续约保持机器位、空位被抢后重新分配、存储不可达按丢失处理、机器位全被占时启动失败、后台循环在失锁后重新分配
 /// </remarks>
 public sealed class LeasedWorkerIdSourceTests
 {
@@ -32,6 +32,11 @@ public sealed class LeasedWorkerIdSourceTests
     /// </remarks>
     private static readonly TimeSpan _timeToLive = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// 等线程池上的续约或重新分配完成的真实时间上限
+    /// </summary>
+    private static readonly TimeSpan _patience = TimeSpan.FromSeconds(10);
+
     [Fact]
     public async Task StartAsync_TakesLowestFreeWorkerId_AcrossInstancesSharingTheLockStore()
     {
@@ -45,6 +50,7 @@ public sealed class LeasedWorkerIdSourceTests
         Assert.Equal(0, first.Current.ValueOrThrow());
         Assert.Equal(1, second.Current.ValueOrThrow());
         Assert.Equal(_start + _timeToLive, first.ExpiresAt);
+        Assert.Equal(_timeToLive / 3, first.RenewInterval);
 
         // 第一个实例停掉释放 0，新实例拿到 0
         await first.StopAsync(CancellationToken.None);
@@ -55,15 +61,18 @@ public sealed class LeasedWorkerIdSourceTests
     }
 
     [Fact]
-    public async Task Current_ExpiresLocally_WhenNotRenewed_AndHealthTurnsDegraded()
+    public async Task Current_ExpiresLocally_WhenRenewalDoesNotComplete_AndHealthTurnsDegraded()
     {
         var clock = new FakeTimeProvider(_start);
-        await using var source = Create(Store(clock), clock);
-        // 直接续约一次取得机器位，不起后台循环：到期行为只由本地时钟决定
-        await source.RenewAsync(CancellationToken.None);
+        var store = new SwitchableCacheStore(Store(clock));
+        await using var source = Create(store, clock);
+        // 直接分配一次，不起重新分配的循环：到期行为只由租约句柄的本地到期决定
+        await source.ReallocateAsync(CancellationToken.None);
         Assert.Equal(0, source.Current.ValueOrThrow());
         Assert.Equal(LifecycleState.Ready, Assert.Single(source.Check()).State);
 
+        // 存储迟迟不回应续约
+        store.HoldRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         clock.Advance(_timeToLive - TimeSpan.FromSeconds(1));
         Assert.True(source.Current.HasValue);
 
@@ -74,21 +83,26 @@ public sealed class LeasedWorkerIdSourceTests
         Assert.Equal(LifecycleState.Degraded, status.State);
         Assert.Equal(PersistenceErrors.WorkerIdUnavailable, status.Error!.Code);
         Assert.Equal(PersistenceMessages.WorkerIdUnavailable, status.Error.MessageKey);
+        store.HoldRefresh.SetResult();
     }
 
     [Fact]
-    public async Task RenewAsync_ExtendsLease_AndKeepsWorkerId()
+    public async Task LeaseHandle_RenewsEveryThirdOfTimeToLive_AndKeepsWorkerId()
     {
         var clock = new FakeTimeProvider(_start);
-        var store = Store(clock);
+        var store = new SwitchableCacheStore(Store(clock));
         await using var source = Create(store, clock);
-        await source.RenewAsync(CancellationToken.None);
+        await source.ReallocateAsync(CancellationToken.None);
 
-        clock.Advance(source.RenewInterval);
-        await source.RenewAsync(CancellationToken.None);
+        for (var renewal = 1; renewal <= 3; renewal++)
+        {
+            clock.Advance(source.RenewInterval);
+            var expected = _start + (source.RenewInterval * renewal) + _timeToLive;
+            Assert.True(SpinWait.SpinUntil(() => source.ExpiresAt == expected, _patience), $"Renewal {renewal} did not extend the lease.");
+        }
 
+        Assert.Equal(3, store.Refreshes);
         Assert.Equal(0, source.Current.ValueOrThrow());
-        Assert.Equal(_start + source.RenewInterval + _timeToLive, source.ExpiresAt);
         // 续约后别的实例仍拿不到 0
         await using var other = Create(store, clock);
         await other.StartAsync(CancellationToken.None);
@@ -96,12 +110,12 @@ public sealed class LeasedWorkerIdSourceTests
     }
 
     [Fact]
-    public async Task RenewAsync_NeverFreesTheSlot_SoAnotherInstanceCannotTakeItWhileItIsInUse()
+    public async Task Renewal_NeverFreesTheSlot_SoAnotherInstanceCannotTakeItWhileItIsInUse()
     {
         var clock = new FakeTimeProvider(_start);
         var store = new SwitchableCacheStore(Store(clock));
         await using var source = Create(store, clock);
-        await source.RenewAsync(CancellationToken.None);
+        await source.ReallocateAsync(CancellationToken.None);
         Assert.Equal(0, source.Current.ValueOrThrow());
 
         // 别的实例只要看到锁条目不在就去抢：抢到的那一刻本实例若仍在用 0，两边会发出相同的雪花 ID（ADR-0215）
@@ -117,21 +131,20 @@ public sealed class LeasedWorkerIdSourceTests
         };
 
         clock.Advance(source.RenewInterval);
-        await source.RenewAsync(CancellationToken.None);
+        Assert.True(SpinWait.SpinUntil(() => store.Refreshes == 1, _patience), "The lease was not renewed.");
 
         Assert.False(contenderWon);
         Assert.False(overlapped);
         Assert.Equal(0, source.Current.ValueOrThrow());
-        Assert.Equal(_start + source.RenewInterval + _timeToLive, source.ExpiresAt);
     }
 
     [Fact]
-    public async Task RenewAsync_ReallocatesWorkerId_WhenTheSlotWasTaken()
+    public async Task ReallocateAsync_TakesAnotherWorkerId_WhenTheSlotWasTaken()
     {
         var clock = new FakeTimeProvider(_start);
         var store = Store(clock);
         await using var source = Create(store, clock);
-        await source.RenewAsync(CancellationToken.None);
+        await source.ReallocateAsync(CancellationToken.None);
 
         // 模拟存储侧租约到期后被别的实例拿走：删掉锁条目，让另一个实例取得 0
         Assert.True(await store.RemoveAsync(LockKey(0), CancellationToken.None));
@@ -139,36 +152,44 @@ public sealed class LeasedWorkerIdSourceTests
         await intruder.StartAsync(CancellationToken.None);
         Assert.Equal(0, intruder.Current.ValueOrThrow());
 
-        await source.RenewAsync(CancellationToken.None);
+        // 下一次续约发现令牌不匹配：句柄失锁，机器位随即作废
+        clock.Advance(source.RenewInterval);
+        Assert.True(SpinWait.SpinUntil(() => !source.Current.HasValue, _patience), "The lost lease was still in use.");
+        await source.ReallocateAsync(CancellationToken.None);
 
         Assert.Equal(1, source.Current.ValueOrThrow());
         Assert.Equal(0, intruder.Current.ValueOrThrow());
     }
 
     [Fact]
-    public async Task RenewAsync_TreatsStoreFailureAsLost_AndReacquiresWhenTheStoreReturns()
+    public async Task StoreFailureDuringRenewal_IsTreatedAsLost_AndReallocationResumesWhenTheStoreReturns()
     {
         var clock = new FakeTimeProvider(_start);
         var store = new SwitchableCacheStore(Store(clock));
         await using var source = Create(store, clock);
-        await source.RenewAsync(CancellationToken.None);
+        await source.ReallocateAsync(CancellationToken.None);
         Assert.True(source.Current.HasValue);
 
         store.Fail = true;
-        await source.RenewAsync(CancellationToken.None);
-        Assert.False(source.Current.HasValue);
+        clock.Advance(source.RenewInterval);
+        Assert.True(SpinWait.SpinUntil(() => !source.Current.HasValue, _patience), "The lease was not dropped when the store failed.");
         Assert.Equal(LifecycleState.Degraded, Assert.Single(source.Check()).State);
+
+        // 存储仍不可达：重新分配记日志、没有机器位
+        await source.ReallocateAsync(CancellationToken.None);
+        Assert.False(source.Current.HasValue);
 
         // 存储恢复：机器位 0 的锁条目还留在存储里（本实例的句柄已失效，只能等它在存储侧到期），所以重新分配拿到的是 1
         store.Fail = false;
-        await source.RenewAsync(CancellationToken.None);
+        await source.ReallocateAsync(CancellationToken.None);
         Assert.Equal(1, source.Current.ValueOrThrow());
         Assert.Equal(LifecycleState.Ready, Assert.Single(source.Check()).State);
 
-        // 旧条目到期后，再来的实例才能拿回 0：先把本实例的 1 续到更晚，再推进到 0 的旧条目到期（1 仍有效）
+        // 旧条目在 0 + 存活时间到期，之后再来的实例才能拿回 0；1 由句柄续着
+        var renewed = _start + source.RenewInterval + source.RenewInterval + _timeToLive;
         clock.Advance(source.RenewInterval);
-        await source.RenewAsync(CancellationToken.None);
-        clock.Advance(_timeToLive - source.RenewInterval);
+        Assert.True(SpinWait.SpinUntil(() => source.ExpiresAt == renewed, _patience), "The new lease was not renewed.");
+        clock.Advance(_timeToLive - source.RenewInterval - source.RenewInterval);
         await using var newcomer = Create(store, clock);
         await newcomer.StartAsync(CancellationToken.None);
         Assert.Equal(0, newcomer.Current.ValueOrThrow());
@@ -188,19 +209,22 @@ public sealed class LeasedWorkerIdSourceTests
     }
 
     [Fact]
-    public async Task BackgroundLoop_RenewsEveryThirdOfTimeToLive()
+    public async Task BackgroundLoop_ReallocatesAsSoonAsTheLeaseIsLost()
     {
         var clock = new FakeTimeProvider(_start);
-        await using var source = Create(Store(clock), clock);
+        var store = Store(clock);
+        await using var source = Create(store, clock);
         await source.StartAsync(CancellationToken.None);
-        var initial = source.ExpiresAt;
-
-        clock.Advance(source.RenewInterval);
-
-        // 循环在线程池上跑：等它完成这一轮续约
-        Assert.True(SpinWait.SpinUntil(() => source.ExpiresAt > initial, TimeSpan.FromSeconds(10)), "The renewal loop did not renew the lease.");
-        Assert.Equal(_start + source.RenewInterval + _timeToLive, source.ExpiresAt);
         Assert.Equal(0, source.Current.ValueOrThrow());
+
+        Assert.True(await store.RemoveAsync(LockKey(0), CancellationToken.None));
+        await using var intruder = Create(store, clock);
+        await intruder.StartAsync(CancellationToken.None);
+
+        // 续约发现失锁，循环不等下一个间隔就重新分配
+        clock.Advance(source.RenewInterval);
+        Assert.True(SpinWait.SpinUntil(() => source.Current.TryGetValue(out var workerId) && workerId == 1, _patience), "The loop did not reallocate the lost lease.");
+        Assert.Equal(0, intruder.Current.ValueOrThrow());
     }
 
     /// <summary>

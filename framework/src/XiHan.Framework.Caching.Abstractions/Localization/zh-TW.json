@@ -8,5 +8,6 @@
   "caching.inspector.prefix_invalid": "鍵前綴 '{prefix}' 不合法：不能含空白、控制字元或孤立的代理字元，UTF-8 編碼後最長 {max} 位元組。",
   "caching.inspector.prefix_required": "依前綴刪除需要非空的前綴，空前綴會刪掉全部鍵。",
   "caching.lock.held": "資源 '{resource}' 的鎖被其他持有者占用。",
+  "caching.lock.wait_timed_out": "等待 {waitTime} 毫秒後，資源 '{resource}' 的鎖仍被其他持有者占用。",
   "caching.store.capacity_reached": "記憶體快取已達到容量上限 {capacity} 筆。"
 }

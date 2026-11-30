@@ -8,5 +8,6 @@
   "caching.inspector.prefix_invalid": "键前缀 '{prefix}' 不合法：不能含空白、控制字符或孤立的代理项，UTF-8 编码后最长 {max} 字节。",
   "caching.inspector.prefix_required": "按前缀删除需要非空的前缀，空前缀会删掉全部键。",
   "caching.lock.held": "资源 '{resource}' 的锁被其他持有者占用。",
+  "caching.lock.wait_timed_out": "等待 {waitTime} 毫秒后，资源 '{resource}' 的锁仍被其他持有者占用。",
   "caching.store.capacity_reached": "内存缓存已达到容量上限 {capacity} 条。"
 }

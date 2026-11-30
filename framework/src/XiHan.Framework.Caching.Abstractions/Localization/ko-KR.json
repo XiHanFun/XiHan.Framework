@@ -8,5 +8,6 @@
   "caching.inspector.prefix_invalid": "키 접두사 '{prefix}'이(가) 올바르지 않습니다. 공백, 제어 문자, 짝이 없는 서로게이트를 포함할 수 없고 UTF-8 기준 최대 {max}바이트여야 합니다.",
   "caching.inspector.prefix_required": "접두사로 삭제하려면 비어 있지 않은 접두사가 필요합니다. 빈 접두사는 모든 키를 삭제합니다.",
   "caching.lock.held": "리소스 '{resource}'의 잠금을 다른 소유자가 보유하고 있습니다.",
+  "caching.lock.wait_timed_out": "{waitTime}밀리초 동안 기다렸지만 리소스 '{resource}'의 잠금을 여전히 다른 소유자가 보유하고 있습니다.",
   "caching.store.capacity_reached": "메모리 내 캐시가 용량 한도 {capacity}개에 도달했습니다."
 }

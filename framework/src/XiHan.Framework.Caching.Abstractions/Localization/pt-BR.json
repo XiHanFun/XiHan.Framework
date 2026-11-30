@@ -8,5 +8,6 @@
   "caching.inspector.prefix_invalid": "O prefixo de chave '{prefix}' é inválido: não pode conter espaços, caracteres de controle nem substitutos isolados e deve ocupar no máximo {max} bytes em UTF-8.",
   "caching.inspector.prefix_required": "Remover chaves por prefixo exige um prefixo não vazio; um prefixo vazio removeria todas as chaves.",
   "caching.lock.held": "O bloqueio do recurso '{resource}' está com outro proprietário.",
+  "caching.lock.wait_timed_out": "O bloqueio do recurso '{resource}' continuava com outro proprietário após aguardar {waitTime} ms.",
   "caching.store.capacity_reached": "O cache em memória atingiu sua capacidade de {capacity} entradas."
 }

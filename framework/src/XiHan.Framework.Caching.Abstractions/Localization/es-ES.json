@@ -8,5 +8,6 @@
   "caching.inspector.prefix_invalid": "El prefijo de clave '{prefix}' no es válido: no debe contener espacios, caracteres de control ni suplentes sin pareja y debe ocupar como máximo {max} bytes en UTF-8.",
   "caching.inspector.prefix_required": "Eliminar claves por prefijo requiere un prefijo no vacío; un prefijo vacío eliminaría todas las claves.",
   "caching.lock.held": "El bloqueo del recurso '{resource}' lo tiene otro propietario.",
+  "caching.lock.wait_timed_out": "El bloqueo del recurso '{resource}' seguía en manos de otro propietario tras esperar {waitTime} ms.",
   "caching.store.capacity_reached": "La caché en memoria alcanzó su capacidad de {capacity} entradas."
 }

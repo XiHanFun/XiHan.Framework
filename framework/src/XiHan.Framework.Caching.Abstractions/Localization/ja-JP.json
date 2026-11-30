@@ -8,5 +8,6 @@
   "caching.inspector.prefix_invalid": "キーのプレフィックス '{prefix}' が不正です。空白、制御文字、孤立したサロゲートを含まず、UTF-8 で {max} バイト以内である必要があります。",
   "caching.inspector.prefix_required": "プレフィックスによる削除には空でないプレフィックスが必要です。空のプレフィックスはすべてのキーを削除してしまいます。",
   "caching.lock.held": "リソース '{resource}' のロックは別の所有者が保持しています。",
+  "caching.lock.wait_timed_out": "{waitTime} ミリ秒待機しましたが、リソース '{resource}' のロックは別の所有者が保持したままです。",
   "caching.store.capacity_reached": "インメモリキャッシュは容量上限 {capacity} 件に達しました。"
 }

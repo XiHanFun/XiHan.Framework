@@ -8,5 +8,6 @@
   "caching.inspector.prefix_invalid": "Das Schlüsselpräfix '{prefix}' ist ungültig: Es darf keine Leer- oder Steuerzeichen und keine ungepaarten Surrogate enthalten und in UTF-8 höchstens {max} Bytes lang sein.",
   "caching.inspector.prefix_required": "Das Löschen nach Präfix erfordert ein nicht leeres Präfix; ein leeres Präfix würde alle Schlüssel löschen.",
   "caching.lock.held": "Die Sperre für die Ressource '{resource}' wird von einem anderen Besitzer gehalten.",
+  "caching.lock.wait_timed_out": "Die Sperre für die Ressource '{resource}' wurde nach {waitTime} ms Wartezeit weiterhin von einem anderen Besitzer gehalten.",
   "caching.store.capacity_reached": "Der In-Memory-Cache hat seine Kapazität von {capacity} Einträgen erreicht."
 }

@@ -11,7 +11,7 @@ namespace XiHan.Framework.Persistence.Abstractions.Tests;
 /// 包一层的缓存存储
 /// </summary>
 /// <remarks>
-/// <see cref="Refuse"/> 时"不存在才写"一律失败（模拟机器位全被占），<see cref="Fail"/> 时每个操作都抛存储不可用（模拟锁存储不可达）
+/// <see cref="Refuse"/> 时"不存在才写"一律失败（模拟机器位全被占），<see cref="Fail"/> 时每个操作都抛存储不可用（模拟锁存储不可达），<see cref="HoldRefresh"/> 时续约挂起（模拟存储迟迟不回应）
 /// </remarks>
 /// <param name="inner">真正的存储</param>
 internal sealed class SwitchableCacheStore(ICacheStore inner) : ICacheStore
@@ -33,6 +33,24 @@ internal sealed class SwitchableCacheStore(ICacheStore inner) : ICacheStore
     /// 模拟别的实例恰好在锁条目被删的那一刻来抢同一个资源
     /// </remarks>
     public Func<CacheKey, ValueTask>? AfterRemoved { get; set; }
+
+    /// <summary>
+    /// 非空时 <see cref="TryRefreshAsync"/> 先等它完成或调用被取消
+    /// </summary>
+    public TaskCompletionSource? HoldRefresh { get; set; }
+
+    /// <summary>
+    /// 成功续约的次数
+    /// </summary>
+    /// <remarks>
+    /// 续约在线程池上跑，用例据此等它完成
+    /// </remarks>
+    public int Refreshes => Volatile.Read(ref _refreshes);
+
+    /// <summary>
+    /// 成功续约的次数
+    /// </summary>
+    private int _refreshes;
 
     /// <inheritdoc />
     public ValueTask<Maybe<ReadOnlyMemory<byte>>> GetAsync(CacheKey key, CancellationToken cancellationToken)
@@ -97,10 +115,21 @@ internal sealed class SwitchableCacheStore(ICacheStore inner) : ICacheStore
     }
 
     /// <inheritdoc />
-    public ValueTask<bool> TryRefreshAsync(CacheKey key, ReadOnlyMemory<byte> expectedValue, TimeSpan timeToLive, CancellationToken cancellationToken)
+    public async ValueTask<bool> TryRefreshAsync(CacheKey key, ReadOnlyMemory<byte> expectedValue, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
+        if (HoldRefresh is { } hold)
+        {
+            await hold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         Guard();
-        return inner.TryRefreshAsync(key, expectedValue, timeToLive, cancellationToken);
+        var refreshed = await inner.TryRefreshAsync(key, expectedValue, timeToLive, cancellationToken).ConfigureAwait(false);
+        if (refreshed)
+        {
+            Interlocked.Increment(ref _refreshes);
+        }
+
+        return refreshed;
     }
 
     /// <summary>

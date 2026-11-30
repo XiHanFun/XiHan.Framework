@@ -2,6 +2,8 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using XiHan.Framework.Caching.Abstractions;
 using XiHan.Framework.Caching.Abstractions.Locking;
 using XiHan.Framework.Caching.Abstractions.Stores;
@@ -567,6 +569,207 @@ public abstract class CacheStoreConformance
         await using var successor = (await locks.TryAcquireAsync(resource, TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         Assert.False(await expiring.TryExtendAsync(TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false), "After expiry, extending must not take the lock back from its new holder.");
         Assert.True(await successor.TryExtendAsync(TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// 用例 17：自动续期按间隔续约，续期期间别人一直拿不到
+    /// </summary>
+    /// <remarks>
+    /// 释放之后不再续约，失锁通知不触发（ADR-0369）
+    /// </remarks>
+    [Fact]
+    public async Task DistributedLock_RenewsAtTheInterval_UntilReleased()
+    {
+        SkipUnlessRefreshSupported();
+        var store = new ObservedCacheStore(CreateStore());
+        var locks = new StoreDistributedLock(store);
+        var clock = new FakeTimeProvider();
+        var resource = Key();
+
+        var held = (await locks.TryAcquireAsync(resource, Renewing(), clock, NullLoggerFactory.Instance, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(clock.GetUtcNow() + LockTimeToLive, held.ExpiresAt);
+        for (var renewal = 0; renewal < 3; renewal++)
+        {
+            clock.Advance(RenewInterval);
+            Assert.True(await store.NextRefreshAsync().ConfigureAwait(false), "Each renewal should extend the held lock.");
+        }
+
+        Assert.False((await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).HasValue, "A renewed lock should stay held.");
+        Assert.False(held.Lost.IsCancellationRequested);
+
+        var calls = store.RefreshCalls;
+        Assert.True(await held.ReleaseAsync(CancellationToken.None).ConfigureAwait(false));
+        clock.Advance(RenewInterval);
+        clock.Advance(RenewInterval);
+        Assert.Equal(calls, store.RefreshCalls);
+        Assert.False(held.Lost.IsCancellationRequested, "Releasing must not signal the lock as lost.");
+        Assert.True((await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).HasValue);
+    }
+
+    /// <summary>
+    /// 用例 18：锁条目被他人取得之后，下一次续期发现失锁
+    /// </summary>
+    /// <remarks>
+    /// 触发失锁通知、不再续约，原句柄既续不回来也删不掉新持有者的锁（ADR-0369）
+    /// </remarks>
+    [Fact]
+    public async Task DistributedLock_SignalsLost_WhenAnotherHolderTookTheLock()
+    {
+        SkipUnlessRefreshSupported();
+        var store = new ObservedCacheStore(CreateStore());
+        var locks = new StoreDistributedLock(store);
+        var clock = new FakeTimeProvider();
+        var resource = Key();
+        var held = (await locks.TryAcquireAsync(resource, Renewing(), clock, NullLoggerFactory.Instance, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+
+        // 模拟存储侧到期后被他人取得：删掉锁条目，另一个持有者随即取得
+        Assert.True(await store.RemoveAsync(new CacheKey("lock:" + resource.Value), CancellationToken.None).ConfigureAwait(false));
+        await using var successor = (await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+        clock.Advance(RenewInterval);
+
+        Assert.False(await store.NextRefreshAsync().ConfigureAwait(false));
+        await WhenLostAsync(held).ConfigureAwait(false);
+        var calls = store.RefreshCalls;
+        clock.Advance(RenewInterval);
+        Assert.False(await held.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false), "A lost handle must not extend again.");
+        Assert.Equal(calls, store.RefreshCalls);
+        Assert.False(await held.ReleaseAsync(CancellationToken.None).ConfigureAwait(false), "A lost handle must not remove the successor's lock.");
+        Assert.False((await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).HasValue);
+        Assert.True(await successor.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// 用例 19：续期时存储不可达即失锁
+    /// </summary>
+    /// <remarks>
+    /// 不重试；存储恢复之后句柄仍然无效，释放照常比较删（ADR-0369）
+    /// </remarks>
+    [Fact]
+    public async Task DistributedLock_SignalsLost_WhenTheStoreFailsDuringRenewal()
+    {
+        SkipUnlessRefreshSupported();
+        var store = new ObservedCacheStore(CreateStore());
+        var locks = new StoreDistributedLock(store);
+        var clock = new FakeTimeProvider();
+        var resource = Key();
+        var held = (await locks.TryAcquireAsync(resource, Renewing(), clock, NullLoggerFactory.Instance, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+
+        store.FailRefresh = true;
+        clock.Advance(RenewInterval);
+
+        Assert.False(await store.NextRefreshAsync().ConfigureAwait(false));
+        await WhenLostAsync(held).ConfigureAwait(false);
+        store.FailRefresh = false;
+        var calls = store.RefreshCalls;
+        clock.Advance(RenewInterval);
+        Assert.False(await held.TryExtendAsync(LockTimeToLive, CancellationToken.None).ConfigureAwait(false));
+        Assert.Equal(calls, store.RefreshCalls);
+        Assert.True(await held.ReleaseAsync(CancellationToken.None).ConfigureAwait(false), "The entry is still ours in the store, so release removes it.");
+        Assert.True((await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).HasValue);
+    }
+
+    /// <summary>
+    /// 用例 20：续约没在本地到期之前完成即失锁
+    /// </summary>
+    /// <remarks>
+    /// 存储迟迟不回应时，本地到期一到就触发失锁通知，不等续约的结果（ADR-0369）
+    /// </remarks>
+    [Fact]
+    public async Task DistributedLock_SignalsLost_WhenRenewalDoesNotFinishBeforeLocalExpiry()
+    {
+        SkipUnlessRefreshSupported();
+        var store = new ObservedCacheStore(CreateStore());
+        var locks = new StoreDistributedLock(store);
+        var clock = new FakeTimeProvider();
+        var resource = Key();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.HoldRefresh = hold;
+        var held = (await locks.TryAcquireAsync(resource, Renewing(), clock, NullLoggerFactory.Instance, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+
+        clock.Advance(RenewInterval);
+        Assert.False(held.Lost.IsCancellationRequested);
+        clock.Advance(LockTimeToLive - RenewInterval);
+
+        await WhenLostAsync(held).ConfigureAwait(false);
+        hold.SetResult();
+        Assert.True(await held.ReleaseAsync(CancellationToken.None).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// 用例 21：等待期间持有者释放即取得，截止时刻仍被占用返回等待超时
+    /// </summary>
+    /// <remarks>
+    /// 按重试间隔尝试，最后一次在截止时刻；等待时间 1 秒、间隔 100 毫秒共试 11 次（ADR-0369）
+    /// </remarks>
+    [Fact]
+    public async Task DistributedLock_WaitsForRelease_AndTimesOutAtTheDeadline()
+    {
+        var store = new ObservedCacheStore(CreateStore());
+        var locks = new StoreDistributedLock(store);
+        var clock = new FakeTimeProvider();
+        var resource = Key();
+        var holder = (await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+        Assert.True(await store.NextAddAsync().ConfigureAwait(false));
+        var options = new LockOptions(LockTimeToLive) { WaitTime = TimeSpan.FromSeconds(1), RetryInterval = TimeSpan.FromMilliseconds(100) };
+
+        // 每次尝试的停顿在请求发出之前就开始计时：看到这次的结果之后推进时钟，下一次一定到来
+        var timingOut = locks.AcquireAsync(resource, options, clock, NullLoggerFactory.Instance, CancellationToken.None).AsTask();
+        for (var attempt = 1; attempt <= 11; attempt++)
+        {
+            Assert.False(await store.NextAddAsync().ConfigureAwait(false));
+            if (attempt < 11)
+            {
+                clock.Advance(options.RetryInterval);
+            }
+        }
+
+        var timedOut = await timingOut.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        Assert.Equal(CachingErrors.LockWaitTimedOut, timedOut.Error?.Code);
+        Assert.Equal(CachingMessages.LockWaitTimedOut, timedOut.Error!.MessageKey);
+        Assert.Equal(resource.Value, timedOut.Error.Details!["resource"]);
+        Assert.Equal(1000L, timedOut.Error.Details["waitTime"]);
+
+        var waiting = locks.AcquireAsync(resource, options, clock, NullLoggerFactory.Instance, CancellationToken.None).AsTask();
+        Assert.False(await store.NextAddAsync().ConfigureAwait(false));
+        Assert.True(await holder.ReleaseAsync(CancellationToken.None).ConfigureAwait(false));
+        clock.Advance(options.RetryInterval);
+        Assert.True(await store.NextAddAsync().ConfigureAwait(false));
+        await using var acquired = (await waiting.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(resource, acquired.Resource);
+        Assert.Equal(clock.GetUtcNow() + LockTimeToLive, acquired.ExpiresAt);
+    }
+
+    /// <summary>
+    /// 锁用例的存活时间
+    /// </summary>
+    /// <remarks>
+    /// 取得足够长，存储侧的过期不参与续期与等待用例：那几个用例只由假时钟推进
+    /// </remarks>
+    private static TimeSpan LockTimeToLive => TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// 锁用例的续期间隔
+    /// </summary>
+    private static TimeSpan RenewInterval => TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// 按 <see cref="RenewInterval"/> 自动续期的获取选项
+    /// </summary>
+    private static LockOptions Renewing() => new(LockTimeToLive) { RenewInterval = RenewInterval };
+
+    /// <summary>
+    /// 等句柄触发失锁通知
+    /// </summary>
+    /// <remarks>
+    /// 失锁可能在线程池上的续期周期里发生；10 秒真实时间只是防止用例挂死的上限
+    /// </remarks>
+    private static async Task WhenLostAsync(LockHandle handle)
+    {
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using (handle.Lost.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), lost).ConfigureAwait(false))
+        {
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

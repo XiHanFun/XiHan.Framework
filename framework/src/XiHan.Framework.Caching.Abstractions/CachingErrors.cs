@@ -52,7 +52,7 @@ public static class CachingErrors
     /// 锁被其他持有者占用
     /// </summary>
     /// <remarks>
-    /// <see cref="Locking.DistributedLockExtensions.AcquireAsync"/> 返回；<see cref="Locking.IDistributedLock.TryAcquireAsync"/> 被占用时只是无值
+    /// <see cref="Locking.DistributedLockExtensions.AcquireAsync(Locking.IDistributedLock, Stores.CacheKey, TimeSpan, CancellationToken)"/> 返回，带 <see cref="Locking.LockOptions"/> 而等待时间为 0 时也是它；<see cref="Locking.IDistributedLock.TryAcquireAsync"/> 被占用时只是无值
     /// </remarks>
     public const string LockHeld = "CACHING_CONFLICT_001";
 
@@ -68,6 +68,15 @@ public static class CachingErrors
     /// 同一幂等键已被另一个调用（另一个操作，或操作与非操作调用之间）使用，或记录里的响应无法还原
     /// </remarks>
     public const string IdempotentMismatch = "CACHING_CONFLICT_003";
+
+    /// <summary>
+    /// 等待时间内没有取得分布式锁
+    /// </summary>
+    /// <remarks>
+    /// 带 <see cref="Locking.LockOptions"/> 的 <c>AcquireAsync</c> 等待时间大于 0、到截止时刻仍被占用时返回；等待时间为 0 时返回 <see cref="LockHeld"/>（ADR-0369）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public const string LockWaitTimedOut = "CACHING_CONFLICT_004";
 
     /// <summary>
     /// 内存缓存已达容量上限

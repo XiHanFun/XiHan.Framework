@@ -13,7 +13,8 @@ namespace XiHan.Framework.Persistence.Abstractions.Identifiers;
 /// 经 <see cref="IDistributedLock"/> 租约分配的机器位
 /// </summary>
 /// <remarks>
-/// 启动时从 0 起逐个尝试锁 <c>persistence:snowflake:worker:&lt;n&gt;</c>，取得第一个空位；每三分之一存活时间经 <see cref="LockHandle.TryExtendAsync"/> 原子续约一次，锁条目一直在、别的实例拿不到这个机器位（ADR-0215），续约失败按丢失处理并重新分配。本地按获取时刻 + 存活时间判定有效：到期未续上即没有机器位，宁可拒绝生成也不冒重复的风险。同时是健康项 <see cref="HealthName"/> 的贡献者
+/// 启动时从 0 起逐个尝试锁 <c>persistence:snowflake:worker:&lt;n&gt;</c>，取得第一个空位。租约是带选项获取的锁句柄：句柄每三分之一存活时间经 <see cref="LockHandle.TryExtendAsync"/> 原子续约，锁条目一直在、别的实例拿不到这个机器位（ADR-0215）；
+/// 续约失败、存储不可达或到了本地到期还没续上，句柄触发 <see cref="LockHandle.Lost"/>，本类随即重新分配（ADR-0369）。有效以句柄的本地到期判定：到期未续上即没有机器位，宁可拒绝生成也不冒重复的风险。同时是健康项 <see cref="HealthName"/> 的贡献者
 /// </remarks>
 internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthContributor, IAsyncDisposable
 {
@@ -33,14 +34,19 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     private readonly IDistributedLock _lock;
 
     /// <summary>
-    /// 租约存活时间
+    /// 租约的获取选项：存活时间与每三分之一存活时间一次的自动续约
     /// </summary>
-    private readonly TimeSpan _timeToLive;
+    private readonly LockOptions _leaseOptions;
 
     /// <summary>
-    /// 时钟：本地有效期与续约计时器都按它计时
+    /// 时钟：本地有效期、续约与重新分配的计时都按它
     /// </summary>
     private readonly TimeProvider _clock;
+
+    /// <summary>
+    /// 日志工厂：租约句柄的续约日志也用它
+    /// </summary>
+    private readonly ILoggerFactory _loggerFactory;
 
     /// <summary>
     /// 日志
@@ -48,7 +54,7 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     private readonly ILogger _logger;
 
     /// <summary>
-    /// 串行化获取、续约与释放：续约循环与停止可能同时碰租约
+    /// 串行化分配与释放：重新分配的循环与停止可能同时碰租约
     /// </summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -61,7 +67,7 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     private volatile Lease? _lease;
 
     /// <summary>
-    /// 按续约间隔续约的后台循环
+    /// 失锁后重新分配的后台循环
     /// </summary>
     private readonly BackgroundLoop _loop;
 
@@ -84,10 +90,11 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _lock = distributedLock;
-        _timeToLive = options.LeaseTimeToLive;
+        _leaseOptions = new LockOptions(options.LeaseTimeToLive) { RenewInterval = options.LeaseTimeToLive / 3 };
         _clock = clock;
+        _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<LeasedWorkerIdSource>();
-        _loop = BackgroundLoop.Periodic("persistence.snowflake.lease", RenewInterval, RenewAsync, clock, loggerFactory);
+        _loop = BackgroundLoop.Continuous("persistence.snowflake.lease", RunAsync, loggerFactory);
     }
 
     /// <inheritdoc />
@@ -95,9 +102,12 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     {
         get
         {
-            // 过期判定用本地时钟：获取时刻取在请求发出之前，所以本地到期不晚于存储侧到期，别的实例拿到同一机器位时本实例已经不再用它
+            // 过期判定用句柄的本地到期：取在请求发出之前，不晚于存储侧到期，别的实例拿到同一机器位时本实例已经不再用它。
+            // 失锁通知由计时器触发、可能晚到几毫秒，所以另按时钟比一次
             var lease = _lease;
-            return lease is not null && _clock.GetUtcNow() < lease.ExpiresAt ? Maybe.Some(lease.WorkerId) : Maybe.None<int>();
+            return lease is not null && !lease.Handle.Lost.IsCancellationRequested && lease.Handle.ExpiresAt is { } expiresAt && _clock.GetUtcNow() < expiresAt
+                ? Maybe.Some(lease.WorkerId)
+                : Maybe.None<int>();
         }
     }
 
@@ -107,15 +117,15 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     /// <remarks>
     /// 没有租约为 <see langword="null"/>
     /// </remarks>
-    public DateTimeOffset? ExpiresAt => _lease?.ExpiresAt;
+    public DateTimeOffset? ExpiresAt => _lease?.Handle.ExpiresAt;
 
     /// <summary>
     /// 续约间隔：存活时间的三分之一
     /// </summary>
-    public TimeSpan RenewInterval => _timeToLive / 3;
+    public TimeSpan RenewInterval => _leaseOptions.RenewInterval!.Value;
 
     /// <summary>
-    /// 分配机器位并起续约循环
+    /// 分配机器位并起重新分配的循环
     /// </summary>
     /// <remarks>
     /// 1024 个机器位都被占用时抛出携带 <see cref="PersistenceErrors.WorkerIdUnavailable"/> 的 <see cref="FrameworkException"/>。重复调用不再起第二个循环
@@ -144,10 +154,10 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     }
 
     /// <summary>
-    /// 停止续约循环并释放租约
+    /// 停止重新分配并释放租约
     /// </summary>
     /// <remarks>
-    /// 只在 <paramref name="cancellationToken"/> 内等进行中的一次续约结束
+    /// 释放租约时句柄先停止续约，只在 <paramref name="cancellationToken"/> 内等进行中的一次续约结束
     /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
@@ -174,12 +184,12 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     }
 
     /// <summary>
-    /// 续约一次
+    /// 没有租约或租约已丢失时重新分配
     /// </summary>
     /// <remarks>
-    /// 持有时原子延长同一租约，延长失败（存储侧已到期或被他人持有）即视为丢失并重新分配；没有租约时直接重新分配。存储不可达时按丢失处理（存储侧租约可能已被删掉，继续用不安全）
+    /// 租约仍有效时什么也不做。丢失的句柄已停止续约，不去删它的锁条目：确认不了条目还是自己的，留给存储侧到期，所以新机器位可能与原来不同。锁存储不可达或机器位已满时记日志、没有机器位，下一次再试
     /// </remarks>
-    public async ValueTask RenewAsync(CancellationToken cancellationToken)
+    public async ValueTask ReallocateAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -187,11 +197,8 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
             var lease = _lease;
             if (lease is not null)
             {
-                // 续约时刻取在请求发出之前：本地到期不晚于存储侧到期
-                var renewedAt = _clock.GetUtcNow();
-                if (await TryRenewAsync(lease, cancellationToken).ConfigureAwait(false))
+                if (!lease.Handle.Lost.IsCancellationRequested)
                 {
-                    _lease = lease with { ExpiresAt = renewedAt + _timeToLive };
                     return;
                 }
 
@@ -206,8 +213,7 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // 锁存储不可达：当前租约已在 TryRenewAsync 里按丢失处理；下一个周期再试
-            LogRenewFailed(_logger, exception);
+            LogReallocateFailed(_logger, exception);
         }
         finally
         {
@@ -241,6 +247,44 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     }
 
     /// <summary>
+    /// 等失锁或停止信号，谁先到算谁
+    /// </summary>
+    private static async Task WhenEitherAsync(CancellationToken lost, CancellationToken stopping)
+    {
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(lost, stopping);
+        await Task.Delay(Timeout.InfiniteTimeSpan, either.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    /// <summary>
+    /// 机器位对应的锁资源
+    /// </summary>
+    private static CacheKey Resource(int workerId) => new(ResourcePrefix + workerId);
+
+    /// <summary>
+    /// 重新分配的循环
+    /// </summary>
+    /// <remarks>
+    /// 持有期间续约由租约句柄自己做，这里只等它失锁；失锁即重新分配，分不到时隔一个续约间隔再试
+    /// </remarks>
+    private async Task RunAsync(CancellationToken stopping)
+    {
+        while (!stopping.IsCancellationRequested)
+        {
+            if (_lease is { } lease && !lease.Handle.Lost.IsCancellationRequested)
+            {
+                await WhenEitherAsync(lease.Handle.Lost, stopping).ConfigureAwait(false);
+                continue;
+            }
+
+            await ReallocateAsync(stopping).ConfigureAwait(false);
+            if (_lease is null)
+            {
+                await Task.Delay(RenewInterval, _clock, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+    }
+
+    /// <summary>
     /// 从 0 起逐个尝试，取得第一个空位
     /// </summary>
     /// <remarks>
@@ -250,45 +294,18 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     {
         for (var workerId = 0; workerId <= SnowflakeId.MaxWorkerId; workerId++)
         {
-            // 获取时刻取在请求发出之前：本地到期不晚于存储侧到期
-            var acquiredAt = _clock.GetUtcNow();
-            var acquired = await _lock.TryAcquireAsync(Resource(workerId), _timeToLive, cancellationToken).ConfigureAwait(false);
+            // 带选项获取：句柄记下本地到期（取在请求发出之前，不晚于存储侧）并按三分之一存活时间自动续约
+            var acquired = await _lock.TryAcquireAsync(Resource(workerId), _leaseOptions, _clock, _loggerFactory, cancellationToken).ConfigureAwait(false);
             if (acquired.TryGetValue(out var handle))
             {
-                _lease = new Lease(workerId, handle, acquiredAt + _timeToLive);
-                LogAcquired(_logger, workerId, _lease.ExpiresAt);
+                _lease = new Lease(workerId, handle);
+                LogAcquired(_logger, workerId, handle.ExpiresAt!.Value);
                 return true;
             }
         }
 
         return false;
     }
-
-    /// <summary>
-    /// 原子延长同一租约
-    /// </summary>
-    /// <remarks>
-    /// 抛出时先把租约置空再传播——存储侧的租约可能已被删掉，继续用不安全
-    /// </remarks>
-    private async Task<bool> TryRenewAsync(Lease lease, CancellationToken cancellationToken)
-    {
-        try
-        {
-            // 不释放：锁条目一直在，续约期间别的实例拿不到这个机器位。以前释放再获取，释放的那一刻别人就能拿走，本实例在发现之前还在用它（ADR-0215）
-            return await lease.Handle.TryExtendAsync(_timeToLive, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            _lease = null;
-            LogLost(_logger, lease.WorkerId);
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// 机器位对应的锁资源
-    /// </summary>
-    private static CacheKey Resource(int workerId) => new(ResourcePrefix + workerId);
 
     /// <summary>
     /// 取得机器位
@@ -309,16 +326,15 @@ internal sealed partial class LeasedWorkerIdSource : IWorkerIdSource, IHealthCon
     private static partial void LogUnavailable(ILogger logger);
 
     /// <summary>
-    /// 续约时锁存储不可达
+    /// 重新分配时锁存储不可达
     /// </summary>
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Snowflake worker ID lease renewal failed; the lease is treated as lost until the next attempt.")]
-    private static partial void LogRenewFailed(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Snowflake worker ID allocation failed; there is no worker ID until the next attempt.")]
+    private static partial void LogReallocateFailed(ILogger logger, Exception exception);
 
     /// <summary>
-    /// 一份租约：机器位、锁句柄与本地到期时刻
+    /// 一份租约：机器位与锁句柄
     /// </summary>
     /// <param name="WorkerId">机器位</param>
-    /// <param name="Handle">锁句柄</param>
-    /// <param name="ExpiresAt">本地到期时刻</param>
-    private sealed record Lease(int WorkerId, LockHandle Handle, DateTimeOffset ExpiresAt);
+    /// <param name="Handle">锁句柄；带选项获取，自动续约</param>
+    private sealed record Lease(int WorkerId, LockHandle Handle);
 }

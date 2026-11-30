@@ -9,7 +9,7 @@
 * 进程内缓存与跨进程共享缓存两套门面，支持批量读写与 `GetOrCreateAsync`
 * `GetOrCreateAsync` 合并同键并发：同一个缓存实例上同一个键同时未命中只回源一次，其余调用等它的结果
 * 绝对或滑动过期
-* 基于存储的分布式租约锁
+* 基于存储的分布式租约锁：等待获取、自动续期与失锁通知
 * `IDistributedCache` 适配与操作调用的幂等去重
 * 分区限流：按操作、来源地址、租户或主体分区的 GCRA 配额，规则写在 `XiHan:Caching:RateLimiting:Rules`，提供限流存储的 Provider 登记两个限流中间件
 * `GenerationCache<T>`：按范围失效、丢弃失效之前开始的读取的读穿缓存区，装了两级缓存时失效作用于所有实例
@@ -65,7 +65,7 @@ await prices.InvalidateAsync([tenantId], ct);
 * `ICache`、`ISharedCache`：类型化缓存门面
 * `ICacheStore`：字节级存储，提供程序实现它
 * `CacheKey`、`CacheEntryOptions`：键（非空、无空白与控制字符、不含孤立的代理项、UTF-8 编码后不超过 `CacheKey.MaxBytes` 即 512 字节）与过期选项
-* `IDistributedLock`、`LockHandle`：分布式锁
+* `IDistributedLock`、`LockHandle`：分布式锁；`LockOptions` 与 `DistributedLockExtensions` 的带选项获取提供等待、自动续期与失锁通知 `LockHandle.Lost`
 * `ICacheSerializer`、`JsonCacheSerializer`、`CacheSerializerRegistration`、`CacheTypeInfoSource`：共享缓存的值序列化与组件类型的登记
 * `GenerationCache<T>`、`GenerationCacheKey`、`GenerationCacheEntry<T>`：按范围失效的缓存区
 * `InFlightLoadTable`、`InFlightLoad`：同键并发回源的在途表，自己实现 `ICache` 时用它得到同样的合并语义

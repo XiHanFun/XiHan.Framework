@@ -22,6 +22,9 @@
 - **新增** 分区限流（Preview）：在 `XiHan:Caching:RateLimiting:Rules` 配规则，按操作、来源地址、租户或主体分区，配了 Redis 时多实例共用一份额度；被拒绝时与内核限流同为 `KERNEL_UNAVAILABLE_002`，HTTP 429（ADR-0361）
 - **新增** 限流存储 `IRateLimitStore`（GCRA）与内存实现 `InMemoryRateLimitStore`、Redis 实现 `RedisRateLimitStore`，应用可按数据库里的额度自己限流；一致性套件 `RateLimitStoreConformance`（ADR-0361）
 - **调整** 远程缓存 Provider 被选中时配置了限流规则即启动失败，它不提供限流存储（ADR-0361）
+- **新增** 分布式锁的等待获取、自动续期与失锁通知（Preview）：`LockOptions` 交给 `TryAcquireAsync` / `AcquireAsync(resource, options, clock, loggerFactory, ct)`，按 `WaitTime` 与 `RetryInterval` 等待，按 `RenewInterval`（小于存活时间的一半）自动续期；句柄的 `Lost` 在续约失败、令牌不匹配或本地到期 `ExpiresAt` 到了还没续上时触发，续期失败不重试；等待超时返回 `CACHING_CONFLICT_004`；任何锁实现都直接获得（ADR-0369）
+- **新增** `CacheStoreConformance` 增加锁的自动续期、失锁通知与等待获取用例，用假时钟驱动（ADR-0369）
+- **调整** `LockHandle.TryExtendAsync` 返回 `false` 或抛出（调用方的取消除外）之后句柄即失锁，再续返回 `false`、不再访问存储；以前存储里条目恰好还在时还能续回来（ADR-0369）
 
 ### 安全
 
@@ -41,6 +44,7 @@
 - **新增** 实体过滤器（Preview）：`AddEntityFilter<TEntity, TFilter>()` 按实体登记行级过滤（数据范围、归属等），三家仓储的查找、列表、计数与更新、删除自动施加，范围外的行视为不存在；过滤器失败时调用以它的错误结束；`EntityFilters.Suspend(name, reason)` 按名暂停、记日志并通知观察者；SqlSugar 的直查入口 `VisibleAsync<TEntity>(filters, ct)` 施加同一组条件（ADR-0367）
 - **修复** SqlSugar 的 PostgreSQL 连接在连接串写上 `Timezone=UTC`，会话时区固定为 UTC：以前随服务器缺省，库装在非 UTC 时区的系统上时 `DateTimeOffset` 存下的时刻早了这个时区的偏移，读回的时间对不上、短时效的会话与令牌一建出就过期（ADR-0364）
 - **修复** 雪花机器位的续约周期里漏出不是停止引起的取消时，续约循环不再悄悄停掉（ADR-0354）
+- **优化** 雪花机器位租约改用自动续期的锁句柄：失锁即重新分配，不再等下一个续约周期；存储不可达时隔一个续约间隔再试（ADR-0369）
 
 ### 调度
 

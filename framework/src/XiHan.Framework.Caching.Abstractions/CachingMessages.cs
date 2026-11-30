@@ -44,6 +44,15 @@ public static class CachingMessages
     public const string LockHeld = "caching.lock.held";
 
     /// <summary>
+    /// 等待时间内没有取得分布式锁
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>resource</c>、<c>waitTime</c>（等待时间的毫秒数）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public const string LockWaitTimedOut = "caching.lock.wait_timed_out";
+
+    /// <summary>
     /// 同一幂等键已被另一个调用使用
     /// </summary>
     /// <remarks>

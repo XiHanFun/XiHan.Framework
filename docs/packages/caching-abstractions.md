@@ -18,7 +18,7 @@
 子系统只有一个存储契约 `ICacheStore`：读、写、不存在才写（`TryAddAsync`）、删、比较删（`TryRemoveAsync`）、比较后重设到期（`TryRefreshAsync`）六个原子操作，加上批量的 `GetManyAsync` / `SetManyAsync` / `RemoveManyAsync`。Provider 只实现这一个接口，类型化缓存、分布式锁与幂等去重都由本包建立在它之上：
 
 - `SerializingCache` 把存储与 `ICacheSerializer` 组合成 `ISharedCache`，跨进程的 Provider（Redis、Remote）直接用它。
-- `StoreDistributedLock` 用 `TryAddAsync` 写入 `lock:<resource>` 与唯一令牌、用 `TryRemoveAsync` 按令牌释放、用 `TryRefreshAsync` 按令牌续约，任何存储都能复用。
+- `StoreDistributedLock` 用 `TryAddAsync` 写入 `lock:<resource>` 与唯一令牌、用 `TryRemoveAsync` 按令牌释放、用 `TryRefreshAsync` 按令牌续约，任何存储都能复用；带 `LockOptions` 的获取在其上加了等待、本地到期、自动续期与失锁通知（ADR-0369）。
 - `IdempotencyMiddleware` 用 `TryAddAsync` 写「处理中」标记，用 `SetAsync` 写完成记录，用 `TryRemoveAsync` 清理。
 - `CacheStoreDistributedCache` 把 .NET 的 `IDistributedCache` 架在存储上。
 - `GenerationCache<T>` 架在 `ICache` 上：按范围失效、丢弃失效之前开始的读取的读穿缓存区，框架的授予缓存与租户目录缓存用它（ADR-0229）。
@@ -71,7 +71,8 @@ dotnet add package XiHan.Framework.Caching.Abstractions --prerelease
 | `ICacheSerializer`、`JsonCacheSerializer`、`CacheSerializerRegistration` | 值序列化；`JsonCacheSerializer` 要求选项带 `TypeInfoResolver`；`TryAddJsonSerializer` 供 Provider 按已有登记选序列化器，用应用登记的 `JsonSerializerOptions` 时把组件登记的类型元数据并在应用解析器之后；`AddTypeInfo(services, resolver)` 供组件登记自己放进缓存的类型的源生成上下文，同一个解析器只登记一次 |
 | `CacheTypeInfoSource` | `AddTypeInfo` 在容器里的登记（`Resolver`）；应用自己登记 `ICacheSerializer` 时从容器取出并进自己的解析器 |
 | `GenerationCache<T>`、`GenerationCacheKey`、`GenerationCacheEntry<T>` | 按范围失效的读穿缓存区：`GetOrLoadManyAsync(keys, load)` 批量读、未命中一次查源，`InvalidateAsync(scopes)` / `InvalidateAllAsync()` 换代数让范围或整个区失效；键是（范围，条目），`ForScope(scope)` 只有范围；`GenerationCacheEntry<T>`（区代数、范围代数、值）是跨进程缓存里的存储形状 |
-| `IDistributedLock`、`LockHandle`、`StoreDistributedLock`、`DistributedLockExtensions` | 租约锁：`TryAcquireAsync(resource, ttl)` 返回 `Maybe<LockHandle>`，结果式的 `AcquireAsync` 被占用时返回 `CACHING_CONFLICT_001`；句柄 `ReleaseAsync` / `DisposeAsync` 释放 |
+| `IDistributedLock`、`LockHandle`、`StoreDistributedLock`、`DistributedLockExtensions` | 租约锁：`TryAcquireAsync(resource, ttl)` 返回 `Maybe<LockHandle>`，结果式的 `AcquireAsync` 被占用时返回 `CACHING_CONFLICT_001`；句柄 `ReleaseAsync` / `DisposeAsync` 释放，`TryExtendAsync` 续约，`Lost` 是失锁通知、`ExpiresAt` 是本地到期（Preview） |
+| `LockOptions` | 带选项获取的存活时间、等待（`WaitTime`、`RetryInterval`）与自动续期（`RenewInterval`，小于存活时间的一半），交给 `TryAcquireAsync` / `AcquireAsync(resource, options, clock, loggerFactory, ct)`（Preview，ADR-0369） |
 | `IdempotencyMiddleware`、`IdempotencyOptions` | Idempotency 阶段：按 Baggage `xihan.idempotency-key` 去重，回放结果与操作的响应（存储格式是内部的，记录带操作 ID 与响应；响应是空载荷时记下没有响应体）；`WasReplayed(context)` 判断结果是否来自回放 |
 | `CacheStoreDistributedCache`、`DistributedCacheServiceCollectionExtensions` | `IDistributedCache` 适配；`AddXiHanDistributedCache(services, store)` 幂等登记，已有登记不覆盖；`Translate` 换算过期选项 |
 | `ICacheStoreInspector`、`CacheKeyQuery`、`CacheKeyPage`、`CacheEntryInfo` | 可选的字节条目键管理：按前缀分页列键、读字节数与剩余存活、按前缀删除 |
@@ -124,7 +125,7 @@ public sealed class OneShotGate(ICacheStore store)
 - 基础设施失败（存储不可达、超时）抛出携带 `CACHING_UNAVAILABLE_001` 的 `FrameworkException`，不伪装成未命中。
 - 批量方法一次往返、结果与入参顺序一一对应、空集合不触后端；`SetManyAsync` 任一项选项不合法时整批不写；`RemoveManyAsync` 同一个键出现多次第二次为 `false`。
 - `GetOrCreateAsync` 合并同键并发（ADR-0271）：同一个缓存实例上，同一个键、同一种结果类型的并发未命中只回源一次，先到的调用在自己的上下文里用自己的令牌执行工厂，其余调用等它的结局，过期选项也以它为准。等待的调用取消只结束自己的等待；先到的调用取消时工厂随它取消，等待的调用里先到的一个接手、执行自己的工厂；令牌已取消且未命中的调用不回源。工厂抛出而先到的调用没有取消时，当时在等的调用收到同一个异常，不缓存。回源期间经本实例 `SetAsync`、`SetManyAsync`、`RemoveAsync`、`RemoveManyAsync` 改这个键即脱钩：结果不写回，之后的调用重新读缓存；别的实例的变更与绕过缓存经 `ICache.Store` 的写入看不见、不脱钩。结果类型不同、或在途的回源就在当前调用链上时不合并，各自回源。过期选项在未命中时、回源之前校验。合并不跨实例；在途表只存正在进行的回源，结束或被取代即移除。自写的 `ICache` 用 `InFlightLoadTable` 跟上这条契约。
-- `LockHandle` 是抽象类，只释放一次（基类原子置位，并发释放也只执行一次）；锁到期后被他人获取会换成新令牌，原句柄释放返回 `false`。包外实现 `IDistributedLock` 时派生它并实现 `ReleaseCoreAsync` 与 `ExtendCoreAsync`。锁不可重入；`TryExtendAsync` 原子续约，释放之后返回 `false`。
+- `LockHandle` 是抽象类，只释放一次（基类原子置位，并发释放也只执行一次）；锁到期后被他人获取会换成新令牌，原句柄释放返回 `false`。包外实现 `IDistributedLock` 时派生它并实现 `ReleaseCoreAsync` 与 `ExtendCoreAsync`。锁不可重入；`TryExtendAsync` 原子续约，释放之后返回 `false`，返回 `false` 或抛出（调用方的取消除外）时句柄失锁、触发 `Lost`，之后再续也返回 `false`、不访问存储。带 `LockOptions` 获取的句柄另有本地到期（到点没续上即失锁）与可选的自动续期（失败不重试，释放时先停续期）；`Lost` 的回调在线程池上执行，释放不触发它。自动续期的句柄必须释放，否则一直续期到进程退出（ADR-0369）。
 - 幂等记录的作用域键是 `idem:<租户>:<长度>.<主体>:<键>`（匿名与没有租户为 `-`，主体带长度前缀，ADR-0205），不满足 `CacheKey` 文法时以 `CACHING_VALIDATION_001` 结束调用、不执行处理器（幂等键或主体 ID 含孤立的代理项时同样如此，ADR-0316）；处理中返回 `CACHING_CONFLICT_002`；成功与失败的结果都会回放，操作调用回放时还原首次的响应（XGI 载荷、类型化对象、HTTP 状态码与正文），记录属于另一个调用或响应无法还原时返回 `CACHING_CONFLICT_003`（ADR-0064）。响应编成的是空载荷（插件代理交回的应答没有响应体）时记下没有响应体，回放时按操作的描述解码空载荷：插件代理得到同样的空载荷，类型化的描述解码不了，返回 `CACHING_CONFLICT_003`；不认这一项的旧版本宿主读到这种记录时当作没有响应，同样返回 `CACHING_CONFLICT_003`（ADR-0318）。成功的响应写不出（浮点是 NaN、字符串有孤立的代理项、超过 64 层、有重复成员）时，用写不出的错误 `KERNEL_UNEXPECTED_001`（`kernel.invocation.unhandled_exception`，与 XGI 入口写不出时相同）替换「处理中」标记、保留 `TimeToLive`，记录只有操作 ID、不记响应；首次调用（XGI 与类型化入口）拿到这个错误，重试回放同一个错误、不再执行（ADR-0324）。以前 60 秒内的重试得 `CACHING_CONFLICT_002`，之后会再执行一次。这时首次调用经调用作用域里的 `ILoggerFactory` 记一条 Error 日志（类别 `XiHan.Framework.Caching.Abstractions.Idempotency.IdempotencyMiddleware`，带操作 ID、调用的 Trace ID 与错误码，异常作为日志的异常参数，不带响应的内容），重试回放时不再记；容器里没有日志工厂时不记（ADR-0329）。
 - `CacheStoreDistributedCache`：绝对过期两种写法取较早者，已过去的时刻抛 `ArgumentOutOfRangeException`；与滑动过期同时给时绝对优先；都不给时用 Provider 的默认存活时间（内存与 Redis 缺省 5 分钟）；同步成员阻塞等待异步存储。
 - `ICacheStoreInspector.RemoveByPrefixAsync` 与 `ICacheInspector.RemoveByPrefixAsync` 返回 `Result<long>`，空前缀或不合法的前缀返回 `CACHING_VALIDATION_004`、不访问后端；列键时不合法的前缀同样返回它；`CacheKeyQuery.PageSize` 为 1 到 `MaxPageSize`（1000），默认 100，越界不在构造时抛出，`ListKeysAsync`（返回 `Result<CacheKeyPage>`）以 `CACHING_VALIDATION_003` 返回、不访问后端（ADR-0084）。
@@ -143,7 +144,8 @@ public sealed class OneShotGate(ICacheStore store)
 | `CACHING_VALIDATION_004` | 键前缀不合法：列键时不合键的文法，或按前缀删除时为空或不合文法（消息键 `caching.inspector.prefix_invalid`，文案写明不含空白、控制字符与孤立的代理项、UTF-8 编码后的字节上限；参数 `prefix`、`max`；HTTP 400） |
 | `CACHING_UNAVAILABLE_001` | 存储不可达或操作失败，以 `FrameworkException` 抛出；锁与幂等中间件同样抛出，不当作「没拿到锁」或「没有记录」 |
 | `CACHING_UNAVAILABLE_002` | 内存缓存已达容量上限：只作为健康项 Degraded 的原因，不拒绝写入 |
-| `CACHING_CONFLICT_001` | 分布式锁被占用（`AcquireAsync` 返回；`TryAcquireAsync` 只返回无值） |
+| `CACHING_CONFLICT_001` | 分布式锁被占用（`AcquireAsync` 返回，带选项而 `WaitTime` 为 0 时也是它；`TryAcquireAsync` 只返回无值） |
+| `CACHING_CONFLICT_004` | 等待时间内没有取得分布式锁：带选项的 `AcquireAsync` 的 `WaitTime` 大于 0、截止时仍被占用（消息键 `caching.lock.wait_timed_out`，参数 `resource`、`waitTime` 毫秒数；HTTP 409） |
 | `CACHING_CONFLICT_002` | 同一幂等键的调用仍在处理中 |
 | `CACHING_CONFLICT_003` | 幂等记录不能回放给本次调用：键被另一个调用用过，或记录里的响应无法还原 |
 
@@ -154,4 +156,4 @@ public sealed class OneShotGate(ICacheStore store)
 - [缓存与分布式锁](/caching/basics)
 - [Caching.InMemory](./caching-inmemory)、[Caching.Redis](./caching-redis)、[Caching.Hybrid](./caching-hybrid)、[Caching.Remote](./caching-remote)
 - [Conformance 一致性套件](./conformance)
-- 规范：RFC-0006《缓存、分布式锁、幂等与限流》；ADR-0012、ADR-0055、ADR-0058、ADR-0229、ADR-0361
+- 规范：RFC-0006《缓存、分布式锁、幂等与限流》；ADR-0012、ADR-0055、ADR-0058、ADR-0229、ADR-0361、ADR-0369

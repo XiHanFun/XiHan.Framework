@@ -132,9 +132,9 @@ EF Core 的 `DbContext` 里为它配置 `modelBuilder.Entity<Invoice>(static e =
 雪花标识的唯一性完全依赖机器位独占，分配的每一步都选择拒绝生成而不是冒重复的风险。
 
 - 固定机器位（`FixedWorkerIdSource`）：取配置的 `WorkerId`，不登记健康项。
-- 租约分配：启动时从 0 起逐个尝试锁资源 `persistence:snowflake:worker:<n>`，取第一个空位；1024 个都被占用时启动失败。之后每三分之一存活时间（缺省 10 秒）经 `LockHandle.TryExtendAsync` 原子续约一次，锁条目一直在、别的实例拿不到这个机器位（ADR-0215）。
-- 续约时空位被别的实例拿走，或锁存储不可达，都按租约丢失处理，下一轮重新分配，新机器位可能与原来不同。
-- 本地按获取时刻加存活时间判定租约有效。获取时刻取在请求发出之前，本地到期不晚于存储侧到期；到期还没续上，生成器就没有机器位，`NewId()` 抛出 `PERSISTENCE_UNAVAILABLE_005`。
+- 租约分配：启动时从 0 起逐个尝试锁资源 `persistence:snowflake:worker:<n>`，取第一个空位；1024 个都被占用时启动失败。租约是一把自动续期的锁（`LockOptions.RenewInterval` 为存活时间的三分之一，缺省 10 秒），句柄经 `LockHandle.TryExtendAsync` 原子续约，锁条目一直在、别的实例拿不到这个机器位（ADR-0215、ADR-0369）。
+- 续约时空位被别的实例拿走、锁存储不可达，或到了本地到期还没续上，句柄都触发失锁通知 `Lost`，随即重新分配，新机器位可能与原来不同；分不到时隔一个续约间隔再试。
+- 本地按句柄的 `ExpiresAt`（最近一次成功获取或续约发出请求之前的时刻加存活时间）判定租约有效，不晚于存储侧到期；失锁或到期还没续上，生成器就没有机器位，`NewId()` 抛出 `PERSISTENCE_UNAVAILABLE_005`。
 - 应用停止时释放租约。
 - 租约状态以健康项 `persistence.snowflake.worker` 上报：持有为 Ready，没有为 Degraded（`PERSISTENCE_UNAVAILABLE_005`）。
 
@@ -161,7 +161,7 @@ EF Core 的 `DbContext` 里为它配置 `modelBuilder.Entity<Invoice>(static e =
 - 别的异常不受影响，仍由 Observe 阶段转成 `KERNEL_UNEXPECTED_001`。
 - 管道之外（后台任务直接调用生成器）仍是异常，调用方自己处理。
 
-恢复方式：时钟回拨在时钟追上上一个时间戳后自动恢复；启动时没有机器位（未配置 `WorkerId` 且没有分布式锁，或 1024 个机器位都被占用）要修正装配后重启；生成时租约尚未取得或已丢失，由续约循环重新分配。
+恢复方式：时钟回拨在时钟追上上一个时间戳后自动恢复；启动时没有机器位（未配置 `WorkerId` 且没有分布式锁，或 1024 个机器位都被占用）要修正装配后重启；生成时租约尚未取得或已丢失，由重新分配的循环在失锁后重新分配。
 
 ## 解析标识
 

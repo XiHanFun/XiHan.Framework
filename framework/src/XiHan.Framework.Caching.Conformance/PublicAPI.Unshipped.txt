@@ -4,6 +4,11 @@ XiHan.Framework.Caching.Conformance.CacheStoreConformance.BatchMethods_EmptyInpu
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.CacheStoreConformance() -> void
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_Extends_WhileHeld_AndNotAfterReleaseOrExpiry() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_IsExclusive_ReleasableAndExpiring() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_RenewsAtTheInterval_UntilReleased() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_SignalsLost_WhenAnotherHolderTookTheLock() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_SignalsLost_WhenRenewalDoesNotFinishBeforeLocalExpiry() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_SignalsLost_WhenTheStoreFailsDuringRenewal() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_WaitsForRelease_AndTimesOutAtTheDeadline() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.Inspector_ListLimitOutOfRange_IsAValidationResult() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.Inspector_ListsInspectsAndRemovesByPrefix() -> System.Threading.Tasks.Task!
 XiHan.Framework.Caching.Conformance.CacheStoreConformance.Keys_AtMaxUtf8Bytes_RoundTrip() -> System.Threading.Tasks.Task!
