@@ -2,13 +2,18 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
-## 未发布
+## v5.0.0-rc.9（2026-12-01）
 
-::: warning 升级须知
+::: warning 候选版须知
+- 这是候选版，安装要带 `--prerelease`
 - 被限流的 HTTP 调用改为 429（以前 503）：按 503 识别限流的网关、监控与客户端改看 429 或 `Retry-After`
 - 发件箱表加了可空列 `NotBefore`、索引换了列：SqlSugar 启动时按实体补列建索引，EF Core 的应用加一次迁移，旧索引 `IX_OutboxMessage_DiAt_DeLeAt_CrAt` 由运维删除
 - SqlSugar 的 PostgreSQL 连接会话时区固定为 UTC：连接串里写了 `Timezone` 或 `-c TimeZone` 为别的时区的，装配即失败，删掉或改成 `UTC`；原生 SQL 里按会话时区切日的（`now()::date`、`date_trunc` 等）改写 `AT TIME ZONE`
 :::
+
+### 版本与兼容
+
+- **调整** 框架钉在规范 `v1.0.0-rc.5` 上
 
 ### 内核与原语
 
