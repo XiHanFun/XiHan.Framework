@@ -71,6 +71,7 @@ XiHan.Framework.Persistence.SqlSugar.SqlSugarUnitOfWork.Options.get -> XiHan.Fra
 XiHan.Framework.Persistence.SqlSugar.SqlSugarUnitOfWork.RollbackAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 XiHan.Framework.Persistence.SqlSugar.SqlSugarUnitOfWork.SqlSugarUnitOfWork(SqlSugar.ISqlSugarClient! client, XiHan.Framework.Persistence.SqlSugar.IEntityConnectionSelector! selector) -> void
 XiHan.Framework.Persistence.SqlSugar.SqlSugarUnitOfWork.State.get -> XiHan.Framework.Persistence.Abstractions.UnitOfWork.UnitOfWorkState
+XiHan.Framework.Persistence.SqlSugar.SqlSugarVisibility
 const XiHan.Framework.Persistence.SqlSugar.SqlSugarConnections.Default = "default" -> string!
 const XiHan.Framework.Persistence.SqlSugar.SqlSugarConnections.Shard = "shard" -> string!
 const XiHan.Framework.Persistence.SqlSugar.SqlSugarPersistenceFeature.ConnectionBinding = "db" -> string!
@@ -101,3 +102,4 @@ static XiHan.Framework.Persistence.SqlSugar.SqlSugarPersistenceOptions.operator 
 static XiHan.Framework.Persistence.SqlSugar.SqlSugarPersistenceOptions.operator ==(XiHan.Framework.Persistence.SqlSugar.SqlSugarPersistenceOptions? left, XiHan.Framework.Persistence.SqlSugar.SqlSugarPersistenceOptions? right) -> bool
 static XiHan.Framework.Persistence.SqlSugar.SqlSugarReplicaOptions.operator !=(XiHan.Framework.Persistence.SqlSugar.SqlSugarReplicaOptions? left, XiHan.Framework.Persistence.SqlSugar.SqlSugarReplicaOptions? right) -> bool
 static XiHan.Framework.Persistence.SqlSugar.SqlSugarReplicaOptions.operator ==(XiHan.Framework.Persistence.SqlSugar.SqlSugarReplicaOptions? left, XiHan.Framework.Persistence.SqlSugar.SqlSugarReplicaOptions? right) -> bool
+static XiHan.Framework.Persistence.SqlSugar.SqlSugarVisibility.VisibleAsync<TEntity>(this XiHan.Framework.Persistence.SqlSugar.SqlSugarUnitOfWork! unitOfWork, XiHan.Framework.Persistence.Abstractions.Filters.EntityFilters? filters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<SqlSugar.ISugarQueryable<TEntity!>!>

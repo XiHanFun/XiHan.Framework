@@ -36,6 +36,7 @@
 
 ### 持久化与消息
 
+- **新增** 实体过滤器（Preview）：`AddEntityFilter<TEntity, TFilter>()` 按实体登记行级过滤（数据范围、归属等），三家仓储的查找、列表、计数与更新、删除自动施加，范围外的行视为不存在；过滤器失败时调用以它的错误结束；`EntityFilters.Suspend(name, reason)` 按名暂停、记日志并通知观察者；SqlSugar 的直查入口 `VisibleAsync<TEntity>(filters, ct)` 施加同一组条件（ADR-0367）
 - **修复** SqlSugar 的 PostgreSQL 连接在连接串写上 `Timezone=UTC`，会话时区固定为 UTC：以前随服务器缺省，库装在非 UTC 时区的系统上时 `DateTimeOffset` 存下的时刻早了这个时区的偏移，读回的时间对不上、短时效的会话与令牌一建出就过期（ADR-0364）
 - **修复** 雪花机器位的续约周期里漏出不是停止引起的取消时，续约循环不再悄悄停掉（ADR-0354）
 

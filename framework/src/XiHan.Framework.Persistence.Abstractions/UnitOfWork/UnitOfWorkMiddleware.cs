@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Kernel.Operations;
 using XiHan.Framework.Kernel.Pipeline;
 using XiHan.Framework.Kernel.Security;
+using XiHan.Framework.Persistence.Abstractions.Filters;
 using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Primitives;
 
@@ -16,7 +17,7 @@ namespace XiHan.Framework.Persistence.Abstractions.UnitOfWork;
 /// <remarks>
 /// 用当前租户开启作用域内的 <see cref="IUnitOfWork"/>：调用带操作描述且契约只读（<see cref="OperationContract.IsReadOnly"/>）时开只读工作单元，其余调用开可写工作单元。调用成功时先派发工作单元里聚合的领域事件（经 <see cref="IDomainEventDispatcher"/>，装配了发件箱时随业务写入同一事务），再提交；失败或异常回滚
 /// <para>
-/// 只读工作单元里 Provider 直接写入入口抛出的 <see cref="PersistenceErrors.ReadOnly"/>、构造查询时取出条数超过上限抛出的 <see cref="PersistenceErrors.TakeExceeded"/>，在这里回滚并转为同码结果（HTTP 500 / 400），不让 Observe 阶段包成笼统的未处理异常；其余异常回滚后原样抛出。同一服务作用域里再经管道发起的嵌套调用遇到已经开始过的工作单元，以 <see cref="PersistenceErrors.InvalidUnitOfWorkState"/> 结束、不执行处理器：嵌套调用要新建服务作用域，各开自己的工作单元（RFC-0005）
+/// 只读工作单元里 Provider 直接写入入口抛出的 <see cref="PersistenceErrors.ReadOnly"/>、构造查询时取出条数超过上限抛出的 <see cref="PersistenceErrors.TakeExceeded"/>，在这里回滚并转为同码结果（HTTP 500 / 400）；实体过滤器给不出条件时抛出的 <see cref="EntityFilterException"/> 回滚并以它携带的错误结束（ADR-0367）；都不让 Observe 阶段包成笼统的未处理异常；其余异常回滚后原样抛出。同一服务作用域里再经管道发起的嵌套调用遇到已经开始过的工作单元，以 <see cref="PersistenceErrors.InvalidUnitOfWorkState"/> 结束、不执行处理器：嵌套调用要新建服务作用域，各开自己的工作单元（RFC-0005）
 /// </para>
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
@@ -63,6 +64,13 @@ public sealed class UnitOfWorkMiddleware : IPipelineMiddleware
             // 转为同码的校验结果（HTTP 400，带请求的条数与上限），已做的写入随之回滚。Transaction 之外构造的超限查询仍以异常抛出
             await unitOfWork.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             context.SetOutcome(Error.Validation(PersistenceErrors.TakeExceeded, PersistenceMessages.TakeExceeded, MessageArguments.Of(("take", exception.Take), ("max", EntityQuery.DefaultMaxTake))));
+            return;
+        }
+        catch (EntityFilterException exception)
+        {
+            // 实体过滤器给不出条件（判定依赖的数据读不到等）：既不能当成不受限放行，也不能当成空结果，以过滤器的错误结束调用（ADR-0367）
+            await unitOfWork.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            context.SetOutcome(exception.Error);
             return;
         }
         catch

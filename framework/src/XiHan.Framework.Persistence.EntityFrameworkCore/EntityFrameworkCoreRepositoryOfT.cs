@@ -4,7 +4,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using XiHan.Framework.Domain.Entities;
+using XiHan.Framework.Domain.Specifications;
 using XiHan.Framework.Persistence.Abstractions;
+using XiHan.Framework.Persistence.Abstractions.Filters;
 using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Persistence.Abstractions.Repositories;
 using XiHan.Framework.Persistence.Abstractions.UnitOfWork;
@@ -16,9 +18,12 @@ namespace XiHan.Framework.Persistence.EntityFrameworkCore;
 /// EF Core 仓储
 /// </summary>
 /// <remarks>
-/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即保存（读己之写），按协议维护审计字段、租户与软删除。更新与删除时创建时间、租户与删除标记回到跟踪实例的原值（调用方改了也不生效）。新增撞上主键约束（检查之后别的事务提交了同一标识）时，<c>SaveChanges</c> 已回到自动建的保存点，在同一事务里核对标识确已存在就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或模型里别的唯一索引）时同样在保存点之后核对，按唯一键重复报告；两种情况工作单元随后都只能回滚。批量方法用一次 <c>IN</c> 查询取回目标行、逐项校验后一次 <c>SaveChanges</c>
+/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即保存（读己之写），按协议维护审计字段、租户与软删除。更新与删除时创建时间、租户与删除标记回到跟踪实例的原值（调用方改了也不生效）。新增撞上主键约束（检查之后别的事务提交了同一标识）时，<c>SaveChanges</c> 已回到自动建的保存点，在同一事务里核对标识确已存在就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或模型里别的唯一索引）时同样在保存点之后核对，按唯一键重复报告；两种情况工作单元随后都只能回滚。批量方法用一次 <c>IN</c> 查询取回目标行、逐项校验后一次 <c>SaveChanges</c>。实体过滤器（ADR-0367）在查询上翻译成 SQL，对已跟踪的实体在内存里判定：读取看当前值，写入路径看存储的原值
 /// </remarks>
-internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFrameworkCoreUnitOfWork unitOfWork, TimeProvider timeProvider) : IRepository<TEntity, TKey>
+/// <param name="unitOfWork">本作用域的工作单元</param>
+/// <param name="timeProvider">审计字段使用的时间源</param>
+/// <param name="filters">本作用域的实体过滤器；应用没有登记过滤器时为 <see langword="null"/></param>
+internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFrameworkCoreUnitOfWork unitOfWork, TimeProvider timeProvider, EntityFilters? filters = null) : IRepository<TEntity, TKey>
     where TEntity : class, IEntity<TKey>
     where TKey : notnull, IEquatable<TKey>
 {
@@ -59,13 +64,18 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
     /// </summary>
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
+    /// <summary>
+    /// 本作用域的实体过滤器
+    /// </summary>
+    private readonly EntityFilters? _filters = filters;
+
     /// <inheritdoc />
     public async ValueTask<Maybe<TEntity>> FindAsync(TKey id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
         // DbSet.FindAsync 先查变更跟踪器再查数据库，天然读己之写；可见性在内存里判定，与查询路径的过滤保持一致
         var entity = await Set.FindAsync([id], cancellationToken).ConfigureAwait(false);
-        return entity is not null && IsVisible(entity, includeDeleted: false) ? Maybe.Some(entity) : default;
+        return entity is not null && IsVisible(entity, includeDeleted: false, await FilterAsync(cancellationToken).ConfigureAwait(false)) ? Maybe.Some(entity) : default;
     }
 
     /// <inheritdoc />
@@ -80,10 +90,11 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
 
         var distinct = Distinct(ids);
         var rows = await LoadAsync(distinct, cancellationToken).ConfigureAwait(false);
+        var filter = await FilterAsync(cancellationToken).ConfigureAwait(false);
         var found = new List<TEntity>(distinct.Count);
         foreach (var id in distinct)
         {
-            if (rows.TryGetValue(id, out var entity) && IsVisible(entity, includeDeleted: false))
+            if (rows.TryGetValue(id, out var entity) && IsVisible(entity, includeDeleted: false, filter))
             {
                 found.Add(entity);
             }
@@ -98,7 +109,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         ArgumentNullException.ThrowIfNull(query);
         // 用到了本实现不认识的条件即失败：不读不认识的条件，也不给出放宽了的结果（ADR-0228）
         query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
-        var source = Filtered(query);
+        var source = Filtered(query, await FilterAsync(cancellationToken).ConfigureAwait(false));
         // 第一项排序用 OrderBy，后续用 ThenBy 叠加，保证多级排序按声明顺序翻译成 SQL
         IOrderedQueryable<TEntity>? ordered = null;
         foreach (var ordering in query.Orderings)
@@ -112,12 +123,12 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
     }
 
     /// <inheritdoc />
-    public ValueTask<long> CountAsync(EntityQuery<TEntity> query, CancellationToken cancellationToken)
+    public async ValueTask<long> CountAsync(EntityQuery<TEntity> query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         // 用到了本实现不认识的条件即失败：不读不认识的条件，也不给出放宽了的结果（ADR-0228）
         query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
-        return new ValueTask<long>(Filtered(query).LongCountAsync(cancellationToken));
+        return await Filtered(query, await FilterAsync(cancellationToken).ConfigureAwait(false)).LongCountAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -224,7 +235,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         }
 
         var existing = await Set.FindAsync([entity.Id], cancellationToken).ConfigureAwait(false);
-        if (existing is null || !IsStoredVisible(existing))
+        if (existing is null || !IsStoredVisible(existing, await FilterAsync(cancellationToken).ConfigureAwait(false)))
         {
             return NotFound(entity.Id);
         }
@@ -267,6 +278,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
 
         // 一次 IN 查询把目标行装进跟踪器（已跟踪的按标识解析为同一实例），之后逐项比对并发戳、复制值、刷新审计字段
         var rows = await LoadAsync(Distinct(entities.Select(static e => e.Id)), cancellationToken).ConfigureAwait(false);
+        var filter = await FilterAsync(cancellationToken).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
         var results = new Result[entities.Count];
         var pending = new List<(int Index, TEntity Existing)>(entities.Count);
@@ -274,7 +286,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         {
             var entity = entities[index];
             ArgumentNullException.ThrowIfNull(entity);
-            if (!rows.TryGetValue(entity.Id, out var existing) || !IsStoredVisible(existing))
+            if (!rows.TryGetValue(entity.Id, out var existing) || !IsStoredVisible(existing, filter))
             {
                 results[index] = NotFound(entity.Id);
                 continue;
@@ -323,7 +335,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         }
 
         var existing = await Set.FindAsync([entity.Id], cancellationToken).ConfigureAwait(false);
-        if (existing is null || !IsStoredVisible(existing))
+        if (existing is null || !IsStoredVisible(existing, await FilterAsync(cancellationToken).ConfigureAwait(false)))
         {
             return NotFound(entity.Id);
         }
@@ -360,6 +372,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         }
 
         var rows = await LoadAsync(Distinct(entities.Select(static e => e.Id)), cancellationToken).ConfigureAwait(false);
+        var filter = await FilterAsync(cancellationToken).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
         var results = new Result[entities.Count];
         var pending = new List<(int Index, TEntity Existing)>(entities.Count);
@@ -369,7 +382,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         {
             var entity = entities[index];
             ArgumentNullException.ThrowIfNull(entity);
-            if (!rows.TryGetValue(entity.Id, out var existing) || !IsStoredVisible(existing) || !removed.Add(entity.Id))
+            if (!rows.TryGetValue(entity.Id, out var existing) || !IsStoredVisible(existing, filter) || !removed.Add(entity.Id))
             {
                 results[index] = NotFound(entity.Id);
                 continue;
@@ -683,16 +696,19 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
     /// <summary>
     /// 在可见性过滤之上追加查询自身的过滤规约
     /// </summary>
-    private IQueryable<TEntity> Filtered(EntityQuery<TEntity> query)
+    private IQueryable<TEntity> Filtered(EntityQuery<TEntity> query, ISpecification<TEntity>? filter)
     {
-        var source = Visible(query.IncludeDeleted);
+        var source = Visible(query.IncludeDeleted, filter);
         return query.Filter is null ? source : source.Where(query.Filter.Criteria);
     }
 
     /// <summary>
-    /// 软删除与租户过滤显式施加在查询上，与 <see cref="IsVisible"/> 对跟踪实体的判定一致
+    /// 软删除、租户与实体过滤器的条件显式施加在查询上
     /// </summary>
-    private IQueryable<TEntity> Visible(bool includeDeleted)
+    /// <remarks>
+    /// 与 <see cref="IsVisible"/> 对跟踪实体的判定一致
+    /// </remarks>
+    private IQueryable<TEntity> Visible(bool includeDeleted, ISpecification<TEntity>? filter)
     {
         IQueryable<TEntity> source = Set;
         // 用 EF.Property 按名字访问列，表达式树里不需要把 TEntity 转成接口，任何 Provider 都能翻译
@@ -708,16 +724,16 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
             source = source.Where(e => EF.Property<string>(e, nameof(IMultiTenant.TenantId)) == tenantId);
         }
 
-        return source;
+        return filter is null ? source : source.Where(filter.Criteria);
     }
 
     /// <summary>
-    /// 写入路径上判定跟踪实例对当前调用是否可见：按存储里的租户与删除标记
+    /// 写入路径上判定跟踪实例对当前调用是否可见：按存储里的租户、删除标记与实体过滤器
     /// </summary>
     /// <remarks>
-    /// 跟踪实例可能已被调用方改过（查找拿到的就是它），所以读原值（最近一次读出或保存时的值）而不是当前值；不修改实例
+    /// 跟踪实例可能已被调用方改过（查找拿到的就是它），所以读原值（最近一次读出或保存时的值）而不是当前值；实体过滤器在原值拼出的副本上判定，不修改实例
     /// </remarks>
-    private bool IsStoredVisible(TEntity existing)
+    private bool IsStoredVisible(TEntity existing, ISpecification<TEntity>? filter)
     {
         var entry = Context.Entry(existing);
         if (_isMultiTenant && !string.Equals((string?)entry.Property(nameof(IMultiTenant.TenantId)).OriginalValue, _unitOfWork.TenantId, StringComparison.Ordinal))
@@ -725,12 +741,30 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
             return false;
         }
 
-        return !_isSoftDeletable || entry.Property(nameof(ISoftDeletable.IsDeleted)).OriginalValue is not true;
+        if (_isSoftDeletable && entry.Property(nameof(ISoftDeletable.IsDeleted)).OriginalValue is true)
+        {
+            return false;
+        }
+
+        // 调用方改过跟踪实例（例如把归属改到了范围外）不影响判定：写入能不能做，看的是存储里那一行在不在范围里
+        return filter is null || filter.IsSatisfiedBy((TEntity)entry.OriginalValues.ToObject());
     }
 
     /// <summary>
-    /// 实体是否对当前调用可见：租户必须匹配，且除非显式包含，已软删除的不可见
+    /// 实体是否对当前调用可见
     /// </summary>
-    private bool IsVisible(TEntity entity, bool includeDeleted)
-        => PersistenceConventions.IsVisibleTo(entity, _unitOfWork.TenantId) && (includeDeleted || !PersistenceConventions.IsDeleted(entity));
+    /// <remarks>
+    /// 租户必须匹配，除非显式包含、已软删除的不可见，还要满足实体过滤器；<c>IncludeDeleted</c> 不放开过滤器
+    /// </remarks>
+    private bool IsVisible(TEntity entity, bool includeDeleted, ISpecification<TEntity>? filter)
+        => PersistenceConventions.IsVisibleTo(entity, _unitOfWork.TenantId) && (includeDeleted || !PersistenceConventions.IsDeleted(entity)) && (filter is null || filter.IsSatisfiedBy(entity));
+
+    /// <summary>
+    /// 本实体当前生效的过滤条件
+    /// </summary>
+    /// <remarks>
+    /// 没有登记过滤器或都不限制时为 <see langword="null"/>
+    /// </remarks>
+    private ValueTask<ISpecification<TEntity>?> FilterAsync(CancellationToken cancellationToken)
+        => _filters is null ? ValueTask.FromResult<ISpecification<TEntity>?>(null) : _filters.CriteriaAsync<TEntity>(cancellationToken);
 }

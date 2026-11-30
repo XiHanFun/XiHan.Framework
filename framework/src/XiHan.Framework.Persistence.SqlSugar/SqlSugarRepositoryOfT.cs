@@ -5,7 +5,9 @@ using System.Data.Common;
 using System.Linq.Expressions;
 using SqlSugar;
 using XiHan.Framework.Domain.Entities;
+using XiHan.Framework.Domain.Specifications;
 using XiHan.Framework.Persistence.Abstractions;
+using XiHan.Framework.Persistence.Abstractions.Filters;
 using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Persistence.Abstractions.Repositories;
 using XiHan.Framework.Persistence.Abstractions.UnitOfWork;
@@ -17,32 +19,17 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// SqlSugar 仓储
 /// </summary>
 /// <remarks>
-/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即执行，按协议维护审计字段、租户与软删除。实体落在哪个连接由工作单元的 <see cref="IEntityConnectionSelector"/> 决定（平台目录表走默认连接、租户表走分片连接），本仓储的全部操作都在所选连接上执行。批量方法用一次主键 <c>IN</c> 查询取回目标行、逐项校验后一次 <c>InsertableByObject(list)</c> / <c>UpdateableByObject(list)</c> / <c>DeleteableByObject(list)</c>。SqlSugar 没有变更跟踪：更新与删除先在事务内加行锁取回当前行（<c>TranLock</c>，SQLite 由数据库自身的写锁保证），比对并发戳后把调用方的实例整行写入，其中创建时间、租户与删除标记先换成当前行的值。新增撞上主键约束（检查之后别的事务提交了同一标识）时另开一个不在事务里的连接核对标识确已存在，就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或唯一 <c>[SugarIndex]</c>）时同样另开连接核对，按唯一键重复报告；两种情况工作单元随后都只能回滚（PostgreSQL 系语句失败后事务已中止，不能在原事务里再查）。实体类型没有 <c>new()</c> 约束，所以写入经 SqlSugar 的按对象入口而不是泛型构建器。带 SqlSugar <c>[SplitTable]</c> 的实体自动走分表入口：查询按 <see cref="EntityQuery{T}.TimeRange"/> 限定扫描的表（没有提示就扫全部分表），写入按 <c>[SplitField]</c> 的值落表；分表实体不加行锁，靠并发戳。<see cref="SqlSugarPersistenceOptions.DiffLog"/> 开启的实体，写入（含批量、软删除与分表）带 SqlSugar 差异日志，业务数据为 <see cref="SqlSugarDiffLogData"/>
+/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即执行，按协议维护审计字段、租户与软删除。实体落在哪个连接由工作单元的 <see cref="IEntityConnectionSelector"/> 决定（平台目录表走默认连接、租户表走分片连接），本仓储的全部操作都在所选连接上执行。批量方法用一次主键 <c>IN</c> 查询取回目标行、逐项校验后一次 <c>InsertableByObject(list)</c> / <c>UpdateableByObject(list)</c> / <c>DeleteableByObject(list)</c>。SqlSugar 没有变更跟踪：更新与删除先在事务内加行锁取回当前行（<c>TranLock</c>，SQLite 由数据库自身的写锁保证），比对并发戳后把调用方的实例整行写入，其中创建时间、租户与删除标记先换成当前行的值。新增撞上主键约束（检查之后别的事务提交了同一标识）时另开一个不在事务里的连接核对标识确已存在，就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或唯一 <c>[SugarIndex]</c>）时同样另开连接核对，按唯一键重复报告；两种情况工作单元随后都只能回滚（PostgreSQL 系语句失败后事务已中止，不能在原事务里再查）。实体类型没有 <c>new()</c> 约束，所以写入经 SqlSugar 的按对象入口而不是泛型构建器。带 SqlSugar <c>[SplitTable]</c> 的实体自动走分表入口：查询按 <see cref="EntityQuery{T}.TimeRange"/> 限定扫描的表（没有提示就扫全部分表），写入按 <c>[SplitField]</c> 的值落表；分表实体不加行锁，靠并发戳。<see cref="SqlSugarPersistenceOptions.DiffLog"/> 开启的实体，写入（含批量、软删除与分表）带 SqlSugar 差异日志，业务数据为 <see cref="SqlSugarDiffLogData"/>。实体过滤器（ADR-0367）与软删除、租户条件一起施加在查找、查询、计数与写入路径的取行上，范围外的行视为不存在
 /// </remarks>
 /// <param name="unitOfWork">本作用域的工作单元</param>
 /// <param name="timeProvider">审计字段使用的时间源</param>
 /// <param name="options">Provider 选项；据此决定本实体是否带差异日志</param>
 /// <param name="services">本作用域的服务提供器；随差异日志交给回调</param>
-internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitOfWork, TimeProvider timeProvider, SqlSugarPersistenceOptions options, IServiceProvider services) : IRepository<TEntity, TKey>
+/// <param name="filters">本作用域的实体过滤器；应用没有登记过滤器时为 <see langword="null"/></param>
+internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitOfWork, TimeProvider timeProvider, SqlSugarPersistenceOptions options, IServiceProvider services, EntityFilters? filters = null) : IRepository<TEntity, TKey>
     where TEntity : class, IEntity<TKey>
     where TKey : notnull, IEquatable<TKey>
 {
-    /// <summary>
-    /// 实体是否实现 <see cref="ISoftDeletable"/>
-    /// </summary>
-    /// <remarks>
-    /// 按闭合泛型只判断一次，查询据此决定是否追加删除标记条件
-    /// </remarks>
-    private static readonly bool _isSoftDeletable = typeof(ISoftDeletable).IsAssignableFrom(typeof(TEntity));
-
-    /// <summary>
-    /// 实体是否实现 <see cref="IMultiTenant"/>
-    /// </summary>
-    /// <remarks>
-    /// 按闭合泛型只判断一次，查询据此决定是否追加租户条件
-    /// </remarks>
-    private static readonly bool _isMultiTenant = typeof(IMultiTenant).IsAssignableFrom(typeof(TEntity));
-
     /// <summary>
     /// 实体是否带 SqlSugar <see cref="SplitTableAttribute"/>（分表）
     /// </summary>
@@ -73,6 +60,11 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
     /// <summary>
+    /// 本作用域的实体过滤器
+    /// </summary>
+    private readonly EntityFilters? _filters = filters;
+
+    /// <summary>
     /// 差异日志的业务数据
     /// </summary>
     /// <remarks>
@@ -94,7 +86,8 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     public async ValueTask<Maybe<TEntity>> FindAsync(TKey id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
-        var entity = await Split(Visible(includeDeleted: false).Where(EntityExpressions.IdEquals<TEntity, TKey>(id))).FirstAsync(cancellationToken).ConfigureAwait(false);
+        var criteria = await FilterAsync(cancellationToken).ConfigureAwait(false);
+        var entity = await Split(Visible(includeDeleted: false, criteria).Where(EntityExpressions.IdEquals<TEntity, TKey>(id))).FirstAsync(cancellationToken).ConfigureAwait(false);
         return entity is null ? default : Maybe.Some(entity);
     }
 
@@ -109,7 +102,8 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
         }
 
         var distinct = Distinct(ids);
-        var rows = await Split(Visible(includeDeleted: false).In(distinct)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var criteria = await FilterAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await Split(Visible(includeDeleted: false, criteria).In(distinct)).ToListAsync(cancellationToken).ConfigureAwait(false);
         var byId = rows.ToDictionary(static e => e.Id);
         var found = new List<TEntity>(distinct.Count);
         foreach (var id in distinct)
@@ -129,7 +123,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
         ArgumentNullException.ThrowIfNull(query);
         // 用到了本实现不认识的条件即失败：不读不认识的条件，也不给出放宽了的结果（ADR-0228）
         query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
-        var source = Split(Filtered(query), query.TimeRange);
+        var source = Split(Filtered(query, await FilterAsync(cancellationToken).ConfigureAwait(false)), query.TimeRange);
         // SqlSugar 的 OrderBy 可以叠加，多级排序按声明顺序追加；排序键重新包成不带可空标注的委托类型，表达式体不变
         foreach (var ordering in query.Orderings)
         {
@@ -146,7 +140,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
         ArgumentNullException.ThrowIfNull(query);
         // 用到了本实现不认识的条件即失败：不读不认识的条件，也不给出放宽了的结果（ADR-0228）
         query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
-        return await Split(Filtered(query), query.TimeRange).CountAsync(cancellationToken).ConfigureAwait(false);
+        return await Split(Filtered(query, await FilterAsync(cancellationToken).ConfigureAwait(false)), query.TimeRange).CountAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -258,7 +252,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return rejected;
         }
 
-        var existing = await Locked(q => q.Where(EntityExpressions.IdEquals<TEntity, TKey>(entity.Id))).FirstAsync(cancellationToken).ConfigureAwait(false);
+        var existing = await Locked(q => q.Where(EntityExpressions.IdEquals<TEntity, TKey>(entity.Id)), await FilterAsync(cancellationToken).ConfigureAwait(false)).FirstAsync(cancellationToken).ConfigureAwait(false);
         if (existing is null)
         {
             return NotFound(entity.Id);
@@ -363,7 +357,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return rejected;
         }
 
-        var existing = await Locked(q => q.Where(EntityExpressions.IdEquals<TEntity, TKey>(entity.Id))).FirstAsync(cancellationToken).ConfigureAwait(false);
+        var existing = await Locked(q => q.Where(EntityExpressions.IdEquals<TEntity, TKey>(entity.Id)), await FilterAsync(cancellationToken).ConfigureAwait(false)).FirstAsync(cancellationToken).ConfigureAwait(false);
         if (existing is null)
         {
             return NotFound(entity.Id);
@@ -569,7 +563,8 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// </summary>
     private async Task<Dictionary<TKey, TEntity>> LoadLockedAsync(IReadOnlyList<TEntity> entities, CancellationToken cancellationToken)
     {
-        var rows = await Locked(q => q.In(Distinct(entities.Select(static e => e.Id)))).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var criteria = await FilterAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await Locked(q => q.In(Distinct(entities.Select(static e => e.Id))), criteria).ToListAsync(cancellationToken).ConfigureAwait(false);
         return rows.ToDictionary(static e => e.Id);
     }
 
@@ -590,11 +585,11 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// 写入路径的读取
     /// </summary>
     /// <remarks>
-    /// 在可见行上施加 <paramref name="filter"/> 后加事务内行锁（<c>FOR UPDATE</c> / <c>UPDLOCK</c>），读取与写入之间别人改不了这些行。SQLite 不支持行锁，由其数据库级写锁保证；分表实体的查询是多表 <c>UNION ALL</c>，不能加行锁，靠并发戳
+    /// 在可见行（含满足实体过滤器 <paramref name="criteria"/>）上施加 <paramref name="filter"/> 后加事务内行锁（<c>FOR UPDATE</c> / <c>UPDLOCK</c>），读取与写入之间别人改不了这些行。SQLite 不支持行锁，由其数据库级写锁保证；分表实体的查询是多表 <c>UNION ALL</c>，不能加行锁，靠并发戳
     /// </remarks>
-    private ISugarQueryable<TEntity> Locked(Func<ISugarQueryable<TEntity>, ISugarQueryable<TEntity>> filter)
+    private ISugarQueryable<TEntity> Locked(Func<ISugarQueryable<TEntity>, ISugarQueryable<TEntity>> filter, ISpecification<TEntity>? criteria)
     {
-        var source = Split(filter(Visible(includeDeleted: false)));
+        var source = Split(filter(Visible(includeDeleted: false, criteria)));
         return _isSplitTable || Client.CurrentConnectionConfig.DbType == DbType.Sqlite ? source : source.TranLock(DbLockType.Wait);
     }
 
@@ -769,33 +764,27 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// <remarks>
     /// 规约先经 <see cref="NullableComparisonRewriter"/>，可空值类型与 null 的比较按 <c>IS NULL</c> 语义翻译
     /// </remarks>
-    private ISugarQueryable<TEntity> Filtered(EntityQuery<TEntity> query)
+    private ISugarQueryable<TEntity> Filtered(EntityQuery<TEntity> query, ISpecification<TEntity>? criteria)
     {
-        var source = Visible(query.IncludeDeleted);
+        var source = Visible(query.IncludeDeleted, criteria);
         return query.Filter is null ? source : source.Where(NullableComparisonRewriter.Rewrite(query.Filter.Criteria));
     }
 
     /// <summary>
-    /// 软删除与租户过滤显式施加在查询上，与写入路径对取回行的判定一致
+    /// 软删除、租户与实体过滤器的条件显式施加在查询上
     /// </summary>
     /// <remarks>
-    /// 无租户（null）的调用匹配不到任何多租户实体
+    /// 与写入路径对取回行的判定一致，与直查入口 <see cref="SqlSugarVisibility.VisibleAsync{TEntity}"/> 同一套条件；无租户（null）的调用匹配不到任何多租户实体
     /// </remarks>
-    private ISugarQueryable<TEntity> Visible(bool includeDeleted)
-    {
-        var source = Client.Queryable<TEntity>();
-        if (_isSoftDeletable && !includeDeleted)
-        {
-            source = source.Where(EntityExpressions.NotDeleted<TEntity>());
-        }
+    private ISugarQueryable<TEntity> Visible(bool includeDeleted, ISpecification<TEntity>? criteria)
+        => SqlSugarVisibility.Apply(Client.Queryable<TEntity>(), _unitOfWork.TenantId, includeDeleted, criteria);
 
-        if (_isMultiTenant)
-        {
-            source = _unitOfWork.TenantId is { } tenantId
-                ? source.Where(EntityExpressions.TenantIs<TEntity>(tenantId))
-                : source.Where("1 = 0", (object?)null);
-        }
-
-        return source;
-    }
+    /// <summary>
+    /// 本实体当前生效的过滤条件
+    /// </summary>
+    /// <remarks>
+    /// 没有登记过滤器或都不限制时为 <see langword="null"/>
+    /// </remarks>
+    private ValueTask<ISpecification<TEntity>?> FilterAsync(CancellationToken cancellationToken)
+        => _filters is null ? ValueTask.FromResult<ISpecification<TEntity>?>(null) : _filters.CriteriaAsync<TEntity>(cancellationToken);
 }

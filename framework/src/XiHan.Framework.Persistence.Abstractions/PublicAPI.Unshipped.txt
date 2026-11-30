@@ -52,6 +52,46 @@ XiHan.Framework.Persistence.Abstractions.EntityIndexAttribute.Name.get -> string
 XiHan.Framework.Persistence.Abstractions.EntityIndexAttribute.Name.set -> void
 XiHan.Framework.Persistence.Abstractions.EntityIndexAttribute.Properties.get -> System.Collections.Generic.IReadOnlyList<string!>!
 XiHan.Framework.Persistence.Abstractions.EntityIndexes
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.<Clone>$() -> XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass!
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Deconstruct(out string! Filter, out string! Reason, out XiHan.Framework.Primitives.Maybe<XiHan.Framework.Primitives.InvocationContext!> Invocation) -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.EntityFilterBypass(string! Filter, string! Reason, XiHan.Framework.Primitives.Maybe<XiHan.Framework.Primitives.InvocationContext!> Invocation) -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Equals(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass? other) -> bool
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Filter.get -> string!
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Filter.init -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Invocation.get -> XiHan.Framework.Primitives.Maybe<XiHan.Framework.Primitives.InvocationContext!>
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Invocation.init -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Reason.get -> string!
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Reason.init -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.<Clone>$() -> XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext!
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.Deconstruct(out System.IServiceProvider! Services, out XiHan.Framework.Primitives.Maybe<XiHan.Framework.Primitives.InvocationContext!> Invocation) -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.EntityFilterContext(System.IServiceProvider! Services, XiHan.Framework.Primitives.Maybe<XiHan.Framework.Primitives.InvocationContext!> Invocation) -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.Equals(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext? other) -> bool
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.Invocation.get -> XiHan.Framework.Primitives.Maybe<XiHan.Framework.Primitives.InvocationContext!>
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.Invocation.init -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.Services.get -> System.IServiceProvider!
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.Services.init -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity>
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity>.IsUnrestricted.get -> bool
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity>.MatchesNothing.get -> bool
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity>.Specification.get -> XiHan.Framework.Domain.Specifications.ISpecification<TEntity!>?
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterException
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterException.EntityFilterException(string! filter, XiHan.Framework.Primitives.Error! error) -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterException.Error.get -> XiHan.Framework.Primitives.Error!
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterException.Filter.get -> string!
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterServiceCollectionExtensions
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilters
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilters.CriteriaAsync<TEntity>(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Domain.Specifications.ISpecification<TEntity!>?>
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilters.EntityFilters(System.IServiceProvider! services, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null) -> void
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilters.IsSuspended(string! name) -> bool
+XiHan.Framework.Persistence.Abstractions.Filters.EntityFilters.Suspend(string! name, string! reason) -> System.IDisposable!
+XiHan.Framework.Persistence.Abstractions.Filters.IEntityFilter<TEntity>
+XiHan.Framework.Persistence.Abstractions.Filters.IEntityFilter<TEntity>.Name.get -> string!
+XiHan.Framework.Persistence.Abstractions.Filters.IEntityFilter<TEntity>.ResolveAsync(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity!>!>>
+XiHan.Framework.Persistence.Abstractions.Filters.IEntityFilterBypassObserver
+XiHan.Framework.Persistence.Abstractions.Filters.IEntityFilterBypassObserver.OnSuspended(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass! bypass) -> void
 XiHan.Framework.Persistence.Abstractions.Identifiers.FixedWorkerIdSource
 XiHan.Framework.Persistence.Abstractions.Identifiers.FixedWorkerIdSource.Current.get -> XiHan.Framework.Primitives.Maybe<int>
 XiHan.Framework.Persistence.Abstractions.Identifiers.FixedWorkerIdSource.FixedWorkerIdSource(int workerId) -> void
@@ -396,6 +436,12 @@ override XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceDefiniti
 override XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceOptions.Equals(object? obj) -> bool
 override XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceOptions.GetHashCode() -> int
 override XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceOptions.ToString() -> string!
+override XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.Equals(object? obj) -> bool
+override XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.GetHashCode() -> int
+override XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.ToString() -> string!
+override XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.Equals(object? obj) -> bool
+override XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.GetHashCode() -> int
+override XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.ToString() -> string!
 override XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeId.GetHashCode() -> int
 override XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeOptions.Equals(object? obj) -> bool
 override XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeOptions.GetHashCode() -> int
@@ -441,6 +487,16 @@ static XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceOptions.op
 static XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceServiceCollectionExtensions.AddDataSourceProvider<TProvider>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceServiceCollectionExtensions.AddDataSourceRegistry(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static XiHan.Framework.Persistence.Abstractions.EntityIndexes.Resolve(System.Type! entityType, string! table) -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Persistence.Abstractions.EntityIndex!>!
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.operator !=(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass? left, XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass? right) -> bool
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass.operator ==(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass? left, XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterBypass? right) -> bool
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.operator !=(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext? left, XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext? right) -> bool
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext.operator ==(XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext? left, XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterContext? right) -> bool
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria.Nothing<TEntity>() -> XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity!>!
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria.Unrestricted<TEntity>() -> XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity!>!
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria.Where<TEntity>(System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria) -> XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity!>!
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria.Where<TEntity>(XiHan.Framework.Domain.Specifications.ISpecification<TEntity!>! specification) -> XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterCriteria<TEntity!>!
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterServiceCollectionExtensions.AddEntityFilter<TEntity, TFilter>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static XiHan.Framework.Persistence.Abstractions.Filters.EntityFilterServiceCollectionExtensions.AddEntityFilterBypassObserver<TObserver>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeId.Compose(long timestamp, int workerId, int sequence) -> long
 static XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeId.Parse(long value, System.DateTimeOffset epoch) -> XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeId
 static XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeId.operator !=(XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeId left, XiHan.Framework.Persistence.Abstractions.Identifiers.SnowflakeId right) -> bool

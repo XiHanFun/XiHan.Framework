@@ -9,6 +9,7 @@ using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Kernel.Operations;
 using XiHan.Framework.Kernel.Pipeline;
 using XiHan.Framework.Persistence.Abstractions;
+using XiHan.Framework.Persistence.Abstractions.Filters;
 using XiHan.Framework.Persistence.Abstractions.Identifiers;
 using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Persistence.Abstractions.Repositories;
@@ -817,6 +818,174 @@ public abstract class RepositoryConformance
         var write = await Assert.ThrowsAsync<FrameworkException>(async () => await detached.AddRangeAsync([new ConformanceOrder { Id = Guid.CreateVersion7() }], CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
         Assert.Equal(PersistenceErrors.NoActiveUnitOfWork, read.Code);
         Assert.Equal(PersistenceErrors.NoActiveUnitOfWork, write.Code);
+    }
+
+    /// <summary>
+    /// 用例 33：实体过滤器限制查找、批量查找、列表与计数
+    /// </summary>
+    /// <remarks>
+    /// 范围外的行读不到，<c>IncludeDeleted</c> 不放开过滤器，不匹配任何行时什么都看不到（ADR-0367）
+    /// </remarks>
+    [Fact]
+    public async Task EntityFilter_RestrictsFindListAndCount()
+    {
+        var settings = new ConformanceFilterSettings();
+        await using var host = await StartAsync(services => AddFilters(services, settings)).ConfigureAwait(false);
+        var (small, large) = await SeedFilteredAsync(host).ConfigureAwait(false);
+
+        settings.Amount = ConformanceFilterMode.MaxAmount;
+        settings.MaxAmount = 10;
+        Assert.True((await FindAsync<ConformanceOrder, Guid>(host, small).ConfigureAwait(false)).HasValue);
+        Assert.False((await FindAsync<ConformanceOrder, Guid>(host, large).ConfigureAwait(false)).HasValue);
+        Assert.Equal([small], (await FindManyAsync<ConformanceOrder, Guid>(host, [large, small]).ConfigureAwait(false)).Select(static o => o.Id));
+        Assert.Equal([small], (await ListAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false)).Select(static o => o.Id));
+        Assert.Equal(1, await CountAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
+        Assert.Equal(1, await CountAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>() with { IncludeDeleted = true }).ConfigureAwait(false));
+
+        settings.Amount = ConformanceFilterMode.Nothing;
+        Assert.False((await FindAsync<ConformanceOrder, Guid>(host, small).ConfigureAwait(false)).HasValue);
+        Assert.Equal(0, await CountAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
+
+        // 没有过滤器的实体不受影响
+        settings.Amount = ConformanceFilterMode.Unrestricted;
+        Assert.Equal(2, await CountAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// 用例 34：范围外的行更新与删除返回不存在、存储不变
+    /// </summary>
+    /// <remarks>
+    /// 单条与批量都是；范围内的照常写入（ADR-0367）
+    /// </remarks>
+    [Fact]
+    public async Task EntityFilter_HidesRowsFromUpdateAndRemove()
+    {
+        var settings = new ConformanceFilterSettings();
+        await using var host = await StartAsync(services => AddFilters(services, settings)).ConfigureAwait(false);
+        var (small, large) = await SeedFilteredAsync(host).ConfigureAwait(false);
+        var stored = (await FindAsync<ConformanceOrder, Guid>(host, large).ConfigureAwait(false)).ValueOrThrow();
+
+        settings.Amount = ConformanceFilterMode.MaxAmount;
+        settings.MaxAmount = 10;
+        var updated = await RunAsync(host, async context => await Repository<ConformanceOrder, Guid>(context).UpdateAsync(new ConformanceOrder { Id = large, Name = "changed", Amount = 1, ConcurrencyStamp = stored.ConcurrencyStamp }, context.CancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+        Assert.Equal(PersistenceErrors.NotFound, updated.Error?.Code);
+        var removed = await RunAsync(host, async context => await Repository<ConformanceOrder, Guid>(context).RemoveAsync(stored, context.CancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+        Assert.Equal(PersistenceErrors.NotFound, removed.Error?.Code);
+
+        IReadOnlyList<Result> batch = [];
+        await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            var visible = (await repository.FindAsync(small, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            batch = await repository.RemoveRangeAsync([visible, stored], context.CancellationToken).ConfigureAwait(false);
+            return Result.Success();
+        }).ConfigureAwait(false);
+        Assert.True(batch[0].IsSuccess, batch[0].ToString());
+        Assert.Equal(PersistenceErrors.NotFound, batch[1].Error?.Code);
+
+        settings.Amount = ConformanceFilterMode.Unrestricted;
+        var after = (await FindAsync<ConformanceOrder, Guid>(host, large).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(("large", 50, stored.ConcurrencyStamp), (after.Name, after.Amount, after.ConcurrencyStamp));
+        Assert.False((await FindAsync<ConformanceOrder, Guid>(host, small).ConfigureAwait(false)).HasValue);
+    }
+
+    /// <summary>
+    /// 用例 35：多个过滤器取与，按名暂停后看得到、释放后恢复并通知观察者
+    /// </summary>
+    /// <remarks>
+    /// 暂停要带原因，空白原因是编程错误（ADR-0367）
+    /// </remarks>
+    [Fact]
+    public async Task EntityFilters_Combine_AndCanBeSuspendedWithAReason()
+    {
+        var settings = new ConformanceFilterSettings { Amount = ConformanceFilterMode.MaxAmount, MaxAmount = 10, HideNamedHidden = true };
+        var log = new System.Collections.Concurrent.ConcurrentQueue<EntityFilterBypass>();
+        await using var host = await StartAsync(services =>
+        {
+            AddFilters(services, settings);
+            services.AddSingleton(log);
+            services.AddEntityFilterBypassObserver<RecordingBypassObserver>();
+        }).ConfigureAwait(false);
+        settings.Amount = ConformanceFilterMode.Unrestricted;
+        settings.HideNamedHidden = false;
+        (await RunAsync(host, async context => Fold(await Repository<ConformanceOrder, Guid>(context).AddRangeAsync(
+            [new ConformanceOrder { Id = Guid.CreateVersion7(), Name = "hidden", Amount = 5 }, new ConformanceOrder { Id = Guid.CreateVersion7(), Name = "shown", Amount = 5 }, new ConformanceOrder { Id = Guid.CreateVersion7(), Name = "shown", Amount = 50 }],
+            context.CancellationToken).ConfigureAwait(false))).ConfigureAwait(false)).ThrowIfFailure();
+        settings.Amount = ConformanceFilterMode.MaxAmount;
+        settings.HideNamedHidden = true;
+
+        // 两个过滤器取与：只剩金额小且不叫 hidden 的那一行
+        Assert.Equal(1, await CountAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
+
+        long during = -1;
+        long afterResume = -1;
+        (await RunAsync(host, async context =>
+        {
+            var filters = context.Services.GetRequiredService<EntityFilters>();
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            using (filters.Suspend(ConformanceAmountFilter.FilterName, "conformance: export every order"))
+            {
+                Assert.True(filters.IsSuspended(ConformanceAmountFilter.FilterName));
+                during = await repository.CountAsync(EntityQuery.All<ConformanceOrder>(), context.CancellationToken).ConfigureAwait(false);
+            }
+
+            afterResume = await repository.CountAsync(EntityQuery.All<ConformanceOrder>(), context.CancellationToken).ConfigureAwait(false);
+            Assert.Throws<ArgumentException>(() => filters.Suspend(ConformanceAmountFilter.FilterName, " "));
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+
+        Assert.Equal(2, during);
+        Assert.Equal(1, afterResume);
+        var bypass = Assert.Single(log);
+        Assert.Equal((ConformanceAmountFilter.FilterName, "conformance: export every order"), (bypass.Filter, bypass.Reason));
+        Assert.True(bypass.Invocation.HasValue);
+    }
+
+    /// <summary>
+    /// 用例 36：过滤器返回失败时调用以它的错误结束、写入回滚
+    /// </summary>
+    /// <remarks>
+    /// 既不当作不受限，也不当作空结果（ADR-0367）
+    /// </remarks>
+    [Fact]
+    public async Task EntityFilterFailure_EndsTheInvocation_AndRollsBack()
+    {
+        var settings = new ConformanceFilterSettings();
+        await using var host = await StartAsync(services => AddFilters(services, settings)).ConfigureAwait(false);
+        settings.Amount = ConformanceFilterMode.Fail;
+        var failed = await RunAsync(host, async context =>
+        {
+            (await Repository<ConformanceItem, int>(context).AddAsync(new ConformanceItem { Id = 36, Label = "written first" }, context.CancellationToken).ConfigureAwait(false)).ThrowIfFailure();
+            await Repository<ConformanceOrder, Guid>(context).CountAsync(EntityQuery.All<ConformanceOrder>(), context.CancellationToken).ConfigureAwait(false);
+            return Result.Success();
+        }).ConfigureAwait(false);
+
+        Assert.Equal(ConformanceAmountFilter.FailureCode, failed.Error?.Code);
+        settings.Amount = ConformanceFilterMode.Unrestricted;
+        Assert.False((await FindAsync<ConformanceItem, int>(host, 36).ConfigureAwait(false)).HasValue);
+    }
+
+    /// <summary>
+    /// 给订单登记两个套件过滤器，开关是给定的单例
+    /// </summary>
+    private static void AddFilters(IServiceCollection services, ConformanceFilterSettings settings)
+    {
+        services.AddSingleton(settings);
+        services.AddEntityFilter<ConformanceOrder, ConformanceAmountFilter>();
+        services.AddEntityFilter<ConformanceOrder, ConformanceNameFilter>();
+    }
+
+    /// <summary>
+    /// 不受限时写入金额 5 与 50 的两张订单
+    /// </summary>
+    private static async Task<(Guid Small, Guid Large)> SeedFilteredAsync(TestHost host)
+    {
+        var small = Guid.CreateVersion7();
+        var large = Guid.CreateVersion7();
+        (await RunAsync(host, async context => Fold(await Repository<ConformanceOrder, Guid>(context).AddRangeAsync(
+            [new ConformanceOrder { Id = small, Name = "small", Amount = 5 }, new ConformanceOrder { Id = large, Name = "large", Amount = 50 }],
+            context.CancellationToken).ConfigureAwait(false))).ConfigureAwait(false)).ThrowIfFailure();
+        return (small, large);
     }
 
     /// <summary>

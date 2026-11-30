@@ -1,0 +1,86 @@
+// Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
+// See the LICENSE file in the project root for full license text.
+
+using SqlSugar;
+using XiHan.Framework.Domain.Entities;
+using XiHan.Framework.Domain.Specifications;
+using XiHan.Framework.Persistence.Abstractions;
+using XiHan.Framework.Persistence.Abstractions.Filters;
+using XiHan.Framework.Persistence.Abstractions.UnitOfWork;
+using XiHan.Framework.Primitives;
+
+namespace XiHan.Framework.Persistence.SqlSugar;
+
+/// <summary>
+/// 与仓储同一套可见性条件的直查入口
+/// </summary>
+/// <remarks>
+/// 绕开仓储直接用 SqlSugar 分页、投影、联表时从这里起手：按实体落点选连接，加上软删除、当前租户与实体过滤器的条件（RFC-0005「实体过滤器」第 6 条，ADR-0367）。没有当前租户时多租户实体一行都查不到，与仓储同一规则
+/// </remarks>
+[ApiLevel(Stability.Preview, "5.0")]
+public static class SqlSugarVisibility
+{
+    /// <summary>
+    /// 在实体所在的连接上起一个只看可见行的查询
+    /// </summary>
+    /// <remarks>
+    /// 工作单元必须是活动的；实体过滤器给不出条件时抛出 <see cref="EntityFilterException"/>
+    /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="unitOfWork">本作用域的工作单元</param>
+    /// <param name="filters">本作用域的实体过滤器；应用没有登记过滤器时为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    public static async ValueTask<ISugarQueryable<TEntity>> VisibleAsync<TEntity>(this SqlSugarUnitOfWork unitOfWork, EntityFilters? filters, CancellationToken cancellationToken)
+        where TEntity : class, new()
+    {
+        ArgumentNullException.ThrowIfNull(unitOfWork);
+        if (unitOfWork.State != UnitOfWorkState.Active)
+        {
+            throw new FrameworkException(PersistenceErrors.NoActiveUnitOfWork, $"The unit of work is in state '{unitOfWork.State}'; queries must run within the Transaction stage.");
+        }
+
+        var criteria = filters is null ? null : await filters.CriteriaAsync<TEntity>(cancellationToken).ConfigureAwait(false);
+        return Apply(unitOfWork.ConnectionFor(typeof(TEntity)).Queryable<TEntity>(), unitOfWork.TenantId, includeDeleted: false, criteria);
+    }
+
+    /// <summary>
+    /// 给查询加上软删除、租户与实体过滤器的条件
+    /// </summary>
+    /// <remarks>
+    /// 仓储与直查入口共用；过滤器的规约先经 <see cref="NullableComparisonRewriter"/>，可空值类型与 null 的比较按存在性翻译。<paramref name="includeDeleted"/> 只放开软删除，不放开过滤器
+    /// </remarks>
+    internal static ISugarQueryable<TEntity> Apply<TEntity>(ISugarQueryable<TEntity> source, string? tenantId, bool includeDeleted, ISpecification<TEntity>? criteria)
+        where TEntity : class
+    {
+        if (Protocols<TEntity>.IsSoftDeletable && !includeDeleted)
+        {
+            source = source.Where(EntityExpressions.NotDeleted<TEntity>());
+        }
+
+        if (Protocols<TEntity>.IsMultiTenant)
+        {
+            // 无租户（null）的调用匹配不到任何多租户实体
+            source = tenantId is not null
+                ? source.Where(EntityExpressions.TenantIs<TEntity>(tenantId))
+                : source.Where("1 = 0", (object?)null);
+        }
+
+        return criteria is null ? source : source.Where(NullableComparisonRewriter.Rewrite(criteria.Criteria));
+    }
+
+    /// <summary>
+    /// 实体实现的领域协议，按闭合泛型只判断一次
+    /// </summary>
+    private static class Protocols<TEntity>
+    {
+        /// <summary>
+        /// 是否实现 <see cref="ISoftDeletable"/>
+        /// </summary>
+        public static readonly bool IsSoftDeletable = typeof(ISoftDeletable).IsAssignableFrom(typeof(TEntity));
+
+        /// <summary>
+        /// 是否实现 <see cref="IMultiTenant"/>
+        /// </summary>
+        public static readonly bool IsMultiTenant = typeof(IMultiTenant).IsAssignableFrom(typeof(TEntity));
+    }
+}

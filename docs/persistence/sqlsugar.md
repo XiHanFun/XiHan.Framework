@@ -82,6 +82,21 @@ builder.AddXiHan(x => x.UseStandardProfile().UseFeature(new SqlSugarPersistenceF
 
 软删除与租户过滤以表达式显式施加在每个查询上，不用 SqlSugar 的全局过滤器。列与索引的通用规则见[建表约定与索引](/persistence/schema)，逐项约定与各数据库上的差异见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#行为与限制)。
 
+## 直查入口
+
+分页、投影、联表要直接用 SqlSugar 时，从 `VisibleAsync` 起手，拿到的查询与仓储同一套可见性条件：按实体落点选好连接，加上软删除、当前租户与[实体过滤器](/persistence/repositories#实体过滤器)的条件。
+
+```csharp
+var unitOfWork = context.Services.GetRequiredService<SqlSugarUnitOfWork>();
+var filters = context.Services.GetService<EntityFilters>();
+var page = await (await unitOfWork.VisibleAsync<Order>(filters, ct))
+    .Where(o => o.Status == OrderStatus.Open)
+    .OrderByDescending(o => o.CreatedAt)
+    .ToPageListAsync(1, 20);
+```
+
+工作单元不活动时抛出 `PERSISTENCE_UNAVAILABLE_001`；没有当前租户时多租户实体一行都查不到。
+
 ## 建表：InitTables
 
 `XiHan:Persistence:SqlSugar:InitTables` 为 `true` 时，启动按已登记的实体建缺表、加缺列，每种实体建在它落的连接上（启动时没有分片，租户实体建在默认连接），软删除实体的部分唯一索引随之建出。删列、改名、改类型不在范围内，生产库的结构演进走迁移脚本。应用自己建表（租户独立库、迁移工具）要调 `SqlSugarConventions.InitTables(client, entityTypes)`，直接调 `CodeFirst.InitTables` 建不出部分唯一索引。给已有行的表加非可空列、索引重名、表里已有重复数据与不支持部分唯一索引的数据库这些边界见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#建表与索引)。

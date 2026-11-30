@@ -86,6 +86,10 @@ XiHan.Framework.Persistence.Conformance.RepositoryConformance.Clock.get -> XiHan
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConcurrentAdds_OfSameId_OneSucceeds_OtherReturnsDuplicate() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.DomainEvents_AreDispatchedOnCommit_AndCleared() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.DomainEvents_DispatchFailureRollsBack_AndMissingDispatcherIsRejected() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.EntityFilterFailure_EndsTheInvocation_AndRollsBack() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.EntityFilter_HidesRowsFromUpdateAndRemove() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.EntityFilter_RestrictsFindListAndCount() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.EntityFilters_Combine_AndCanBeSuspendedWithAReason() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Exception_RollsBack_AndBecomesUnexpectedOutcome() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.FailureOutcome_RollsBack() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.HasTransaction_InAUnitOfWorkBoundToANamedConnection_ReportsOnlyThatConnection() -> System.Threading.Tasks.Task!

@@ -365,3 +365,4 @@
 | [0363](0363-为运行期加载的插件预先订阅主题.md) | 应用在配置阶段为运行期才加载的插件预先订阅（主题，方式）（`AddOutOfProcessPluginSubscription` / `AddWasmPluginSubscription`）；运行期登记的插件里宿主没订阅的记警告、加载照常；`PluginStatus` 带上握手声明的订阅 | 已采纳 |
 | [0364](0364-SqlSugar的PostgreSQL连接固定会话时区UTC.md) | SqlSugar 的 PostgreSQL 连接固定会话时区 UTC：约定在连接串写 Npgsql 的 `Timezone=UTC`，时刻按 UTC 写成的 `timestamp` 参数不再被服务器按当地时区换算（会话时区随服务器缺省时，非 UTC 的库存下的时刻早了时区偏移，30 分钟的模仿会话一建出就过期）；连接串写成别的时区装配即失败 | 已采纳 |
 | [0365](0365-敏感操作的二次验证.md) | 敏感操作的二次验证：`[Operation]` 与契约增加 `StepUpMaxAge`（秒），Authorize 阶段在权限之后按 `auth_time` 判定，带 `act` 的模仿身份一律不满足（`SECURITY_DENIED_008`），不满足为 `SECURITY_DENIED_007`、HTTP 401 带 RFC 9470 的质询、gRPC `Unauthenticated`；OpenAPI 带 `x-xihan-step-up-max-age`，负数报 `XHG007` | 已采纳 |
+| [0367](0367-实体过滤器.md) | 实体过滤器：应用按实体登记 `IEntityFilter<TEntity>`（作用域服务，每个作用域解析一次），三家仓储的查找、列表、计数与更新、删除取行时施加，范围外的行视为不存在；过滤器失败时调用以它的错误结束；`EntityFilters.Suspend(name, reason)` 按名暂停、记日志并通知观察者；SqlSugar 直查入口 `VisibleAsync<TEntity>` 施加同一组条件 | 已采纳 |
