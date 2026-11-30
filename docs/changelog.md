@@ -6,6 +6,7 @@
 
 ::: warning 升级须知
 - 被限流的 HTTP 调用改为 429（以前 503）：按 503 识别限流的网关、监控与客户端改看 429 或 `Retry-After`
+- SqlSugar 的 PostgreSQL 连接会话时区固定为 UTC：连接串里写了 `Timezone` 或 `-c TimeZone` 为别的时区的，装配即失败，删掉或改成 `UTC`；原生 SQL 里按会话时区切日的（`now()::date`、`date_trunc` 等）改写 `AT TIME ZONE`
 :::
 
 ### 内核与原语
@@ -31,6 +32,7 @@
 
 ### 持久化与消息
 
+- **修复** SqlSugar 的 PostgreSQL 连接在连接串写上 `Timezone=UTC`，会话时区固定为 UTC：以前随服务器缺省，库装在非 UTC 时区的系统上时 `DateTimeOffset` 存下的时刻早了这个时区的偏移，读回的时间对不上、短时效的会话与令牌一建出就过期（ADR-0364）
 - **修复** 雪花机器位的续约周期里漏出不是停止引起的取消时，续约循环不再悄悄停掉（ADR-0354）
 
 ### 调度

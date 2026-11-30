@@ -77,7 +77,7 @@ builder.AddXiHan(x => x.UseStandardProfile().UseFeature(new SqlSugarPersistenceF
 - `DateTimeOffset` 经转换器按 UTC 时刻往返；可空类型的列可空；没有公开 setter 的属性与集合属性不映射。
 - `[EntityIndex]` 经表服务回调转成 `SugarIndexAttribute`；软删除实体的唯一索引由 `InitTables` 建表后补建成部分唯一索引（MySQL 与 Oracle 上是函数索引，ADR-0249）。
 - 字符串的 `Contains` / `StartsWith` / `EndsWith` 以同名外部函数接管翻译，按字面匹配，直接用施加了约定的客户端写的查询也一样；要通配用 `SqlFunc.Like`。
-- PostgreSQL 连接串的启动参数追加 `standard_conforming_strings=on`，见下文。
+- PostgreSQL 连接串的启动参数追加 `standard_conforming_strings=on`、会话时区固定为 UTC，见下文。
 - 实体映射按数据库类型分开缓存：`ConfigId` 相同、库类型不同的连接（如不同库类型的租户分片都是 `shard`）各用各的列定义（ADR-0248）。
 
 软删除与租户过滤以表达式显式施加在每个查询上，不用 SqlSugar 的全局过滤器。列与索引的通用规则见[建表约定与索引](/persistence/schema)，逐项约定与各数据库上的差异见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#行为与限制)。
@@ -204,6 +204,10 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 ### standard_conforming_strings
 
 SqlSugar 在多行插入、批量更新、按实体删除、`In`、集合 `Contains` 里内联的字符串字面量只在 `standard_conforming_strings = on` 时正确；库或角色设成 off 时含反斜杠的值会让语句报错或被静默改掉，按主键的更新、删除与查找静默漏行。`SqlSugarConventions.Apply` 在连接串（含从库）的启动参数 `Options` 追加 `-c standard_conforming_strings=on`，服务器在建连时施加它，优先于库与角色的缺省值；连接串已显式写成别的值时 `Apply` 抛 `ArgumentException`。经这个配置的全部连接（含应用的原生 SQL）都是 on，原生 SQL 里要转义用 `E'…'`。PgBouncer 要能透传启动参数的版本；运行时数据源不加这个参数。
+
+### 会话时区
+
+时刻一律按 UTC 写入：`DateTimeOffset` 写成 UTC 日期时间参数，legacy 时间戳模式下是不带时区的 `timestamp`，写进 `timestamptz` 列与同它比较时服务器按会话的 `TimeZone` 解释。会话时区缺省取服务器的 `timezone`，库装在非 UTC 时区的系统上时会是当地时区，存下的时刻就早了这个时区的偏移。所以 `SqlSugarConventions.Apply` 在连接串（含从库）写上 Npgsql 的 `Timezone=UTC`（同时不再取 `PGTZ` 环境变量），会话从建立起就是 UTC，与服务器装在哪个时区无关；连接串已把 `Timezone` 或启动参数里的 `TimeZone` 写成 UTC 以外的时区时 `Apply` 抛 `ArgumentException`。原生 SQL 里的 `now()::date`、`date_trunc`、`extract` 随之按 UTC 计算，要按某个时区切日的写 `AT TIME ZONE`（ADR-0364）。
 
 ### 时间戳的 Kind
 

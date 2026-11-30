@@ -11,7 +11,7 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// <see cref="DateTimeOffset"/> 列的值转换
 /// </summary>
 /// <remarks>
-/// 写入时取 UTC 时刻存成不带偏移的日期时间，读取时按 UTC 还原，保证时刻在各数据库上一致。SqlSugar 默认把 <see cref="DateTimeOffset"/> 当本地时间往返，跨时区会改变时刻；由 <see cref="SqlSugarConventions"/> 登记到每个此类型的列
+/// 写入时取 UTC 时刻存成不带偏移的日期时间，读取时按 UTC 还原，保证时刻在各数据库上一致。不带偏移的值进库后也按 UTC 解释：PostgreSQL 把它换算成 <c>timestamptz</c> 时用会话时区，约定把会话时区固定为 UTC（ADR-0364），其余库的日期时间列不带时区、原样存取。SqlSugar 默认把 <see cref="DateTimeOffset"/> 当本地时间往返，跨时区会改变时刻；由 <see cref="SqlSugarConventions"/> 登记到每个此类型的列
 /// </remarks>
 internal class DateTimeOffsetConverter : ISugarDataConverter
 {
