@@ -54,6 +54,7 @@ internal static class PluginMetadata
     /// </summary>
     /// <remarks>
     /// traceparent 与消息信封同一取法（<see cref="InvocationContextExtensions.OutgoingTraceParent"/>）：以前标志写死为 <c>01</c>，上游「不采样」传不到插件（ADR-0235）。
+    /// 租户写这次调用的租户（<see cref="TenantOf"/>），主体写 <see cref="PrincipalOf"/>（<c>invocation.md</c> §2，ADR-0362）。
     /// 已登记键的值有孤立的代理项时抛出 <see cref="ArgumentException"/>，不交给载体宽松地写成 U+FFFD（ADR-0334）：调用方先经 <see cref="Check"/> 以结果返回，走到这里是编程错误
     /// </remarks>
     /// <exception cref="ArgumentException">已登记键的值有孤立的代理项</exception>
@@ -85,6 +86,12 @@ internal static class PluginMetadata
             metadata.Baggage.Remove(BaggageKeys.Tenant);
         }
 
+        // 主体与信封补齐的取法相同：协议入站不收这个键、认证也不回写，只复制 Baggage 时认证过的调用到了插件不带主体
+        if (PrincipalOf(context) is { } principal)
+        {
+            metadata.Baggage[BaggageKeys.Principal] = principal;
+        }
+
         // 写出的一侧最后一道：协议的字符串要编成 UTF-8，孤立的代理项编不成，宽松的编码换成 U+FFFD 之后两个不同的值到了插件是同一个
         foreach (var (key, value) in metadata.Baggage)
         {
@@ -112,6 +119,24 @@ internal static class PluginMetadata
         }
 
         return !context.IsTenantResolved() && context.TryGetBaggage(BaggageKeys.Tenant, out var carried) ? carried : null;
+    }
+
+    /// <summary>
+    /// 宿主随这次调用交给插件的主体
+    /// </summary>
+    /// <remarks>
+    /// <c>spec/plugin/invocation.md</c> §2（ADR-0362）：安全上下文的主体已认证时取它的 ID；没有认证时取调用携带的 Baggage（协议入站不收这个键，携带的来自宿主自己，如投递的信封），都没有时为 <see langword="null"/>
+    /// </remarks>
+    public static string? PrincipalOf(InvocationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var principal = context.GetSecurity().Principal;
+        if (principal.IsAuthenticated)
+        {
+            return principal.Id;
+        }
+
+        return context.TryGetBaggage(BaggageKeys.Principal, out var carried) ? carried : null;
     }
 
     /// <summary>

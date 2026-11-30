@@ -23,6 +23,7 @@
 
 ### 宿主、协议与插件
 
+- **修复** 宿主调用插件时元数据里的 `xihan.principal` 取认证过的主体 ID：以前只复制 Baggage，经 HTTP、gRPC、MCP 认证的调用到了插件不带主体，插件不知道调用方是谁；进程外与 Wasm 插件都是（ADR-0362）
 - **调整** 限流（`KERNEL_UNAVAILABLE_002`）的 HTTP 状态码由 503 改为 429；429 与 503 的错误详情带 `retryAfter` 时写 `Retry-After` 头，熔断也带上了（ADR-0360）
 - **修复** ASP.NET Core 宿主幂等回放的响应写不出时回 `KERNEL_UNEXPECTED_001` 的 Problem Details 并记一条 Error 日志，异常不再抛给 ASP.NET Core（ADR-0357）
 

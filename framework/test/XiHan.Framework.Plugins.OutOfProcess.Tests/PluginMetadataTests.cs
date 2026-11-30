@@ -7,6 +7,7 @@ using Microsoft.Extensions.Time.Testing;
 using XiHan.Framework.Kernel.Diagnostics;
 using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Kernel.Pipeline;
+using XiHan.Framework.Kernel.Security;
 using XiHan.Framework.Plugins.Protocol;
 using XiHan.Framework.Plugins.Protocol.Handshake;
 using XiHan.Framework.Plugins.Protocol.V1;
@@ -90,6 +91,27 @@ public sealed class PluginMetadataTests
         var written = PluginMetadata.FromContext(unregistered);
         Assert.Equal("k😀", written.Baggage[BaggageKeys.IdempotencyKey]);
         Assert.False(written.Baggage.ContainsKey("xihan.local-note"));
+    }
+
+    [Fact]
+    public void FromContext_WritesTheAuthenticatedPrincipal_OtherwiseTheCarriedOne()
+    {
+        // invocation.md §2（ADR-0362）：修之前只复制 Baggage，经 HTTP 认证的调用到了插件不带主体
+        var services = new ServiceCollection().BuildServiceProvider();
+        var authenticated = App.CreateContext(services, new InvocationContextOptions(), CancellationToken.None);
+        authenticated.SetSecurity(new SecurityContext { Principal = new Principal("alice", "Bearer"), Tenant = null });
+        Assert.Equal("alice", PluginMetadata.FromContext(authenticated).Baggage[BaggageKeys.Principal]);
+
+        // 认证过的主体优先于携带的值
+        var both = App.CreateContext(services, new InvocationContextOptions { Baggage = new Dictionary<string, string> { [BaggageKeys.Principal] = "bob" } }, CancellationToken.None);
+        both.SetSecurity(new SecurityContext { Principal = new Principal("alice", "Bearer"), Tenant = null });
+        Assert.Equal("alice", PluginMetadata.FromContext(both).Baggage[BaggageKeys.Principal]);
+
+        // 没有认证时原样传递携带的值（如投递的信封带来的发起者），都没有就不带
+        var carried = App.CreateContext(services, new InvocationContextOptions { Baggage = new Dictionary<string, string> { [BaggageKeys.Principal] = "bob" } }, CancellationToken.None);
+        Assert.Equal("bob", PluginMetadata.FromContext(carried).Baggage[BaggageKeys.Principal]);
+        var anonymous = App.CreateContext(services, new InvocationContextOptions(), CancellationToken.None);
+        Assert.False(PluginMetadata.FromContext(anonymous).Baggage.ContainsKey(BaggageKeys.Principal));
     }
 
     [Fact]

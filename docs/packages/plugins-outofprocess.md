@@ -19,7 +19,7 @@
 
 回调服务器的端点在创建宿主时选定：Windows 上是只允许当前用户的命名管道加回环 TCP，其他系统是私有目录里的 Unix 域套接字加回环 TCP（临时目录的路径含空白或 `;` 时只有回环 TCP），回环 TCP 的端口由系统分配并在此刻占住；端点按这个偏好以 `;` 分隔写进插件的 `XIHAN_PLUGIN_HOST_ADDRESS`，插件取第一个自己能连的（ADR-0237）。启动阶段让回调服务器在这些端点上监听，再启动 `onStartup` 的插件：`Configure`（下发配置节 JSON、权限、绑定与工作目录）→ `Start` → 健康监视。懒激活的插件在握手后停止进程，首次调用或投递时再启动。停止阶段按与登记相反的顺序停止全部插件，再关闭回调服务器。
 
-运行期每次调用带 `traceparent`、截止时间与已登记的 Baggage；每次调用插件的操作、向插件投递事件各记一条 `xihan.plugin.invoke` Span（内核 `xihan.invoke` 的子 Span，带 `xihan.plugin.id`，操作调用另带 `xihan.operation`），写给插件的 `traceparent` 以它为父级，没有监听器时不开 Span（ADR-0269）；业务失败来自插件的 `Status.error`，用握手得到的目录翻译；传输失败映射为 `PLUGINS_UNAVAILABLE_001`、`KERNEL_TIMEOUT_001` 等。插件回调 `Host.Invoke` / `Host.Publish` 以插件身份执行（主体 ID 为清单 ID，方案 `Plugin`），只能带在途调用的租户（ADR-0195）；两者都按元数据建调用上下文，截止时间取元数据与 gRPC 调用自身截止时间中较早的，`Host.Publish` 在这个上下文里发布，信封缺的租户、主体、关联 ID、区域与追踪由发布器补齐（ADR-0237）。每个插件是应用的一个健康条目 `plugins.<清单 ID>`。
+运行期每次调用带 `traceparent`、截止时间与已登记的 Baggage，其中租户与主体写这次调用的（主体认证过时取主体 ID，否则原样传递携带的值，ADR-0362）；每次调用插件的操作、向插件投递事件各记一条 `xihan.plugin.invoke` Span（内核 `xihan.invoke` 的子 Span，带 `xihan.plugin.id`，操作调用另带 `xihan.operation`），写给插件的 `traceparent` 以它为父级，没有监听器时不开 Span（ADR-0269）；业务失败来自插件的 `Status.error`，用握手得到的目录翻译；传输失败映射为 `PLUGINS_UNAVAILABLE_001`、`KERNEL_TIMEOUT_001` 等。插件回调 `Host.Invoke` / `Host.Publish` 以插件身份执行（主体 ID 为清单 ID，方案 `Plugin`），只能带在途调用的租户（ADR-0195）；两者都按元数据建调用上下文，截止时间取元数据与 gRPC 调用自身截止时间中较早的，`Host.Publish` 在这个上下文里发布，信封缺的租户、主体、关联 ID、区域与追踪由发布器补齐（ADR-0237）。每个插件是应用的一个健康条目 `plugins.<清单 ID>`。
 
 ## 何时使用
 
