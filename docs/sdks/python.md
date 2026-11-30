@@ -153,7 +153,7 @@ sys.exit(run(build))
 }
 ```
 
-1. 清单与启动前的核对：`kind` 为 `plugin`、`isolation` 为 `out-of-process`，`primitives` 是本 SDK 实现的原语层大版本 `1`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件）；登记的每个操作都要列在 `contributes.operations`，健康项列在 `contributes.health`，配置节写在 `contributes.config.section`。`Plugin` 构造时核对这些，以及订阅（同一（主题，类型）只声明一次）与消息目录（含 `en-US`），不合即抛出 `FrameworkError`。进程入口 `run(build)` 在构造失败时不监听、不写握手行，在 stderr 记一条 `error` 日志后以退出码 1 结束。握手交给宿主的清单必须与插件目录里的文件一致；`Plugin` 的清单参数省略时读工作目录里的文件。
+1. 清单与启动前的核对：`kind` 为 `plugin`、`isolation` 为 `out-of-process`，`primitives` 是本 SDK 实现的原语层大版本 `1`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件）；登记的每个操作都要列在 `contributes.operations`，健康项列在 `contributes.health`，配置节写在 `contributes.config.section`。`Plugin` 构造时核对这些，以及订阅（同一（主题，类型）只声明一次）与消息目录（含 `en-US`），不合即抛出 `FrameworkError`。进程入口 `run(build)` 在构造失败时不监听、不写握手行，在 stderr 记一条 `error` 日志后以退出码 1 结束。握手交给宿主的清单必须与插件目录里的文件一致；`Plugin` 的清单参数省略时读工作目录里的文件。插件清单不写 `nodeRoles`：插件在哪个节点上加载由插件宿主的配置决定，写了即以 `primitives.manifest.node_roles_not_allowed` 拒绝（ADR-0370）。
 2. 启动脚本：`entry` 是相对插件目录的可执行文件。宿主只继承 `PATH`、用户目录、临时目录等少数环境变量，所以脚本里写解释器与插件脚本的绝对路径，不依赖 `VIRTUAL_ENV`。Unix 上是带 shebang 的 sh 脚本，并 `chmod +x`；Windows 上是 `.cmd`，`entry` 写 `echo.cmd`（没有扩展名时宿主补的是 `.exe`）。
 
    ```sh
@@ -270,3 +270,4 @@ Python 的写法与差异：
 - 回调客户端关闭之后，`Host.invoke` 与 `Host.publish` 在本地核对与载荷编码之后以 `plugins.host.unavailable` 结束、不发请求，原先 `grpc.aio` 抛 `UsageError`（ADR-0328）→ 接 `UsageError` 的地方改看结果。
 - 插件写给宿主的错误文案（含内部错误的）有代理项码点时各换成 U+FFFD 写出，原先 protobuf 抛 `UnicodeEncodeError`、整个错误写不出（ADR-0339）→ 不用改。
 - 上下文的幂等键有代理项码点时，`Host.invoke` 与 `Host.publish` 在本地以 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed` 失败、不发请求，不再从回调里抛出 `UnicodeEncodeError`（ADR-0347）→ 接 `UnicodeEncodeError` 的地方改看结果；设幂等键之前去掉代理项码点。
+- 清单新增 `Manifest.node_roles`（成员 `nodeRoles`）与 `manifest.is_node_role`、`MAX_NODE_ROLE_LENGTH`，非插件的清单可以声明需要的节点角色；插件清单写了它，读取与 `validate` 报 `primitives.manifest.node_roles_not_allowed`（ADR-0370）→ 插件清单里不写 `nodeRoles`。

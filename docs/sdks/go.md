@@ -105,7 +105,7 @@ response := invoker.Invoke(ctx, operation.Request{ID: "orders.create", Payload: 
 }
 ```
 
-1. 清单与启动前的核对：`kind` 为 `plugin`、`isolation` 为 `out-of-process`，`entry` 是可执行文件名，`primitives` 等于 `primitives.SpecVersion`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件）；登记的每个操作都要列在 `contributes.operations`。`Serve` 在监听之前核对这些，以及订阅与消息目录，不合即不监听、不写握手行，在 stderr 记一条 `error` 并返回错误。
+1. 清单与启动前的核对：`kind` 为 `plugin`、`isolation` 为 `out-of-process`，`entry` 是可执行文件名，`primitives` 等于 `primitives.SpecVersion`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件）；登记的每个操作都要列在 `contributes.operations`。`Serve` 在监听之前核对这些，以及订阅与消息目录，不合即不监听、不写握手行，在 stderr 记一条 `error` 并返回错误。插件清单不写 `nodeRoles`：插件在哪个节点上加载由插件宿主的配置决定，写了即以 `primitives.manifest.node_roles_not_allowed` 拒绝（ADR-0370）。
 2. 操作用 `operation.Add` 登记，请求与响应是普通的结构体（成员怎样对应 JSON 见[语言映射](#语言映射)）。文案用消息键，目录用 `plugin.LoadCatalog(name, fsys, "Localization")` 从 `Localization/<区域>.json` 加载后放进 `Options.Catalogs`，每份都要有 `en-US`。
 3. 订阅经 `Options.Subscriptions` 接入，至少一次投递，处理器必须幂等。`Subscription.Mode` 选订阅方式（RFC-0009）：空或 `plugin.SubscriptionModeCompeting` 是竞争消费，`plugin.SubscriptionModeBroadcast` 是广播（每个在线的宿主实例都交给自己的插件实例，尽力而为、不进死信）。同一（主题，类型）只能声明一次；处理器用 `plugin.EventDeliveryOf(ctx)` 取这次投递的方式与次数。
 4. 生命周期回调与健康项经 `Options.Hooks`（`Configure`、`Start`、`Stop`、`Health`）接入，健康项的名字要列在 `contributes.health`。回调返回的错误是（或用 `%w` 包着）`*primitives.Error` 时原样交给宿主；别的 `error` 与 panic 报成 `plugins.process.failed`，`reason` 只是错误的类型名（`*fs.PathError` 写 `PathError`，panic 写 `panic`），文本只进 stderr。
@@ -255,3 +255,4 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 - 插件写给宿主的错误文案（含内部错误的）不是合法的 UTF-8 时按最大子部分换成 U+FFFD 写出，原先 protobuf-go 拒绝编码、整条应答写不出（ADR-0339）→ 不用改；要宿主看到原文就保证文案是合法的 UTF-8。
 - 回调上下文的幂等键不是合法的 UTF-8 时，`Host.Invoke` 与 `Host.Publish` 在本地以 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed` 失败、不发请求，`reason` 点名那个键，原先是 grpc-go 的编码错误（ADR-0347）→ 设幂等键之前用 `utf8.ValidString` 核对；按 `reason` 文本判断的地方更新。
 - `Host` 关闭之后与被关闭切断的回调，`plugins.host.unavailable` 的 `reason` 由 `Cancelled: grpc: the client connection is closing` 改为与其他 SDK 相同的 `Unavailable: the host client is closed`；`Host.Close` 可以重复调用（ADR-0349）→ 按旧文本判断的地方更新。
+- `manifest.Manifest` 新增 `NodeRoles`（另有 `manifest.IsNodeRole`、`MaxNodeRoleLength` 与 `MessageNodeRolesNotAllowed`），读取、核对与写出与宿主一致，写出排在 `activation` 之后、空时不写；插件清单写了 `nodeRoles` 读取即失败（`primitives.manifest.node_roles_not_allowed`，ADR-0370）→ 不带字段名的 `Manifest` 复合字面量补上字段名；插件清单里不写 `nodeRoles`。
