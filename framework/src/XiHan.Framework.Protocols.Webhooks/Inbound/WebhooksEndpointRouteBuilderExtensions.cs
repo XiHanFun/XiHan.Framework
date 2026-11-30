@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using XiHan.Framework.Hosting.AspNetCore;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
 using XiHan.Framework.Kernel;
+using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Localization.Abstractions.Messages;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Protocols.Webhooks.Receivers;
@@ -60,7 +61,8 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// 映射入站端点
     /// </summary>
     /// <remarks>
-    /// 需要 <see cref="WebhooksProtocolFeature"/> 已装配。端点带 <see cref="PipelineBypassMetadata"/>，挂 <c>RequireXiHan*</c> 即启动失败（<c>SECURITY_VALIDATION_008</c>）：发送方没有本系统的凭据，身份只由接收方验签确定。宿主要再加限制时用 ASP.NET Core 的约定（主机名、限流等）或来源地址钩子
+    /// 需要 <see cref="WebhooksProtocolFeature"/> 已装配。端点带 <see cref="PipelineBypassMetadata"/>，挂 <c>RequireXiHan*</c> 即启动失败（<c>SECURITY_VALIDATION_008</c>）：发送方没有本系统的凭据，身份只由接收方验签确定。宿主要再加限制时用 ASP.NET Core 的约定（主机名、限流等）或来源地址钩子。
+    /// 本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
     /// <param name="endpoints">路由构建器</param>
     /// <param name="prefix">路由前缀，以 <c>/</c> 开头、不以 <c>/</c> 结尾</param>
@@ -75,6 +77,12 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
 
         var processor = endpoints.ServiceProvider.GetService<WebhookProcessor>()
             ?? throw new FrameworkException(KernelErrors.InvalidAppState, "MapXiHanWebhooks() requires the webhooks protocol feature; add UseFeature<WebhooksProtocolFeature>() to the application.");
+        // 装配错误在每个节点上都报出，之后才看角色：没有 http 角色的节点返回空的路由组
+        if (!endpoints.ServiceProvider.GetRequiredService<NodeRoles>().Has(NodeRoles.Http))
+        {
+            return endpoints.MapGroup(string.Empty);
+        }
+
         var pattern = prefix.TrimEnd('/') + "/{kind}/{**subpath}";
         var builder = endpoints.MapMethods(pattern, [HttpMethods.Get, HttpMethods.Post], httpContext => HandleAsync(httpContext, processor)).WithName(EndpointName);
         return PipelineBypassMetadata.BypassXiHanPipeline(builder);

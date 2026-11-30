@@ -73,6 +73,7 @@ builder.Services.AddWebhookReceiver<PaymentNotifyReceiver>("payment");   // /web
 - 来源 IP 白名单：实现 `IWebhookSourceFilter`，`services.AddWebhookSourceFilter<T>()` 登记；在读请求体之前判定，不放行即 403。
 - 按来源地址限流：复用[分区限流](/caching/rate-limiting)，配一条 `Protocols` 含 `webhooks`、`PartitionBy` 含 `address` 的规则。
 - 端点上不能挂 `RequireXiHanPermission` 之类的要求（发送方没有本系统的凭据），挂了即启动失败。
+- 分开接口节点与后台节点部署时（`XiHan:Hosting:Roles`，见[按节点角色启动](/startup/lifecycle)），没有 `http` 角色的节点不映射入站端点。
 
 ## 下一步
 

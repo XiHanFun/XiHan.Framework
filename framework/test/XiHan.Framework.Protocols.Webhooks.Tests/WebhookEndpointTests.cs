@@ -43,6 +43,18 @@ public sealed class WebhookEndpointTests
     }
 
     [Fact]
+    public async Task WorkerOnlyNode_DoesNotMapTheEndpoint()
+    {
+        // 只有 worker 角色的节点不接入站请求（ADR-0370），装配照常
+        await using var host = await WebhookHost.StartAsync(configuration: ("XiHan:Hosting:Roles:0", "worker"));
+
+        var response = await host.PostAsync("pay", "text/plain", "W-1");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(host.Ledger.Calls);
+    }
+
+    [Fact]
     public async Task InternalCall_RunsAsServicePrincipal_WithWebhookOriginAndCorrelation()
     {
         await using var host = await WebhookHost.StartAsync();
