@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using XiHan.Framework.Kernel.Plugins;
 using XiHan.Framework.Messaging.Abstractions.Handlers;
 
 namespace XiHan.Framework.Plugins.Protocol.Handshake;
@@ -21,4 +22,23 @@ internal sealed record PluginSubscription(string Topic, string? MessageType, Sub
     /// </remarks>
     public bool Matches(string topic, string messageType, SubscriptionMode mode)
         => Mode == mode && string.Equals(Topic, topic, StringComparison.Ordinal) && (MessageType is null || string.Equals(MessageType, messageType, StringComparison.Ordinal));
+
+    /// <summary>
+    /// 状态快照里的订阅
+    /// </summary>
+    /// <param name="handshake">成功的握手；还没有时为空</param>
+    public static IReadOnlyList<PluginEventSubscription> ToStatus(HandshakeInfo? handshake)
+        => handshake is null ? [] : [.. handshake.Subscriptions.Select(static s => new PluginEventSubscription(s.Topic, s.MessageType, PluginSubscriptionModes.ToProto(s.Mode)))];
+
+    /// <summary>
+    /// 宿主没有为它订阅主题的那些
+    /// </summary>
+    /// <remarks>
+    /// 宿主向消息代理订阅（主题，方式）只在配置阶段：配置阶段发现的插件与应用预先登记的（ADR-0363）。运行期才登记的插件，握手里别的订阅收不到消息
+    /// </remarks>
+    /// <param name="handshake">成功的握手</param>
+    /// <param name="table">宿主的订阅表；没有消息运行时为空，这时全都没有订阅</param>
+    /// <param name="handler">宿主把消息转交给插件的处理器</param>
+    public static IReadOnlyList<PluginSubscription> Uncovered(HandshakeInfo handshake, MessageSubscriptions? table, Type handler)
+        => [.. handshake.Subscriptions.Where(s => table?.HandlersFor(s.Topic, s.Mode).Contains(handler) != true)];
 }

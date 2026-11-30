@@ -12,6 +12,7 @@ using XiHan.Framework.Kernel.Pipeline;
 using XiHan.Framework.Kernel.Plugins;
 using XiHan.Framework.Localization.Abstractions.Messages;
 using XiHan.Framework.Messaging.Abstractions.Handlers;
+using XiHan.Framework.Plugins.Protocol.Handshake;
 using XiHan.Framework.Plugins.Protocol.Hosting;
 using XiHan.Framework.Plugins.Wasm.Instances;
 using XiHan.Framework.Plugins.Wasm.Runtime;
@@ -78,6 +79,14 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// 日志
     /// </summary>
     private ILogger _logger;
+
+    /// <summary>
+    /// 宿主的订阅表
+    /// </summary>
+    /// <remarks>
+    /// 附着时取得；没有消息运行时为空
+    /// </remarks>
+    private MessageSubscriptions? _subscriptions;
 
     /// <summary>
     /// 插件中间件登记到的管道
@@ -217,6 +226,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
             return registered.Error!;
         }
 
+        WarnUncovered(runtime);
         var started = await runtime.StartAsync(cancellationToken).ConfigureAwait(false);
         if (started.IsFailure)
         {
@@ -263,6 +273,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
         _context.Clock = services.GetService<TimeProvider>() ?? _context.Clock;
         // 目录登记表在这里才建立：配置阶段注册的插件目录与同名目录冲突时这里抛出，宿主启动失败
         _roster.UseCatalogs(services.GetRequiredService<MessageCatalogRegistry>());
+        _subscriptions = services.GetService<MessageSubscriptions>();
         _loggerFactory = services.GetRequiredService<ILoggerFactory>();
         _logger = _loggerFactory.CreateLogger<WasmPluginHost>();
         foreach (var runtime in _roster.Runtimes)
@@ -504,6 +515,32 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
             return exception.ToError();
         }
     }
+
+    /// <summary>
+    /// 运行期才登记的插件：握手里宿主没订阅的（主题，方式）记一条警告
+    /// </summary>
+    /// <remarks>
+    /// 宿主只在配置阶段向消息代理订阅（ADR-0363）：配置阶段发现的插件订阅的与应用经 <see cref="WasmPluginSubscriptions"/> 预先登记的，别的这个插件收不到
+    /// </remarks>
+    private void WarnUncovered(WasmPluginRuntime runtime)
+    {
+        if (runtime.Handshake is not { } handshake)
+        {
+            return;
+        }
+
+        var uncovered = PluginSubscription.Uncovered(handshake, _subscriptions, typeof(WasmPluginEventHandler));
+        if (uncovered.Count > 0)
+        {
+            LogLateSubscriptions(_logger, runtime.Manifest.Id, uncovered.Count, string.Join(", ", uncovered.Select(static s => $"{s.Topic} ({PluginSubscriptionModes.ToProto(s.Mode)})")));
+        }
+    }
+
+    /// <summary>
+    /// 记录运行期才登记的插件里宿主没订阅的主题
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Wasm plugin {PluginId} was registered after startup; {Subscriptions} of its subscriptions are not subscribed by the host and receive no messages: {Topics}. Subscribe them while configuring with AddWasmPluginSubscription.")]
+    private static partial void LogLateSubscriptions(ILogger logger, string pluginId, int subscriptions, string topics);
 
     /// <summary>
     /// 记录发现阶段失败的插件（宿主继续运行）

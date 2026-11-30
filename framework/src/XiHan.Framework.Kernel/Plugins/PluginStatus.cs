@@ -13,4 +13,13 @@ namespace XiHan.Framework.Kernel.Plugins;
 /// <param name="State">生命周期状态</param>
 /// <param name="Error">失败原因</param>
 [ApiLevel(Stability.Preview, "5.0")]
-public sealed record PluginStatus(Manifest Manifest, LifecycleState State, Error? Error = null);
+public sealed record PluginStatus(Manifest Manifest, LifecycleState State, Error? Error = null)
+{
+    /// <summary>
+    /// 握手声明的订阅
+    /// </summary>
+    /// <remarks>
+    /// 还没握手成功时为空（ADR-0363）
+    /// </remarks>
+    public IReadOnlyList<PluginEventSubscription> Subscriptions { get; init; } = [];
+}

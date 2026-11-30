@@ -23,6 +23,8 @@
 
 ### 宿主、协议与插件
 
+- **新增** 为运行期才加载的插件预先订阅主题：`AddOutOfProcessPluginSubscription` / `AddWasmPluginSubscription`（Preview）；`PluginStatus.Subscriptions` 带上插件握手声明的订阅（ADR-0363）
+- **调整** 配置阶段之后才登记的插件，握手里宿主没订阅的主题在登记时记一条列出主题与方式的警告；以前运行期 `LoadAsync` 不记，重试成功那一路说「重启后生效」（ADR-0363）
 - **修复** 宿主调用插件时元数据里的 `xihan.principal` 取认证过的主体 ID：以前只复制 Baggage，经 HTTP、gRPC、MCP 认证的调用到了插件不带主体，插件不知道调用方是谁；进程外与 Wasm 插件都是（ADR-0362）
 - **调整** 限流（`KERNEL_UNAVAILABLE_002`）的 HTTP 状态码由 503 改为 429；429 与 503 的错误详情带 `retryAfter` 时写 `Retry-After` 头，熔断也带上了（ADR-0360）
 - **修复** ASP.NET Core 宿主幂等回放的响应写不出时回 `KERNEL_UNEXPECTED_001` 的 Problem Details 并记一条 Error 日志，异常不再抛给 ASP.NET Core（ADR-0357）

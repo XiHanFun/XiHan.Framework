@@ -48,6 +48,7 @@ XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus.Restarts.get -> in
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus.Restarts.init -> void
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus.Status.get -> XiHan.Framework.Kernel.Plugins.PluginStatus!
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus.Status.init -> void
+XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginSubscriptions
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature.Configure(XiHan.Framework.Kernel.Hosting.FeatureContext! context) -> void
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
@@ -71,3 +72,5 @@ static XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginOptions.operator !
 static XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginOptions.operator ==(XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginOptions? left, XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginOptions? right) -> bool
 static XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus.operator !=(XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus? left, XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus? right) -> bool
 static XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus.operator ==(XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus? left, XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus? right) -> bool
+static XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginSubscriptions.AddOutOfProcessPluginSubscription(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! topic) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginSubscriptions.AddOutOfProcessPluginSubscription(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! topic, XiHan.Framework.Messaging.Abstractions.Handlers.SubscriptionMode mode) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

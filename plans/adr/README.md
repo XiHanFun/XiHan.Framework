@@ -362,3 +362,4 @@
 | [0360](0360-限流的HTTP状态码改为429并带Retry-After.md) | 限流 `KERNEL_UNAVAILABLE_002` 的 HTTP 状态码由 503 改为 429；429 与 503 的错误详情带 `retryAfter` 时写 `Retry-After` 头，带小数的向上取整；gRPC 映射不变 | 已采纳 |
 | [0361](0361-分区与分布式限流.md) | 分区与分布式限流进缓存子系统：可选的限流存储 `IRateLimitStore`（GCRA，内存与 Redis 实现，远程不提供），规则按操作 / 来源地址 / 租户 / 主体分区，在 Resilience 阶段末尾与 Authorize 阶段开头两处判定；拒绝沿用 `KERNEL_UNAVAILABLE_002`；熔断器不把下游的限流结果算作失败 | 已采纳 |
 | [0362](0362-宿主写给插件的主体取认证过的主体.md) | 宿主写给插件的元数据里 `xihan.principal` 取认证过的主体 ID，没有认证时原样传递携带的值；以前只复制 Baggage，经 HTTP、gRPC、MCP 认证的调用到了插件不带主体；回调仍以插件身份执行 | 已采纳 |
+| [0363](0363-为运行期加载的插件预先订阅主题.md) | 应用在配置阶段为运行期才加载的插件预先订阅（主题，方式）（`AddOutOfProcessPluginSubscription` / `AddWasmPluginSubscription`）；运行期登记的插件里宿主没订阅的记警告、加载照常；`PluginStatus` 带上握手声明的订阅 | 已采纳 |

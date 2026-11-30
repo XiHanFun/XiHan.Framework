@@ -433,6 +433,17 @@ XiHan.Framework.Kernel.Plugins.PluginContext.Pipeline.get -> XiHan.Framework.Ker
 XiHan.Framework.Kernel.Plugins.PluginContext.PluginContext(XiHan.Framework.Primitives.Manifests.Manifest! manifest, Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, XiHan.Framework.Kernel.Plugins.PluginPermissions! permissions, XiHan.Framework.Kernel.Pipeline.PipelineBuilder? pipeline, string? serviceBindingRoot = null) -> void
 XiHan.Framework.Kernel.Plugins.PluginContext.ServiceBindingRoot.get -> string?
 XiHan.Framework.Kernel.Plugins.PluginContext.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.<Clone>$() -> XiHan.Framework.Kernel.Plugins.PluginEventSubscription!
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.Deconstruct(out string! Topic, out string? MessageType, out string! Mode) -> void
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.Equals(XiHan.Framework.Kernel.Plugins.PluginEventSubscription? other) -> bool
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.MessageType.get -> string?
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.MessageType.init -> void
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.Mode.get -> string!
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.Mode.init -> void
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.PluginEventSubscription(string! Topic, string? MessageType, string! Mode) -> void
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.Topic.get -> string!
+XiHan.Framework.Kernel.Plugins.PluginEventSubscription.Topic.init -> void
 XiHan.Framework.Kernel.Plugins.PluginPermissions
 XiHan.Framework.Kernel.Plugins.PluginPermissions.Granted.get -> System.Collections.Generic.IReadOnlySet<string!>!
 XiHan.Framework.Kernel.Plugins.PluginPermissions.IsGranted(string! permission) -> bool
@@ -456,6 +467,8 @@ XiHan.Framework.Kernel.Plugins.PluginStatus.Manifest.init -> void
 XiHan.Framework.Kernel.Plugins.PluginStatus.PluginStatus(XiHan.Framework.Primitives.Manifests.Manifest! Manifest, XiHan.Framework.Primitives.LifecycleState State, XiHan.Framework.Primitives.Error? Error = null) -> void
 XiHan.Framework.Kernel.Plugins.PluginStatus.State.get -> XiHan.Framework.Primitives.LifecycleState
 XiHan.Framework.Kernel.Plugins.PluginStatus.State.init -> void
+XiHan.Framework.Kernel.Plugins.PluginStatus.Subscriptions.get -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Kernel.Plugins.PluginEventSubscription!>!
+XiHan.Framework.Kernel.Plugins.PluginStatus.Subscriptions.init -> void
 XiHan.Framework.Kernel.Resilience.ResilienceMiddleware
 XiHan.Framework.Kernel.Resilience.ResilienceMiddleware.Dispose() -> void
 XiHan.Framework.Kernel.Resilience.ResilienceMiddleware.InvokeAsync(XiHan.Framework.Primitives.InvocationContext! context, XiHan.Framework.Kernel.Pipeline.PipelineStep! nextStep) -> System.Threading.Tasks.ValueTask
@@ -790,6 +803,9 @@ override XiHan.Framework.Kernel.Pipeline.InvocationOrigin.ToString() -> string!
 override XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor.Equals(object? obj) -> bool
 override XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor.GetHashCode() -> int
 override XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor.ToString() -> string!
+override XiHan.Framework.Kernel.Plugins.PluginEventSubscription.Equals(object? obj) -> bool
+override XiHan.Framework.Kernel.Plugins.PluginEventSubscription.GetHashCode() -> int
+override XiHan.Framework.Kernel.Plugins.PluginEventSubscription.ToString() -> string!
 override XiHan.Framework.Kernel.Plugins.PluginSource.Equals(object? obj) -> bool
 override XiHan.Framework.Kernel.Plugins.PluginSource.GetHashCode() -> int
 override XiHan.Framework.Kernel.Plugins.PluginSource.ToString() -> string!
@@ -915,6 +931,8 @@ static XiHan.Framework.Kernel.Pipeline.InvocationOrigin.operator !=(XiHan.Framew
 static XiHan.Framework.Kernel.Pipeline.InvocationOrigin.operator ==(XiHan.Framework.Kernel.Pipeline.InvocationOrigin? left, XiHan.Framework.Kernel.Pipeline.InvocationOrigin? right) -> bool
 static XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor.operator !=(XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor? left, XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor? right) -> bool
 static XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor.operator ==(XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor? left, XiHan.Framework.Kernel.Pipeline.MiddlewareDescriptor? right) -> bool
+static XiHan.Framework.Kernel.Plugins.PluginEventSubscription.operator !=(XiHan.Framework.Kernel.Plugins.PluginEventSubscription? left, XiHan.Framework.Kernel.Plugins.PluginEventSubscription? right) -> bool
+static XiHan.Framework.Kernel.Plugins.PluginEventSubscription.operator ==(XiHan.Framework.Kernel.Plugins.PluginEventSubscription? left, XiHan.Framework.Kernel.Plugins.PluginEventSubscription? right) -> bool
 static XiHan.Framework.Kernel.Plugins.PluginPermissions.Empty.get -> XiHan.Framework.Kernel.Plugins.PluginPermissions!
 static XiHan.Framework.Kernel.Plugins.PluginSource.operator !=(XiHan.Framework.Kernel.Plugins.PluginSource? left, XiHan.Framework.Kernel.Plugins.PluginSource? right) -> bool
 static XiHan.Framework.Kernel.Plugins.PluginSource.operator ==(XiHan.Framework.Kernel.Plugins.PluginSource? left, XiHan.Framework.Kernel.Plugins.PluginSource? right) -> bool

@@ -211,7 +211,10 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 对外的状态快照
     /// </summary>
-    public PluginStatus Status => _lifecycle.Status;
+    /// <remarks>
+    /// 带上握手声明的订阅，应用据此核对插件订阅的主题（ADR-0363）
+    /// </remarks>
+    public PluginStatus Status => _lifecycle.Status with { Subscriptions = PluginSubscription.ToStatus(_handshake) };
 
     /// <summary>
     /// 实例存在且处于可服务状态

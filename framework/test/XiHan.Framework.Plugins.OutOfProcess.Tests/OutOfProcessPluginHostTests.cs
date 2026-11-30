@@ -602,6 +602,44 @@ public sealed class OutOfProcessPluginHostTests
     }
 
     [Fact]
+    public async Task LoadAtRuntime_ReceivesEventsOnTopicsTheHostSubscribedForIt_AndWarnsAboutTheRest()
+    {
+        // ADR-0363：修之前运行期加载的插件只有配置阶段别的插件恰好订阅过的主题收得到，应用没法事先为它订阅，没订阅到的也不留痕迹
+        using var logs = new LogCapture();
+        await using var host = await TestHost.StartAsync(
+            static b => b.UseFeature<OutOfProcessPluginsFeature>().UseFeature<InMemoryMessagingFeature>(),
+            [new("XiHan:Plugins:OutOfProcess:HealthIntervalSeconds", "1")],
+            services => services.AddSingleton<ILoggerFactory>(new LoggerFactory([logs])).AddOutOfProcessPluginSubscription("echo.events"));
+        var plugins = host.Services.GetRequiredService<IPluginHost>();
+
+        // 状态带上握手声明的订阅：echo.events 的竞争订阅与只收 echo.cleared 的广播订阅
+        var loaded = await plugins.LoadAsync(new PluginSource(EchoPluginHost.Directory, new PluginPermissions(["capability:kernel.pipeline", "config:XiHan:Echo"])), CancellationToken.None);
+        Assert.Equal(
+            [new PluginEventSubscription("echo.events", null, "competing"), new PluginEventSubscription("echo.events", "echo.cleared", "broadcast")],
+            loaded.ValueOrThrow().Subscriptions);
+        Assert.Equal(loaded.ValueOrThrow().Subscriptions, Assert.Single(plugins.Plugins).Subscriptions);
+
+        // 预先订阅的竞争方式照常投递
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var published = await scope.ServiceProvider.GetRequiredService<IMessagePublisher>().PublishAsync("echo.events", new MessageEnvelope { Id = "evt-late", Source = "tests", Type = "echo.created", Data = "{}"u8.ToArray() }, CancellationToken.None);
+            Assert.True(published.IsSuccess, published.ToString());
+        }
+
+        Assert.True(await EchoPluginHost.WaitUntilAsync(() =>
+        {
+            var listed = EchoPluginHost.InvokeAsync(host, "events.list", "{}").GetAwaiter().GetResult();
+            return listed.Outcome.IsSuccess && EchoPluginHost.Payload(listed).GetProperty("ids").EnumerateArray().Any(static id => id.GetString() == "evt-late");
+        }, TimeSpan.FromSeconds(10)));
+
+        // 广播方式宿主没订阅：收不到，加载时记一条警告
+        var warning = Assert.Single(logs.Entries, static e => e.Level == LogLevel.Warning && e.Message.Contains("not subscribed by the host", StringComparison.Ordinal));
+        Assert.Contains(EchoPluginHost.PluginId, warning.Message, StringComparison.Ordinal);
+        Assert.Contains("1 of its subscriptions", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("echo.events (broadcast)", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task LoadAndUnload_AtRuntime_UseThePluginHostContract()
     {
         await using var host = await TestHost.StartAsync(static b => b.UseFeature<OutOfProcessPluginsFeature>(), [new("XiHan:Plugins:OutOfProcess:HealthIntervalSeconds", "1")]);

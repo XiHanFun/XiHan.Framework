@@ -86,6 +86,14 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     private ILogger _logger;
 
     /// <summary>
+    /// 宿主的订阅表
+    /// </summary>
+    /// <remarks>
+    /// 附着时取得；没有消息运行时为空
+    /// </remarks>
+    private MessageSubscriptions? _subscriptions;
+
+    /// <summary>
     /// 回调服务器
     /// </summary>
     /// <remarks>
@@ -201,6 +209,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
             return registered.Error!;
         }
 
+        WarnUncovered(runtime);
         var started = await runtime.StartAsync(cancellationToken).ConfigureAwait(false);
         if (started.IsFailure)
         {
@@ -242,6 +251,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
         ArgumentNullException.ThrowIfNull(services);
         _context.Clock = services.GetService<TimeProvider>() ?? _context.Clock;
         _roster.UseCatalogs(services.GetRequiredService<MessageCatalogRegistry>());
+        _subscriptions = services.GetService<MessageSubscriptions>();
         _loggerFactory = services.GetRequiredService<ILoggerFactory>();
         _logger = _loggerFactory.CreateLogger<OutOfProcessPluginHost>();
         foreach (var runtime in _roster.Runtimes)
@@ -407,17 +417,37 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// 重试中才握手成功的插件：把代理操作登记进操作登记表
     /// </summary>
     /// <remarks>
-    /// 与运行期加载一致，目录、权限码与代理操作一次登记；订阅要在配置阶段接进容器，宿主重启后才生效，这里记警告
+    /// 与运行期加载一致，目录、权限码与代理操作一次登记；宿主没订阅的主题收不到消息，记警告
     /// </remarks>
     private Result RegisterLate(PluginRuntime runtime)
     {
         var registered = _roster.Register(runtime, null);
-        if (registered.IsSuccess && runtime.Handshake is { Subscriptions.Count: > 0 } handshake)
+        if (registered.IsSuccess)
         {
-            LogLateSubscriptions(_logger, runtime.Manifest.Id, handshake.Subscriptions.Count);
+            WarnUncovered(runtime);
         }
 
         return registered;
+    }
+
+    /// <summary>
+    /// 配置阶段之后才登记的插件：握手里宿主没订阅的（主题，方式）记一条警告
+    /// </summary>
+    /// <remarks>
+    /// 宿主只在配置阶段向消息代理订阅（ADR-0363）：配置阶段发现的插件订阅的与应用经 <see cref="OutOfProcessPluginSubscriptions"/> 预先登记的，别的这个插件收不到
+    /// </remarks>
+    private void WarnUncovered(PluginRuntime runtime)
+    {
+        if (runtime.Handshake is not { } handshake)
+        {
+            return;
+        }
+
+        var uncovered = PluginSubscription.Uncovered(handshake, _subscriptions, typeof(PluginEventHandler));
+        if (uncovered.Count > 0)
+        {
+            LogLateSubscriptions(_logger, runtime.Manifest.Id, uncovered.Count, string.Join(", ", uncovered.Select(static s => $"{s.Topic} ({PluginSubscriptionModes.ToProto(s.Mode)})")));
+        }
     }
 
     /// <summary>
@@ -505,8 +535,8 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <summary>
     /// 记录重试中才握手成功的插件声明了无法补登记的订阅
     /// </summary>
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Plugin {PluginId} completed its first handshake only after startup; its {Subscriptions} subscriptions take effect after the host restarts.")]
-    private static partial void LogLateSubscriptions(ILogger logger, string pluginId, int subscriptions);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Plugin {PluginId} was registered after startup; {Subscriptions} of its subscriptions are not subscribed by the host and receive no messages: {Topics}. Subscribe them while configuring with AddOutOfProcessPluginSubscription.")]
+    private static partial void LogLateSubscriptions(ILogger logger, string pluginId, int subscriptions, string topics);
 
     /// <summary>
     /// 记录插件启动失败（宿主继续运行）

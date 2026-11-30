@@ -161,6 +161,30 @@ public sealed class WasmPluginHostTests
     }
 
     [Fact]
+    public async Task LoadAsync_AtRuntime_ReceivesEventsOnTopicsTheHostSubscribedForIt()
+    {
+        // ADR-0363：应用在配置阶段为运行期才加载的插件预先订阅主题；修之前只有配置阶段发现的插件订阅过的主题收得到
+        await using var host = await TestHost.StartAsync(
+            static b => b.UseFeature<InMemoryMessagingFeature>().UseFeature<WasmPluginsFeature>(),
+            services: static services => services.AddWasmPluginSubscription("echo.events"));
+        var plugins = host.Services.GetRequiredService<IPluginHost>();
+        var loaded = await plugins.LoadAsync(new PluginSource(EchoWasmPluginHost.Directory, new PluginPermissions(["capability:kernel.pipeline", "config:XiHan:Echo"])), CancellationToken.None);
+        Assert.Contains(new PluginEventSubscription("echo.events", null, "competing"), loaded.ValueOrThrow().Subscriptions);
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var published = await scope.ServiceProvider.GetRequiredService<IMessagePublisher>().PublishAsync("echo.events", new MessageEnvelope { Id = "evt-wasm-late", Source = "tests", Type = "echo.created", Data = "{}"u8.ToArray() }, CancellationToken.None);
+            Assert.True(published.IsSuccess, published.ToString());
+        }
+
+        Assert.True(await EchoWasmPluginHost.WaitUntilAsync(() =>
+        {
+            var listed = EchoWasmPluginHost.InvokeAsync(host, "events.list", "{}").GetAwaiter().GetResult();
+            return listed.Outcome.IsSuccess && EchoWasmPluginHost.Payload(listed).GetProperty("ids").EnumerateArray().Any(static id => id.GetString() == "evt-wasm-late");
+        }, TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
     public async Task Callback_RunsWithPluginIdentity()
     {
         await using var host = await EchoWasmPluginHost.StartAsync(static b => b.UseFeature(new StubFeature(TestManifests.Create("xihan.app.pings"))
