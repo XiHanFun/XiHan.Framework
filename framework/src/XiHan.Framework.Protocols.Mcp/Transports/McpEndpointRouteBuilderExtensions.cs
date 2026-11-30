@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
 using XiHan.Framework.Kernel;
+using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Protocols.Mcp.Server;
 
@@ -25,7 +26,7 @@ public static class McpEndpointRouteBuilderExtensions
     /// 映射 MCP 端点
     /// </summary>
     /// <remarks>
-    /// 需要 <see cref="McpProtocolFeature"/> 已装配
+    /// 需要 <see cref="McpProtocolFeature"/> 已装配。本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
     public static IEndpointConventionBuilder MapXiHanMcp(this IEndpointRouteBuilder endpoints, string pattern = "/mcp")
     {
@@ -34,6 +35,11 @@ public static class McpEndpointRouteBuilderExtensions
         var server = endpoints.ServiceProvider.GetService<McpServer>()
             ?? throw new FrameworkException(KernelErrors.InvalidAppState, "MapXiHanMcp() requires the MCP protocol feature; add UseFeature<McpProtocolFeature>() to the application.");
         var options = endpoints.ServiceProvider.GetRequiredService<McpProtocolOptions>();
+        // 装配错误在每个节点上都报出，之后才看角色：没有 http 角色的节点返回空的路由组
+        if (!endpoints.ServiceProvider.GetRequiredService<NodeRoles>().Has(NodeRoles.Http))
+        {
+            return endpoints.MapGroup(string.Empty);
+        }
 
         // 每个 tools/call 另起内层调用：幂等键交给它，外层请求不去重（ADR-0205）
         return InnerInvocationsMetadata.HandsIdempotencyToInnerInvocations(endpoints.MapPost(pattern, httpContext => HandleAsync(httpContext, server, options)).WithName("xihan.protocols.mcp"));

@@ -139,4 +139,34 @@ public sealed class ManifestTests
         Assert.True(duplicateProvides.Validate().IsFailure);
         Assert.True(plugin.Validate().IsSuccess);
     }
+
+    [Fact]
+    public void Manifest_NodeRoles_DefaultToNoneAndCheckEachRole()
+    {
+        var longest = "a" + new string('b', NodeRoleName.MaxLength - 1);
+
+        Assert.Empty(CreateProvider().NodeRoles);
+        Assert.Equal(["worker", "reporting-2", longest], (CreateProvider() with { NodeRoles = ["worker", "reporting-2", longest] }).NodeRoles);
+        foreach (var invalid in new[] { "Worker", "2nd", "back_office", "", " worker", "worker\n", longest + "c" })
+        {
+            Assert.False(NodeRoleName.IsValid(invalid));
+            Assert.Throws<ArgumentException>(() => CreateProvider() with { NodeRoles = [invalid] });
+        }
+
+        Assert.False(NodeRoleName.IsValid(null));
+        Assert.Throws<ArgumentException>(() => CreateProvider() with { NodeRoles = ["http", "worker", "http"] });
+    }
+
+    [Fact]
+    public void Manifest_Validate_RejectsNodeRolesOnPlugins()
+    {
+        var plugin = CreateProvider() with { Id = "xihan.plugins.sample", Kind = ManifestKind.Plugin, Isolation = PluginIsolation.OutOfProcess, NodeRoles = ["worker"] };
+        var provider = CreateProvider() with { NodeRoles = ["worker"] };
+
+        var rejected = plugin.Validate();
+
+        Assert.Equal(ManifestMessages.NodeRolesNotAllowed, rejected.Error!.MessageKey);
+        Assert.Equal("xihan.plugins.sample", rejected.Error.Details!["id"]);
+        Assert.True(provider.Validate().IsSuccess);
+    }
 }

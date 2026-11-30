@@ -83,7 +83,7 @@ public static class ManifestReader
     /// 把清单写为 JSON 文本
     /// </summary>
     /// <remarks>
-    /// 排版是规范的一部分（RFC-0002，ADR-0236）：两个空格缩进、换行只用 LF、末尾不换行，成员按 Schema 的顺序，没有值的可选成员不写，列表总写（空列表写 <c>[]</c>）；字符串只转义必须转义的字符
+    /// 排版是规范的一部分（RFC-0002，ADR-0236）：两个空格缩进、换行只用 LF、末尾不换行，成员按 Schema 的顺序，没有值的可选成员不写，列表总写（空列表写 <c>[]</c>；<c>nodeRoles</c> 例外，空时不写，ADR-0370）；字符串只转义必须转义的字符
     /// </remarks>
     public static string Write(Manifest manifest)
     {
@@ -154,6 +154,12 @@ public static class ManifestReader
         writer.Member("health").Strings(manifest.Contributes.Health);
         writer.EndObject();
         writer.Member("activation").Strings(manifest.Activation);
+        // 空的节点角色就是不限，与没写相同；读取不收空数组，所以空时不写，没有它的清单写出的文本也不变
+        if (manifest.NodeRoles.Count > 0)
+        {
+            writer.Member("nodeRoles").Strings(manifest.NodeRoles);
+        }
+
         writer.Member("permissions").Strings(manifest.Permissions);
         if (manifest.Entry is { } entry)
         {
@@ -239,6 +245,8 @@ public static class ManifestReader
             },
             // 缺省为 onStartup；写了就至少一项（形状检查已拒绝空数组）
             Activation = Strings(root, "activation") ?? ["onStartup"],
+            // 缺省为不限；写了就至少一项且不重复（形状检查已拒绝空数组与重复项）
+            NodeRoles = Strings(root, "nodeRoles") ?? [],
             Permissions = Strings(root, "permissions") ?? [],
             Entry = Text(root, "entry"),
         };

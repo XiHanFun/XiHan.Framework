@@ -91,6 +91,15 @@ public static class KernelErrors
     public const string BindingTooLarge = "KERNEL_HOSTING_005";
 
     /// <summary>
+    /// 节点角色配置不合法
+    /// </summary>
+    /// <remarks>
+    /// <c>XiHan:Hosting:Roles</c> 写成了单个值而不是列表、列表项不是角色名或不合 <see cref="Primitives.Manifests.NodeRoleName"/> 的文法、同一角色写了两次（RFC-0002「节点角色」，ADR-0370）；配置错误，构建应用时启动失败
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public const string InvalidNodeRoles = "KERNEL_HOSTING_006";
+
+    /// <summary>
     /// 应用未就绪或正在停止，暂不接收调用
     /// </summary>
     /// <remarks>

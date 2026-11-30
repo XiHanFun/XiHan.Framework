@@ -112,6 +112,15 @@ public sealed partial class App : IDisposable
     public IReadOnlyDictionary<string, BindingValue> Bindings => _model.Bindings;
 
     /// <summary>
+    /// 本节点角色
+    /// </summary>
+    /// <remarks>
+    /// 构建时从配置 <c>XiHan:Hosting:Roles</c> 读出（或由 <see cref="AppBuilder.UseNodeRoles"/> 给出），与容器里的单例是同一个（RFC-0002「节点角色」，ADR-0370）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public NodeRoles NodeRoles => _model.NodeRoles;
+
+    /// <summary>
     /// 各特性的状态快照，按拓扑顺序
     /// </summary>
     public IReadOnlyList<FeatureStatus> Features => _model.Features.Select(static f => f.Status).ToList();
@@ -351,6 +360,11 @@ public sealed partial class App : IDisposable
                 var pipeline = DescribePipeline();
                 LogGraph(_logger, graph);
                 LogPipeline(_logger, pipeline);
+                // 没有配置节点角色时不多打一行，启动日志与不分角色时相同
+                if (!_model.NodeRoles.IsAll)
+                {
+                    LogNodeRoles(_logger, _model.NodeRoles);
+                }
             }
 
             RunStartupChecks();
@@ -520,7 +534,7 @@ public sealed partial class App : IDisposable
     /// 启动一个特性
     /// </summary>
     /// <remarks>
-    /// 进入 Started，带启动超时调用 <see cref="IHostedFeature.StartAsync"/>，再按是否有缺失的可选依赖进入 Ready 或 Degraded。失败时记录错误；终止策略下重新抛出 <see cref="KernelErrors.FeatureStartFailed"/>
+    /// 进入 Started，带启动超时调用 <see cref="IHostedFeature.StartAsync"/>（在本节点上休眠的特性不调用），再按是否有缺失的可选依赖进入 Ready 或 Degraded。失败时记录错误；终止策略下重新抛出 <see cref="KernelErrors.FeatureStartFailed"/>
     /// </remarks>
     private async Task StartFeatureAsync(FeatureRuntime runtime, CancellationToken cancellationToken)
     {
@@ -530,9 +544,18 @@ public sealed partial class App : IDisposable
             runtime.Transition(LifecycleState.Started);
             if (runtime.Feature is IHostedFeature hosted)
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(_model.Options.StartTimeout);
-                await hosted.StartAsync(_services, timeout.Token).ConfigureAwait(false);
+                // 清单的节点角色与本节点不相交：已经装配（能力与服务别的特性要用），只是不在这里运行；
+                // 状态照常推进到 Ready，不算失败也不算降级，健康快照以 FeatureStatus.IsDormant 区分
+                if (runtime.IsDormant)
+                {
+                    LogFeatureDormant(_logger, id, runtime.Node.Manifest.NodeRoles);
+                }
+                else
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(_model.Options.StartTimeout);
+                    await hosted.StartAsync(_services, timeout.Token).ConfigureAwait(false);
+                }
             }
 
             runtime.Transition(runtime.Node.IsDegraded ? LifecycleState.Degraded : LifecycleState.Ready);
@@ -564,7 +587,8 @@ public sealed partial class App : IDisposable
         runtime.Transition(LifecycleState.Draining);
         try
         {
-            if (runtime.Feature is IHostedFeature hosted)
+            // 休眠的特性没有启动过，也就不停止
+            if (runtime.Feature is IHostedFeature hosted && !runtime.IsDormant)
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(_model.Options.StopTimeout);
@@ -597,6 +621,18 @@ public sealed partial class App : IDisposable
     /// </summary>
     [LoggerMessage(Level = LogLevel.Information, Message = "Pipeline:\n{Pipeline}")]
     private static partial void LogPipeline(ILogger logger, string pipeline);
+
+    /// <summary>
+    /// 在启动时打印配置了的本节点角色
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Node roles: {Roles}.")]
+    private static partial void LogNodeRoles(ILogger logger, NodeRoles roles);
+
+    /// <summary>
+    /// 记录在本节点上休眠、不启动的特性
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Feature '{FeatureId}' is dormant on this node: it runs on nodes with the role(s) '{NodeRoles}'.")]
+    private static partial void LogFeatureDormant(ILogger logger, string featureId, IReadOnlyList<string> nodeRoles);
 
     /// <summary>
     /// 记录特性进入的新状态

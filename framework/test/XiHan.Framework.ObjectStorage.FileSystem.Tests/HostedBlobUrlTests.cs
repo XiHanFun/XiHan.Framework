@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -483,6 +484,19 @@ public sealed class HostedBlobUrlTests : IDisposable
         app.UseXiHan();
 
         Assert.Equal(KernelErrors.InvalidAppState, Assert.Throws<FrameworkException>(() => app.MapXiHanBlobs()).Code);
+    }
+
+    [Fact]
+    public async Task MapXiHanBlobs_OnANodeWithoutTheHttpRole_MapsNothing_ButStillSigns()
+    {
+        // 只有 worker 角色的节点（RFC-0002「节点角色」，ADR-0370）：签名照常，签出的地址由有 http 角色的节点收发，这里不映射端点
+        await using var app = await StartAsync(new KeyValuePair<string, string?>("XiHan:Hosting:Roles:0", "worker"));
+        var url = await UploadAsync(app, "reports/a.txt", "text/plain");
+
+        Assert.DoesNotContain(
+            ((IEndpointRouteBuilder)app).DataSources.SelectMany(static source => source.Endpoints),
+            static endpoint => endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName is "xihan.objectstorage.blob.download" or "xihan.objectstorage.blob.upload");
+        Assert.Equal(HttpStatusCode.NotFound, (await app.GetTestClient().GetAsync(url)).StatusCode);
     }
 
     /// <summary>

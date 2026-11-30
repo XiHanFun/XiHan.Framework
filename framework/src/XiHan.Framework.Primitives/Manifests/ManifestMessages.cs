@@ -52,4 +52,12 @@ public static class ManifestMessages
     /// 参数：<c>id</c>
     /// </remarks>
     public const string DuplicateBindings = "primitives.manifest.duplicate_bindings";
+
+    /// <summary>
+    /// 插件清单不得声明 <c>nodeRoles</c>
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>id</c>
+    /// </remarks>
+    public const string NodeRolesNotAllowed = "primitives.manifest.node_roles_not_allowed";
 }

@@ -250,7 +250,8 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// 开始轮询
     /// </summary>
     /// <remarks>
-    /// 幂等。先核对代码登记的作业：不合法（日历未登记，以及登记之后才改坏的说明与数据）即抛出 <see cref="FrameworkException"/>（<see cref="SchedulingErrors.DefinitionInvalid"/>，消息写明作业名与原因），宿主启动失败，不再在每个周期同步时记日志重试（ADR-0335）
+    /// 幂等。先核对代码登记的作业：不合法（日历未登记，以及登记之后才改坏的说明与数据）即抛出 <see cref="FrameworkException"/>（<see cref="SchedulingErrors.DefinitionInvalid"/>，消息写明作业名与原因），宿主启动失败，不再在每个周期同步时记日志重试（ADR-0335）。
+    /// 本节点没有 <see cref="NodeRoles.Worker"/> 角色时核对照做，但不开始轮询：不心跳、不参与选主、不抢占与运行作业，<c>TriggerAsync</c> 返回 <see cref="SchedulingErrors.SchedulerUnavailable"/>；写存储的方法照常（RFC-0013「引擎」，ADR-0370）
     /// </remarks>
     /// <exception cref="FrameworkException">代码登记的作业不合法</exception>
     public Task StartAsync(CancellationToken cancellationToken)
@@ -268,6 +269,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             {
                 throw new FrameworkException(SchedulingErrors.DefinitionInvalid, $"Code-defined job '{definition.Name}' is invalid: {problem}.");
             }
+        }
+
+        // 定义的核对在每个节点上做（写错在哪个节点都报出）；轮询只在 worker 节点上：没有它的节点不进节点表、不拿领导租约，
+        // 共享存储下也不抢占到期的触发器，作业全部留给 worker 节点运行
+        if (!_app.NodeRoles.Has(NodeRoles.Worker))
+        {
+            LogNotWorker(_logger, NodeId);
+            return Task.CompletedTask;
         }
 
         _startedAt = _clock.GetUtcNow();
@@ -733,6 +742,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// </summary>
     private async ValueTask TickAsync(CancellationToken cancellationToken)
     {
+        // 没有 worker 角色的节点从不参与：手动调用的周期（PollOnceAsync）同样什么也不做，也就从不持有领导租约
+        if (!_app.NodeRoles.Has(NodeRoles.Worker))
+        {
+            return;
+        }
+
         // 宿主未进入服务状态前不按计划运行：此时特性可能尚未就绪，数据库存储也无法经管道访问
         // 领导租约同样不拿不续，持有就立即释放：排空要等依赖调度的特性逐个停完（在途调用、各自的停止超时），
         // 这期间续着租约，在服务的另一个实例就一直拿不到，失联恢复与历史清理停在原地；释放后它下一个周期就接手（ADR-0091）
@@ -2295,6 +2310,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// </summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The code definition of job {Job} changed; the runtime changes made to it are replaced by the code definition.")]
     private static partial void LogOverrideDiscarded(ILogger logger, string job);
+
+    /// <summary>
+    /// 本节点没有 worker 角色，不开始轮询
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Scheduler node '{NodeId}' does not have the 'worker' role; it does not poll, join the leader election or run jobs.")]
+    private static partial void LogNotWorker(ILogger logger, string nodeId);
 
     /// <summary>
     /// 获取领导租约

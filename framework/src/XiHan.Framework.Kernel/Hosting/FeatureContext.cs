@@ -41,6 +41,7 @@ public sealed class FeatureContext
     /// <param name="permissions">权限注册表</param>
     /// <param name="operations">应用级操作登记表</param>
     /// <param name="startupChecks">全部特性共用的启动核对列表，<see cref="AddStartupCheck"/> 往里追加</param>
+    /// <param name="nodeRoles">本节点角色</param>
     internal FeatureContext(
         ResolvedNode node,
         IServiceCollection services,
@@ -50,7 +51,8 @@ public sealed class FeatureContext
         string? serviceBindingRoot,
         PermissionRegistry permissions,
         OperationRegistry operations,
-        List<(string OwnerId, Action<IServiceProvider> Check)> startupChecks)
+        List<(string OwnerId, Action<IServiceProvider> Check)> startupChecks,
+        NodeRoles nodeRoles)
     {
         Node = node;
         Services = services;
@@ -61,12 +63,22 @@ public sealed class FeatureContext
         Permissions = permissions;
         Operations = operations;
         _startupChecks = startupChecks;
+        NodeRoles = nodeRoles;
     }
 
     /// <summary>
     /// 本特性在已解析图中的节点
     /// </summary>
     public ResolvedNode Node { get; }
+
+    /// <summary>
+    /// 本节点角色
+    /// </summary>
+    /// <remarks>
+    /// 构建应用时读一次，之后不变（RFC-0002「节点角色」，ADR-0370）。特性据此决定是否登记只在某些节点上运行的宿主服务（如 <c>BackgroundService</c>）：内核不管宿主服务的启停，只有 <see cref="IHostedFeature"/> 按清单的 <c>nodeRoles</c> 在本节点上休眠
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public NodeRoles NodeRoles { get; }
 
     /// <summary>
     /// 本特性的清单

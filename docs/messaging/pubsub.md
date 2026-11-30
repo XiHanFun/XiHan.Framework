@@ -195,6 +195,8 @@ public sealed class ShippingFeature : IFeature
 
 所以处理器里能用的东西与操作处理器一样：装配了多租户的 Provider 时 `context.GetSecurity().Tenant` 是信封带来的租户，仓储自动按租户过滤；Transaction 阶段开着工作单元，处理器里的写入与发布的消息随它提交或回滚。中间件里可以用 `MessageDispatcher.FindDelivery(context)` 取当前投递。代理在应用进入服务状态之前不派发。消息没有凭据，Authenticate 阶段得到的是匿名主体；派发不写幂等键，Idempotency 阶段直接放行。
 
+分角色部署时，只有承担 `worker` 角色的节点消费消息：`XiHan:Hosting:Roles` 里没有 `worker` 的节点照常连接代理、发布消息，但不把订阅交给代理，竞争与广播订阅都一样；不写这一节就是全部角色，见[按节点角色启动](/startup/lifecycle#按节点角色启动)。
+
 ## 订阅方式
 
 订阅登记带订阅方式 `SubscriptionMode`：

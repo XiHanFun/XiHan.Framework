@@ -4,5 +4,6 @@
   "primitives.manifest.duplicate_requires": "清单 '{id}' 在 'requires' 里重复声明了同一个能力 ID。",
   "primitives.manifest.isolation_not_allowed": "清单 '{id}' 不是插件，不得声明 'isolation' 或 'permissions'。",
   "primitives.manifest.isolation_required": "插件清单 '{id}' 必须声明 'isolation'。",
+  "primitives.manifest.node_roles_not_allowed": "插件清单 '{id}' 不得声明 'nodeRoles'。",
   "primitives.result.uninitialized": "结果未初始化：默认值不是合法的结果。"
 }

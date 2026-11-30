@@ -11,7 +11,8 @@ namespace XiHan.Framework.Kernel.Hosting;
 /// </summary>
 /// <param name="node">本特性在已解析图中的节点</param>
 /// <param name="feature">特性实例</param>
-internal sealed class FeatureRuntime(ResolvedNode node, IFeature feature)
+/// <param name="dormant">清单的节点角色与本节点不相交：宿主不调用它的启动与停止</param>
+internal sealed class FeatureRuntime(ResolvedNode node, IFeature feature, bool dormant)
 {
     /// <summary>
     /// 当前生命周期状态
@@ -32,6 +33,14 @@ internal sealed class FeatureRuntime(ResolvedNode node, IFeature feature)
     public IFeature Feature { get; } = feature;
 
     /// <summary>
+    /// 是否在本节点上休眠
+    /// </summary>
+    /// <remarks>
+    /// 清单的 <c>nodeRoles</c> 与本节点角色不相交（<see cref="NodeRoles.Admits"/>）：照常走完状态机，只是不调用 <see cref="IHostedFeature"/> 的启动与停止
+    /// </remarks>
+    public bool IsDormant { get; } = dormant;
+
+    /// <summary>
     /// 当前生命周期状态
     /// </summary>
     public LifecycleState State => _state;
@@ -47,7 +56,7 @@ internal sealed class FeatureRuntime(ResolvedNode node, IFeature feature)
     /// <summary>
     /// 当前状态快照
     /// </summary>
-    public FeatureStatus Status => new() { Manifest = Node.Manifest, State = _state, Error = Error, IsHosted = Feature is IHostedFeature };
+    public FeatureStatus Status => new() { Manifest = Node.Manifest, State = _state, Error = Error, IsHosted = Feature is IHostedFeature, IsDormant = IsDormant };
 
     /// <summary>
     /// 迁移到新状态

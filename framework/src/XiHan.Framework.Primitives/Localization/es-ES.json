@@ -4,5 +4,6 @@
   "primitives.manifest.duplicate_requires": "El manifiesto '{id}' declara el mismo identificador de capacidad más de una vez en 'requires'.",
   "primitives.manifest.isolation_not_allowed": "El manifiesto '{id}' no es un complemento y no debe declarar 'isolation' ni 'permissions'.",
   "primitives.manifest.isolation_required": "El manifiesto del complemento '{id}' debe declarar 'isolation'.",
+  "primitives.manifest.node_roles_not_allowed": "El manifiesto del complemento '{id}' no debe declarar 'nodeRoles'.",
   "primitives.result.uninitialized": "El resultado no está inicializado: un valor predeterminado no es un resultado válido."
 }

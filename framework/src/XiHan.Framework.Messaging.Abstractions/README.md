@@ -7,7 +7,7 @@
 ## 主要特性
 
 * CloudEvents 1.0 信封，租户、主体、关联、区域与追踪自动补齐
-* 竞争订阅与广播订阅，失败重试后进死信
+* 竞争订阅与广播订阅，失败重试后进死信；没有 `worker` 角色的节点（`XiHan:Hosting:Roles`）不消费，发布照常
 * 领域事件按主题批量发布
 * 按 CloudEvents `type` 登记数据模式（`AddMessageDataSchema`，或配置节 `XiHan:Messaging:DataSchemas` 的数组，每项 `Type` 与 `DataSchema`），领域事件、调度与工作流发布的信封带上 `dataschema`
 * 事务性发件箱，与业务写入同事务；积压与死信有健康项，死信可以批量重投

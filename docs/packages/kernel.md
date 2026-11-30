@@ -8,7 +8,7 @@
 | 环层 | Ring 1（内核） |
 | 能力 | 清单 `xihan.kernel.core` 提供 `kernel.hosting@1`、`kernel.capabilities@1`、`kernel.pipeline@1`、`kernel.diagnostics@1`、`kernel.security@1`、`kernel.plugins@1` |
 | 特性入口 | 内核清单永远参与求解，不需要 `UseFeature` |
-| 配置节 | `XiHan:Kernel`、`XiHan:Kernel:Resilience`、`XiHan:Providers`、`XiHan:Bindings` |
+| 配置节 | `XiHan:Kernel`、`XiHan:Kernel:Resilience`、`XiHan:Providers`、`XiHan:Bindings`；另读 `Hosting` 领域的 `XiHan:Hosting:Roles` |
 | 依赖 | `Primitives`；`Microsoft.Extensions.*` 抽象包（Configuration、DependencyInjection、Hosting、Logging、Options）与 `System.Threading.RateLimiting` |
 | AOT | 兼容，零反射 |
 | 稳定性 | 核心类型 `Stable`（`AppBuilder`、`App`、`IFeature`、`IHostedFeature`、`FeatureContext`、`PipelineBuilder`），其余以各类型的 `[ApiLevel]` 为准 |
@@ -19,7 +19,7 @@
 
 | 命名空间 | 职责 |
 | --- | --- |
-| `Kernel.Hosting` | `AddXiHan`、`AppBuilder`、`App`、`IFeature`、`IHostedFeature`、`FeatureContext`、`KernelOptions`、`StartupBannerOptions`、资源绑定（`BindingResolver`、`BindingValue` 与内核装配特性、插件宿主共用的绑定核对 `BindingRules`）、健康快照与 `IHealthContributor`、`PeriodicHealthContributor`、后台循环 `BackgroundLoop` |
+| `Kernel.Hosting` | `AddXiHan`、`AppBuilder`、`App`、`IFeature`、`IHostedFeature`、`FeatureContext`、`KernelOptions`、`StartupBannerOptions`、资源绑定（`BindingResolver`、`BindingValue` 与内核装配特性、插件宿主共用的绑定核对 `BindingRules`）、健康快照与 `IHealthContributor`、`PeriodicHealthContributor`、后台循环 `BackgroundLoop`、本节点角色 `NodeRoles` |
 | `Kernel.Capabilities` | `ResolvedGraph`、`ResolvedNode`（能力求解的结果）、`ManifestReader`（读写 `xihan.manifest.json`） |
 | `Kernel.Pipeline` | `IPipelineMiddleware`、`PipelineBuilder`、`PipelineStep`、`Placement`、`DeadlineMiddleware`、`IInvocationAccessor`、调用来源 `InvocationOrigin`、上下文扩展 |
 | `Kernel.Operations` | `[Operation]`、`IOperation<TRequest, TResponse>`、`OperationContract`、`OperationDescriptor`、`OperationSchema`、`OperationRegistry`、`IOperationInvoker` |
@@ -78,6 +78,7 @@ await builder.Build().RunAsync();
 | `XiHan:Security:Outbound:*` | 只能连公网地址 | [出站地址策略](/security/outbound)的放行项：`AllowLoopback`、`AllowPrivateNetwork`、`AllowedNetworks`、`AllowedHosts` |
 | `XiHan:Providers:<能力 ID>` | — | 指定某能力的提供者清单 ID |
 | `XiHan:Bindings:<名字>` | — | 资源绑定；另读环境变量 `SERVICE_BINDING_ROOT` 指向的 Service Binding 目录 |
+| `XiHan:Hosting:Roles` | 全部角色 | 本节点承担的角色，列表（`XiHan__Hosting__Roles__0`）；框架认识 `http` 与 `worker`，写错即构建失败（`KERNEL_HOSTING_006`），见[按节点角色启动](/startup/lifecycle#按节点角色启动) |
 
 `XIHAN_CONFIG_PATH`（`ConfigurationDirectory.Variable`）指向的目录里的 JSON 文件由 `Hosting.AspNetCore` 与 `Hosting.CommandLine` 的 `AddXiHan` 装载为可重载的配置源，插在 `ConfigurationDirectory.IsApplicationSettings` 认出的最后一个 appsettings 文件源之后，规则见[配置目录与热更新](/configuration/config-directory)。
 
@@ -86,15 +87,16 @@ await builder.Build().RunAsync();
 | 类型 | 说明 |
 | --- | --- |
 | `HostApplicationBuilderExtensions.AddXiHan` | 在 `IHostApplicationBuilder` 上装配应用 |
-| `AppBuilder` | `UseFeature<T>()`、`UseFeature(instance)`、`UseProvider`、`UseOptions`、`UseServiceBindingRoot`、`ConfigurePipeline`（归属缺省 `app`，按类型登记的中间件构建时补登记为单例）、`Pipeline`；只能构建一次 |
-| `App` | 运行中的应用：`State`、`Graph`、`Features`、`Health()`、`InvokeAsync`、`CreateContext`、`DescribeGraph()`、`DescribePipeline()` |
+| `AppBuilder` | `UseFeature<T>()`、`UseFeature(instance)`、`UseProvider`、`UseOptions`、`UseNodeRoles`、`UseServiceBindingRoot`、`ConfigurePipeline`（归属缺省 `app`，按类型登记的中间件构建时补登记为单例）、`Pipeline`；只能构建一次 |
+| `App` | 运行中的应用：`State`、`Graph`、`Features`（休眠的特性 `IsDormant` 为真）、`NodeRoles`、`Health()`、`InvokeAsync`、`CreateContext`、`DescribeGraph()`、`DescribePipeline()` |
 | `IFeature` / `IHostedFeature` | 特性：`Manifest` + `Configure`；托管特性另有 `StartAsync` / `StopAsync` |
 | `IShadowAwareFeature` | 能力全部被顶替时内核改调 `ConfigureShadowed`，只登记与能力选择无关的服务（命名存储实例的 Provider）；不注册契约、不贡献中间件、不启动 |
-| `FeatureContext` | `Configure` 的入口：`Services`、`Configuration`、`Node`、`AddMiddleware`、`AddPermission`（归属为本特性的清单 ID）、`AddOperation`、`AddStartupCheck`（启动核对：容器建好之后、任何特性启动之前执行，抛出即终止启动，不归失败策略管，ADR-0085）、`GetBinding` / `FindBinding`、`Bindings`（装配时解析好的一份，此后不变）、`ServiceBindingRoot`（应用经 `UseServiceBindingRoot` 指定的根目录，没有指定时为 `null`；装配之后还要按同一套来源解析绑定的特性把它与 `Configuration` 交给 `BindingResolver.Resolve`，ADR-0268） |
+| `FeatureContext` | `Configure` 的入口：`Services`、`Configuration`、`Node`、`NodeRoles`（据此决定登记只在某些节点上运行的宿主服务）、`AddMiddleware`、`AddPermission`（归属为本特性的清单 ID）、`AddOperation`、`AddStartupCheck`（启动核对：容器建好之后、任何特性启动之前执行，抛出即终止启动，不归失败策略管，ADR-0085）、`GetBinding` / `FindBinding`、`Bindings`（装配时解析好的一份，此后不变）、`ServiceBindingRoot`（应用经 `UseServiceBindingRoot` 指定的根目录，没有指定时为 `null`；装配之后还要按同一套来源解析绑定的特性把它与 `Configuration` 交给 `BindingResolver.Resolve`，ADR-0268） |
 | `BindingResolver` / `BindingValue` | 资源绑定的解析与结果：`Resolve(configuration, serviceBindingRoot)` 先读 Service Binding 目录、再读 `XiHan:Bindings`；根目录下以 `.` 开头的子目录不是绑定（解析全部与点名都不读、不计），绑定目录里的子目录不是属性，目录项可以是符号链接（名字取目录项自己的，内容与大小按链接最终指向的计，Kubernetes 的 projected volume 挂到根目录、Secret 卷挂到绑定目录都读得出）；绑定目录里一个文件最多 `MaxFileBytes`（524288）字节、一个绑定的文件合计最多 `MaxBindingBytes`（1048576）字节，按原始字节计、读到上限就停；一个绑定目录里读的文件最多 `MaxBindingFiles`（128）个，解析全部绑定时根目录下最多 `MaxBindings`（128）个绑定，先数、后读，点了名的解析只数被点名的绑定的文件；超过即抛出 `KERNEL_HOSTING_005`（消息只带绑定名、文件名与上限，条目数超限时不带文件名），配置来源不受限；`BindingValue` 是初始化器记录，`Name`、`Type`、`Value`、`Properties` 都是 `required` 成员，`Property(key)` 取单个属性，`ToString()` 遮蔽主值、属性只列名字（按序数排序，如 `Properties = [password, username]`），值不打印 |
 | `BindingRules` | 清单声明的绑定的核对（Preview，`Kernel.Hosting`），内核装配特性与进程外、Wasm、进程内三种插件宿主共用同一处：`HasContent(binding)` 判断解析出的绑定有没有能交给插件或特性的内容（主值或至少一个属性，只给了类型的没有）；`FindViolation(declared, resolved)` 返回写进错误 `reason` 的固定英文文本，必需（`required` 缺省 `true`）的绑定没有内容为 `binding '<名>' is required but not provided`，来源声明的类型与清单不同（按序数比较，必需与可选都核对）为 `binding '<名>' is of type '<来源的类型>' but the manifest declares '<清单的类型>'`，主值与属性都不出现。内核装配特性时按清单的顺序对每个声明的绑定调用它，第一处不合即抛 `KERNEL_HOSTING_001`，消息 `Feature '<清单 ID>' is not configured: <reason>.`，见[资源绑定](/configuration/bindings#必需绑定与启动期失败) |
 | `PluginContext` | 插件 `Configure` 的入口：`Manifest`、`Services`、`Configuration`、`Permissions`、`Pipeline`、`ServiceBindingRoot`（宿主构造时给的绑定根目录，没给时为 `null`、根目录取环境变量；进程内插件自己读绑定时写 `BindingResolver.Resolve(context.Configuration, context.ServiceBindingRoot)`，读到的与宿主加载前核对的是同一套来源，ADR-0301）。构造的最后一个参数 `serviceBindingRoot` 可选 |
 | `KernelOptions` / `FailurePolicy` | 内核选项与失败策略 |
+| `NodeRoles` | 本节点角色（Preview）：`FromConfiguration(configuration)` 读 `XiHan:Hosting:Roles`，没有配置时是 `All`；`Of(roles)`、`IsAll`、`Roles`、`Has(role)`（全部角色时总为真）、`Admits(manifest)`（清单的 `NodeRoles` 与本节点相交或为空即启动）；常量 `Http`、`Worker`。容器里登记为单例，见[按节点角色启动](/startup/lifecycle#按节点角色启动) |
 | `ConfigurationValues` | 从配置逐键读标量：`ReadSeconds`、`ReadInt32`、`ReadInt64`、`ReadBoolean`、`ReadEnum<TEnum>`。键不存在返回 `null`；写了值（含空串）就必须合法，否则抛 `ArgumentException`，消息是 `'<完整配置键>' must be …, but was '<原值>'.`。各包的选项类都用它，自己写选项类时也用它，不要各写一份解析 |
 | `StartupBannerOptions` | 启动 Banner：`Enabled`（读 `XiHan:Kernel:Banner:Enabled`）、`Output`（写入目标，缺省标准输出）、`ApplicationVersion`（宿主包从入口程序集填入）；`FromConfiguration(configuration, defaults)` 让宿主给出自己的缺省 |
 | `IHealthContributor` / `PeriodicHealthContributor` / `ContributorStatus` / `HealthSnapshot` | 健康条目与快照 |

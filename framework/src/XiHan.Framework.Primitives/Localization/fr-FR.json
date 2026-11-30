@@ -4,5 +4,6 @@
   "primitives.manifest.duplicate_requires": "Le manifeste '{id}' déclare le même identifiant de capacité plus d'une fois dans 'requires'.",
   "primitives.manifest.isolation_not_allowed": "Le manifeste '{id}' n'est pas un plugin et ne doit déclarer ni 'isolation' ni 'permissions'.",
   "primitives.manifest.isolation_required": "Le manifeste du plugin '{id}' doit déclarer 'isolation'.",
+  "primitives.manifest.node_roles_not_allowed": "Le manifeste du plugin '{id}' ne doit pas déclarer 'nodeRoles'.",
   "primitives.result.uninitialized": "Le résultat n'est pas initialisé : une valeur par défaut n'est pas un résultat valide."
 }

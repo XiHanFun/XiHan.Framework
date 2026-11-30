@@ -56,6 +56,7 @@ XiHan.Framework.Kernel.Hosting.App.Features.get -> System.Collections.Generic.IR
 XiHan.Framework.Kernel.Hosting.App.Graph.get -> XiHan.Framework.Kernel.Capabilities.ResolvedGraph!
 XiHan.Framework.Kernel.Hosting.App.Health() -> XiHan.Framework.Kernel.Hosting.HealthSnapshot!
 XiHan.Framework.Kernel.Hosting.App.InvokeAsync(XiHan.Framework.Primitives.InvocationContext! context, XiHan.Framework.Kernel.Pipeline.PipelineStep! handler) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
+XiHan.Framework.Kernel.Hosting.App.NodeRoles.get -> XiHan.Framework.Kernel.Hosting.NodeRoles!
 XiHan.Framework.Kernel.Hosting.App.Options.get -> XiHan.Framework.Kernel.Hosting.KernelOptions!
 XiHan.Framework.Kernel.Hosting.App.Pipeline.get -> XiHan.Framework.Kernel.Pipeline.PipelineStep!
 XiHan.Framework.Kernel.Hosting.App.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -70,6 +71,7 @@ XiHan.Framework.Kernel.Hosting.AppBuilder.Pipeline.get -> XiHan.Framework.Kernel
 XiHan.Framework.Kernel.Hosting.AppBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 XiHan.Framework.Kernel.Hosting.AppBuilder.UseFeature(XiHan.Framework.Kernel.Hosting.IFeature! feature) -> XiHan.Framework.Kernel.Hosting.AppBuilder!
 XiHan.Framework.Kernel.Hosting.AppBuilder.UseFeature<TFeature>() -> XiHan.Framework.Kernel.Hosting.AppBuilder!
+XiHan.Framework.Kernel.Hosting.AppBuilder.UseNodeRoles(XiHan.Framework.Kernel.Hosting.NodeRoles! roles) -> XiHan.Framework.Kernel.Hosting.AppBuilder!
 XiHan.Framework.Kernel.Hosting.AppBuilder.UseOptions(XiHan.Framework.Kernel.Hosting.KernelOptions! options) -> XiHan.Framework.Kernel.Hosting.AppBuilder!
 XiHan.Framework.Kernel.Hosting.AppBuilder.UseProvider(string! capabilityId, string! manifestId) -> XiHan.Framework.Kernel.Hosting.AppBuilder!
 XiHan.Framework.Kernel.Hosting.AppBuilder.UseServiceBindingRoot(string? directory) -> XiHan.Framework.Kernel.Hosting.AppBuilder!
@@ -130,6 +132,7 @@ XiHan.Framework.Kernel.Hosting.FeatureContext.FindBinding(string! name) -> XiHan
 XiHan.Framework.Kernel.Hosting.FeatureContext.GetBinding(string! name) -> XiHan.Framework.Kernel.Hosting.BindingValue!
 XiHan.Framework.Kernel.Hosting.FeatureContext.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
 XiHan.Framework.Kernel.Hosting.FeatureContext.Node.get -> XiHan.Framework.Kernel.Capabilities.ResolvedNode!
+XiHan.Framework.Kernel.Hosting.FeatureContext.NodeRoles.get -> XiHan.Framework.Kernel.Hosting.NodeRoles!
 XiHan.Framework.Kernel.Hosting.FeatureContext.Operations.get -> XiHan.Framework.Kernel.Operations.OperationRegistry!
 XiHan.Framework.Kernel.Hosting.FeatureContext.Permissions.get -> XiHan.Framework.Kernel.Security.PermissionRegistry!
 XiHan.Framework.Kernel.Hosting.FeatureContext.Pipeline.get -> XiHan.Framework.Kernel.Pipeline.PipelineBuilder!
@@ -141,6 +144,8 @@ XiHan.Framework.Kernel.Hosting.FeatureStatus.Equals(XiHan.Framework.Kernel.Hosti
 XiHan.Framework.Kernel.Hosting.FeatureStatus.Error.get -> XiHan.Framework.Primitives.Error?
 XiHan.Framework.Kernel.Hosting.FeatureStatus.Error.init -> void
 XiHan.Framework.Kernel.Hosting.FeatureStatus.FeatureStatus() -> void
+XiHan.Framework.Kernel.Hosting.FeatureStatus.IsDormant.get -> bool
+XiHan.Framework.Kernel.Hosting.FeatureStatus.IsDormant.init -> void
 XiHan.Framework.Kernel.Hosting.FeatureStatus.IsHosted.get -> bool
 XiHan.Framework.Kernel.Hosting.FeatureStatus.IsHosted.init -> void
 XiHan.Framework.Kernel.Hosting.FeatureStatus.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
@@ -200,6 +205,11 @@ XiHan.Framework.Kernel.Hosting.KernelOptions.StopTimeout.get -> System.TimeSpan
 XiHan.Framework.Kernel.Hosting.KernelOptions.StopTimeout.init -> void
 XiHan.Framework.Kernel.Hosting.KernelOptions.UseBuiltInMiddleware.get -> bool
 XiHan.Framework.Kernel.Hosting.KernelOptions.UseBuiltInMiddleware.init -> void
+XiHan.Framework.Kernel.Hosting.NodeRoles
+XiHan.Framework.Kernel.Hosting.NodeRoles.Admits(XiHan.Framework.Primitives.Manifests.Manifest! manifest) -> bool
+XiHan.Framework.Kernel.Hosting.NodeRoles.Has(string! role) -> bool
+XiHan.Framework.Kernel.Hosting.NodeRoles.IsAll.get -> bool
+XiHan.Framework.Kernel.Hosting.NodeRoles.Roles.get -> System.Collections.Generic.IReadOnlyList<string!>!
 XiHan.Framework.Kernel.Hosting.PeriodicHealthContributor
 XiHan.Framework.Kernel.Hosting.PeriodicHealthContributor.Check() -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Kernel.Hosting.ContributorStatus!>!
 XiHan.Framework.Kernel.Hosting.PeriodicHealthContributor.Description.get -> string?
@@ -635,6 +645,9 @@ const XiHan.Framework.Kernel.Hosting.BindingResolver.ServiceBindingRootVariable 
 const XiHan.Framework.Kernel.Hosting.ConfigurationDirectory.BaseFileName = "appsettings.json" -> string!
 const XiHan.Framework.Kernel.Hosting.ConfigurationDirectory.Variable = "XIHAN_CONFIG_PATH" -> string!
 const XiHan.Framework.Kernel.Hosting.KernelOptions.ConfigurationSection = "XiHan:Kernel" -> string!
+const XiHan.Framework.Kernel.Hosting.NodeRoles.ConfigurationSection = "XiHan:Hosting" -> string!
+const XiHan.Framework.Kernel.Hosting.NodeRoles.Http = "http" -> string!
+const XiHan.Framework.Kernel.Hosting.NodeRoles.Worker = "worker" -> string!
 const XiHan.Framework.Kernel.Hosting.StartupBannerOptions.ConfigurationSection = "XiHan:Kernel:Banner" -> string!
 const XiHan.Framework.Kernel.Json.JsonText.MaxDepth = 64 -> int
 const XiHan.Framework.Kernel.KernelCapabilities.Capabilities = "kernel.capabilities" -> string!
@@ -661,6 +674,7 @@ const XiHan.Framework.Kernel.KernelErrors.FeatureStopTimeout = "KERNEL_HOSTING_0
 const XiHan.Framework.Kernel.KernelErrors.HealthProbeFailed = "KERNEL_UNAVAILABLE_005" -> string!
 const XiHan.Framework.Kernel.KernelErrors.InvalidAppState = "KERNEL_HOSTING_004" -> string!
 const XiHan.Framework.Kernel.KernelErrors.InvalidManifest = "KERNEL_CAPABILITY_006" -> string!
+const XiHan.Framework.Kernel.KernelErrors.InvalidNodeRoles = "KERNEL_HOSTING_006" -> string!
 const XiHan.Framework.Kernel.KernelErrors.InvalidOperationPayload = "KERNEL_VALIDATION_001" -> string!
 const XiHan.Framework.Kernel.KernelErrors.MissingBinding = "KERNEL_HOSTING_001" -> string!
 const XiHan.Framework.Kernel.KernelErrors.MissingCapability = "KERNEL_CAPABILITY_001" -> string!
@@ -776,6 +790,7 @@ override XiHan.Framework.Kernel.Hosting.InvocationContextOptions.ToString() -> s
 override XiHan.Framework.Kernel.Hosting.KernelOptions.Equals(object? obj) -> bool
 override XiHan.Framework.Kernel.Hosting.KernelOptions.GetHashCode() -> int
 override XiHan.Framework.Kernel.Hosting.KernelOptions.ToString() -> string!
+override XiHan.Framework.Kernel.Hosting.NodeRoles.ToString() -> string!
 override XiHan.Framework.Kernel.Hosting.StartupBannerOptions.Equals(object? obj) -> bool
 override XiHan.Framework.Kernel.Hosting.StartupBannerOptions.GetHashCode() -> int
 override XiHan.Framework.Kernel.Hosting.StartupBannerOptions.ToString() -> string!
@@ -889,6 +904,9 @@ static XiHan.Framework.Kernel.Hosting.InvocationContextOptions.operator ==(XiHan
 static XiHan.Framework.Kernel.Hosting.KernelOptions.FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration) -> XiHan.Framework.Kernel.Hosting.KernelOptions!
 static XiHan.Framework.Kernel.Hosting.KernelOptions.operator !=(XiHan.Framework.Kernel.Hosting.KernelOptions? left, XiHan.Framework.Kernel.Hosting.KernelOptions? right) -> bool
 static XiHan.Framework.Kernel.Hosting.KernelOptions.operator ==(XiHan.Framework.Kernel.Hosting.KernelOptions? left, XiHan.Framework.Kernel.Hosting.KernelOptions? right) -> bool
+static XiHan.Framework.Kernel.Hosting.NodeRoles.All.get -> XiHan.Framework.Kernel.Hosting.NodeRoles!
+static XiHan.Framework.Kernel.Hosting.NodeRoles.FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration) -> XiHan.Framework.Kernel.Hosting.NodeRoles!
+static XiHan.Framework.Kernel.Hosting.NodeRoles.Of(params System.Collections.Generic.IReadOnlyList<string!>! roles) -> XiHan.Framework.Kernel.Hosting.NodeRoles!
 static XiHan.Framework.Kernel.Hosting.StartupBannerOptions.FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration, XiHan.Framework.Kernel.Hosting.StartupBannerOptions? defaults = null) -> XiHan.Framework.Kernel.Hosting.StartupBannerOptions!
 static XiHan.Framework.Kernel.Hosting.StartupBannerOptions.operator !=(XiHan.Framework.Kernel.Hosting.StartupBannerOptions? left, XiHan.Framework.Kernel.Hosting.StartupBannerOptions? right) -> bool
 static XiHan.Framework.Kernel.Hosting.StartupBannerOptions.operator ==(XiHan.Framework.Kernel.Hosting.StartupBannerOptions? left, XiHan.Framework.Kernel.Hosting.StartupBannerOptions? right) -> bool

@@ -108,6 +108,20 @@ public sealed partial record Manifest
     } = ["onStartup"];
 
     /// <summary>
+    /// 特性需要的节点角色
+    /// </summary>
+    /// <remarks>
+    /// 空表示不限（缺省），在每个节点上启动；非空时只在本节点角色与它相交的节点上启动，其余节点照常装配、不启动（RFC-0002「节点角色」，ADR-0370）。每一项合 <see cref="NodeRoleName"/> 的文法、不重复；插件清单不得声明（<see cref="Validate"/>）
+    /// </remarks>
+    /// <exception cref="ArgumentException">有不合文法或重复的项</exception>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public IReadOnlyList<string> NodeRoles
+    {
+        get => field;
+        init => field = ValidateNodeRoles(value);
+    } = [];
+
+    /// <summary>
     /// 插件所需权限
     /// </summary>
     /// <remarks>
@@ -128,7 +142,7 @@ public sealed partial record Manifest
     /// 检查跨字段约束
     /// </summary>
     /// <remarks>
-    /// 插件必须声明隔离边界；非插件不得声明隔离边界或权限；同一能力不得重复提供或重复依赖
+    /// 插件必须声明隔离边界；非插件不得声明隔离边界或权限；同一能力不得重复提供或重复依赖；绑定名不得重复；插件不得声明节点角色
     /// </remarks>
     public Result Validate()
     {
@@ -158,7 +172,31 @@ public sealed partial record Manifest
             return Error.Validation(ErrorCode.InvalidArgument, ManifestMessages.DuplicateBindings, MessageArguments.Of(("id", Id)));
         }
 
+        // 插件在哪个节点上加载由插件宿主决定，插件清单不声明节点角色；排在已有约束之后，以前的清单报出的错误不变
+        if (Kind == ManifestKind.Plugin && NodeRoles.Count > 0)
+        {
+            return Error.Validation(ErrorCode.InvalidArgument, ManifestMessages.NodeRolesNotAllowed, MessageArguments.Of(("id", Id)));
+        }
+
         return Result.Success();
+    }
+
+    /// <summary>
+    /// 校验节点角色：每一项合文法、不重复
+    /// </summary>
+    /// <remarks>
+    /// 通过时原样返回列表
+    /// </remarks>
+    /// <param name="values">节点角色</param>
+    private static IReadOnlyList<string> ValidateNodeRoles(IReadOnlyList<string> values)
+    {
+        ValidateAll(values, NodeRoleName.IsValid, "Node role");
+        if (HasDuplicates(values))
+        {
+            throw new ArgumentException("Node roles must not repeat.", nameof(values));
+        }
+
+        return values;
     }
 
     /// <summary>

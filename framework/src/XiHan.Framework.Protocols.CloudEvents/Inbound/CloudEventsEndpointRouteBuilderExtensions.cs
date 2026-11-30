@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
 using XiHan.Framework.Kernel;
+using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Kernel.Pipeline;
 using XiHan.Framework.Messaging.Abstractions.Envelopes;
 using XiHan.Framework.Messaging.Abstractions.Handlers;
@@ -33,7 +34,8 @@ public static class CloudEventsEndpointRouteBuilderExtensions
     /// 映射入站端点
     /// </summary>
     /// <remarks>
-    /// 需要 <see cref="CloudEventsProtocolFeature"/> 已装配。框架不给端点加任何要求，权限要由宿主在返回的构建器上挂 <c>RequireXiHanPermission(...)</c>：扩展属性 <c>xihantenant</c>、<c>xihanprincipal</c> 是发送方给的，能调端点的人就能选租户、写审计主体（ADR-0121）
+    /// 需要 <see cref="CloudEventsProtocolFeature"/> 已装配。框架不给端点加任何要求，权限要由宿主在返回的构建器上挂 <c>RequireXiHanPermission(...)</c>：扩展属性 <c>xihantenant</c>、<c>xihanprincipal</c> 是发送方给的，能调端点的人就能选租户、写审计主体（ADR-0121）。
+    /// 本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
     public static IEndpointConventionBuilder MapXiHanCloudEvents(this IEndpointRouteBuilder endpoints, string pattern = "/events")
     {
@@ -41,6 +43,11 @@ public static class CloudEventsEndpointRouteBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
         var options = endpoints.ServiceProvider.GetService<CloudEventsProtocolOptions>()
             ?? throw new FrameworkException(KernelErrors.InvalidAppState, "MapXiHanCloudEvents() requires the CloudEvents protocol feature; add UseFeature<CloudEventsProtocolFeature>() to the application.");
+        // 入站端点是 HTTP 端点：装配错误在每个节点上都报出，之后才看角色，没有 http 角色的节点返回空的路由组
+        if (!endpoints.ServiceProvider.GetRequiredService<NodeRoles>().Has(NodeRoles.Http))
+        {
+            return endpoints.MapGroup(string.Empty);
+        }
 
         return endpoints.MapPost(pattern, httpContext => HandleAsync(httpContext, options)).WithName("xihan.protocols.cloudevents");
     }

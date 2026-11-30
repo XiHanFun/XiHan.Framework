@@ -4,5 +4,6 @@
   "primitives.manifest.duplicate_requires": "マニフェスト '{id}' は 'requires' で同じケイパビリティ ID を複数回宣言しています。",
   "primitives.manifest.isolation_not_allowed": "マニフェスト '{id}' はプラグインではないため、'isolation' や 'permissions' を宣言できません。",
   "primitives.manifest.isolation_required": "プラグインマニフェスト '{id}' には 'isolation' の宣言が必要です。",
+  "primitives.manifest.node_roles_not_allowed": "プラグインのマニフェスト '{id}' は 'nodeRoles' を宣言できません。",
   "primitives.result.uninitialized": "結果が初期化されていません: 既定値は有効な結果ではありません。"
 }

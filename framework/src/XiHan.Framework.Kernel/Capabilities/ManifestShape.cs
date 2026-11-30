@@ -184,6 +184,8 @@ internal static partial class ManifestShape
                 ["bindings"] = List(new ValueShape(ShapeKind.Object) { Object = binding }),
                 ["contributes"] = new ValueShape(ShapeKind.Object) { Object = contributions },
                 ["activation"] = List(Text(ActivationEvent.IsValid)) with { NonEmpty = true },
+                // 节点角色：写了就至少一项、不重复（缺省才是不限），重复报第二次出现的位置（RFC-0002「节点角色」，ADR-0370）
+                ["nodeRoles"] = List(Text(NodeRoleName.IsValid)) with { NonEmpty = true, Unique = true },
                 ["permissions"] = List(Text(static text => PermissionPattern().IsMatch(text))),
                 ["entry"] = any,
             },

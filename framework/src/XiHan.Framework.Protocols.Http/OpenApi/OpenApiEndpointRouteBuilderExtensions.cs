@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Primitives;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
+using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Kernel.Operations;
 using XiHan.Framework.Localization.Abstractions.Messages;
 using XiHan.Framework.Primitives;
@@ -49,6 +50,7 @@ public static class OpenApiEndpointRouteBuilderExtensions
     /// <remarks>
     /// 标题、版本、<c>servers</c> 与分组由 <paramref name="options"/> 指定，缺省（或为 <see langword="null"/>）时标题取应用名、版本取框架版本、不写 <c>servers</c>、没有分组
     /// 容器里的 <see cref="IOpenApiGroupSource"/> 给出运行期的分组；分组文档是一条带组名参数的路由，按请求时的分组答复，不是当时的组名为 404（ADR-0251）
+    /// 本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射（操作端点也不在这里），返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
     /// <returns>全量文档端点的约定构建器</returns>
     public static IEndpointConventionBuilder MapXiHanOpenApi(this IEndpointRouteBuilder endpoints, OpenApiOptions? options = null, string pattern = DefaultPattern)
@@ -57,6 +59,12 @@ public static class OpenApiEndpointRouteBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
         options ??= new OpenApiOptions();
         var services = endpoints.ServiceProvider;
+        // 描述的是本节点映射的操作端点：没有 http 角色的节点两者都不映射，返回空的路由组
+        if (!services.GetRequiredService<NodeRoles>().Has(NodeRoles.Http))
+        {
+            return endpoints.MapGroup(string.Empty);
+        }
+
         var dataSources = endpoints.DataSources;
         var localizer = services.GetService<IMessageLocalizer>();
         // 文档在请求时按组与区域生成并缓存：此时全部特性已装配、宿主的端点都已映射

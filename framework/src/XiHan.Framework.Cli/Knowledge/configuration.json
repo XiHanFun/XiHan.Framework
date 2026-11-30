@@ -513,6 +513,22 @@
       ]
     },
     {
+      "section": "XiHan:Hosting",
+      "options": "XiHan.Framework.Kernel.Hosting.NodeRoles",
+      "package": "XiHan.Framework.Kernel",
+      "placeholders": {
+        "index": "0"
+      },
+      "keys": [
+        {
+          "key": "Roles:{index}",
+          "type": "string",
+          "sample": "worker",
+          "summary": "本节点承担的角色，列表的一项；不写这一节就是全部角色。框架认识 http（映射协议端点）与 worker（消费消息、运行调度引擎），其余由应用自定义；声明了 nodeRoles 的特性只在角色相交的节点上启动"
+        }
+      ]
+    },
+    {
       "section": "XiHan:Kernel",
       "options": "XiHan.Framework.Kernel.Hosting.KernelOptions",
       "package": "XiHan.Framework.Kernel",

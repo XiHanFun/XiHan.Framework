@@ -11,6 +11,7 @@
 * 操作契约 `[Operation]` 与 `IOperationInvoker`，协议适配器按登记表发布
 * `Principal`、`TenantContext`、权限登记与出站地址策略等安全原语
 * 健康快照与 `IHealthContributor`；失败结果只带消息键，按调用方区域翻译
+* 按节点角色装配：节点在 `XiHan:Hosting:Roles` 声明角色，清单声明了 `NodeRoles` 的特性只在角色相交的节点上启动
 
 ## 如何使用
 
@@ -30,7 +31,7 @@ builder.AddXiHan(xihan => xihan.UseFeature<WorkerFeature>());   // WorkerFeature
 await builder.Build().RunAsync();
 ```
 
-常用配置节：`XiHan:Kernel`（启动与停止超时、失败策略）、`XiHan:Kernel:Resilience`（按操作的限制）、`XiHan:Kernel:Banner`（启动 Banner）、`XiHan:Providers`（指定能力提供者）。
+常用配置节：`XiHan:Kernel`（启动与停止超时、失败策略）、`XiHan:Kernel:Resilience`（按操作的限制）、`XiHan:Kernel:Banner`（启动 Banner）、`XiHan:Providers`（指定能力提供者）、`XiHan:Hosting:Roles`（本节点角色，如 `["worker"]`；不写就是全部角色）。
 
 宿主启动时先打印启动 Banner：字符画 Logo、框架版本、应用、环境、运行时与操作系统，写到标准输出，没有重定向的控制台上 Logo 带颜色（设置 `NO_COLOR` 可去掉）。`XiHan:Kernel:Banner:Enabled=false` 关闭；要改写入目标，在 `AddXiHan` 之前登记自己的 `StartupBannerOptions`。命令行宿主缺省不打印。
 
@@ -40,6 +41,7 @@ await builder.Build().RunAsync();
 
 * `AppBuilder`、`App`：装配入口与运行中的应用
 * `KernelOptions`、`StartupBannerOptions`：内核选项与启动 Banner 的选项
+* `NodeRoles`：本节点角色（Preview）。框架认识 `http`（映射协议适配器的端点）与 `worker`（消费消息、运行调度引擎），其余由应用定义；`Has(role)`、`Admits(manifest)`，没有配置时对任何角色都为真。容器里登记为单例，另有 `App.NodeRoles`、`FeatureContext.NodeRoles` 与 `AppBuilder.UseNodeRoles`；角色不相交的 `IHostedFeature` 照常装配、不启动不停止（`FeatureStatus.IsDormant`）。配置写错即构建失败（`KERNEL_HOSTING_006`）
 * `IFeature`、`IHostedFeature`、`FeatureContext`：特性与它的装配入口
 * `BindingResolver`、`BindingValue`：资源绑定的解析与结果（主值与其余属性；打印时主值遮蔽、属性只列名字）；`FeatureContext.Bindings` 是装配时解析好的一份，`FeatureContext.ServiceBindingRoot` 是应用指定的绑定根目录，装配之后还要按同样的来源解析时用它；进程内插件经 `PluginContext.ServiceBindingRoot` 拿到它的宿主所用的同一个根目录。绑定目录里一个文件最多 `MaxFileBytes`（524288）字节、一个绑定的文件合计最多 `MaxBindingBytes`（1048576）字节，读的时候到上限就停；一个绑定目录最多 `MaxBindingFiles`（128）个文件、根目录下最多 `MaxBindings`（128）个绑定（以 `.` 开头的文件不计，只解析点了名的绑定时不数绑定），先数、后读；超过即启动失败（`KERNEL_HOSTING_005`，消息只带绑定名、文件名与上限）。根目录下以 `.` 开头的子目录不是绑定，不读、不计；目录项可以是符号链接，名字取目录项自己的、内容取链接最终指向的，Kubernetes 把 projected volume 直接挂到根目录（`..data` 与带时间戳的目录）或把 Secret 卷挂到一个绑定目录都读得出卷里当前的内容
 * `BindingRules`：清单声明的绑定的核对（必需的绑定没有能用的内容、来源声明的类型与清单不同，可选的也核对类型），内核装配特性时（不合即启动失败，`KERNEL_HOSTING_001`）与进程外、Wasm、进程内三种插件宿主共用

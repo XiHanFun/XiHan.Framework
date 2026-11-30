@@ -46,6 +46,14 @@ public sealed class AppBuilder
     private KernelOptions? _options;
 
     /// <summary>
+    /// 通过 <see cref="UseNodeRoles"/> 覆盖的本节点角色
+    /// </summary>
+    /// <remarks>
+    /// <see langword="null"/> 时从配置读取
+    /// </remarks>
+    private NodeRoles? _nodeRoles;
+
+    /// <summary>
     /// 通过 <see cref="UseServiceBindingRoot"/> 覆盖的 Service Binding 根目录
     /// </summary>
     /// <remarks>
@@ -132,6 +140,21 @@ public sealed class AppBuilder
     }
 
     /// <summary>
+    /// 覆盖从配置 <c>XiHan:Hosting:Roles</c> 读取的本节点角色
+    /// </summary>
+    /// <remarks>
+    /// 角色在构建时确定，之后不变；特性、容器与 <see cref="App.NodeRoles"/> 拿到的都是这一个值（RFC-0002「节点角色」，ADR-0370）
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public AppBuilder UseNodeRoles(NodeRoles roles)
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        EnsureNotBuilt();
+        _nodeRoles = roles;
+        return this;
+    }
+
+    /// <summary>
     /// 覆盖 Service Binding 根目录（默认读环境变量 <c>SERVICE_BINDING_ROOT</c>）
     /// </summary>
     /// <remarks>
@@ -171,6 +194,8 @@ public sealed class AppBuilder
         _built = true;
 
         var options = _options ?? KernelOptions.FromConfiguration(Configuration);
+        // 节点角色写错在构建时就报出，不等到某个特性启动；之后装配的每个特性看到的是同一个值
+        var nodeRoles = _nodeRoles ?? NodeRoles.FromConfiguration(Configuration);
         // 内核清单永远参与求解，它是所有 kernel.* 能力的唯一提供者，也是图谱的根
         var manifests = new List<Manifest> { KernelCapabilities.Manifest };
         var featuresById = new Dictionary<string, IFeature>(StringComparer.Ordinal);
@@ -236,7 +261,7 @@ public sealed class AppBuilder
             {
                 if (feature is IShadowAwareFeature shadowAware)
                 {
-                    shadowAware.ConfigureShadowed(new FeatureContext(node, Services, Configuration, Pipeline, bindings, _serviceBindingRoot, permissions, operations, startupChecks));
+                    shadowAware.ConfigureShadowed(new FeatureContext(node, Services, Configuration, Pipeline, bindings, _serviceBindingRoot, permissions, operations, startupChecks, nodeRoles));
                 }
 
                 continue;
@@ -253,8 +278,9 @@ public sealed class AppBuilder
                 }
             }
 
-            feature.Configure(new FeatureContext(node, Services, Configuration, Pipeline, bindings, _serviceBindingRoot, permissions, operations, startupChecks));
-            runtimes.Add(new FeatureRuntime(node, feature));
+            // 角色不相交的特性照常装配：它提供的能力、服务、操作与权限码别的特性还要用，只是在本节点上不启动（RFC-0002「节点角色」）
+            feature.Configure(new FeatureContext(node, Services, Configuration, Pipeline, bindings, _serviceBindingRoot, permissions, operations, startupChecks, nodeRoles));
+            runtimes.Add(new FeatureRuntime(node, feature, dormant: !nodeRoles.Admits(node.Manifest)));
         }
 
         // 装配完成：全部特性的操作与权限码都已登记（登记顺序按拓扑，定义权限的特性可能排在引用它的特性之后），
@@ -288,7 +314,8 @@ public sealed class AppBuilder
         Services.TryAddScoped<IInvocationAccessor>(static sp => sp.GetRequiredService<InvocationAccessor>());
         Services.AddSingleton(options);
         Services.AddSingleton(graph);
-        Services.AddSingleton(new AppModel(graph, runtimes, Pipeline, options, bindings, startupChecks));
+        Services.AddSingleton(nodeRoles);
+        Services.AddSingleton(new AppModel(graph, runtimes, Pipeline, options, bindings, startupChecks, nodeRoles));
         Services.AddSingleton<App>();
         // 启动 Banner：宿主包在这之前登记了带应用版本的选项，应用也可以先登记自己的；是否打印到宿主启动时才看
         Services.TryAddSingleton(StartupBannerOptions.FromConfiguration(Configuration));

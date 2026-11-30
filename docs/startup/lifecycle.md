@@ -167,6 +167,60 @@ public sealed class ReportCleaner
 - `StopAsync(cancellationToken)` 只在宿主给的期限内等进行中的周期结束，等不及就返回、不抛出，与 `BackgroundService` 一致。特性在宿主服务之后才停，用的是宿主停止期限剩下的时间，不要在周期里做不响应取消的长操作。
 - 停止之后可以再启动；上一轮还没退出时，新一轮等它退出后才开始。
 
+## 按节点角色启动
+
+同一个应用部署成多个实例时，可以让一部分只接请求、一部分只做后台处理，两类节点各自扩容。节点在配置里声明自己承担的角色：
+
+```json
+{
+  "XiHan": {
+    "Hosting": {
+      "Roles": ["worker"]
+    }
+  }
+}
+```
+
+环境变量写成 `XiHan__Hosting__Roles__0=worker`、`XiHan__Hosting__Roles__1=http`。不写这一节就是全部角色，与不分角色时完全相同。
+
+框架认识两个角色，没有它的节点上：
+
+| 角色 | 没有它的节点 |
+| --- | --- |
+| `http` | `MapXiHanOperations`、`MapXiHanOpenApi`、`MapXiHanGrpc`、`MapXiHanProto`、`MapXiHanMcp`、`MapXiHanCloudEvents`、`MapXiHanBlobs` 不映射端点，返回空的路由组；`MapXiHanHealth` 与 `MapXiHanHealthDetails` 照常映射，探针照常可用 |
+| `worker` | 不消费消息：消息代理照常连接，发布与发件箱照常；调度引擎不轮询：不参与选主、不运行作业，`TriggerAsync` 返回 `SCHEDULING_UNAVAILABLE_001`，增删改作业与 `EnqueueAsync` 照常 |
+
+其余角色名由应用自己定义（小写字母开头，只有小写字母、数字与连字符，不超过 64 个字符），框架不认识也不报错。写成单个值（如 `"http,worker"`）、写错文法或重复，构建应用时即失败（`KERNEL_HOSTING_006`）。
+
+特性在清单里用 `NodeRoles` 声明自己在哪些角色的节点上运行，只在至少有一个相同角色的节点上启动：
+
+```csharp
+public Manifest Manifest { get; } = new()
+{
+    Id = "xihan.reports.cleanup",
+    // 其余字段见「特性与清单」
+    NodeRoles = ["worker"],
+};
+```
+
+角色不相交的特性在这个节点上休眠：照常装配（能力、服务、操作与权限码照常登记，依赖它的特性不受影响），只是不调用 `StartAsync` 与 `StopAsync`，状态照常走到 `Ready`，`FeatureStatus.IsDormant` 为真，启动日志记一条。插件清单不能声明节点角色。
+
+内核不管普通宿主服务的启停。`BackgroundService` 这类宿主服务要不要在本节点运行，由登记它的地方按本节点角色决定：
+
+```csharp
+public void Configure(FeatureContext context)
+{
+    if (context.NodeRoles.Has(NodeRoles.Worker))
+    {
+        context.Services.AddHostedService<ReportExporter>();
+    }
+}
+```
+
+不经特性登记时，在 `AddXiHan` 之前用 `NodeRoles.FromConfiguration(builder.Configuration)` 读同一份配置；运行期从容器取 `NodeRoles` 或 `App.NodeRoles`。`AppBuilder.UseNodeRoles(NodeRoles.Of("worker"))` 在代码里覆盖配置。没有配置时 `Has` 对任何角色都为真。
+
+内存实现只在本进程里投递与调度：没有 `worker` 的进程里，发布到有订阅的主题的消息只排队不投递，到容量后发布返回队列已满。分角色部署要用 Redis、RabbitMQ、Kafka 与数据库调度这类共享的实现。
+
 ## 内核选项
 
 启动与停止的超时和失败策略在配置节 `XiHan:Kernel`（`KernelOptions`），下面写出的是缺省值；完整的键表见 [Kernel 包参考](/packages/kernel#配置)。

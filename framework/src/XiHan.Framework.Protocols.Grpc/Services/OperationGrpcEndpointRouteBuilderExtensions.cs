@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Hosting.AspNetCore.Endpoints;
 using XiHan.Framework.Kernel;
+using XiHan.Framework.Kernel.Hosting;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Protocols.Grpc.Methods;
 
@@ -25,13 +26,18 @@ public static class OperationGrpcEndpointRouteBuilderExtensions
     /// 映射全部暴露给 gRPC 的操作
     /// </summary>
     /// <remarks>
-    /// 需要 <see cref="GrpcProtocolFeature"/> 已装配
+    /// 需要 <see cref="GrpcProtocolFeature"/> 已装配。本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
     public static IEndpointConventionBuilder MapXiHanGrpc(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         _ = endpoints.ServiceProvider.GetService<GrpcOperationTable>()
             ?? throw new FrameworkException(KernelErrors.InvalidAppState, "MapXiHanGrpc() requires the gRPC protocol feature; add UseFeature<GrpcProtocolFeature>() to the application.");
+        // 装配错误在每个节点上都报出，之后才看角色：没有 http 角色的节点返回空的路由组
+        if (!endpoints.ServiceProvider.GetRequiredService<NodeRoles>().Has(NodeRoles.Http))
+        {
+            return endpoints.MapGroup(string.Empty);
+        }
 
         return endpoints.MapGrpcService<OperationsGrpcService>();
     }
@@ -40,7 +46,7 @@ public static class OperationGrpcEndpointRouteBuilderExtensions
     /// 映射 <c>.proto</c> 文本端点（<c>text/plain</c>），不经过内核管道
     /// </summary>
     /// <remarks>
-    /// 供客户端用 protoc / grpcurl 生成或调用
+    /// 供客户端用 protoc / grpcurl 生成或调用。本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组
     /// </remarks>
     public static IEndpointConventionBuilder MapXiHanProto(this IEndpointRouteBuilder endpoints, string pattern = "/operations.proto")
     {
@@ -48,6 +54,11 @@ public static class OperationGrpcEndpointRouteBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
         var table = endpoints.ServiceProvider.GetService<GrpcOperationTable>()
             ?? throw new FrameworkException(KernelErrors.InvalidAppState, "MapXiHanProto() requires the gRPC protocol feature; add UseFeature<GrpcProtocolFeature>() to the application.");
+        if (!endpoints.ServiceProvider.GetRequiredService<NodeRoles>().Has(NodeRoles.Http))
+        {
+            return endpoints.MapGroup(string.Empty);
+        }
+
         var proto = Encoding.UTF8.GetBytes(table.Proto);
 
         return PipelineBypassMetadata.BypassXiHanPipeline(endpoints.MapGet(pattern, async httpContext =>

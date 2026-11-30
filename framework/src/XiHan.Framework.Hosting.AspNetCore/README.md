@@ -8,7 +8,7 @@
 
 * `UseXiHan()` 把请求接入内核管道，支持 `traceparent`、`baggage`、`Accept-Language` 与截止时间
 * 截止时间头 `xihan-deadline` 只认一种写法：`2026-11-18T03:25:00Z` 或带偏移的 `2026-11-18T11:25:00.5+08:00`（必须有 `T`、秒与偏移，小数一到九位）；空格代替 `T`、没有偏移、只有日期、HTTP 日期等写法读不出，读不出与出现多次都当作没有这个头，请求照常处理。值不为空而读不出时记一条 Warning（类别 `XiHan.Framework.Kernel.Diagnostics.UnreadableDeadlineLog`）：带头名、原值的长度与匹配到的操作 ID，不带原值；1 分钟最多一条，下一条带上这期间被压掉的条数；`grpc-timeout` 读不出时同样。出站写这个头用 `DeadlineText.Format`
-* `MapXiHanHealth()` 提供 startup / ready / live 探针
+* `MapXiHanHealth()` 提供 startup / ready / live 探针，在每个节点上都映射；没有 `http` 角色的节点（`XiHan:Hosting:Roles`）上 `MapXiHanBlobs()` 与各协议的 `MapXiHan*` 不映射端点
 * 端点用 `RequireXiHanPermission` 等声明授权要求，启动时核对
 * 认证方案 `XiHan` 供 SignalR、SSE 等绕过管道的端点使用
 * 可挂载配置目录 `XIHAN_CONFIG_PATH`

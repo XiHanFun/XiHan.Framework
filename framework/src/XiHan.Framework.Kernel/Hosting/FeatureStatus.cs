@@ -46,4 +46,13 @@ public sealed record FeatureStatus
     /// 是否实现 <see cref="IHostedFeature"/>
     /// </summary>
     public required bool IsHosted { get; init; }
+
+    /// <summary>
+    /// 是否在本节点上休眠
+    /// </summary>
+    /// <remarks>
+    /// 清单声明的 <c>nodeRoles</c> 与本节点角色不相交（RFC-0002「节点角色」，ADR-0370）：特性照常装配、状态照常推进，宿主不调用 <see cref="IHostedFeature"/> 的启动与停止。没有配置节点角色时总为 <see langword="false"/>
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public bool IsDormant { get; init; }
 }

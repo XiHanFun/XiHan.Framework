@@ -136,6 +136,7 @@ builder.Services.AddOptions<BannerOptions>()
 | `XiHan:Kernel` | [Kernel](/packages/kernel) | 特性启停超时、失败策略、内置中间件开关 |
 | `XiHan:Kernel:Banner` | [Kernel](/packages/kernel) | [启动 Banner](/startup/bootstrap#启动-banner) 的开关 |
 | `XiHan:Kernel:Resilience` | [Kernel](/packages/kernel) | Resilience 阶段的默认策略与按操作的覆盖，见[弹性与限流](/common/resilience) |
+| `XiHan:Hosting` | [Kernel](/packages/kernel) | 本节点角色 `Roles`，见[按节点角色启动](/startup/lifecycle#按节点角色启动) |
 | `XiHan:Persistence:InMemory` | [Persistence.InMemory](/packages/persistence-inmemory) | 内存持久化的容量 |
 | `XiHan:Persistence:EntityFrameworkCore` | [Persistence.EntityFrameworkCore](/packages/persistence-entityframeworkcore) | 建表、命名连接与健康探测 |
 | `XiHan:Persistence:SqlSugar` | [Persistence.SqlSugar](/packages/persistence-sqlsugar) | 建表、命令超时、命名连接、从库与健康探测 |

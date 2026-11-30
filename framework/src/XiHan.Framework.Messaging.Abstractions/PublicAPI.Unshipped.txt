@@ -97,6 +97,7 @@ XiHan.Framework.Messaging.Abstractions.MessagingRegistration
 XiHan.Framework.Messaging.Abstractions.MessagingRuntime
 XiHan.Framework.Messaging.Abstractions.MessagingRuntime.IsRunning.get -> bool
 XiHan.Framework.Messaging.Abstractions.MessagingRuntime.MessagingRuntime(XiHan.Framework.Messaging.Abstractions.Publishing.IMessageBroker! broker, XiHan.Framework.Messaging.Abstractions.Handlers.MessageDispatcher! dispatcher, XiHan.Framework.Messaging.Abstractions.Handlers.MessageSubscriptions! subscriptions) -> void
+XiHan.Framework.Messaging.Abstractions.MessagingRuntime.MessagingRuntime(XiHan.Framework.Messaging.Abstractions.Publishing.IMessageBroker! broker, XiHan.Framework.Messaging.Abstractions.Handlers.MessageDispatcher! dispatcher, XiHan.Framework.Messaging.Abstractions.Handlers.MessageSubscriptions! subscriptions, XiHan.Framework.Kernel.Hosting.NodeRoles! roles) -> void
 XiHan.Framework.Messaging.Abstractions.MessagingRuntime.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Abstractions.MessagingRuntime.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 XiHan.Framework.Messaging.Abstractions.MessagingServiceCollectionExtensions
