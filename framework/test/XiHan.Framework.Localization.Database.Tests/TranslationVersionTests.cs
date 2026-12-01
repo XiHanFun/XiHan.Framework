@@ -76,7 +76,10 @@ public sealed class TranslationVersionTests : IDisposable
         // 写入方提交后换版本戳：读取方的周期刷新是关的，只能靠核对版本戳重新加载
         await UpsertAsync(writer, "订单 '{id}' 找不到。");
         await WaitUntilAsync(() => localizer.Localize(Key, "zh-CN", MessageArguments.Of(("id", 1))) == "订单 '1' 找不到。");
-        Assert.Equal("订单 '1' 找不到。", writer.Services.GetRequiredService<IMessageLocalizer>().Localize(Key, "zh-CN", MessageArguments.Of(("id", 1))));
+
+        // 写入方自己的重新加载也由后台循环执行，可能晚于读取方，所以同样等待而不是立即断言
+        var writerLocalizer = writer.Services.GetRequiredService<IMessageLocalizer>();
+        await WaitUntilAsync(() => writerLocalizer.Localize(Key, "zh-CN", MessageArguments.Of(("id", 1))) == "订单 '1' 找不到。");
 
         // 绕过写入方直接改表后手动发布，同样传到另一个实例
         await using (var scope = writer.Services.CreateAsyncScope())
