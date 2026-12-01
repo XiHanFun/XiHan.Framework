@@ -19,7 +19,7 @@ XiHan Framework 与整个曦寒懿生态自发布以来一直采用 MIT 协议�
 - 缺陷与功能建议：[GitHub Issues](https://github.com/XiHanFun/XiHan.Framework/issues)。提缺陷时附上框架版本、复现步骤、启动日志里打印的能力图谱与管道，以及 Problem Details 里的错误码与 `traceId`。
 - 规范问题（原语语义、清单 Schema、协议映射、插件协议）：提到 [framework-spec](https://github.com/XiHanFun/framework-spec)。
 - 安全漏洞：不要公开提 Issue，发邮件到 me@xihanfun.com。
-- 交流群：QQ 群 462371834。
+- 交流群：QQ 群 749791256。
 
 ## 参与贡献
 
