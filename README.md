@@ -151,6 +151,11 @@ See [Why XiHan](https://framework.docs.xihanfun.com/appendix/why) for selection 
 | --- | --- |
 | [framework-spec](https://github.com/XiHanFun/framework-spec) | XiHan Spec: RFCs, vocabulary, protocol mappings and conformance vectors |
 | [framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) | Go SDK for out-of-process plugins and remote providers |
+| [framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) | TypeScript SDK for out-of-process plugins |
+| [framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) | Rust SDK for out-of-process plugins |
+| [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | Java SDK for out-of-process plugins |
+| [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | Python SDK for out-of-process plugins |
+| [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | PHP SDK for out-of-process plugins |
 | [XiHan.UI](https://github.com/XiHanFun/XiHan.UI) | A fast, lightweight, efficient and thoughtfully built framework-agnostic headless UI component library |
 | [XiHan.BasicApp](https://github.com/XiHanFun/XiHan.BasicApp) | A beautifully crafted general-purpose admin kernel built on XiHan.Framework and XiHan.UI, and the framework's reference application |
 

@@ -151,6 +151,11 @@ dotnet run --project framework/samples/SimpleApp
 | --- | --- |
 | [framework-spec](https://github.com/XiHanFun/framework-spec) | XiHan Spec：RFC、术语表、协议映射与一致性向量 |
 | [framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) | Go SDK：进程外插件与远程 Provider |
+| [framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) | TypeScript SDK：进程外插件 |
+| [framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) | Rust SDK：进程外插件 |
+| [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | Java SDK：进程外插件 |
+| [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | Python SDK：进程外插件 |
+| [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | PHP SDK：进程外插件 |
 | [XiHan.UI](https://github.com/XiHanFun/XiHan.UI) | 快速、轻量、高效、用心的框架无关 Headless UI 组件库 |
 | [XiHan.BasicApp](https://github.com/XiHanFun/XiHan.BasicApp) | 基于 XiHan.Framework 和 XiHan.UI 的超高颜值通用中后台内核，亦为框架的参考应用 |
 
