@@ -177,6 +177,19 @@ new SqlSugarPersistenceFeature((binding, config) =>
 
 周期探测把不可读的从库摘除，全部不可读时读回到主库，恢复之后过了冷却窗口才放回读流量；健康项 `persistence.sqlsugar.replicas` 有从库不可读时是 Degraded（`PERSISTENCE_UNAVAILABLE_009`），应用仍然就绪，只探连通、不看复制延迟。主库不同的连接共用同一个从库是装配错误（`PERSISTENCE_VALIDATION_009`）：回调不看 `ConfigId` 时，租户的读会读到平台库。
 
+## 批量写入分段
+
+SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）与 `TimeOnly`、`DateOnly` 等列每行生成一个参数，其余值内联成字面量；按主键取行把主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
+
+所以仓储的批量方法分段执行，对调用方透明：
+
+- 按主键取行（`FindManyAsync`、批量方法的标识预查与加锁取回）每段最多 500 个主键。
+- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他数据库按 2000；按列数算是上界，SqlSugar 每列最多生成一个参数。
+- 各段在同一连接、同一事务里依次执行。逐项结果与读己之写不变；任何一段写入失败时，标识重复与唯一键重复按这次写入的全部项核对与报告，工作单元只能回滚，前面几段写入的行一起撤销。
+- 分表实体每段再按分表字段落表；开了差异日志的实体每段各自触发回调，前后值只含这一段的行。
+
+行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段（ADR-0371）。
+
 ## 差异日志
 
 `DiffLog` 选出的实体，仓储的插入、更新（含软删除）、物理删除与批量方法都带 SqlSugar 的 `EnableDiffLogEvent`，应用在连接配置的 `AopEvents.OnDiffLogEvent` 上收到操作类型、表、主键与前后值，`BusinessData` 是 `SqlSugarDiffLogData`：
@@ -204,7 +217,7 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 };
 ```
 
-`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。审计子系统本身见[审计](/common/auditing)。
+`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。行多的批量写入分成几条命令（见[批量写入分段](#批量写入分段)），每条命令各自触发回调，按行合并，不要假设一次批量只有一条事件。审计子系统本身见[审计](/common/auditing)。
 
 ## 命令超时
 

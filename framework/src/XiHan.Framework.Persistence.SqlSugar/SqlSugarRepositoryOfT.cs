@@ -19,7 +19,7 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// SqlSugar 仓储
 /// </summary>
 /// <remarks>
-/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即执行，按协议维护审计字段、租户与软删除。实体落在哪个连接由工作单元的 <see cref="IEntityConnectionSelector"/> 决定（平台目录表走默认连接、租户表走分片连接），本仓储的全部操作都在所选连接上执行。批量方法用一次主键 <c>IN</c> 查询取回目标行、逐项校验后一次 <c>InsertableByObject(list)</c> / <c>UpdateableByObject(list)</c> / <c>DeleteableByObject(list)</c>。SqlSugar 没有变更跟踪：更新与删除先在事务内加行锁取回当前行（<c>TranLock</c>，SQLite 由数据库自身的写锁保证），比对并发戳后把调用方的实例整行写入，其中创建时间、租户与删除标记先换成当前行的值。新增撞上主键约束（检查之后别的事务提交了同一标识）时另开一个不在事务里的连接核对标识确已存在，就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或唯一 <c>[SugarIndex]</c>）时同样另开连接核对，按唯一键重复报告；两种情况工作单元随后都只能回滚（PostgreSQL 系语句失败后事务已中止，不能在原事务里再查）。实体类型没有 <c>new()</c> 约束，所以写入经 SqlSugar 的按对象入口而不是泛型构建器。带 SqlSugar <c>[SplitTable]</c> 的实体自动走分表入口：查询按 <see cref="EntityQuery{T}.TimeRange"/> 限定扫描的表（没有提示就扫全部分表），写入按 <c>[SplitField]</c> 的值落表；分表实体不加行锁，靠并发戳。<see cref="SqlSugarPersistenceOptions.DiffLog"/> 开启的实体，写入（含批量、软删除与分表）带 SqlSugar 差异日志，业务数据为 <see cref="SqlSugarDiffLogData"/>。实体过滤器（ADR-0367）与软删除、租户条件一起施加在查找、查询、计数与写入路径的取行上，范围外的行视为不存在
+/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即执行，按协议维护审计字段、租户与软删除。实体落在哪个连接由工作单元的 <see cref="IEntityConnectionSelector"/> 决定（平台目录表走默认连接、租户表走分片连接），本仓储的全部操作都在所选连接上执行。批量方法用主键 <c>IN</c> 查询取回目标行、逐项校验后多行写入（<c>InsertableByObject(list)</c> / <c>UpdateableByObject(list)</c> / <c>DeleteableByObject(list)</c>）；主键与行多时按 <see cref="CommandBatches"/> 的行数分段，每段一条命令依次执行，都在同一事务里，不超过数据库的参数个数与 <c>IN</c> 列表上限。SqlSugar 没有变更跟踪：更新与删除先在事务内加行锁取回当前行（<c>TranLock</c>，SQLite 由数据库自身的写锁保证），比对并发戳后把调用方的实例整行写入，其中创建时间、租户与删除标记先换成当前行的值。新增撞上主键约束（检查之后别的事务提交了同一标识）时另开一个不在事务里的连接核对标识确已存在，就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或唯一 <c>[SugarIndex]</c>）时同样另开连接核对，按唯一键重复报告；两种情况工作单元随后都只能回滚（PostgreSQL 系语句失败后事务已中止，不能在原事务里再查）。实体类型没有 <c>new()</c> 约束，所以写入经 SqlSugar 的按对象入口而不是泛型构建器。带 SqlSugar <c>[SplitTable]</c> 的实体自动走分表入口：查询按 <see cref="EntityQuery{T}.TimeRange"/> 限定扫描的表（没有提示就扫全部分表），写入按 <c>[SplitField]</c> 的值落表；分表实体不加行锁，靠并发戳。<see cref="SqlSugarPersistenceOptions.DiffLog"/> 开启的实体，写入（含批量、软删除与分表）带 SqlSugar 差异日志，业务数据为 <see cref="SqlSugarDiffLogData"/>。实体过滤器（ADR-0367）与软删除、租户条件一起施加在查找、查询、计数与写入路径的取行上，范围外的行视为不存在
 /// </remarks>
 /// <param name="unitOfWork">本作用域的工作单元</param>
 /// <param name="timeProvider">审计字段使用的时间源</param>
@@ -82,6 +82,14 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// </remarks>
     private ISqlSugarClient? _connection;
 
+    /// <summary>
+    /// 本实体一条写入命令最多带的行数
+    /// </summary>
+    /// <remarks>
+    /// 首次批量写入时按所用连接的数据库类型与实体的列数算出，之后复用
+    /// </remarks>
+    private int? _rowsPerWrite;
+
     /// <inheritdoc />
     public async ValueTask<Maybe<TEntity>> FindAsync(TKey id, CancellationToken cancellationToken)
     {
@@ -103,7 +111,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
 
         var distinct = Distinct(ids);
         var criteria = await FilterAsync(cancellationToken).ConfigureAwait(false);
-        var rows = await Split(Visible(includeDeleted: false, criteria).In(distinct)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await ByKeysAsync(distinct, keys => Split(Visible(includeDeleted: false, criteria).In(keys)).ToListAsync(cancellationToken)).ConfigureAwait(false);
         var byId = rows.ToDictionary(static e => e.Id);
         var found = new List<TEntity>(distinct.Count);
         foreach (var id in distinct)
@@ -189,8 +197,8 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return Repeat(rejected, entities.Count);
         }
 
-        // 一次主键 IN 查询拿到库里已存在的标识（含已软删除、其他租户）；之后每个通过校验的项把标识加进同一集合，批内重复就能被看见
-        var taken = (await Split(Client.Queryable<TEntity>().In(Distinct(entities.Select(static e => e.Id)))).ToListAsync(EntityExpressions.Id<TEntity, TKey>()).ConfigureAwait(false)).ToHashSet();
+        // 按主键 IN 查询拿到库里已存在的标识（含已软删除、其他租户）；之后每个通过校验的项把标识加进同一集合，批内重复就能被看见
+        var taken = (await ByKeysAsync(Distinct(entities.Select(static e => e.Id)), keys => Split(Client.Queryable<TEntity>().In(keys)).ToListAsync(EntityExpressions.Id<TEntity, TKey>())).ConfigureAwait(false)).ToHashSet();
         var now = _timeProvider.GetUtcNow();
         var results = new Result[entities.Count];
         var pending = new List<TEntity>(entities.Count);
@@ -222,7 +230,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return results;
         }
 
-        // 通过校验的项一次多行插入；写入阶段才撞上的标识重复或唯一键重复对这些项统一报告
+        // 通过校验的项多行插入（行多时分成几条命令，同一事务）；写入阶段才撞上的标识重复或唯一键重复对这些项统一报告
         cancellationToken.ThrowIfCancellationRequested();
         if (await InsertCheckedAsync(pending, pending).ConfigureAwait(false) is { } duplicate)
         {
@@ -330,7 +338,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return results;
         }
 
-        // 通过校验的项一次按主键批量更新；写入阶段撞上的唯一键重复对这些项统一报告
+        // 通过校验的项按主键批量更新（行多时分成几条命令，同一事务）；写入阶段撞上的唯一键重复对这些项统一报告
         cancellationToken.ThrowIfCancellationRequested();
         var written = await UpdateCheckedAsync(pending, pending).ConfigureAwait(false);
         foreach (var index in pendingIndexes)
@@ -429,7 +437,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        // 软删除的行一次批量更新，物理删除的行一次按主键批量删除
+        // 软删除的行批量更新，物理删除的行按主键批量删除（行多时各分成几条命令，同一事务）
         if (tombstones.Count > 0)
         {
             var marked = tombstones.Select(static t => t.Existing).ToList();
@@ -450,7 +458,11 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
 
         if (deletions.Count > 0)
         {
-            await DeleteAsync(deletions).ConfigureAwait(false);
+            foreach (var command in Commands(deletions))
+            {
+                await DeleteAsync(command).ConfigureAwait(false);
+            }
+
             foreach (var index in deletionIndexes)
             {
                 results[index] = Result.Success();
@@ -559,13 +571,54 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     }
 
     /// <summary>
-    /// 一次主键 <c>IN</c> 查询在本事务内加锁取回这些实体对应的可见行，按标识索引
+    /// 按主键 <c>IN</c> 查询在本事务内加锁取回这些实体对应的可见行，按标识索引
     /// </summary>
     private async Task<Dictionary<TKey, TEntity>> LoadLockedAsync(IReadOnlyList<TEntity> entities, CancellationToken cancellationToken)
     {
         var criteria = await FilterAsync(cancellationToken).ConfigureAwait(false);
-        var rows = await Locked(q => q.In(Distinct(entities.Select(static e => e.Id))), criteria).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await ByKeysAsync(Distinct(entities.Select(static e => e.Id)), keys => Locked(q => q.In(keys), criteria).ToListAsync(cancellationToken)).ConfigureAwait(false);
         return rows.ToDictionary(static e => e.Id);
+    }
+
+    /// <summary>
+    /// 按主键分段 <c>IN</c> 查询并合并结果
+    /// </summary>
+    /// <remarks>
+    /// 每段不超过 <see cref="CommandBatches.MaxRows"/> 个主键：SqlSugar 把它们内联成字面量列表，Oracle 19c 及以前的 <c>IN</c> 列表最多 1000 项。各段在同一连接上依次执行，加锁的查询各段的行锁都留到事务结束
+    /// </remarks>
+    /// <param name="ids">去重后的主键</param>
+    /// <param name="query">按一段主键查询</param>
+    private static async Task<List<TResult>> ByKeysAsync<TResult>(List<TKey> ids, Func<List<TKey>, Task<List<TResult>>> query)
+    {
+        if (ids.Count <= CommandBatches.MaxRows)
+        {
+            return await query(ids).ConfigureAwait(false);
+        }
+
+        var results = new List<TResult>(ids.Count);
+        foreach (var keys in CommandBatches.Split(ids, CommandBatches.MaxRows))
+        {
+            results.AddRange(await query(keys).ConfigureAwait(false));
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// 把单个实体或实体列表分成依次执行的写入命令
+    /// </summary>
+    /// <remarks>
+    /// 单个实体是一条命令；列表按 <see cref="CommandBatches.RowsPerWrite"/> 分段（按所用连接的数据库类型与实体的列数算），每段一条命令
+    /// </remarks>
+    private IEnumerable<object> Commands(object entityOrList)
+    {
+        if (entityOrList is not List<TEntity> list)
+        {
+            return [entityOrList];
+        }
+
+        _rowsPerWrite ??= CommandBatches.RowsPerWrite(Client.CurrentConnectionConfig.DbType, Client.EntityMaintenance.GetEntityInfo<TEntity>().Columns.Count(static c => !c.IsIgnore));
+        return CommandBatches.Split(list, _rowsPerWrite.Value);
     }
 
     /// <summary>
@@ -613,22 +666,28 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// 插入单个实体或实体列表，写入失败时核对是否为并发新增的同一标识或撞上了唯一索引
     /// </summary>
     /// <remarks>
-    /// 新增前已核对过标识，写入仍可能撞上主键约束：检查之后另一个事务插入并提交了同一标识（PostgreSQL 等在插入时等对方事务结束再报错）。PostgreSQL 系语句失败后整个事务进入中止状态，不能在原事务里再查，所以另开一个不在事务里的连接（<c>CopyNew</c>，同一份连接配置）查这些标识：有已存在的就返回标识重复（<c>id</c> 是按入参顺序第一个撞上的标识）；没有就核对唯一索引（同一批里两项同键、已提交的另一行同键，见 <see cref="UniqueKeyConflicts"/>），撞上即返回唯一键重复（<c>index</c> 是第一个撞上的索引）。两种都把工作单元标为失败，提交时回滚并返回同一错误；都不是说明是别的原因，异常原样抛出。成功返回 <see langword="null"/>
+    /// 新增前已核对过标识，写入仍可能撞上主键约束：检查之后另一个事务插入并提交了同一标识（PostgreSQL 等在插入时等对方事务结束再报错）。PostgreSQL 系语句失败后整个事务进入中止状态，不能在原事务里再查，所以另开一个不在事务里的连接（<c>CopyNew</c>，同一份连接配置）查这些标识：有已存在的就返回标识重复（<c>id</c> 是按入参顺序第一个撞上的标识）；没有就核对唯一索引（同一批里两项同键、已提交的另一行同键，见 <see cref="UniqueKeyConflicts"/>），撞上即返回唯一键重复（<c>index</c> 是第一个撞上的索引）。两种都把工作单元标为失败，提交时回滚并返回同一错误；都不是说明是别的原因，异常原样抛出。列表分成几条命令时（<see cref="Commands"/>）任何一条失败都这样核对这次写入的全部项，前面几条命令写入的行随工作单元一起回滚。成功返回 <see langword="null"/>
     /// </remarks>
     private async Task<Error?> InsertCheckedAsync(object entityOrList, IReadOnlyList<TEntity> written)
     {
         try
         {
-            await InsertAsync(entityOrList).ConfigureAwait(false);
+            // 命令之间不检查取消：写入阶段是一步，开始写之前已检查过
+            foreach (var command in Commands(entityOrList))
+            {
+                await InsertAsync(command).ConfigureAwait(false);
+            }
+
             return null;
         }
         catch (DbException)
         {
+            // 核对这次写入的全部项而不只是失败的那条命令：前面几条命令写入的行没有提交，另开的连接看不到，不会误报；分在两条命令里的同键两项照样看得见
             var ids = Distinct(written.Select(static e => e.Id));
             Error conflict;
             using (var fresh = FreshOnPrimary())
             {
-                var taken = await Split(fresh.Queryable<TEntity>().In(ids)).ToListAsync(EntityExpressions.Id<TEntity, TKey>()).ConfigureAwait(false);
+                var taken = await ByKeysAsync(ids, keys => Split(fresh.Queryable<TEntity>().In(keys)).ToListAsync(EntityExpressions.Id<TEntity, TKey>())).ConfigureAwait(false);
                 var collided = ids.FindIndex(taken.Contains);
                 if (collided >= 0)
                 {
@@ -653,13 +712,19 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// 按主键整行更新单个实体或实体列表，写入失败时核对是否撞上了唯一索引
     /// </summary>
     /// <remarks>
-    /// 更新可能把业务键改成别的行已有的值，软删除可能撞上同一业务键已删除的那一行（唯一索引带删除标记）。核对方式与 <see cref="InsertCheckedAsync"/> 相同：另开不在事务里的连接查已提交的行；撞上即返回唯一键重复并把工作单元标为失败，否则异常原样抛出。成功返回影响的行数
+    /// 更新可能把业务键改成别的行已有的值，软删除可能撞上同一业务键已删除的那一行（唯一索引带删除标记）。核对方式与 <see cref="InsertCheckedAsync"/> 相同（列表分成几条命令时同样核对这次写入的全部项）：另开不在事务里的连接查已提交的行；撞上即返回唯一键重复并把工作单元标为失败，否则异常原样抛出。成功返回各条命令影响的行数之和
     /// </remarks>
     private async Task<Result<int>> UpdateCheckedAsync(object entityOrList, IReadOnlyList<TEntity> written)
     {
         try
         {
-            return await UpdateAsync(entityOrList).ConfigureAwait(false);
+            var affected = 0;
+            foreach (var command in Commands(entityOrList))
+            {
+                affected += await UpdateAsync(command).ConfigureAwait(false);
+            }
+
+            return affected;
         }
         catch (DbException)
         {

@@ -11,7 +11,7 @@
 | 方法 | 语义 |
 | --- | --- |
 | `FindAsync(id, ct)` | 返回 `ValueTask<Maybe<TEntity>>`；已软删除或不属于当前租户的实体视为不存在 |
-| `FindManyAsync(ids, ct)` | 一次往返；只返回存在且可见的实体，顺序按入参，缺失的省略，重复的标识只返回一次 |
+| `FindManyAsync(ids, ct)` | 一次往返（SqlSugar 在标识很多时分几次查询，见下文「批量方法」）；只返回存在且可见的实体，顺序按入参，缺失的省略，重复的标识只返回一次 |
 | `ListAsync(query, ct)` | 按 `EntityQuery<TEntity>` 过滤、排序、分页 |
 | `CountAsync(query, ct)` | 计数，忽略查询的排序与分页 |
 
@@ -141,7 +141,7 @@ public sealed class RenameOrder(IRepository<Order, Guid> orders) : IOperation<Re
 对多个实体的读写用批量方法，不在循环里调用单条方法。单条是批量的特例，两者语义相同：
 
 - `AddRangeAsync`、`UpdateRangeAsync`、`RemoveRangeAsync` 返回与入参等长、顺序一一对应的 `IReadOnlyList<Result>`。标识重复、缺租户、不存在、并发冲突按项报告。
-- 通过校验的项一次写入：内存实现一次进覆盖层；EF Core 用一次 `IN` 查询取回目标行、逐项校验后一次 `SaveChanges`；SqlSugar 用一次主键 `IN` 查询取回目标行，再一次多行插入、更新或删除。写入阶段的失败对本次写入的全部项统一报告，包括写入时才撞上的标识重复，这时 `id` 是第一个撞上的标识。
+- 通过校验的项一次写入：内存实现一次进覆盖层；EF Core 用一次 `IN` 查询取回目标行、逐项校验后一次 `SaveChanges`；SqlSugar 用主键 `IN` 查询取回目标行，再多行插入、更新或删除；行多时按数据库的参数个数与 `IN` 列表上限分成几条命令依次执行，仍在同一事务里（见 [SqlSugar Provider](/persistence/sqlsugar#批量写入分段)）。写入阶段的失败对本次写入的全部项统一报告，包括写入时才撞上的标识重复，这时 `id` 是第一个撞上的标识。
 - 批内重复项按入参顺序逐项施加：同一标识新增两次，第二次返回 `PERSISTENCE_CONFLICT_002`；同一实体删除两次，第二次返回 `PERSISTENCE_NOTFOUND_001`；实现 `IHasConcurrencyStamp` 的实体，同一标识的游离实例更新两次，第二次因并发戳已刷新返回 `PERSISTENCE_CONFLICT_001`。
 - 空集合不访问数据库、返回空列表，但仍要求活动的工作单元。
 - 进入数据库之前检查取消；写入是一步，不在中途取消留下半批。

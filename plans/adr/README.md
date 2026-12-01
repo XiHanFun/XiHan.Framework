@@ -15,7 +15,7 @@
 | [0010](0010-规范与SDK仓库命名.md) | 规范与各语言 SDK 分仓库，按 `framework-*` 命名，`framework/spec` 为 submodule | 已采纳 |
 | [0011](0011-远程Provider.md) | 远程 Provider = 宿主侧 `<领域>.Remote` 适配器 + 插件实现规范的操作集，适配器不走管道直接执行代理操作 | 已采纳 |
 | [0012](0012-批量优先.md) | 批量优先：抽象层加集合入参的批量方法，逐项结果，Provider 原生批量，不提供按查询条件的批量更新 / 删除 | 已采纳 |
-| [0013](0013-SqlSugar-Provider.md) | SqlSugar Provider：依赖 `SqlSugarCore`，客户端由特性创建或应用注册，实体只实现协议接口由约定映射，并发用框架并发戳 | 已采纳（分片连接选择被 0022 修订） |
+| [0013](0013-SqlSugar-Provider.md) | SqlSugar Provider：依赖 `SqlSugarCore`，客户端由特性创建或应用注册，实体只实现协议接口由约定映射，并发用框架并发戳 | 已采纳（分片连接选择被 0022 修订，批量写入各一次调用被 0371 修订） |
 | [0015](0015-集合级自定义动词路由.md) | 自定义动词按请求是否声明 `id` 分实例级 `/{resource}/{id}:{verb}` 与集合级 `/{resource}:{verb}` HTTP 路由；操作描述公开请求 / 响应的 `JsonTypeInfo` | 已采纳 |
 | [0016](0016-工作流子系统.md) | 工作流子系统：引擎与内置活动进 `Workflow.Abstractions`，Provider 只实现存储、实例锁与轮询；JSON 值模型；活动经管道执行；事件走 `workflow.*` 消息 | 已采纳 |
 | [0017](0017-AI子系统.md) | AI 子系统：以 `Microsoft.Extensions.AI` 为线格式；`Expose.Ai` 的操作契约经完整管道成为模型工具；知识库定义 `IKnowledgeStore`，`AI.VectorData` 适配 `VectorStore`；只有 `ai.tools` 有默认实现 | 已采纳 |
@@ -370,3 +370,4 @@
 | [0368](0368-入站Webhook协议适配.md) | 新增入站 Webhook 协议适配器 `Protocols.Webhooks`：接收方按类型登记，端点不经宿主管道、不认凭据，原始报文存进存储钩子后验签，以服务身份经完整管道调用内部操作并按对方格式应答；`Dispatch` 与 `Defer` 两种处理方式，按标识批量重放；术语表与包 ID 文法的 `Protocol` 加入 `Webhooks`，调用来源协议 `webhooks` | 已采纳 |
 | [0369](0369-分布式锁的等待获取、自动续期与失锁通知.md) | 分布式锁的等待获取、自动续期与失锁通知：带 `LockOptions` 的 `TryAcquireAsync` / `AcquireAsync` 按 `WaitTime` 等待、按 `RenewInterval`（小于存活时间的一半）自动续期，句柄记本地到期 `ExpiresAt`，续约失败、令牌不匹配或本地到期没续上即触发 `Lost`、不重试，这些只用于带选项获取的句柄，不带选项获取的句柄续约的约定不变（2026-12-01 修订）；等待超时 `CACHING_CONFLICT_004`；雪花机器位租约改用它 | 已采纳 |
 | [0370](0370-按节点角色装配.md) | 按节点角色装配：节点在 `XiHan:Hosting:Roles` 声明角色（不写即全部角色、行为不变），清单新增 `nodeRoles`，角色不相交的特性照常装配、不启动；没有 `http` 的节点不映射协议端点，没有 `worker` 的节点不消费消息、调度引擎不轮询；本节点角色 `NodeRoles`（Preview），配置写错 `KERNEL_HOSTING_006`，插件清单不得声明；2026-12-01 修订：工作流的到期书签轮询也归 `worker`，发件箱的投递循环属于发布、在每个节点上运行 | 已采纳 |
+| [0371](0371-SqlSugar仓储的批量写入按数据库上限分段.md) | SqlSugar 仓储的批量写入按数据库上限分段：按主键取行每段最多 500 个主键，写入每条命令的行数是参数预算（SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他 2000）除以实体的列数、最多 500 行，各段在同一事务里依次执行；任何一段失败按这次写入的全部项核对与报告、整体回滚，分表与差异日志每段各自执行；不用 SqlSugar 的 `PageSize` | 已采纳 |
