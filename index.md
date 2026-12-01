@@ -9,7 +9,7 @@ titleTemplate: 语言中立的应用框架规范与 .NET 参考实现
 
 hero:
   name: 曦寒开发框架
-  text: 微内核、能力图谱与管道执行
+  text: 微内核 .NET 框架
   tagline: 新架构、高稳定、重安全
   image:
     src: /images/logo.png
