@@ -8,7 +8,7 @@
 | --- | --- |
 | 包 ID | `XiHan.Framework.Messaging.Kafka` |
 | 环层 | Ring 3（实现） |
-| 能力 | 提供 `messaging.queue@1`、`messaging.stream@1`（`role: provider`）；依赖 `kernel.hosting@1` |
+| 能力 | 提供 `messaging.queue@1`、`messaging.stream@1`、`messaging.delayed@1`（`role: provider`）；依赖 `kernel.hosting@1` |
 | 特性入口 | `KafkaMessagingFeature`（清单 ID `xihan.messaging.kafka`） |
 | 配置节 | `XiHan:Messaging:Kafka`、`XiHan:Messaging`；可选绑定 `stream`（类型 `stream`） |
 | 依赖 | `XiHan.Framework.Messaging.Abstractions`；`Confluent.Kafka`（自带 librdkafka） |
@@ -17,7 +17,7 @@
 
 ## 概述
 
-`KafkaMessageBroker` 同时实现 `IMessageBroker` 与 `IMessageReplayer`。特性只为被选中的能力绑定接口：选中 `messaging.queue` 时登记 `IMessageBroker`，选中 `messaging.stream` 时登记 `IMessageReplayer`。
+`KafkaMessageBroker` 同时实现 `IMessageBroker`、`IMessageReplayer` 与 `IDelayedMessageBroker`。特性只为被选中的能力绑定接口：选中 `messaging.queue` 时登记 `IMessageBroker`，选中 `messaging.stream` 时登记 `IMessageReplayer`，选中 `messaging.delayed` 时登记 `IDelayedMessageBroker`（按档位的延迟主题，见[延迟投递](/messaging/delayed)）。
 
 - 主题映射为 `<TopicPrefix><topic>`（前缀缺省 `xihan.`）。消息值是 CloudEvents 结构化 JSON，头 `content-type` 为 `application/cloudevents+json`、`x-xihan-attempt` 为尝试次数。
 - 消息键取信封扩展属性 `xihankey`（`EnvelopeExtensions.PartitionKey`）：同键进同一分区，按发布顺序投递；没有键时由 Kafka 分配分区，只在主题只有一个分区时全局有序。
@@ -62,6 +62,7 @@ builder.AddXiHan(xihan => xihan
 | `XiHan:Messaging:Kafka:TopicPrefix` | 字符串 | `xihan.` | 主题前缀；有孤立的代理项时启动失败（ADR-0321） |
 | `XiHan:Messaging:Kafka:HealthProbeIntervalSeconds` | 正数 | 15 | 健康项的重探间隔，也是单次探测的超时 |
 | `XiHan:Messaging:Kafka:RedeliveryDelaySeconds` | 正数 | 5 | 投递没有完成（死信发布失败等）时重新投递前的等待 |
+| `XiHan:Messaging:Kafka:DelayTiersSeconds` | 整秒数组，每项 1–86400，1 到 32 项 | 1、5、10、30、60、300、600、1800、3600、7200、21600、43200、86400 | 延迟投递的档位，每个档位一个延迟主题 `<TopicPrefix>_delay.<毫秒数>`，要预建时一并预建（[延迟投递](/messaging/delayed)） |
 | `XiHan:Messaging:Kafka:Properties:<key>` | 字符串 | — | 原样透传给 librdkafka（生产者与消费者共用），如 `security.protocol`、`sasl.mechanism`、`sasl.username`、`ssl.ca.location` |
 
 各 Provider 共用的 `XiHan:Messaging:MaxAttempts`、`DeadLetterSuffix` 与 `InstanceId` 见 [Messaging.Abstractions](./messaging-abstractions#配置)。在本包里，`DeadLetterSuffix` 是死信主题名的后缀，`InstanceId` 在广播消费组名里，两个同时在线的实例重复时广播退化成竞争。

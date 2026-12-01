@@ -8,7 +8,7 @@
 | --- | --- |
 | 包 ID | `XiHan.Framework.Messaging.RabbitMQ` |
 | 环层 | Ring 3（实现） |
-| 能力 | 提供 `messaging.queue@1`（`role: provider`）；依赖 `kernel.hosting@1` |
+| 能力 | 提供 `messaging.queue@1` 与 `messaging.delayed@1`（`role: provider`，按档位的 TTL 队列加死信交换机，见[延迟投递](/messaging/delayed)）；依赖 `kernel.hosting@1` |
 | 特性入口 | `RabbitMQMessagingFeature`（清单 ID `xihan.messaging.rabbitmq`） |
 | 配置节 | `XiHan:Messaging:RabbitMQ`、`XiHan:Messaging`；可选绑定 `queue`（类型 `queue`） |
 | 依赖 | `XiHan.Framework.Messaging.Abstractions`；`RabbitMQ.Client` |
@@ -61,6 +61,7 @@ builder.AddXiHan(xihan => xihan
 | `XiHan:Messaging:RabbitMQ:QueuePrefix` | 字符串 | `xihan.` | 队列名与路由键的前缀；有孤立的代理项时启动失败（ADR-0321） |
 | `XiHan:Messaging:RabbitMQ:Exchange` | 字符串 | `xihan` | 发布用的 direct 交换机，不能为空、不能以 `amq.` 开头、不能有孤立的代理项（ADR-0321）；发布方与订阅方要一致 |
 | `XiHan:Messaging:RabbitMQ:PrefetchCount` | 1–65535 | 16 | 每个消费者的预取数 |
+| `XiHan:Messaging:RabbitMQ:DelayTiersSeconds` | 整秒数组，每项 1–86400，1 到 32 项 | 1、5、10、30、60、300、600、1800、3600、7200、21600、43200、86400 | 延迟投递的档位，每个档位一个 TTL 队列（[延迟投递](/messaging/delayed)） |
 | `XiHan:Messaging:RabbitMQ:HealthProbeIntervalSeconds` | 正数 | 15 | 健康项的重探间隔，也是单次探测的超时 |
 
 各 Provider 共用的 `XiHan:Messaging:MaxAttempts`、`DeadLetterSuffix` 与 `InstanceId` 见 [Messaging.Abstractions](./messaging-abstractions#配置)。在本包里，`DeadLetterSuffix` 是死信队列名的后缀，`InstanceId` 在广播队列名里，两个同时在线的实例重复时后启动的那个启动失败。
@@ -85,7 +86,8 @@ builder.AddXiHan(xihan => xihan
 | 类型 | 说明 |
 | --- | --- |
 | `RabbitMQMessagingFeature` | 特性入口（`IHostedFeature`）；常量 `ConnectionBinding`（`queue`）、`HealthName`（`messaging.rabbitmq.connection`） |
-| `RabbitMQMessagingOptions` | `Configuration`、`QueuePrefix`、`Exchange`、`PrefetchCount`、`HealthProbeInterval`；`FromConfiguration(configuration, binding)` |
+| `RabbitMQMessageScheduler` | 延迟投递（`messaging.delayed@1`）：按档位的 TTL 队列加死信交换机，与代理共用连接 |
+| `RabbitMQMessagingOptions` | `Configuration`、`QueuePrefix`、`Exchange`、`PrefetchCount`、`HealthProbeInterval`、`DelayTiers`；`FromConfiguration(configuration, binding)` |
 | `RabbitMQMessageBroker` | 代理；连接与健康探测由特性在内部调用 |
 
 ## 使用示例

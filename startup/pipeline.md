@@ -16,10 +16,10 @@
 | --- | --- | --- |
 | `Ingress` | 协议消息归一化、构造调用上下文 | 协议适配器在进入管道前完成，框架不在本阶段登记中间件 |
 | `Observe` | 追踪、指标、日志、审计 | 内核 `ObserveMiddleware`；`Auditing.*` 的审计中间件 |
-| `Resilience` | 截止时间、熔断、限流、并发上限 | 内核 `DeadlineMiddleware`、`ResilienceMiddleware` |
+| `Resilience` | 截止时间、熔断、限流、并发上限 | 内核 `DeadlineMiddleware`、`ResilienceMiddleware`；配置了分区限流规则时阶段末尾另有缓存 Provider 的 `RateLimitMiddleware` |
 | `Authenticate` | 解析主体 | `Security.*` 的 `AuthenticationMiddleware` |
 | `Tenant` | 解析租户与隔离上下文 | `MultiTenancy.*` 的 `TenantResolutionMiddleware` |
-| `Authorize` | 按权限或策略判定 | `Security.*` 的 `AuthorizationMiddleware` |
+| `Authorize` | 按权限或策略判定 | `Security.*` 的 `AuthorizationMiddleware`；配置了按主体或租户的分区限流规则时阶段开头另有缓存 Provider 的 `IdentityRateLimitMiddleware` |
 | `Validate` | 按操作的 JSON Schema 与 `IValidatableObject` 校验请求 | 内核 `ValidationMiddleware` |
 | `Idempotency` | 按幂等键去重 | `Caching.*` 的 `IdempotencyMiddleware` |
 | `Transaction` | 开启与提交工作单元，提交前派发领域事件 | `Persistence.*` 的 `UnitOfWorkMiddleware` |

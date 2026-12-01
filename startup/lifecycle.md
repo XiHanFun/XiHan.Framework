@@ -69,7 +69,7 @@ Started → Degraded（启动完成时缺少可选依赖，不经 Ready）
 - 启动核对不过时，它们一个都不会开始。
 - 宿主服务的 `StartAsync` 排在特性之后，特性启动时要用到的准备工作不能放在这里。改成登记在 `AddXiHan` 之前的 `IHostedLifecycleService.StartingAsync`，或者做成特性。
 
-常驻的后台循环可以直接写成 `BackgroundService`；要随特性的拓扑顺序启停、参与特性状态与健康的，实现 `IHostedFeature`；到点执行的工作用[作业调度](/scheduling/jobs)。
+常驻的后台循环可以直接写成 `BackgroundService`；要随特性的拓扑顺序启停、参与特性状态与健康的，实现 `IHostedFeature`，循环交给 `BackgroundLoop`（见下文「特性里的后台循环」）；到点执行的工作用[作业调度](/scheduling/jobs)。
 
 ## 最小示例
 
@@ -112,6 +112,116 @@ public sealed class ReportWarmer
 ```
 
 把它加进任一宿主（`UseFeature<ReportsFeature>()`），运行后健康详情端点（`MapXiHanHealthDetails()` 映射的 `/health/details`，见下文「探针端点」）的 `features` 里出现 `{ "id": "xihan.shop.reports", "state": "Ready" }`；`/health/ready` 只给 `status` 与 `state`。让 `WarmUpAsync` 抛出异常再启动，缺省策略下进程退出并记录 `KERNEL_HOSTING_002`；让它 `await Task.Delay(Timeout.Infinite, cancellationToken)` 则在 `StartTimeoutSeconds` 后以同一错误码失败。
+
+## 特性里的后台循环
+
+特性要在运行期间一直做某件事（定期清理、轮询外部状态）时，持有一个 `BackgroundLoop`（`Kernel.Hosting`，Preview），不必自己管停止信号、循环任务和停止等待：
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using XiHan.Framework.Kernel.Hosting;
+using XiHan.Framework.Primitives.Manifests;
+
+namespace Shop.Reports;
+
+public sealed class ReportCleanupFeature : IHostedFeature
+{
+    private BackgroundLoop? _loop;
+
+    // 清单与普通特性相同，字段见「特性与清单」
+    public Manifest Manifest { get; } = new() { /* ... */ };
+
+    public void Configure(FeatureContext context) => context.Services.AddSingleton<ReportCleaner>();
+
+    public Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        _loop = BackgroundLoop.Periodic(
+            "shop.reports.cleanup",
+            TimeSpan.FromMinutes(5),
+            services.GetRequiredService<ReportCleaner>().CleanAsync,
+            services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<ILoggerFactory>());
+        _loop.Start();
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (_loop is not null)
+        {
+            await _loop.StopAsync(cancellationToken);
+            _loop.Dispose();
+            _loop = null;
+        }
+    }
+}
+
+public sealed class ReportCleaner
+{
+    public ValueTask CleanAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+}
+```
+
+- `BackgroundLoop.Periodic` 按间隔逐个周期调用，第一个周期在启动后一个间隔到来；要立即执行一次的，在 `Start()` 之前自己调用。`BackgroundLoop.Continuous` 把停止信号交给执行体，由它自己循环，适合定时与唤醒谁先到这类等待方式特殊的循环。
+- `Start()` 立即返回，循环在线程池上运行，不拖慢特性启动。
+- 周期抛出的异常记一条 Error 日志（带循环名）后继续下一个周期，周期里自己的超时取消也一样；`Continuous` 的执行体抛出时记日志、不重启，逐轮的意外要在执行体里自己处理。
+- `StopAsync(cancellationToken)` 只在宿主给的期限内等进行中的周期结束，等不及就返回、不抛出，与 `BackgroundService` 一致。特性在宿主服务之后才停，用的是宿主停止期限剩下的时间，不要在周期里做不响应取消的长操作。
+- 停止之后可以再启动；上一轮还没退出时，新一轮等它退出后才开始。
+
+## 按节点角色启动
+
+同一个应用部署成多个实例时，可以让一部分只接请求、一部分只做后台处理，两类节点各自扩容。节点在配置里声明自己承担的角色：
+
+```json
+{
+  "XiHan": {
+    "Hosting": {
+      "Roles": ["worker"]
+    }
+  }
+}
+```
+
+环境变量写成 `XiHan__Hosting__Roles__0=worker`、`XiHan__Hosting__Roles__1=http`。不写这一节就是全部角色，与不分角色时完全相同。
+
+框架认识两个角色，没有它的节点上：
+
+| 角色 | 没有它的节点 |
+| --- | --- |
+| `http` | `MapXiHanOperations`、`MapXiHanOpenApi`、`MapXiHanGrpc`、`MapXiHanProto`、`MapXiHanMcp`、`MapXiHanCloudEvents`、`MapXiHanBlobs` 不映射端点，返回空的路由组；`MapXiHanHealth` 与 `MapXiHanHealthDetails` 照常映射，探针照常可用 |
+| `worker` | 不消费消息：消息代理照常连接，发布照常，发件箱的投递循环是发布的后半段、照常运行；调度引擎不轮询：不参与选主、不运行作业，`TriggerAsync` 返回 `SCHEDULING_UNAVAILABLE_001`，增删改作业与 `EnqueueAsync` 照常；工作流不轮询到期书签：不起轮询循环、不竞争轮询领导权，引擎的其他调用与手动的 `PollOnceAsync`、`HousekeepAsync` 照常 |
+
+其余角色名由应用自己定义（小写字母开头，只有小写字母、数字与连字符，不超过 64 个字符），框架不认识也不报错。写成单个值（如 `"http,worker"`）、写错文法或重复，构建应用时即失败（`KERNEL_HOSTING_006`）。
+
+特性在清单里用 `NodeRoles` 声明自己在哪些角色的节点上运行，只在至少有一个相同角色的节点上启动：
+
+```csharp
+public Manifest Manifest { get; } = new()
+{
+    Id = "xihan.reports.cleanup",
+    // 其余字段见「特性与清单」
+    NodeRoles = ["worker"],
+};
+```
+
+角色不相交的特性在这个节点上休眠：照常装配（能力、服务、操作与权限码照常登记，依赖它的特性不受影响），只是不调用 `StartAsync` 与 `StopAsync`，状态照常走到 `Ready`，`FeatureStatus.IsDormant` 为真，启动日志记一条。插件清单不能声明节点角色。
+
+内核不管普通宿主服务的启停。`BackgroundService` 这类宿主服务要不要在本节点运行，由登记它的地方按本节点角色决定：
+
+```csharp
+public void Configure(FeatureContext context)
+{
+    if (context.NodeRoles.Has(NodeRoles.Worker))
+    {
+        context.Services.AddHostedService<ReportExporter>();
+    }
+}
+```
+
+不经特性登记时，在 `AddXiHan` 之前用 `NodeRoles.FromConfiguration(builder.Configuration)` 读同一份配置；运行期从容器取 `NodeRoles` 或 `App.NodeRoles`。`AppBuilder.UseNodeRoles(NodeRoles.Of("worker"))` 在代码里覆盖配置。没有配置时 `Has` 对任何角色都为真。
+
+内存实现只在本进程里投递、调度与推进工作流：没有 `worker` 的进程里，发布到有订阅的主题的消息只排队不投递，到容量后发布返回队列已满，工作流的到期书签也不推进。分角色部署要用 Redis、RabbitMQ、Kafka、数据库调度与数据库工作流这类共享的实现。
 
 ## 内核选项
 

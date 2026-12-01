@@ -29,10 +29,10 @@ dotnet add package XiHan.Framework.Caching.Conformance --prerelease
 | --- | --- | --- |
 | [AI](#ai) | `KnowledgeStoreConformance`、`AIProviderConformance` | 6 + 5 |
 | [Auditing](#auditing) | `AuditTrailConformance` | 6 |
-| [Caching](#caching) | `CacheStoreConformance` | 19 |
+| [Caching](#caching) | `CacheStoreConformance`、`RateLimitStoreConformance` | 19 + 6 |
 | [Configuration](#configuration) | `RemoteConfigurationClientConformance`、`SecretStoreConformance` | 3 + 2 |
 | [Localization](#localization) | `MessageLocalizerConformance` | 8 |
-| [Messaging](#messaging) | `MessageBrokerConformance`、`MessageStreamConformance`、`OutboxConformance` | 17 + 2 + 5 |
+| [Messaging](#messaging) | `MessageBrokerConformance`、`MessageStreamConformance`、`MessageSchedulerConformance`、`OutboxConformance` | 17 + 2 + 9 + 9 |
 | [MultiTenancy](#multitenancy) | `TenantStoreConformance`、`TenantShardResolverConformance`、`TenantAdministrationConformance` | 5 + 3 + 5 |
 | [ObjectStorage](#objectstorage) | `BlobStoreConformance`、`BlobStoreProviderConformance` | 16 + 4 |
 | [Persistence](#persistence) | `RepositoryConformance`、`IdGeneratorConformance<TKey>`、`DataSourceConformance`、`SchemaConformance` | 36 + 3 + 4 + 5 |
@@ -60,9 +60,11 @@ dotnet add package XiHan.Framework.Caching.Conformance --prerelease
 
 包 ID `XiHan.Framework.Caching.Conformance`（RFC-0006，Stable）。任何 `ICacheStore` 实现（无论提供 `caching.local` 还是 `caching.distributed`）都继承 `CacheStoreConformance`，实现 `CreateStore()`，每个用例创建一个新存储。
 
-覆盖：读写与未命中、覆盖、键区分大小写、含多字节字符且 UTF-8 编码后恰好 512 字节的键完整往返（两个只差最后一个字节的键是两个条目，ADR-0274）、删除并报告是否存在、批量读写保持顺序与后写覆盖、批量的逐项过期与滑动延长、批量删除逐项结果、空批量、不存在才写只有一个赢家（含并发）、比较删、比较后重设到期（值不同、不存在、已到期都不重设）、绝对过期、滑动过期在读取时延长、大值、基于存储的分布式锁的互斥 / 释放 / 到期与续约（释放后、到期被他人取得后续不回来），以及存储实现 `ICacheStoreInspector` 时的按前缀分页列键、读元数据与按前缀删除、每页上限越界（0、1001）返回 `CACHING_VALIDATION_003` 而边界值（1、1000）照常（不实现即跳过）。过期用例用真实时间等待，`ExpirationGrace`（缺省 300 毫秒）可按 Provider 调整；`SupportsRefresh`（缺省 `true`）只在接入尚未跟上契约的外部实现时临时关掉；夹具用加前缀的包装隔离各用例时覆写 `KeyPrefixBytes`（前缀占的 UTF-8 字节数，缺省 0），最长键的用例据此让出字节；`Key()`、`Bytes(text)`、`Text(value)` 是供派生类补充用例的辅助方法。
+覆盖：读写与未命中、覆盖、键区分大小写、含多字节字符且 UTF-8 编码后恰好 512 字节的键完整往返（两个只差最后一个字节的键是两个条目，ADR-0274）、删除并报告是否存在、批量读写保持顺序与后写覆盖、批量的逐项过期与滑动延长、批量删除逐项结果、空批量、不存在才写只有一个赢家（含并发）、比较删、比较后重设到期（值不同、不存在、已到期都不重设）、绝对过期、滑动过期在读取时延长、大值、基于存储的分布式锁的互斥 / 释放 / 到期与续约（释放后、到期被他人取得后续不回来；不带选项获取的句柄续约失败或抛出之后照常再续、不触发 `Lost`），带 `LockOptions` 获取的锁按间隔自动续约且释放后不再续约、锁被他人取得或续约时存储不可达或续约没在本地到期之前完成即触发 `Lost`、等待期间持有者释放即取得而截止时仍被占用返回 `CACHING_CONFLICT_004`（这几个用例用假时钟驱动续期与等待，存储侧的过期不参与，ADR-0369），以及存储实现 `ICacheStoreInspector` 时的按前缀分页列键、读元数据与按前缀删除、每页上限越界（0、1001）返回 `CACHING_VALIDATION_003` 而边界值（1、1000）照常（不实现即跳过）。过期用例用真实时间等待，`ExpirationGrace`（缺省 300 毫秒）可按 Provider 调整；`SupportsRefresh`（缺省 `true`）只在接入尚未跟上契约的外部实现时临时关掉；夹具用加前缀的包装隔离各用例时覆写 `KeyPrefixBytes`（前缀占的 UTF-8 字节数，缺省 0），最长键的用例据此让出字节；`Key()`、`Bytes(text)`、`Text(value)` 是供派生类补充用例的辅助方法。
 
-`Caching.InMemory`、`Caching.Redis` 与 `Caching.Remote`（适配器 + Go 插件 `samples/CacheGoPlugin`）通过本套件。
+提供限流存储的 Provider 另继承 `RateLimitStoreConformance`（Preview），实现 `CreateStore()` 返回被测 `IRateLimitStore`。覆盖：从空开始放行 `Burst` 个之后拒绝、剩余许可逐个减少、重试等待大于 0 且不超过补充间隔，分区互不影响，并发取许可恰好放行 `Burst` 个，一次取多个许可、不够时不扣减，等过补充间隔后再放行，许可数越界时抛出且不动分区。补充用例用真实时间等待，`ReplenishGrace`（缺省 300 毫秒）可按 Provider 调整；`Partition()` 给出用例独占的随机分区（ADR-0361）。
+
+`Caching.InMemory`、`Caching.Redis` 与 `Caching.Remote`（适配器 + Go 插件 `samples/CacheGoPlugin`）通过 `CacheStoreConformance`；`Caching.InMemory` 与 `Caching.Redis` 通过 `RateLimitStoreConformance`，远程 Provider 不提供限流存储。
 
 ## Configuration
 
@@ -87,9 +89,10 @@ dotnet add package XiHan.Framework.Caching.Conformance --prerelease
 | --- | --- | --- | --- |
 | `MessageBrokerConformance` | Stable | `CreateFeature()` 返回提供 `messaging.queue@1` 的特性；`ReadDeadLettersAsync(host, topic, ct)`（Preview，必须实现）按自己的介质读出一个主题此刻的死信：竞争订阅的死信里能解码的信封，按进入顺序，不取走、可以反复调用，还没有死信时返回空列表；可覆写 `Configuration`、`DeliveryTimeout`（缺省 10 秒）、`RedeliveryTimeout`（缺省同 `DeliveryTimeout`；没有确认的消息要等超时才重新可见的代理把它调大，或在 `Configuration` 里把那个超时调小）、`SupportsMultipleInstances`（缺省真；两个宿主不能共用代理的 Provider 覆写为假，多实例用例跳过） | 信封属性、扩展与数据（含二进制）完整到达处理器；同一主题按发布顺序投递；主题互不串扰；批量发布逐项结果、空批量、非法主题整批拒绝；处理器失败或抛异常时重试到 `MaxAttempts`（2）后停止且不阻塞后续消息；租户、关联与追踪进入调用上下文；非法主题被发布者拒绝；发布到没人订阅的主题（单条与批量）成功；同一主题的竞争与广播订阅各收到一次、各自重试；两个宿主时广播每个实例都收到、竞争每条只有一个实例收到；竞争订阅的投递用完尝试次数后带原信封进死信、只进一次，处理成功的消息与别的主题不受牵连；处理器正在处理时停止消费，这次投递不在原位重试、不进死信，重新开始消费后再到达并处理成功（ADR-0275）；前几次尝试失败、第 `MaxAttempts` 次正在处理时停止，这一次不进死信，重新开始消费后处理器再执行一次并成功，尝试号不超过上限（ADR-0284）。靠代理一侧的计数得出尝试号的 Provider 要在放弃时把这一次退掉，否则过不了最后这条 |
 | `MessageStreamConformance` | Preview | 继承 `MessageBrokerConformance`，同样实现 `CreateFeature()` 与 `ReadDeadLettersAsync` | 在队列用例之上再验证 `messaging.stream@1`：同一分区键按发布顺序投递、按时刻重放 |
-| `OutboxConformance` | Preview | `CreateFeature()` 返回持久化特性（发件箱的存储经仓储）；可覆写 `Configuration` | 代理对某条消息一直抛出时按尝试上限与退避进死信，同批与排在后面的照常发出；返回失败与抛出逐轮状态相同；调用方取消回滚本轮、不计尝试；不是调用方取消的 `OperationCanceledException` 计为失败（ADR-0108）；死信行经 `OutboxDeadLetters.RedriveManyAsync` 回到待投递（进死信时间写回空值、尝试次数归零），逐项结果与入参同序，下一轮照常发出（ADR-0272）。套件登记发件箱仓储与可推进的时钟，逐轮驱动 `OutboxDispatcher`，不起后台循环 |
+| `MessageSchedulerConformance` | Preview | `CreateFeature()`；按 Provider 覆写 `UsesHostClock`（判定到期只看宿主时钟）、`IsDurable`（排期持久）、`Capacity` 与 `CapacityConfiguration`（有容量上限）、`Configuration` | `messaging.delayed@1`（ADR-0366）：逐项结果同序等长、空集合与不合法主题；不早于 `NotBefore` 到达且信封完整（以处理器收到时的 `ReceivedMessage.ReceivedAt` 核对）；已过期的尽快投递；同一时刻大量到期全部投递；排到没人订阅的主题照常成功；持久的排期停掉宿主再起之后照样投递；排满时整批失败、已排的照常投递；宿主时钟推进到 `NotBefore` 才投递，回拨之后不提前（`RewindableTimeProvider`：计时器按单调时间走、墙上时钟可以往回拨） |
+| `OutboxConformance` | Preview | `CreateFeature()` 返回持久化特性（发件箱的存储经仓储）；可覆写 `Configuration` | 代理对某条消息一直抛出时按尝试上限与退避进死信，同批与排在后面的照常发出；返回失败与抛出逐轮状态相同；调用方取消回滚本轮、不计尝试；不是调用方取消的 `OperationCanceledException` 计为失败（ADR-0108）；死信行经 `OutboxDeadLetters.RedriveManyAsync` 回到待投递（进死信时间写回空值、尝试次数归零），逐项结果与入参同序，下一轮照常发出（ADR-0272）；工作单元内排期写进发件箱、到期才按主题成批发出，工作单元外交给 Provider、不写行，时钟回拨不提前发出，还没到期的行不算积压（ADR-0366）。套件登记发件箱仓储与可推进的时钟，逐轮驱动 `OutboxDispatcher`，不起后台循环 |
 
-用例以 `TestHost` 走完整管道，主题常量 `OrdersTopic`、`ShipmentsTopic`、`UnsubscribedTopic`、`NoticesTopic`，`StartWithSubscriptionsAsync` 按给定订阅启动宿主，`WarmUpBroadcastAsync` 等每个实例的广播订阅都接上，`DeliveryLog` / `RecordingHandler` / `ReceivedMessage` 是套件登记的记录器（`DeliveryLog.BlockingIds` 里的消息让处理器等到调用被取消，`DeliveryLog.BlockingAttempts` 按事件 ID 指定只在哪一次尝试上等到取消），`WaitForDeadLetterAsync` 等某条消息出现在死信里。提供流能力的 Provider 只继承 `MessageStreamConformance`，不必再继承队列套件。`Messaging.InMemory`、`Messaging.RabbitMQ` 通过队列套件，`Messaging.Kafka` 通过流套件。内存持久化、SqlSugar 的 SQLite 与 PostgreSQL、EF Core 的 SQLite 通过发件箱套件（EF Core 的上下文要把 `OutboxMessage` 放进模型）。
+用例以 `TestHost` 走完整管道，主题常量 `OrdersTopic`、`ShipmentsTopic`、`UnsubscribedTopic`、`NoticesTopic`，`StartWithSubscriptionsAsync` 按给定订阅启动宿主，`WarmUpBroadcastAsync` 等每个实例的广播订阅都接上，`DeliveryLog` / `RecordingHandler` / `ReceivedMessage` 是套件登记的记录器（`DeliveryLog.BlockingIds` 里的消息让处理器等到调用被取消，`DeliveryLog.BlockingAttempts` 按事件 ID 指定只在哪一次尝试上等到取消），`WaitForDeadLetterAsync` 等某条消息出现在死信里。提供流能力的 Provider 只继承 `MessageStreamConformance`，不必再继承队列套件。`Messaging.InMemory`、`Messaging.RabbitMQ` 通过队列套件，`Messaging.Kafka` 通过流套件；四个代理都通过延迟投递套件。内存持久化、SqlSugar 的 SQLite 与 PostgreSQL、EF Core 的 SQLite 通过发件箱套件（EF Core 的上下文要把 `OutboxMessage` 放进模型）。
 
 ## MultiTenancy
 

@@ -10,12 +10,12 @@
 
 ## 两个能力
 
-缓存子系统提供两个能力（规范 RFC-0006《缓存、分布式锁与幂等》）：
+缓存子系统提供两个能力（规范 RFC-0006《缓存、分布式锁、幂等与限流》）：
 
 | 能力 | 服务 | 默认实现 | 显式 Provider |
 | --- | --- | --- | --- |
 | `caching.local@1` | `ICache`：进程内缓存 | `Caching.InMemory` | `Caching.Hybrid`（两级缓存） |
-| `caching.distributed@1` | `ISharedCache`、`ICacheStore`（字节存储）、`IDistributedLock`、`IDistributedCache`、Idempotency 阶段中间件 | `Caching.InMemory`（只在单实例下正确） | `Caching.Redis`、`Caching.Remote` |
+| `caching.distributed@1` | `ISharedCache`、`ICacheStore`（字节存储）、`IDistributedLock`、`IDistributedCache`、Idempotency 阶段中间件；可选的限流存储 `IRateLimitStore` 与限流中间件（远程 Provider 不提供，见[分区限流](/caching/rate-limiting)） | `Caching.InMemory`（只在单实例下正确） | `Caching.Redis`、`Caching.Remote` |
 
 `Caching.InMemory` 同时声明两个能力，[Profiles.Standard](/packages/profiles-standard) 已经装配它，所以不加任何 Provider 时两种缓存都能用。再 `UseFeature` 一个显式 Provider 就顶替对应能力：装配 `Caching.Redis` 后共享缓存、锁与幂等改由 Redis 承担，进程内的 `ICache` 仍由内存实现提供；被顶替的能力内存实现不再注册服务，也不登记重复的幂等中间件。
 

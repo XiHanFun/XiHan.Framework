@@ -122,6 +122,7 @@ curl -s localhost:5100/leader      # election 为 InMemoryLeaderElection，isLea
 
 - 消息代理：广播订阅的队列或消费组名带实例标识，缺省每次启动生成；要固定就用下行 API 把 Pod 名设进 `XiHan__Messaging__InstanceId`，不要写进共用配置（[应用清单与 xihan pack](/deployment/pack)）。
 - 绑定 Secret：按 `bindings.example.yaml` 创建，挂载到 `/bindings/<绑定名>`，连接串与凭据不进镜像与 ConfigMap（[资源绑定](/configuration/bindings)）。
+- 接口与后台分开扩容：两个 Deployment 用同一个镜像，环境变量分别设 `XiHan__Hosting__Roles__0=http` 与 `XiHan__Hosting__Roles__0=worker`；`http` 的 Pod 不消费消息、不跑作业、不推进工作流的到期书签（发件箱照常投递），`worker` 的 Pod 不映射协议端点、只留探针，消息、调度与工作流要用共享的实现（[按节点角色启动](/startup/lifecycle#按节点角色启动)）。
 - HPA 与 PDB：清单有 `scaling` 时生成 HPA，副本大于 1 时生成 PDB，滚动更新与节点维护时至少保留一个可用副本。
 - 只读根文件系统：生成的容器只有 `/tmp` 可写，默认实现里写文件的 Provider（如 `ObjectStorage.FileSystem`）要把根目录指到 `/tmp` 之下或改用持久卷；示例的 ConfigMap 就把 `XiHan:ObjectStorage:FileSystem:RootPath` 设为 `/tmp/xihan-blobs`。
 

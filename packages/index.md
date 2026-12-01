@@ -31,7 +31,7 @@ XiHan Framework 由一组可以独立引用的 NuGet 包组成，按环层组织
 ## 怎样选包
 
 1. 先选组合包：`Profiles.Minimal`（内核、ASP.NET Core 宿主、内存本地化）、`Profiles.Standard`（再加持久化、缓存、多租户、安全、消息的内存默认实现）、`Profiles.Full`（再加对象存储、调度、审计、工作流、AI 工具目录、OpenTelemetry、运行信息与四种协议适配器）。
-2. 按对外暴露的方式加协议适配器：`Protocols.Http`、`Protocols.Grpc`、`Protocols.Mcp`、`Protocols.CloudEvents`，或换成命令行宿主 `Hosting.CommandLine`。
+2. 按对外暴露的方式加协议适配器：`Protocols.Http`、`Protocols.Grpc`、`Protocols.Mcp`、`Protocols.CloudEvents`、`Protocols.Webhooks`，或换成命令行宿主 `Hosting.CommandLine`。
 3. 按生产环境的外部设施加 Provider：`Persistence.EntityFrameworkCore` / `Persistence.SqlSugar`、`Caching.Redis`、`Messaging.RabbitMQ` / `Messaging.Kafka` / `Messaging.Redis`、`Security.Jwt` / `Security.OpenIdConnect`、`ObjectStorage.S3` 等，每个都要 `UseFeature` 加入。
 4. 开发期依赖：`Kernel.Generators`（操作契约）与 `Persistence.Generators`（仓储登记）。
 
@@ -96,6 +96,7 @@ XiHan Framework 由一组可以独立引用的 NuGet 包组成，按环层组织
 | [Protocols.Grpc](./protocols-grpc) | 操作成为一元方法，protobuf 由 JSON Schema 推出，发布 `/operations.proto` |
 | [Protocols.Mcp](./protocols-mcp) | 操作成为 MCP tool，Streamable HTTP 与 stdio 传输 |
 | [Protocols.CloudEvents](./protocols-cloudevents) | CloudEvents 1.0 HTTP 绑定：入站 `/events` 与出站 Webhook |
+| [Protocols.Webhooks](./protocols-webhooks) | 入站 Webhook：第三方回调验签后以服务身份调用内部操作，按对方格式应答，报文可存下与重放 |
 | [Plugins.InProcess](./plugins-inprocess) | 可收集 `AssemblyLoadContext` 的进程内插件宿主 |
 | [Plugins.OutOfProcess](./plugins-outofprocess) | 按 `xihan.plugin.v1` 启动与监视子进程的插件宿主，插件可用任意语言编写 |
 | [Plugins.Wasm](./plugins-wasm) | wasmtime 沙箱里的 Wasm 插件宿主（Experimental） |

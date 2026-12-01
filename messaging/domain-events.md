@@ -219,11 +219,13 @@ XiHan__Messaging__DataSchemas__0__DataSchema=https://schemas.example.com/orders/
 
 退避中与死信的消息不占批次，几条永久失败的消息不会挡住后面的消息。重试逐条发布：代理整批抛出时分不出是哪一条，单独重试后让整批失败的那条只拖累它自己，同批的别的消息随即发出。代理不可达时一轮只有一次调用抛出，积压的消息累计尝试比逐条失败慢；要更长的停机容忍度，调大 `MaxAttempts` 或 `MaxRetryDelaySeconds`（如 15 次、3600 秒约 5.4 小时）。缺省参数下一条消息要连续失败约 20 分钟才进死信，代理短暂拒收不会把消息成批送进死信。
 
+投递循环在每个节点上运行，不看节点角色：它是发布的后半段，不消费任何主题，没有 `worker` 角色的节点同样把自己写进发件箱的消息发出去（ADR-0370）。
+
 投递是至少一次：一轮发布之后、提交之前崩溃，下一轮会重发。死信留在表里不再投递，供排查；死信行不自动删除，由应用按 `DeadLetteredAt` 清理，或在排除原因后重投，见下一节。处理器侧的死信（代理的死信队列、主题或流）由代理管理，见[队列与流](/messaging/streams)。
 
 ## 积压、死信与重投
 
-`OutboxFeature` 带一条健康项 `messaging.outbox.backlog`，经健康端点（见[生命周期与健康](/startup/lifecycle)）看得到发件箱此刻的积压与死信：按 `HealthProbeIntervalSeconds`（缺省 15 秒）在默认库与每个分片库上各数一遍，条目的数据是未投递的行数 `pending`、最老一条等了多久 `oldestPendingSeconds`、死信行数 `deadLettered` 与数过的库数 `databases`。未投递的行数超过 `HealthMaxPending`（缺省 1000）或最老一条等过 `HealthMaxPendingAgeSeconds`（缺省 300）时条目以积压降级，死信行数超过 `HealthMaxDeadLettered`（缺省 0，有死信就降级）时以死信降级；应用随之报告 Degraded，照常接收调用。任何一个库读不出时条目同样降级，不报告不完整的数字。四个阈值键见 [Messaging.Abstractions](/packages/messaging-abstractions#配置)，对应的错误码见它的[错误码](/packages/messaging-abstractions#错误码)。
+`OutboxFeature` 带一条健康项 `messaging.outbox.backlog`，经健康端点（见[生命周期与健康](/startup/lifecycle)）看得到发件箱此刻的积压与死信：按 `HealthProbeIntervalSeconds`（缺省 15 秒）在默认库与每个分片库上各数一遍，条目的数据是该投递的未投递行数 `pending`（经[延迟投递](/messaging/delayed)排在以后、还没到期的行不算，失败退避中的算）、最老一条等了多久 `oldestPendingSeconds`（排期的行从最早投递时刻起算）、死信行数 `deadLettered` 与数过的库数 `databases`。未投递的行数超过 `HealthMaxPending`（缺省 1000）或最老一条等过 `HealthMaxPendingAgeSeconds`（缺省 300）时条目以积压降级，死信行数超过 `HealthMaxDeadLettered`（缺省 0，有死信就降级）时以死信降级；应用随之报告 Degraded，照常接收调用。任何一个库读不出时条目同样降级，不报告不完整的数字。四个阈值键见 [Messaging.Abstractions](/packages/messaging-abstractions#配置)，对应的错误码见它的[错误码](/packages/messaging-abstractions#错误码)。
 
 缺省阈值下发件箱表里只要有死信，条目就是 Degraded：重投或删除死信，或者调大 `HealthMaxDeadLettered`。用 SqlSugar 加租户分片时把 `IncludeShards` 设为 `false`，否则默认库的行按库数重复计数。
 

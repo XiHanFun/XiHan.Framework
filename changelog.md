@@ -4,6 +4,61 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
+## v5.0.0-rc.9（2026-12-01）
+
+::: warning 候选版须知
+- 这是候选版，安装要带 `--prerelease`
+- 被限流的 HTTP 调用改为 429（以前 503）：按 503 识别限流的网关、监控与客户端改看 429 或 `Retry-After`
+- 发件箱表加了可空列 `NotBefore`、索引换了列：SqlSugar 启动时按实体补列建索引，EF Core 的应用加一次迁移，旧索引 `IX_OutboxMessage_DiAt_DeLeAt_CrAt` 由运维删除
+- SqlSugar 的 PostgreSQL 连接会话时区固定为 UTC：连接串里写了 `Timezone` 或 `-c TimeZone` 为别的时区的，装配即失败，删掉或改成 `UTC`；原生 SQL 里按会话时区切日的（`now()::date`、`date_trunc` 等）改写 `AT TIME ZONE`
+:::
+
+### 版本与兼容
+
+- **调整** 框架钉在规范 `v1.0.0-rc.5` 上
+
+### 内核与原语
+
+- **新增** 按节点角色装配（Preview）：节点在 `XiHan:Hosting:Roles` 声明角色，不写就是全部角色、行为不变；没有 `http` 的节点不映射协议端点（探针照常），没有 `worker` 的节点不消费消息、调度不轮询也不参与选主、工作流不轮询到期书签，发件箱的投递循环照常运行；清单的 `NodeRoles` 让特性只在角色相交的节点上启动，`NodeRoles`、`FeatureContext.NodeRoles` 供应用决定登记哪些宿主服务；配置写错即构建失败（`KERNEL_HOSTING_006`），插件清单不能声明（ADR-0370）
+- **新增** `BackgroundLoop`（Preview）管好常驻循环的停止信号、循环任务与停止等待：`Periodic` 按间隔逐个周期调用，`Continuous` 由执行体自己循环，周期抛出记日志后继续（ADR-0354）
+- **修复** 发件箱、数据库审计与数据库翻译的后台循环停止时只在宿主给的期限内等，执行体漏出的异常不再在停止时抛给宿主（ADR-0354）
+- **调整** 调度引擎与工作流书签轮询的周期抛出改记 `BackgroundLoop` 类别的一条 Error 日志，带循环名；按原消息配的告警跟着改（ADR-0354）
+- **调整** 熔断器不再把下游写下的限流结果 `KERNEL_UNAVAILABLE_002` 算作失败，半开时让出试探名额，一个调用方用超额度不再让熔断器打开（ADR-0361）
+
+### 缓存
+
+- **新增** 分区限流（Preview）：在 `XiHan:Caching:RateLimiting:Rules` 配规则，按操作、来源地址、租户或主体分区，配了 Redis 时多实例共用一份额度；被拒绝时与内核限流同为 `KERNEL_UNAVAILABLE_002`，HTTP 429（ADR-0361）
+- **新增** 限流存储 `IRateLimitStore`（GCRA）与内存实现 `InMemoryRateLimitStore`、Redis 实现 `RedisRateLimitStore`，应用可按数据库里的额度自己限流；一致性套件 `RateLimitStoreConformance`（ADR-0361）
+- **调整** 远程缓存 Provider 被选中时配置了限流规则即启动失败，它不提供限流存储（ADR-0361）
+- **新增** 分布式锁的等待获取、自动续期与失锁通知（Preview）：`LockOptions` 交给 `TryAcquireAsync` / `AcquireAsync(resource, options, clock, loggerFactory, ct)`，按 `WaitTime` 与 `RetryInterval` 等待，按 `RenewInterval`（小于存活时间的一半）自动续期；这样获取的句柄的 `Lost` 在续约失败、令牌不匹配或本地到期 `ExpiresAt` 到了还没续上时触发，续期失败不重试，失锁之后再续返回 `false`、不再访问存储；不带选项获取的句柄续约的约定不变；等待超时返回 `CACHING_CONFLICT_004`；任何锁实现都直接获得（ADR-0369）
+- **新增** `CacheStoreConformance` 增加锁的自动续期、失锁通知与等待获取用例，用假时钟驱动（ADR-0369）
+
+### 安全
+
+- **新增** 敏感操作的二次验证（Preview）：`[Operation(..., StepUpMaxAge = 300)]` 要求调用者最近 300 秒内认证过（令牌的 `auth_time`），与权限一同判定；不满足是 `SECURITY_DENIED_007`，HTTP 401 带 RFC 9470 的 `insufficient_user_authentication` 质询；带 `act` 声明的模仿身份一律不满足（`SECURITY_DENIED_008`，403）；OpenAPI 带 `x-xihan-step-up-max-age`，写负数是编译错误 `XHG007`（ADR-0365）
+
+### 宿主、协议与插件
+
+- **新增** 入站 Webhook 协议适配器 `Protocols.Webhooks`（Preview）：第三方回调按 `services.AddWebhookReceiver<T>(kind)` 登记的接收方进来，`MapXiHanWebhooks()` 映射 `/webhooks/{kind}`，原始报文先进存储钩子 `IInboundWebhookStore`（缺省有上限的内存环形缓冲）再验签，验过以服务身份经完整管道调用内部操作并按对方格式应答；`Dispatch` 与 `Defer` 两种处理方式，`WebhookReplayer` 按标识批量重放；内核 `InvocationProtocols.Webhooks`（ADR-0368）
+- **新增** 为运行期才加载的插件预先订阅主题：`AddOutOfProcessPluginSubscription` / `AddWasmPluginSubscription`（Preview）；`PluginStatus.Subscriptions` 带上插件握手声明的订阅（ADR-0363）
+- **调整** 配置阶段之后才登记的插件，握手里宿主没订阅的主题在登记时记一条列出主题与方式的警告；以前运行期 `LoadAsync` 不记，重试成功那一路说「重启后生效」（ADR-0363）
+- **修复** 宿主调用插件时元数据里的 `xihan.principal` 取认证过的主体 ID：以前只复制 Baggage，经 HTTP、gRPC、MCP 认证的调用到了插件不带主体，插件不知道调用方是谁；进程外与 Wasm 插件都是（ADR-0362）
+- **调整** 限流（`KERNEL_UNAVAILABLE_002`）的 HTTP 状态码由 503 改为 429；429 与 503 的错误详情带 `retryAfter` 时写 `Retry-After` 头，熔断也带上了（ADR-0360）
+- **修复** ASP.NET Core 宿主幂等回放的响应写不出时回 `KERNEL_UNEXPECTED_001` 的 Problem Details 并记一条 Error 日志，异常不再抛给 ASP.NET Core（ADR-0357）
+
+### 持久化与消息
+
+- **新增** 实体过滤器（Preview）：`AddEntityFilter<TEntity, TFilter>()` 按实体登记行级过滤（数据范围、归属等），三家仓储的查找、列表、计数与更新、删除自动施加，范围外的行视为不存在；过滤器失败时调用以它的错误结束；`EntityFilters.Suspend(name, reason)` 按名暂停、记日志并通知观察者；SqlSugar 的直查入口 `VisibleAsync<TEntity>(filters, ct)` 施加同一组条件（ADR-0367）
+- **新增** 消息延迟投递（Preview）：`IMessageScheduler.ScheduleManyAsync(topic, messages)` 让消息不早于给定时刻投递，能力 `messaging.delayed@1`，四个代理都提供（内存是有上限的最小堆，Redis 是与流同槽的有序集合按服务端时间搬进流，RabbitMQ 是按档位的 TTL 队列加死信交换机，Kafka 是按档位的延迟主题）；在工作单元里排期写进发件箱、随事务提交；没有提供它的 Provider 时启动失败，不退化成立即投递；排满时 `MESSAGING_UNAVAILABLE_006`；一致性套件 `MessageSchedulerConformance`（ADR-0366）
+- **调整** 发件箱表加可空列 `NotBefore`，取到期行的索引换成 `(DispatchedAt, DeadLetteredAt, NextAttemptAt, CreatedAt)`；健康项 `messaging.outbox.backlog` 不再把排在以后、还没到期的行算作积压，等待时间从最早投递时刻起算，立即发布的行与以前相同（ADR-0366）
+- **修复** SqlSugar 的 PostgreSQL 连接在连接串写上 `Timezone=UTC`，会话时区固定为 UTC：以前随服务器缺省，库装在非 UTC 时区的系统上时 `DateTimeOffset` 存下的时刻早了这个时区的偏移，读回的时间对不上、短时效的会话与令牌一建出就过期（ADR-0364）
+- **修复** 雪花机器位的续约周期里漏出不是停止引起的取消时，续约循环不再悄悄停掉（ADR-0354）
+- **优化** 雪花机器位租约改用自动续期的锁句柄：失锁即重新分配，不再等下一个续约周期；存储不可达时隔一个续约间隔再试（ADR-0369）
+
+### 调度
+
+- **调整** Kubernetes 领导选举配置的 `Namespace` 不是 RFC 1123 标签时启动失败（`ArgumentException`），不再等到请求 API Server 时才失败；代码里给 `Namespace = ""` 的改为不给或给 `null`（ADR-0358）
+
 ## v5.0.0-rc.8（2026-11-29）
 
 ::: warning 候选版须知

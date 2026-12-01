@@ -129,7 +129,7 @@ public final class GreetingPlugin {
 }
 ```
 
-1. 清单与启动前的核对：`kind` 是 `plugin`、`isolation` 是 `out-of-process`，`primitives` 等于本 SDK 支持的原语层大版本 `1`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件）；登记的操作都在 `contributes.operations` 里，健康项在 `contributes.health` 里，订阅的（主题，类型）不重复。不合即拒绝启动：不监听、不写握手行，在 stderr 记一条 `error`，`serve` 抛出带错误码的 `FrameworkException`。
+1. 清单与启动前的核对：`kind` 是 `plugin`、`isolation` 是 `out-of-process`，`primitives` 等于本 SDK 支持的原语层大版本 `1`，不写 `contributes.pipeline`（只有 Wasm 插件能贡献中间件）；登记的操作都在 `contributes.operations` 里，健康项在 `contributes.health` 里，订阅的（主题，类型）不重复。不合即拒绝启动：不监听、不写握手行，在 stderr 记一条 `error`，`serve` 抛出带错误码的 `FrameworkException`。插件清单不写 `nodeRoles`：插件在哪个节点上加载由插件宿主的配置决定，写了即以 `primitives.manifest.node_roles_not_allowed` 拒绝（ADR-0370）。
 2. 启动脚本：`entry` 是相对插件目录的可执行文件，Java 插件指向启动脚本：Unix 上是带 shebang、可执行的 sh 脚本，Windows 上是 `.cmd`。宿主只继承少数环境变量，`JAVA_HOME` 不在其中，脚本里写 `java` 的绝对路径与完整的类路径，例如 `exec /opt/java/bin/java -cp '/opt/greeting/lib/*' GreetingPlugin "$@"`。JDK 23 起 Netty 的 `sun.misc.Unsafe` 访问会在 stderr 打告警，脚本里加 `--sun-misc-unsafe-memory-access=allow`。
 3. 订阅：至少一次投递，处理器必须幂等；`Subscription` 可以带类型与订阅方式（`SubscriptionMode`），事件处理器抛出的异常翻译为 `KERNEL_UNEXPECTED_001`。
 4. 钩子与配置：`PluginHooks` 的 `configure`、`start`、`stop`、`health` 都有缺省实现，返回的失败原样交给宿主；抛出（或返回 `null`）时报成 `plugins.process.failed`，`reason` 只是异常的简单类型名（`IllegalStateException`，匿名类如 `EchoPlugin$1`），异常只写进 stderr。`PluginConfiguration.section()` 是配置节原文，`decode(type)` 按 Jackson 读：成员名按 ASCII 不区分大小写，字符串叶子按 JSON 数字的文法读成数字，布尔只认 `true` / `false`，未知成员忽略。绑定：`PluginConfiguration.bindings()` 与 `findBinding(name)` 给出 `ResolvedBinding`：`name()`、`type()`、主值 `value()` 与属性 `properties()`（只读的 `Map<String, String>`，属性名区分大小写、原样；没有属性时是空表；只挂属性的绑定 `value()` 为空串）。主值与属性值可能是凭据：`toString()` 只带绑定名、类型与属性名；`ResolvedBinding` 实现 Jackson 的 `JsonSerializable`，单个绑定、绑定的列表与映射、含绑定的记录写成 JSON 都只有 `{"name":…,"type":…,"propertyNames":[…]}`（属性名按升序），不带主值与属性值，关掉注解的映射器同样。遮过的 JSON 读不回 `ResolvedBinding`，要序列化值的自己取 `value()` 与 `properties()`。清单里的绑定缺省必需（`required` 缺省 `true`），部署里没有它时宿主不配置插件；可以没有的写 `"required": false`，这时 `findBinding(name)` 可能找不到它。
@@ -240,3 +240,4 @@ Java 的写法与差异：
 - 回调客户端关闭之后，`plugins.host.unavailable` 的 `reason` 由 `Unavailable: the plugin runtime has stopped` 改为与其他 SDK 相同的 `Unavailable: the host client is closed`（ADR-0340）→ 按旧文本判断的地方更新。
 - 插件写给宿主的错误文案（含内部错误的）有孤立的代理项时各换成 U+FFFD 写出，原先被 protobuf 写成 `?`（ADR-0339）→ 不用改。
 - 上下文的幂等键有孤立的代理项时，`Host.invoke` 与 `Host.publish` 不再换成 `?` 照发，而是在本地以 `PLUGINS_UNEXPECTED_001` + `plugins.process.failed` 失败、不发出（ADR-0347）→ 设幂等键之前去掉孤立的代理项。
+- 清单新增可选成员 `nodeRoles`（`Manifest.nodeRoles()`、`Builder.nodeRoles(List)` 与角色名文法 `NodeRoleName`），读取核对文法与重复、写出排在 `activation` 之后且空时不写；插件清单写了它即 `primitives.manifest.node_roles_not_allowed`（`KernelMessages.MANIFEST_NODE_ROLES_NOT_ALLOWED`，ADR-0370）→ 插件清单里不写 `nodeRoles`。

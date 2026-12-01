@@ -138,6 +138,7 @@ builder.Services.AddOptions<BannerOptions>()
 | `XiHan:Kernel` | [Kernel](/packages/kernel) | 特性启停超时、失败策略、内置中间件开关 |
 | `XiHan:Kernel:Banner` | [Kernel](/packages/kernel) | [启动 Banner](/startup/bootstrap#启动-banner) 的开关 |
 | `XiHan:Kernel:Resilience` | [Kernel](/packages/kernel) | Resilience 阶段的默认策略与按操作的覆盖，见[弹性与限流](/common/resilience) |
+| `XiHan:Hosting` | [Kernel](/packages/kernel) | 本节点角色 `Roles`，见[按节点角色启动](/startup/lifecycle#按节点角色启动) |
 | `XiHan:Persistence:InMemory` | [Persistence.InMemory](/packages/persistence-inmemory) | 内存持久化的容量 |
 | `XiHan:Persistence:EntityFrameworkCore` | [Persistence.EntityFrameworkCore](/packages/persistence-entityframeworkcore) | 建表、命名连接与健康探测 |
 | `XiHan:Persistence:SqlSugar` | [Persistence.SqlSugar](/packages/persistence-sqlsugar) | 建表、命令超时、命名连接、从库与健康探测 |
@@ -158,6 +159,7 @@ builder.Services.AddOptions<BannerOptions>()
 | `XiHan:Caching:Hybrid` | [Caching.Hybrid](/packages/caching-hybrid) | 一级缓存的容量与存活时间 |
 | `XiHan:Caching:Remote` | [Caching.Remote](/packages/caching-remote) | 远程缓存的调用超时 |
 | `XiHan:Caching:Idempotency` | [Caching.Abstractions](/packages/caching-abstractions) | 幂等记录的存活时间 |
+| `XiHan:Caching:RateLimiting` | [Caching.Abstractions](/packages/caching-abstractions#限流) | 分区限流的规则 |
 | `XiHan:Messaging` | [Messaging.Abstractions](/packages/messaging-abstractions) | 投递次数上限、死信后缀、实例 ID |
 | `XiHan:Messaging:Outbox` | [Messaging.Abstractions](/packages/messaging-abstractions) | 发件箱的轮询、批大小、重试、保留与健康阈值 |
 | `XiHan:Messaging:InMemory` | [Messaging.InMemory](/packages/messaging-inmemory) | 内存队列的容量 |
@@ -190,6 +192,7 @@ builder.Services.AddOptions<BannerOptions>()
 | `XiHan:Protocols:Grpc` | [Protocols.Grpc](/packages/protocols-grpc) | proto 包名与按操作的方法名覆盖 |
 | `XiHan:Protocols:Mcp` | [Protocols.Mcp](/packages/protocols-mcp) | 服务端名字、版本、说明与按操作的 tool 名覆盖 |
 | `XiHan:Protocols:CloudEvents` | [Protocols.CloudEvents](/packages/protocols-cloudevents) | 入站与出站开关、事件类型到主题、主题到 Webhook |
+| `XiHan:Protocols:Webhooks` | [Protocols.Webhooks](/packages/protocols-webhooks) | 缺省内存存储与后台队列的容量、一次重放的上限 |
 | `XiHan:Plugins:OutOfProcess` | [Plugins.OutOfProcess](/packages/plugins-outofprocess) | 插件目录、授予、握手与启停超时、健康与重启限制 |
 | `XiHan:Plugins:Wasm` | [Plugins.Wasm](/packages/plugins-wasm) | 插件目录、授予、挂载、内存与栈上限、调用超时 |
 

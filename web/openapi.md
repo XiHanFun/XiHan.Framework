@@ -27,6 +27,7 @@
 | `x-xihan-stability` | 稳定性不是 `Stable` 的操作 |
 | `deprecated` | 契约的 `Stability` 为 `Stability.Deprecated` 的操作另写 OpenAPI 标准的 `"deprecated": true`，文档界面与客户端生成器据此标成弃用；其余级别不写，`x-xihan-stability` 照旧 |
 | `x-xihan-permission` / `x-xihan-policy` | 契约或端点上的权限码 / 策略名 |
+| `x-xihan-step-up-max-age` | 契约声明的二次验证有效期（秒），见[二次验证](/security/authorization#二次验证) |
 | `summary`、`description`、字段说明 | 消息目录与 XML 文档注释，按区域翻译 |
 
 没有 Schema 的操作只发布路径、方法与 `operationId`。只给 gRPC、MCP 的操作与 `Stability.Internal` 的操作不进文档。

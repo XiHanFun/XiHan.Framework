@@ -143,7 +143,7 @@ var logs = await loginLogs.ListAsync(query, cancellationToken);
 | 主键 | 名为 `Id` 的属性是主键；是否自增沿用实体自己的 `[SugarColumn(IsIdentity)]`，缺省不自增 |
 | 并发戳 | `ConcurrencyStamp` 长度 32 |
 | 字符串长度 | `[StringLength(n)]` 或 `[MaxLength(n)]` → 长度 n；`[LongText]` 或无参 `[MaxLength]` → 长文本类型；实体自己的 `[SugarColumn]` 已给长度或类型时不动；没有注解的沿用 SqlSugar 缺省（PostgreSQL 为 `varchar(255)`） |
-| `DateTimeOffset` | 经转换器按 UTC 时刻往返；读取按驱动交出的 `DateTime.Kind` 还原（ADR-0037） |
+| `DateTimeOffset` | 经转换器按 UTC 时刻往返；读取按驱动交出的 `DateTime.Kind` 还原（ADR-0037）；PostgreSQL 的会话时区固定为 UTC，写入的时刻不随服务器时区变化（ADR-0364） |
 | 日期时间精度 | `DateTimeOffset` 与 `DateTime` 在 MySQL 上建成 `datetime(6)`、在 Oracle 上建成 `timestamp(6)`，SQL Server 的 `DateTime` 建成 `datetime2(6)`，都到微秒；实体自己给了列类型的不动，已经建成的列不改（ADR-0231） |
 | SQL Server 与 Oracle 字符串 | 有长度的字符串列建成 SQL Server `nvarchar(n)`、Oracle `nvarchar2(n)`，存 Unicode、按字符计长；Oracle 最长 2000，更长的用 `[LongText]`（ADR-0232） |
 | 可空 | 可空值类型与可空引用类型的列可空 |
@@ -152,7 +152,7 @@ var logs = await loginLogs.ListAsync(query, cancellationToken);
 | 索引 | 实体上的 `[EntityIndex]` 转成 `SugarIndexAttribute`，名字按映射出的表名推出（ADR-0072；配置里已有的表服务回调先执行，表名以它们改过的为准）；实体自己的 `[SugarIndex]` 与之同名时以实体的为准；分表实体声明它抛 `NotSupportedException`，改用 `[SugarIndex]` 与 `{split_table}` 占位符 |
 | 部分唯一索引 | 软删除实体的唯一索引只约束未删除的行（ADR-0081）：不交给 SqlSugar（它写不出条件），由 `SqlSugarConventions.InitTables` 建表后补建——PostgreSQL、SQLite 与 SQL Server 是带条件的索引，MySQL（8.0.13 起）与 Oracle 是函数索引（ADR-0249）；其余数据库上启动即失败（`PERSISTENCE_UNAVAILABLE_008`，名单见下文「建表与索引」），列里显式写 `IsDeleted` 的普通唯一索引不受限制 |
 | 字符串匹配 | `string.Contains` / `StartsWith` / `EndsWith` 在 SQLite、PostgreSQL、MySQL、SQL Server、Oracle 上译成 `LIKE … ESCAPE '!'`（ADR-0098），`%`、`_`（SQL Server 上还有 `[`）按字面；SqlSugar 自己的翻译是不转义的 `LIKE`，`t_2` 会命中 `budgetx2026`。转义符不用反斜杠，结果与 MySQL 的 `NO_BACKSLASH_ESCAPES`、PostgreSQL 的 `standard_conforming_strings` 无关（MySQL 开了 `NO_BACKSLASH_ESCAPES` 时连接串要写 `NoBackslashEscapes=true`，这是 MySqlConnector 对所有参数的要求）。大小写照各库：SQLite 只对 ASCII 字母不区分，PostgreSQL 与 Oracle 区分，MySQL 与 SQL Server 按排序规则；`MoreSettings.EnableILike` 仍用 `ilike`；带 `StringComparison` 的重载忽略比较方式。要通配用 `SqlFunc.Like`。其余数据库（TiDB、OceanBase、openGauss、人大金仓、达梦等兼容库，没有在真实库上验证）沿用 SqlSugar 自己的翻译、按通配匹配，运行时数据源不施加约定，同样按通配匹配（ADR-0101）；应用在 `Apply` 之前自己登记了同名外部函数的以应用的为准，之后整体替换 `SqlFuncServices` 列表会丢掉这三个翻译 |
-| PostgreSQL 会话 | 连接串（含从库）的启动参数 `Options` 追加 `-c standard_conforming_strings=on`（ADR-0100），服务器在建连时施加它，优先于库与角色的缺省值；原因与对原生 SQL 的影响见 [SqlSugar Provider](/persistence/sqlsugar#postgresql-注意事项)。连接串已显式写成 on 以外的值时 `Apply` 抛 `ArgumentException`，方式二要在 `Apply` 之前设好数据库类型与连接串；会话里自己 `SET … = off` 的不支持；PgBouncer 要 1.20 及以上（按其文档，没有实测）；PostgreSQL 系其他 `DbType` 与运行时数据源不加 |
+| PostgreSQL 会话 | 连接串（含从库）的启动参数 `Options` 追加 `-c standard_conforming_strings=on`（ADR-0100），并写上 `Timezone=UTC`（ADR-0364，不再取 `PGTZ`），服务器在建连时施加它们，优先于库与角色的缺省值；连接串把 `Timezone` 或 `-c TimeZone` 写成 UTC 以外的时区时 `Apply` 抛 `ArgumentException`；原因与对原生 SQL 的影响见 [SqlSugar Provider](/persistence/sqlsugar#postgresql-注意事项)。连接串已显式写成 on 以外的值时 `Apply` 抛 `ArgumentException`，方式二要在 `Apply` 之前设好数据库类型与连接串；会话里自己 `SET … = off` 的不支持；PgBouncer 要 1.20 及以上（按其文档，没有实测）；PostgreSQL 系其他 `DbType` 与运行时数据源不加 |
 | 作用范围 | 只管实体：声明在 `System.*` 类型上的属性原样交还 |
 | 映射缓存 | 实体映射按数据库类型分开缓存（ADR-0248）：`Apply` 把配置的反射信息缓存包一层（应用设过的也一样），键带上数据库类型，`ConfigId` 相同、库类型不同的连接（如不同库类型的租户分片都是 `shard`）各建各的映射，同类型的共用一份 |
 

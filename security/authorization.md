@@ -135,6 +135,35 @@ curl -i -X POST -H "Authorization: ApiKey dev-bob-key" -H "Content-Type: applica
 2. 在 `PolicyCatalog` 里按名查找策略。先找登记的 `IPolicy`（策略名区分大小写）；没有时，名字形如 `permission:<code>` 且权限码已登记，就动态创建 `PermissionPolicy`。
 3. 找不到策略返回 `SECURITY_NOTFOUND_001`。配置错误按拒绝处理，不会变成越权。按名引用的策略大多已在启动时核对（见下一节），走到这里的只剩启动时看不到的要求：应用代码以 `RequireAuthorization` 显式写入的、启动之后才加进来的端点，以及插件卸载时撤回、还没重新登记的权限码。
 4. 调用策略。`IPolicy.EvaluateAsync` 返回 `Result<AuthorizationDecision>`：成功是允许或拒绝；失败是无法判定（授予存储读不到等），调用以该失败结束，既不放行，也不改写成拒绝。拒绝时返回策略给出的原因；策略返回未初始化的结果（`default`）按拒绝处理，原因为 `SECURITY_DENIED_002`。
+5. 契约声明了二次验证的有效期时，上面全部满足之后再判定二次验证，见下一节。
+
+## 二次验证
+
+改密钥、调余额、批量删除、导出敏感数据、审批这类操作，除了权限，还要求调用者最近验证过身份。在操作上声明有效期（秒）：
+
+```csharp
+[Operation("payouts.approve", Expose = Expose.Http, Permission = "payouts.approve", StepUpMaxAge = 300)]
+public sealed class ApprovePayout : IOperation<ApprovePayoutRequest, PayoutResponse>
+```
+
+Authorize 阶段在权限码或策略满足之后按顺序判定：
+
+1. 主体未认证：`SECURITY_DENIED_001`。
+2. 主体带 `act` 声明（RFC 8693，以别人的身份代为操作，模仿登录即此类）：`SECURITY_DENIED_008`，HTTP 403。模仿身份一律不满足，敏感操作只能由本人做。
+3. 取 `auth_time` 声明（OpenID Connect，最近一次认证的 Unix 秒）。没有、不止一个值、不是 JSON 数字的写法，或距今超过有效期：`SECURITY_DENIED_007`，详情带 `maxAge`。等于有效期仍满足。
+
+`SECURITY_DENIED_007` 的 HTTP 响应是 401，带 RFC 9470 的质询，客户端据此让用户重新验证，换来 `auth_time` 更新的令牌后重试：
+
+```http
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer error="insufficient_user_authentication", max_age="300"
+```
+
+- 权限先于二次验证判定：没有权限的调用者先得到 403，不会被引导去重新验证一个本来做不了的操作。
+- 没有权限码与策略、只声明了有效期的操作同样要求已认证。服务主体（API Key、客户端凭据）通常没有 `auth_time`，调用这类操作一律是 `SECURITY_DENIED_007`。
+- 声明名固定为 `auth_time` 与 `act`，常量在 `StepUpAuthentication.AuthTimeClaim` / `ActorClaim`。框架只负责声明与拦截；怎么验证（TOTP、邮件、短信、Passkey）、验证之后怎么换发带新 `auth_time` 的令牌由应用实现。
+- 现在取容器里的 `TimeProvider`，测试可以换成假时钟。gRPC 映射为 `Unauthenticated`；OpenAPI 在操作上写 `x-xihan-step-up-max-age`。
+- `[Operation]` 的 `StepUpMaxAge` 缺省为 0，表示没有要求；写负数是编译错误 `XHG007`。插件的代理操作不能声明二次验证。
 
 ## 启动时核对策略引用
 
@@ -198,7 +227,7 @@ public sealed class TenantMemberPolicy : IPolicy
 
 - 策略按名索引，名字重复在 `PolicyCatalog` 构造时抛出 `ArgumentException`。
 - 策略是单例，判定时拿到的是 `AuthorizationRequest`：`Security`（主体与租户）、`Action`（策略名）、`Resource`（资源名），不是调用上下文。
-- 拒绝原因用错误码加消息键（规范 RFC-0010），HTTP 状态码按错误码种类映射：`DENIED` 为 403（`SECURITY_DENIED_001` 与 `SECURITY_DENIED_003` 除外，为 401）。
+- 拒绝原因用错误码加消息键（规范 RFC-0010），HTTP 状态码按错误码种类映射：`DENIED` 为 403（`SECURITY_DENIED_001`、`SECURITY_DENIED_003` 与 `SECURITY_DENIED_007` 除外，为 401）。
 - 判定依赖的数据读不到时返回失败（`Result` 的失败，不是 `Deny`），调用以该失败结束：`UNAVAILABLE` 种类为 503。
 
 ## 资源名

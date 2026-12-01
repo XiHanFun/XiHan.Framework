@@ -6,9 +6,9 @@
 
 ## 机读资产
 
-- [llms-full.txt](https://framework.docs.xihanfun.com/llms-full.txt): 全部 169 页正文
-- [llms-guide.txt](https://framework.docs.xihanfun.com/llms-guide.txt): 96 页教程
-- [llms-packages.txt](https://framework.docs.xihanfun.com/llms-packages.txt): 71 页包参考
+- [llms-full.txt](https://framework.docs.xihanfun.com/llms-full.txt): 全部 173 页正文
+- [llms-guide.txt](https://framework.docs.xihanfun.com/llms-guide.txt): 99 页教程
+- [llms-packages.txt](https://framework.docs.xihanfun.com/llms-packages.txt): 72 页包参考
 - 每页 Markdown：把站点地址后缀成 `.md`，如 https://framework.docs.xihanfun.com/agents/agents.md
 
 ## 首页与更新日志
@@ -98,9 +98,11 @@
 - [缓存读写](https://framework.docs.xihanfun.com/caching/basics): 这一页讲缓存子系统最常用的部分：它提供哪两个能力、字节存储与类型化缓存是什么关系、怎样启用内存与 Redis 实现、怎样读写、设置过期、批量操作、用按范围失效的缓存区缓存会被写入改变的数据、挑选序列化器，以及对应的配置、健康项与错误码。
 - [两级缓存与键管理](https://framework.docs.xihanfun.com/caching/hybrid): 这一页讲三件进阶的事：`Caching.Hybrid` 把进程内缓存与共享缓存叠成两级、读少一次网络往返；`ICacheStoreInspector` / `ICacheInspector` / `ICacheChangeFeed` 给管理界面列键、看元数据、按前缀删除与订阅变更；`Caching.Remote` 让任意语言写的进程外插件承担共享缓存。
 - [分布式锁与幂等](https://framework.docs.xihanfun.com/caching/locks): 这一页讲建立在共享缓存存储之上的两样东西：`IDistributedLock` 租约锁，以及按幂等键给调用去重、回放首次结果的 Idempotency 阶段；最后说明怎样让沿用 .NET `IDistributedCache` 的代码接到同一个存储上。
+- [分区限流](https://framework.docs.xihanfun.com/caching/rate-limiting): 这一页讲按调用方、来源地址或租户计配额的限流：规则怎样配置、调用怎样分到分区、在管道里的哪两处判定，以及配了 Redis 后多个实例怎样共用一份额度。
 
 ## 消息与事件
 
+- [延迟投递](https://framework.docs.xihanfun.com/messaging/delayed): 这一页讲怎样让一条消息在某个时刻之后才投递：`IMessageScheduler` 的用法、它保证什么不保证什么、在工作单元里怎样随事务提交，以及内存、Redis、RabbitMQ、Kafka 四个 Provider 各自怎么做、要配什么。
 - [领域事件与发件箱](https://framework.docs.xihanfun.com/messaging/domain-events): 这一页讲聚合里记录的领域事件怎样变成消息：事件缓冲在聚合里、用 `AddDomainEvent` 登记映射、Transaction 阶段在提交前派发；再讲事务性发件箱 `OutboxFeature` 怎样让「写业务数据」与「发消息」落进同一个事务。
 - [发布与订阅](https://framework.docs.xihanfun.com/messaging/pubsub): 这一页讲消息子系统的基本用法：它提供哪些能力与 Provider、消息的 CloudEvents 信封长什么样、怎样用 `IMessagePublisher` 发布、怎样写 `IMessageHandler` 并订阅主题、消息怎样经管道派发、竞争与广播两种订阅方式有什么区别，以及重试、死信、配置、健康项与错误码。
 - [队列与流](https://framework.docs.xihanfun.com/messaging/streams): 这一页讲消息子系统的两个能力 `messaging.queue` 与 `messaging.stream` 到底差在哪里，以及三个生产级 Provider 选型时要知道的行为：RabbitMQ 的订阅方声明队列、队尾重试、广播队列与死信队列；Kafka 的消费组位点、分区键有序、按时刻重放、预建主题与死信主题；Redis 的流与消费组、原位重试、超时回收、死信流与长度上限。
@@ -111,6 +113,7 @@
 - [命令行宿主](https://framework.docs.xihanfun.com/protocols/command-line): 这一页讲命令行宿主：它怎样把命令行参数翻译成内核调用，怎样启用，内置命令有哪些，调用操作时载荷从哪里来、上下文选项有哪些，输出与退出码的约定，怎样写自己的命令，以及怎样经 stdio 提供 MCP。
 - [gRPC](https://framework.docs.xihanfun.com/protocols/grpc): 这一章讲 HTTP 之外的协议载体。
 - [MCP](https://framework.docs.xihanfun.com/protocols/mcp): 这一页讲 MCP（Model Context Protocol）适配器：怎样把操作发布成大模型可调用的 tool，`tools/list` 里的名字、Schema、标题描述与注解从哪里来，`tools/call` 怎样经过完整管道并区分业务失败与协议错误，HTTP 与 stdio 两种传输各自的规则，以及可配置的选项。
+- [入站 Webhook](https://framework.docs.xihanfun.com/protocols/webhooks): 这一页讲入站 Webhook 适配器：第三方回调怎样经接收方验签、以服务身份调用内部操作、再按对方的格式应答，报文怎样存下与重放，两种处理方式怎样选。
 
 ## 定时任务
 
@@ -186,7 +189,7 @@
 - [XiHan.Framework.Auditing.Abstractions](https://framework.docs.xihanfun.com/packages/auditing-abstractions): 审计的抽象包：Observe 阶段的审计中间件、调用上下文上补充动作 / 资源 / 细节的扩展、查询契约 `IAuditTrail` 与选项。
 - [XiHan.Framework.Auditing.Database](https://framework.docs.xihanfun.com/packages/auditing-database): 审计的数据库 Provider：事件先进有界队列，后台批量写成 `AuditRecord`，查询按写入序号分页。
 - [XiHan.Framework.Auditing.InMemory](https://framework.docs.xihanfun.com/packages/auditing-inmemory): 审计的默认实现：有界环形缓冲同时充当接收器与查询，每条事件可同时写一条日志。
-- [XiHan.Framework.Caching.Abstractions](https://framework.docs.xihanfun.com/packages/caching-abstractions): 缓存子系统的抽象包：字节存储 `ICacheStore`、类型化缓存 `ICache` / `ISharedCache`、序列化器、分布式锁、Idempotency 阶段中间件与 `IDistributedCache` 适配都在这里，能力 `caching.local@1` 与 `caching.distributed@1` 由 Provider 提供。
+- [XiHan.Framework.Caching.Abstractions](https://framework.docs.xihanfun.com/packages/caching-abstractions): 缓存子系统的抽象包：字节存储 `ICacheStore`、类型化缓存 `ICache` / `ISharedCache`、序列化器、分布式锁、Idempotency 阶段中间件、限流存储与限流中间件、`IDistributedCache` 适配都在这里，能力 `caching.local@1` 与 `caching.distributed@1` 由 Provider 提供。
 - [XiHan.Framework.Caching.Hybrid](https://framework.docs.xihanfun.com/packages/caching-hybrid): 两级缓存 Provider：提供 `caching.local@1`，把 `ICache` 换成「L1 进程内对象缓存 + L2 被选中的共享缓存」，读路径少一次网络往返，适用于多实例部署下读多写少的数据。
 - [XiHan.Framework.Caching.InMemory](https://framework.docs.xihanfun.com/packages/caching-inmemory): 缓存的默认实现：有界 LRU 的字节存储与对象缓存，同时提供 `caching.local@1` 与 `caching.distributed@1`。
 - [XiHan.Framework.Caching.Redis](https://framework.docs.xihanfun.com/packages/caching-redis): `caching.distributed@1` 的 Redis Provider，基于 StackExchange.Redis：装配后共享缓存、`ICacheStore`、分布式锁、`IDistributedCache` 与 Idempotency 阶段中间件改由 Redis 承担，适用于多实例部署。
@@ -236,6 +239,7 @@
 - [XiHan.Framework.Protocols.Grpc](https://framework.docs.xihanfun.com/packages/protocols-grpc): gRPC 协议适配器，提供 `protocols.grpc@1`：把 `Expose.Grpc` 的操作契约发布成 gRPC 一元方法（服务 `{Resource}`、方法 `{Verb}`），以操作的 JSON Schema 作为 protobuf 描述在两种线格式之间转换，并发布由同一份描述生成的 `.proto`。
 - [XiHan.Framework.Protocols.Http](https://framework.docs.xihanfun.com/packages/protocols-http): HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（可显式覆盖），把路由值、JSON 请求体与查询串绑定成操作载荷，在 ASP.NET Core 宿主的内核管道内执行操作，并从同一份契约生成 OpenAPI 3.1 文档。
 - [XiHan.Framework.Protocols.Mcp](https://framework.docs.xihanfun.com/packages/protocols-mcp): MCP（Model Context Protocol）协议适配器，提供 `protocols.mcp@1`：把 `Expose.Mcp` 的操作契约发布为 MCP tool，JSON-RPC 2.0，支持 Streamable HTTP 与 stdio 两种传输。
+- [XiHan.Framework.Protocols.Webhooks](https://framework.docs.xihanfun.com/packages/protocols-webhooks): 入站 Webhook 协议适配器，提供 `protocols.webhooks@1`：第三方回调（支付通知、短信回执、物流、代码托管平台的事件等）按接收方类型进来，原始报文先存下、由接收方验签，再以服务身份经完整内核管道调用一个内部操作，最后按对方要求的格式应答；存下的报文可以按标识批量重放。
 - [XiHan.Framework.Scheduling.Abstractions](https://framework.docs.xihanfun.com/packages/scheduling-abstractions): 调度子系统的契约与引擎，包括作业与触发器、计划（间隔、cron、一次、手动）、排除日历、misfire、经内核管道的派发、作业存储契约 `IJobStore`、集群分发引擎 `JobSchedulerEngine` 与租约式领导选举 `ILeaderElection`。
 - [XiHan.Framework.Scheduling.Database](https://framework.docs.xihanfun.com/packages/scheduling-database): 调度的数据库 Provider，提供 `scheduling.jobs@1` 与 `scheduling.leader@1`。
 - [XiHan.Framework.Scheduling.InMemory](https://framework.docs.xihanfun.com/packages/scheduling-inmemory): 调度的默认实现，同时提供 `scheduling.jobs@1`（进程内作业存储加抽象包的引擎）与 `scheduling.leader@1`（进程内租约）。

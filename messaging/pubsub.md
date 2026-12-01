@@ -14,6 +14,7 @@
 | --- | --- | --- | --- |
 | `messaging.queue@1` | 工作队列：发布、按主题消费、至少一次、重试、死信 | `Messaging.InMemory`（单进程） | `Messaging.RabbitMQ`、`Messaging.Kafka`、`Messaging.Redis` |
 | `messaging.stream@1` | 有序分区流：在队列之上按分区键有序、按消费组保存位点、按时刻重放 | — | `Messaging.Kafka` |
+| `messaging.delayed@1` | 延迟投递：消息不早于给定时刻投递，见[延迟投递](/messaging/delayed) | `Messaging.InMemory`（单进程） | `Messaging.Redis`、`Messaging.RabbitMQ`、`Messaging.Kafka` |
 
 `Profiles.Standard` 装配了 `Messaging.InMemory`，不加 Provider 时消息只在本进程内流转、进程退出即丢失；内存代理只为本进程订阅了的主题缓冲消息。再 `UseFeature` 一个显式 Provider 就顶替它：
 
@@ -197,6 +198,8 @@ public sealed class ShippingFeature : IFeature
 
 所以处理器里能用的东西与操作处理器一样：装配了多租户的 Provider 时 `context.GetSecurity().Tenant` 是信封带来的租户，仓储自动按租户过滤；Transaction 阶段开着工作单元，处理器里的写入与发布的消息随它提交或回滚。中间件里可以用 `MessageDispatcher.FindDelivery(context)` 取当前投递。代理在应用进入服务状态之前不派发。消息没有凭据，Authenticate 阶段得到的是匿名主体；派发不写幂等键，Idempotency 阶段直接放行。
 
+分角色部署时，只有承担 `worker` 角色的节点消费消息：`XiHan:Hosting:Roles` 里没有 `worker` 的节点照常连接代理、发布消息，但不把订阅交给代理，竞争与广播订阅都一样；装配了发件箱时投递循环照常运行，它是发布的后半段；不写这一节就是全部角色，见[按节点角色启动](/startup/lifecycle#按节点角色启动)。
+
 ## 订阅方式
 
 订阅登记带订阅方式 `SubscriptionMode`：
@@ -251,4 +254,5 @@ context.Services.AddMessageHandler<SessionRevokedHandler>("sessions.revoked", Su
 - 包参考：[Messaging.Abstractions](/packages/messaging-abstractions)、[Messaging.InMemory](/packages/messaging-inmemory)、[Messaging.RabbitMQ](/packages/messaging-rabbitmq)、[Messaging.Kafka](/packages/messaging-kafka)、[Messaging.Redis](/packages/messaging-redis)
 - 处理器的调用上下文、Baggage 与追踪见[调用上下文](/startup/invocation-context)与[日志与可观测性](/common/observability)；租户解析见[租户解析与隔离](/multi-tenancy/resolution)
 - Provider 要通过的一致性套件见[一致性套件与门禁](/testing/conformance)
+- 某个时刻之后才投递的消息见[延迟投递](/messaging/delayed)
 - 下一步：[领域事件与发件箱](/messaging/domain-events)，让聚合里记录的事件随事务一起发出

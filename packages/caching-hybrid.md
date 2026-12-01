@@ -117,4 +117,4 @@ public sealed class HybridCacheCheck(ICache cache, ILogger<HybridCacheCheck> log
 
 - [缓存与分布式锁](/caching/hybrid)
 - [Caching.Abstractions](./caching-abstractions)、[Caching.Redis](./caching-redis)、[Caching.InMemory](./caching-inmemory)
-- 规范：RFC-0006《缓存、分布式锁与幂等》「两级缓存」；ADR-0019、ADR-0055、ADR-0058、ADR-0229
+- 规范：RFC-0006《缓存、分布式锁、幂等与限流》「两级缓存」；ADR-0019、ADR-0055、ADR-0058、ADR-0229

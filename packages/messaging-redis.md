@@ -8,7 +8,7 @@
 | --- | --- |
 | 包 ID | `XiHan.Framework.Messaging.Redis` |
 | 环层 | Ring 3（实现） |
-| 能力 | 提供 `messaging.queue@1`（`role: provider`），不提供 `messaging.stream@1`；依赖 `kernel.hosting@1` |
+| 能力 | 提供 `messaging.queue@1` 与 `messaging.delayed@1`（`role: provider`，延迟集合按服务端时间搬进流，见[延迟投递](/messaging/delayed)），不提供 `messaging.stream@1`；依赖 `kernel.hosting@1` |
 | 特性入口 | `RedisMessagingFeature`（清单 ID `xihan.messaging.redis`） |
 | 配置节 | `XiHan:Messaging:Redis`、`XiHan:Messaging`；可选绑定 `queue`（类型 `cache:distributed`） |
 | 依赖 | `XiHan.Framework.Messaging.Abstractions`；`StackExchange.Redis`（与 `Caching.Redis` 同一个中央包版本） |
@@ -73,6 +73,7 @@ builder.AddXiHan(xihan => xihan
 | `XiHan:Messaging:Redis:PollIntervalSeconds` | 正数 | 0.2 | 没取到新条目时再取之前的等待 |
 | `XiHan:Messaging:Redis:ClaimIdleTimeSeconds` | 至少 0.001 | 60 | 待确认条目空闲多久后可被回收，也是清理空闲消费者与遗留广播组的阈值 |
 | `XiHan:Messaging:Redis:MaxLength` | 正整数 | 100000 | 每条流（主题与死信）的近似长度上限 |
+| `XiHan:Messaging:Redis:MaxScheduledMessages` | 正整数 | 100000 | 每个主题延迟集合的条目上限，加上这一批超过时整批返回 `MESSAGING_UNAVAILABLE_006`（[延迟投递](/messaging/delayed)） |
 | `XiHan:Messaging:Redis:HealthProbeIntervalSeconds` | 正数 | 15 | 健康项的重探间隔，也是单次探测的超时 |
 
 各 Provider 共用的 `XiHan:Messaging:MaxAttempts`、`DeadLetterSuffix` 与 `InstanceId` 见 [Messaging.Abstractions](./messaging-abstractions#配置)。在本包里，`DeadLetterSuffix` 是死信流键的后缀，`InstanceId` 在消费者名与广播组名里。
@@ -99,7 +100,7 @@ builder.AddXiHan(xihan => xihan
 | 类型 | 说明 |
 | --- | --- |
 | `RedisMessagingFeature` | 特性入口（`IHostedFeature`）；常量 `ConnectionBinding`（`queue`）、`HealthName`（`messaging.redis.connection`） |
-| `RedisMessagingOptions` | `Configuration`、`UserName`、`Password`、`KeyPrefix`、`ConsumerGroup`、`BatchSize`、`PollInterval`、`ClaimIdleTime`、`MaxLength`、`HealthProbeInterval`；`FromConfiguration(configuration, binding)`；`ToString()` 遮蔽连接字符串与凭据 |
+| `RedisMessagingOptions` | `Configuration`、`UserName`、`Password`、`KeyPrefix`、`ConsumerGroup`、`BatchSize`、`PollInterval`、`ClaimIdleTime`、`MaxLength`、`MaxScheduledMessages`、`HealthProbeInterval`；`FromConfiguration(configuration, binding)`；`ToString()` 遮蔽连接字符串与凭据 |
 | `RedisMessageBroker` | 代理；连接与健康探测由特性在内部调用 |
 
 ## 使用示例

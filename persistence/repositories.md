@@ -196,7 +196,45 @@ public sealed class ArchiveOrders(IRepository<Order, Guid> orders) : IOperation<
 - 新增时的重复判定不看可见性：已软删除或属于其他租户的同键行同样与新标识冲突。
 - 租户只在新增时写入：更新与删除沿用存储的租户，不能借更新把实体搬到别的租户。
 
-直接用 `ISqlSugarClient` 查询时没有这两项过滤；EF Core 的 `DbContext` 在工作单元里只按租户过滤（见[直接使用 DbContext](/persistence/entity-framework-core#直接使用-dbcontext)），软删除条件同样要自己加。`Persistence.Generators` 生成的 `<实体>Filters` 规约让你用同一条件补上（`db.Set<Order>().Where(OrderFilters.ActiveFor("acme").Criteria)`），也能在内存里筛一批已取出的实体，写法见 [Persistence.Generators 的使用示例](/packages/persistence-generators#使用示例)。租户如何解析见[租户解析与隔离](/multi-tenancy/resolution)，按租户分库时连接怎么选见[租户分片与分库](/multi-tenancy/sharding)。
+直接用 `ISqlSugarClient` 查询时没有这两项过滤（SqlSugar 的直查入口 `VisibleAsync` 除外，见下一节）；EF Core 的 `DbContext` 在工作单元里只按租户过滤（见[直接使用 DbContext](/persistence/entity-framework-core#直接使用-dbcontext)），软删除条件同样要自己加。`Persistence.Generators` 生成的 `<实体>Filters` 规约让你用同一条件补上（`db.Set<Order>().Where(OrderFilters.ActiveFor("acme").Criteria)`），也能在内存里筛一批已取出的实体，写法见 [Persistence.Generators 的使用示例](/packages/persistence-generators#使用示例)。租户如何解析见[租户解析与隔离](/multi-tenancy/resolution)，按租户分库时连接怎么选见[租户分片与分库](/multi-tenancy/sharding)。
+
+## 实体过滤器
+
+数据范围、归属、可见性这类行级限制按实体登记成过滤器，仓储与租户过滤一样自动施加，不用在每个查询里手写：
+
+```csharp
+public sealed class OrderOwnerFilter(ICurrentUserScope scope) : IEntityFilter<Order>
+{
+    public string Name => "data-scope";
+
+    public async ValueTask<Result<EntityFilterCriteria<Order>>> ResolveAsync(EntityFilterContext context, CancellationToken cancellationToken)
+    {
+        var owners = await scope.VisibleOwnersAsync(cancellationToken);
+        return owners is null
+            ? EntityFilterCriteria.Unrestricted<Order>()
+            : EntityFilterCriteria.Where<Order>(o => owners.Contains(o.OwnerId));
+    }
+}
+
+services.AddEntityFilter<Order, OrderOwnerFilter>();
+```
+
+- 过滤器是作用域服务，一个作用域（一次调用）对每个实体只解析一次；`EntityFilterContext` 带作用域的服务与当前调用，管道外没有调用。
+- 条件是 `Unrestricted`、`Nothing` 或一条规约。一个实体有多个过滤器时取与。
+- 仓储的 `FindAsync`、`FindManyAsync`、`ListAsync`、`CountAsync` 与更新、删除（含批量）取行时都施加。范围外的行读不到，更新与删除返回 `PERSISTENCE_NOTFOUND_001`，不透露这一行存在。`AddAsync` 不核对新实体；`IncludeDeleted` 不放开过滤器。
+- 规约既要能翻译成 SQL，也要能在内存里判定（内存实现与 EF Core 对已跟踪实体在内存里判定），只用相等、比较、`Contains`、与或非这类两边都认的写法。
+- 过滤器返回失败时，调用以它的错误结束、写入回滚，不当作不受限，也不当作空结果。
+- 确实要越过过滤器时按名暂停，必须写原因：
+
+  ```csharp
+  using (context.Services.GetRequiredService<EntityFilters>().Suspend("data-scope", "对账任务要读全部订单"))
+  {
+      // 这里的仓储调用不再按 data-scope 过滤
+  }
+  ```
+
+  每次暂停记一条 Information 日志，并通知 `AddEntityFilterBypassObserver<T>()` 登记的观察者，应用在那里写审计。
+- 绕开仓储直接查库时用 Provider 的直查入口：SqlSugar 是 `unitOfWork.VisibleAsync<TEntity>(filters, ct)`（见 [SqlSugar](/persistence/sqlsugar#直查入口)）；EF Core 用 `EntityFilters.CriteriaAsync<TEntity>()` 取合并后的规约自己 `Where`。
 
 ## 规约里的字符串匹配
 

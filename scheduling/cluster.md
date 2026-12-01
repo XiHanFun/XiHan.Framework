@@ -119,6 +119,8 @@ public sealed class TenantSyncPlanner(IJobScheduler scheduler)
 
 停止时引擎先停轮询，再等待进行中的运行结束；宿主的停止令牌触发时取消这些运行，最后释放领导租约。实例被强杀、没来得及释放时，别的实例要等 `LeaseTimeToLive`（缺省 30 秒）过期才接手。启动之前与开始停止之后没有轮询照看运行，本实例的 `TriggerAsync` 返回 `SCHEDULING_UNAVAILABLE_001`（HTTP 503）、不起新的运行；`EnqueueAsync` 只写存储，不受影响，排空期间要排队运行的用它。
 
+分角色部署时，只有承担 `worker` 角色的节点运行引擎：`XiHan:Hosting:Roles` 里没有 `worker` 的节点照样在启动时核对代码作业，但不轮询、不心跳、不参与选主、不运行作业（`RunOnEveryInstance` 的也不运行），`TriggerAsync` 同样返回 `SCHEDULING_UNAVAILABLE_001`；`ScheduleAsync`、`EnqueueAsync` 与查询照常，作业由 worker 节点运行。见[按节点角色启动](/startup/lifecycle#按节点角色启动)。
+
 数据库 Provider 经 `persistence.relational@1` 的仓储读写，每个存储操作是一次独立的管道调用与事务，不加入调用方的工作单元；需要建五张表（作业、触发器、运行、节点、租约），每个节点的 `XiHan:Scheduling:NodeId` 必须唯一，见 [Scheduling.Database](/packages/scheduling-database)。
 
 ## 领导选举

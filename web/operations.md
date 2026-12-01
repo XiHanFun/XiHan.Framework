@@ -47,6 +47,7 @@ orders.create    orders.get    orders.list    order-lines.delete    orders.cance
 | `Permission` | 无 | 调用所需的权限码，Authorize 阶段判定 |
 | `Policy` | 无 | 调用所需的授权策略名，与 `Permission` 二选一 |
 | `ReadOnly` | `false` | 声明非标准动词的只读操作（如 `tree`），`create` / `update` / `delete` 不能声明 |
+| `StepUpMaxAge` | `0` | 二次验证的有效期（秒）：调用者最近一次认证距今不得超过它，与权限一同判定；0 表示没有要求，负数报 `XHG007`，见[二次验证](/security/authorization#二次验证) |
 
 `Expose` 是标志位枚举：
 

@@ -169,6 +169,8 @@ public sealed class AuthenticatedByDefaultMiddleware : IPipelineMiddleware
 | `SECURITY_DENIED_004` | 缺少权限，含被 `IPermissionFilter` 收窄 | 403 |
 | `SECURITY_DENIED_005` | WebAuthn 响应核对不通过（挑战、来源、RP ID、用户在场或验证、凭据、用户句柄或签名不符），参数 `reason` | 403 |
 | `SECURITY_DENIED_006` | WebAuthn 签名计数没有增加，认证器可能被复制；参数 `stored`、`received` | 403 |
+| `SECURITY_DENIED_007` | 需要二次验证：没有 `auth_time`、它不合文法或距今超过操作声明的有效期；参数 `maxAge`，带 RFC 9470 的质询 | 401 |
+| `SECURITY_DENIED_008` | 代为操作的身份（带 `act` 声明）不能执行要求二次验证的操作 | 403 |
 | `SECURITY_VALIDATION_001` | 不支持的认证方案 | 400 |
 | `SECURITY_VALIDATION_002` | 条件无效（属性未登记、运算符与值种类不搭配、条件值解析不了） | — |
 | `SECURITY_VALIDATION_003` | 条件属性的值不是登记的值种类 | — |
