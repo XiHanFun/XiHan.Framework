@@ -150,3 +150,7 @@ XiHan Framework 是面向 .NET 10 的微内核应用框架，83 个 NuGet 包共
 - **新增** 分析器 `Kernel.Analyzers`（XH0001～XH0008）守护稳定性标记、命名与零反射
 - **新增** AI 辅助开发：`xihan mcp` 以 stdio 给 AI 编码助手提供框架离线知识库，`xihan setup` 接入常用客户端，文档站提供 LLMs.txt
 - **新增** 每个包带 SPDX 2.2 软件物料清单，包验证以 5.0.0 为基线
+
+## 旧版日志
+
+4.x 及更早版本的更新日志见 [release/v4 分支的 changelog.md](https://github.com/XiHanFun/XiHan.Framework/blob/release/v4/docs/changelog.md)。

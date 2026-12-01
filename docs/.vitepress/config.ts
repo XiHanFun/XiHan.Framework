@@ -498,6 +498,7 @@ const nav: DefaultTheme.NavItem[] = [
     items: [
       { text: "更新日志", link: "/changelog" },
       { text: "NuGet", link: "https://www.nuget.org/profiles/XiHanFun" },
+      { text: "旧版文档", link: "https://github.com/XiHanFun/XiHan.Framework/tree/release/v4/docs" },
     ],
   },
 ];
