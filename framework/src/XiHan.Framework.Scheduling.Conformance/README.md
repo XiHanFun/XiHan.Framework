@@ -14,7 +14,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Conformance --prerelease
+dotnet add package XiHan.Framework.Scheduling.Conformance
 ```
 
 ### 使用

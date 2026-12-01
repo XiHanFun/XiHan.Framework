@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.Conformance --prerelease
+dotnet add package XiHan.Framework.Persistence.Conformance
 ```
 
 ### 使用

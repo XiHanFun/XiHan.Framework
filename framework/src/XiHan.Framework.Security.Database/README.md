@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.Database --prerelease
+dotnet add package XiHan.Framework.Security.Database
 ```
 
 ### 使用

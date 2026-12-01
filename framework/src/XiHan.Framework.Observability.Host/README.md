@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Observability.Host --prerelease
+dotnet add package XiHan.Framework.Observability.Host
 ```
 
 ### 使用

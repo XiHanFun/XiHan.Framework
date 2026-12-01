@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Grpc --prerelease
+dotnet add package XiHan.Framework.Protocols.Grpc
 ```
 
 ### 使用

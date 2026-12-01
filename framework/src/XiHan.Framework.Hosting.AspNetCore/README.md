@@ -19,7 +19,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Hosting.AspNetCore --prerelease
+dotnet add package XiHan.Framework.Hosting.AspNetCore
 ```
 
 ### 使用

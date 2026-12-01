@@ -20,7 +20,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.Redis --prerelease
+dotnet add package XiHan.Framework.Messaging.Redis
 ```
 
 ### 使用

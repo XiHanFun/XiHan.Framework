@@ -23,7 +23,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.OutOfProcess --prerelease
+dotnet add package XiHan.Framework.Plugins.OutOfProcess
 ```
 
 ### 使用

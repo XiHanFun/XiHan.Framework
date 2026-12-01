@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.Abstractions --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.Abstractions
 ```
 
 ### 使用

@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Observability.Abstractions --prerelease
+dotnet add package XiHan.Framework.Observability.Abstractions
 ```
 
 ### 使用

@@ -14,7 +14,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.Conformance --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.Conformance
 ```
 
 ### 使用

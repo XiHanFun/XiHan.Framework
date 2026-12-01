@@ -40,10 +40,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Kernel --prerelease
+dotnet add package XiHan.Framework.Kernel
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 在通用宿主上直接使用内核（没有 HTTP）：
 

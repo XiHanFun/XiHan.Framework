@@ -19,7 +19,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Webhooks --prerelease
+dotnet add package XiHan.Framework.Protocols.Webhooks
 ```
 
 ### 使用

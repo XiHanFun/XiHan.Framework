@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 ### 使用

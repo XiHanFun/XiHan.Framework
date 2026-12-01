@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.Abstractions --prerelease
+dotnet add package XiHan.Framework.Security.Abstractions
 ```
 
 ### 使用

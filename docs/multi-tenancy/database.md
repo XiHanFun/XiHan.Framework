@@ -32,7 +32,7 @@
 ## 最小示例
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.Database
 ```
 
 本包必须和一个持久化 Provider 一起装配。下面用 `Persistence.SqlSugar`，它按约定映射 `TenantRecord`，不需要登记。接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的 `Program.cs` 上，`AddXiHan` 多两个特性：

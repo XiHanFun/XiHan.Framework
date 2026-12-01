@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Remote --prerelease
+dotnet add package XiHan.Framework.Caching.Remote
 ```
 
 ### 使用

@@ -16,8 +16,8 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Database --prerelease
-dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
+dotnet add package XiHan.Framework.Scheduling.Database
+dotnet add package XiHan.Framework.Persistence.SqlSugar
 ```
 
 ### 使用

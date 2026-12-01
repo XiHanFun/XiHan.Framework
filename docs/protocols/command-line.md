@@ -30,9 +30,9 @@
 ```bash
 dotnet new console -n SimpleCli
 dotnet add package Microsoft.Extensions.Hosting
-dotnet add package XiHan.Framework.Hosting.CommandLine --prerelease
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Mcp --prerelease
+dotnet add package XiHan.Framework.Hosting.CommandLine
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Mcp
 ```
 
 操作把 `Expose` 写成 `CommandLine | Mcp`，一份契约同时是命令与 MCP tool：

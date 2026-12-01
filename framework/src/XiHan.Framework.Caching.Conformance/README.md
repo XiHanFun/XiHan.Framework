@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Conformance --prerelease
+dotnet add package XiHan.Framework.Caching.Conformance
 ```
 
 ### 使用

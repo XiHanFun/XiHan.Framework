@@ -1,1 +1,25 @@
 #nullable enable
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceFeature
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceFeature.Configure(XiHan.Framework.Kernel.Hosting.FeatureContext! context) -> void
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceFeature.InMemoryPersistenceFeature() -> void
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceFeature.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceFeature.Register<TEntity, TKey>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.<Clone>$() -> XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions!
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.Equals(XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions? other) -> bool
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.InMemoryPersistenceOptions() -> void
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.MaxEntitiesPerType.get -> int
+XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.MaxEntitiesPerType.init -> void
+XiHan.Framework.Persistence.InMemory.InMemoryStore
+XiHan.Framework.Persistence.InMemory.InMemoryStore.Check() -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Kernel.Hosting.ContributorStatus!>!
+XiHan.Framework.Persistence.InMemory.InMemoryStore.Clear() -> void
+XiHan.Framework.Persistence.InMemory.InMemoryStore.InMemoryStore(XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions! options) -> void
+XiHan.Framework.Persistence.InMemory.InMemoryStore.Options.get -> XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions!
+const XiHan.Framework.Persistence.InMemory.InMemoryPersistenceFeature.HealthName = "persistence.inmemory.capacity" -> string!
+const XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.ConfigurationSection = "XiHan:Persistence:InMemory" -> string!
+override XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.Equals(object? obj) -> bool
+override XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.GetHashCode() -> int
+override XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.ToString() -> string!
+static XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration) -> XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions!
+static XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.operator !=(XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions? left, XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions? right) -> bool
+static XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions.operator ==(XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions? left, XiHan.Framework.Persistence.InMemory.InMemoryPersistenceOptions? right) -> bool

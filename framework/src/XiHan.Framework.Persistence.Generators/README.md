@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.Generators --prerelease
+dotnet add package XiHan.Framework.Persistence.Generators
 ```
 
 ### 使用

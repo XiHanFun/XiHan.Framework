@@ -20,7 +20,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Testing --prerelease
+dotnet add package XiHan.Framework.Testing
 ```
 
 ### 使用

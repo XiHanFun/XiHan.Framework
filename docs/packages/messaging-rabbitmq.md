@@ -38,10 +38,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.RabbitMQ --prerelease
+dotnet add package XiHan.Framework.Messaging.RabbitMQ
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
 
 ```csharp
 using XiHan.Framework.Messaging.RabbitMQ;

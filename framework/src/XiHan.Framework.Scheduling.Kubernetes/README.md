@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Kubernetes --prerelease
+dotnet add package XiHan.Framework.Scheduling.Kubernetes
 ```
 
 ### 使用

@@ -17,7 +17,7 @@
 ### 安装
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 ```
 
 ### 使用

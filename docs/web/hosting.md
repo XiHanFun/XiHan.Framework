@@ -38,7 +38,7 @@ ASP.NET Core 自己就能承载 Web 应用，但它不知道什么是调用上�
 4. 需要探针时调用 `app.MapXiHanHealth()`。
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Standard --prerelease
+dotnet add package XiHan.Framework.Profiles.Standard
 ```
 
 宿主自己的部分只有下面几行，完整的 `Program.cs` 见[第一个应用](/getting-started/first-app)：

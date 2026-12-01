@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.Jwt --prerelease
+dotnet add package XiHan.Framework.Security.Jwt
 ```
 
 ### 使用

@@ -515,10 +515,10 @@ export default defineXiHanConfig({
   keywords,
   repo: "XiHan.Framework",
   banner: {
-    id: "2026-10-framework-preview",
-    text: "XiHan Framework 处于预览阶段",
-    link: "/getting-started/installation#框架处于预览阶段",
-    linkText: "查看获取方式",
+    id: "2026-12-framework-5-0",
+    text: "XiHan Framework 5.0 正式版已发布",
+    link: "/changelog",
+    linkText: "查看更新日志",
   },
   llms: {
     title: "曦寒开发框架",

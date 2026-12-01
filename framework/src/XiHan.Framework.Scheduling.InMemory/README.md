@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.InMemory --prerelease
+dotnet add package XiHan.Framework.Scheduling.InMemory
 ```
 
 ### 使用

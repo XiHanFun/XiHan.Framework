@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.InMemory --prerelease
+dotnet add package XiHan.Framework.Persistence.InMemory
 ```
 
 ### 使用

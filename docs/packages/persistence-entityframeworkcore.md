@@ -31,11 +31,11 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore --prerelease
+dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。数据库驱动按所用数据库引用（Sqlite、Npgsql、SqlServer 等）。SQLite 用最新版的 `Microsoft.EntityFrameworkCore.Sqlite`：它带来的 `Microsoft.Data.Sqlite.Core` 修复了连接池激活的竞态（dotnet/efcore#39008：并发打开连接时两个连接可能共用一个原生连接），修复之前的版本带着它。本包不依赖任何 SQLite 包，版本由应用的驱动引用决定（ADR-0097）。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。数据库驱动按所用数据库引用（Sqlite、Npgsql、SqlServer 等）。SQLite 用最新版的 `Microsoft.EntityFrameworkCore.Sqlite`：它带来的 `Microsoft.Data.Sqlite.Core` 修复了连接池激活的竞态（dotnet/efcore#39008：并发打开连接时两个连接可能共用一个原生连接），修复之前的版本带着它。本包不依赖任何 SQLite 包，版本由应用的驱动引用决定（ADR-0097）。
 
 装配分三步，完整代码见 [EF Core Provider](/persistence/entity-framework-core#最小示例)：定义 `DbContext` 并在 `OnModelCreating` 末尾调用 `ApplyPersistenceConventions(Database)`（引用了 [Persistence.Generators](./persistence-generators) 时换成生成的 `ApplyGeneratedEntities(Database)`），用 `AddRepository<TEntity, TKey>()` 登记实体，装配 `EntityFrameworkCorePersistenceFeature<TContext>` 并在回调里用绑定 `db` 配置连接。
 

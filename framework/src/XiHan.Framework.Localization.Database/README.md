@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Localization.Database --prerelease
+dotnet add package XiHan.Framework.Localization.Database
 ```
 
 ### 使用

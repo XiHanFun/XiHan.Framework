@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.Database
 ```
 
 ### 使用

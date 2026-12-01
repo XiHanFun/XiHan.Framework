@@ -28,7 +28,7 @@
 3. 在 `app.UseXiHan()` 之后调用 `app.MapXiHanOperations()`。
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
+dotnet add package XiHan.Framework.Protocols.Http
 ```
 
 这三步就是[第一个应用](/getting-started/first-app)的 `Program.cs`，这里把组合包换成 Standard，业务特性换成 `OrdersFeature`：

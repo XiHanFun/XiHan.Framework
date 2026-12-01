@@ -20,7 +20,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.Abstractions --prerelease
+dotnet add package XiHan.Framework.Workflow.Abstractions
 ```
 
 ### 使用

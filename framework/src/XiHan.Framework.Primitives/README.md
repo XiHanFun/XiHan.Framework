@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Primitives --prerelease
+dotnet add package XiHan.Framework.Primitives
 ```
 
 ### 使用

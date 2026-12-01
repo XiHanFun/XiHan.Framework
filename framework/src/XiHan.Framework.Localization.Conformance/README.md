@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Localization.Conformance --prerelease
+dotnet add package XiHan.Framework.Localization.Conformance
 ```
 
 ### 使用

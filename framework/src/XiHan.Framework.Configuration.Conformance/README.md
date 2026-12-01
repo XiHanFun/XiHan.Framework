@@ -14,7 +14,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Configuration.Conformance --prerelease
+dotnet add package XiHan.Framework.Configuration.Conformance
 ```
 
 ### 使用

@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.Conformance --prerelease
+dotnet add package XiHan.Framework.Messaging.Conformance
 ```
 
 ### 使用

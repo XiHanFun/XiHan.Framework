@@ -24,7 +24,7 @@ EF Core 是 .NET 上最常用的 ORM，有迁移、变更跟踪与完整的 LINQ
 安装本包与一个数据库驱动（本包不依赖任何 SQLite 包，版本由应用的驱动引用决定；SQLite 用最新版的 `Microsoft.EntityFrameworkCore.Sqlite`，它修复了并发打开连接时的连接池竞态）：
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore --prerelease
+dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite
 ```
 

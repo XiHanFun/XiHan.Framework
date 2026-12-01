@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.RabbitMQ --prerelease
+dotnet add package XiHan.Framework.Messaging.RabbitMQ
 ```
 
 ### 使用

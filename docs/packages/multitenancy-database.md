@@ -32,10 +32,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.Database
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseMultiTenancyFeature>()`（命名空间 `XiHan.Framework.MultiTenancy.Database`），顶替 Standard 组合包里的内存多租户。`Persistence.SqlSugar` 按约定映射 `TenantRecord`，不需要登记；`Persistence.EntityFrameworkCore` 的应用在自己的 `DbContext` 里登记实体。两种写法的装配代码与配置示例见[数据库租户目录](/multi-tenancy/database)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseMultiTenancyFeature>()`（命名空间 `XiHan.Framework.MultiTenancy.Database`），顶替 Standard 组合包里的内存多租户。`Persistence.SqlSugar` 按约定映射 `TenantRecord`，不需要登记；`Persistence.EntityFrameworkCore` 的应用在自己的 `DbContext` 里登记实体。两种写法的装配代码与配置示例见[数据库租户目录](/multi-tenancy/database)。
 
 ## 配置
 

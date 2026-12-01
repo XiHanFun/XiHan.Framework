@@ -1,1 +1,223 @@
 #nullable enable
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult!
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.BusinessKey.get -> string?
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.BusinessKey.init -> void
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.Equals(XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult? other) -> bool
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.Id.get -> string!
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.Id.init -> void
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.Outcome.get -> XiHan.Framework.Primitives.Result
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.Outcome.init -> void
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.WebhookReplayResult() -> void
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayer
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayer.ReplayAsync(System.Collections.Generic.IReadOnlyCollection<string!>! ids, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult!>!>>
+XiHan.Framework.Protocols.Webhooks.Inbound.WebhooksEndpointRouteBuilderExtensions
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookReceiver
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookReceiver.DispatchAsync(XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook! webhook, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch!>>
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookReceiver.MaxBodyBytes.get -> long
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookReceiver.Processing.get -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookProcessing
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookReceiver.VerifyAsync(XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook! webhook, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookReceiver.WriteAckAsync(Microsoft.AspNetCore.Http.HttpResponse! response, XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck! ack, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookSourceFilter
+XiHan.Framework.Protocols.Webhooks.Receivers.IWebhookSourceFilter.AllowsAsync(string! kind, System.Net.IPAddress? address, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Body.get -> System.ReadOnlyMemory<byte>
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Body.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.ContentType.get -> string?
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Equals(XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook? other) -> bool
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Header(string! name) -> XiHan.Framework.Primitives.Maybe<string!>
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Headers.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, string!>>!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Headers.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Id.get -> string!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Id.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.InboundWebhook() -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Kind.get -> string!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Kind.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Method.get -> string!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Method.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Path.get -> string!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Path.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.QueryString.get -> string!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.QueryString.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.ReadForm() -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, string!>>!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.ReadQuery() -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, string!>>!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.ReadText() -> string!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.ReceivedAt.get -> System.DateTimeOffset
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.ReceivedAt.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.RemoteAddress.get -> string?
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.RemoteAddress.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Subpath.get -> string!
+XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Subpath.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck!
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Deferred.get -> bool
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Deferred.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Equals(XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck? other) -> bool
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.IsSuccess.get -> bool
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Outcome.get -> XiHan.Framework.Primitives.Result
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Outcome.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Response.get -> System.ReadOnlyMemory<byte>
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Response.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Verified.get -> bool
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Verified.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Webhook.get -> XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook!
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Webhook.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.WebhookAck() -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch!
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.BusinessKey.get -> string?
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.BusinessKey.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Equals(XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch? other) -> bool
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.OperationId.get -> string?
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Payload.get -> System.ReadOnlyMemory<byte>
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Tenant.get -> string?
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Tenant.init -> void
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookIdentity
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookKind
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookProcessing
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookProcessing.Defer = 1 -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookProcessing
+XiHan.Framework.Protocols.Webhooks.Receivers.WebhookProcessing.Dispatch = 0 -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookProcessing
+XiHan.Framework.Protocols.Webhooks.Storage.IInboundWebhookStore
+XiHan.Framework.Protocols.Webhooks.Storage.IInboundWebhookStore.FindManyAsync(System.Collections.Generic.IReadOnlyCollection<string!>! ids, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord!>!>
+XiHan.Framework.Protocols.Webhooks.Storage.IInboundWebhookStore.RecordProcessingAsync(string! id, XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult! result, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Protocols.Webhooks.Storage.IInboundWebhookStore.RecordVerificationAsync(string! id, XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult! result, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Protocols.Webhooks.Storage.IInboundWebhookStore.SaveAsync(XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook! webhook, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore.Capacity.get -> int
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore.Count.get -> int
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore.FindManyAsync(System.Collections.Generic.IReadOnlyCollection<string!>! ids, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord!>!>
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore.InMemoryInboundWebhookStore(int capacity) -> void
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore.RecordProcessingAsync(string! id, XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult! result, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore.RecordVerificationAsync(string! id, XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult! result, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Protocols.Webhooks.Storage.InMemoryInboundWebhookStore.SaveAsync(XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook! webhook, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord!
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Equals(XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord? other) -> bool
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.InboundWebhookRecord() -> void
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Processing.get -> XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult?
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Processing.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Verification.get -> XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult?
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Verification.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Webhook.get -> XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook!
+XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Webhook.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult!
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.Attempt.get -> int
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.Attempt.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.BusinessKey.get -> string?
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.BusinessKey.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.Equals(XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult? other) -> bool
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.OperationId.get -> string?
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.OperationId.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.Outcome.get -> XiHan.Framework.Primitives.Result
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.Outcome.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.ProcessedAt.get -> System.DateTimeOffset
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.ProcessedAt.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.WebhookProcessingResult() -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult!
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.Equals(XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult? other) -> bool
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.Outcome.get -> XiHan.Framework.Primitives.Result
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.Outcome.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.VerifiedAt.get -> System.DateTimeOffset
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.VerifiedAt.init -> void
+XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.WebhookVerificationResult() -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksErrors
+XiHan.Framework.Protocols.Webhooks.WebhooksMessages
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolCapabilities
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature.Configure(XiHan.Framework.Kernel.Hosting.FeatureContext! context) -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature.Dispose() -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature.StartAsync(System.IServiceProvider! services, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolFeature.WebhooksProtocolFeature() -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.<Clone>$() -> XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions!
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.DeferredCapacity.get -> int
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.DeferredCapacity.init -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.Equals(XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions? other) -> bool
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.MaxReplayBatchSize.get -> int
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.MaxReplayBatchSize.init -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.StoreCapacity.get -> int
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.StoreCapacity.init -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.WebhooksProtocolOptions() -> void
+XiHan.Framework.Protocols.Webhooks.WebhooksServiceCollectionExtensions
+const XiHan.Framework.Protocols.Webhooks.Inbound.WebhooksEndpointRouteBuilderExtensions.DefaultPrefix = "/webhooks" -> string!
+const XiHan.Framework.Protocols.Webhooks.Inbound.WebhooksEndpointRouteBuilderExtensions.EndpointName = "xihan.protocols.webhooks" -> string!
+const XiHan.Framework.Protocols.Webhooks.Receivers.WebhookIdentity.Scheme = "Webhook" -> string!
+const XiHan.Framework.Protocols.Webhooks.Receivers.WebhookKind.MaxLength = 64 -> int
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.AddressDenied = "PROTOCOLS_DENIED_002" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.BodyTooLarge = "PROTOCOLS_VALIDATION_017" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.DeferredFull = "PROTOCOLS_UNAVAILABLE_004" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.ReceiverUnknown = "PROTOCOLS_NOTFOUND_005" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.RecordNotFound = "PROTOCOLS_NOTFOUND_006" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.ReplayTooLarge = "PROTOCOLS_VALIDATION_018" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.SignatureInvalid = "PROTOCOLS_DENIED_003" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksErrors.StoreUnavailable = "PROTOCOLS_UNAVAILABLE_003" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.AddressDenied = "protocols.webhooks.address_denied" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.BodyTooLarge = "protocols.webhooks.body_too_large" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.CatalogName = "protocols.webhooks" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.DeferredFull = "protocols.webhooks.deferred_full" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.ReceiverFailed = "protocols.webhooks.receiver_failed" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.ReceiverUnknown = "protocols.webhooks.receiver_unknown" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.RecordNotFound = "protocols.webhooks.record_not_found" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.ReplayTooLarge = "protocols.webhooks.replay_too_large" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.SignatureInvalid = "protocols.webhooks.signature_invalid" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.StoreUnavailable = "protocols.webhooks.store_unavailable" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksMessages.StoreUnreadable = "protocols.webhooks.store_unreadable" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksProtocolCapabilities.Version = 1 -> int
+const XiHan.Framework.Protocols.Webhooks.WebhooksProtocolCapabilities.Webhooks = "protocols.webhooks" -> string!
+const XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.ConfigurationSection = "XiHan:Protocols:Webhooks" -> string!
+override XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.ToString() -> string!
+override XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.ToString() -> string!
+override XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.ToString() -> string!
+override XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.ToString() -> string!
+override XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.ToString() -> string!
+override XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.ToString() -> string!
+override XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.ToString() -> string!
+override XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.Equals(object? obj) -> bool
+override XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.GetHashCode() -> int
+override XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.ToString() -> string!
+static XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.operator !=(XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult? left, XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult.operator ==(XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult? left, XiHan.Framework.Protocols.Webhooks.Inbound.WebhookReplayResult? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Inbound.WebhooksEndpointRouteBuilderExtensions.MapXiHanWebhooks(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+static XiHan.Framework.Protocols.Webhooks.Inbound.WebhooksEndpointRouteBuilderExtensions.MapXiHanWebhooks(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+static XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.operator !=(XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook? left, XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook.operator ==(XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook? left, XiHan.Framework.Protocols.Webhooks.Receivers.InboundWebhook? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.operator !=(XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck? left, XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck.operator ==(XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck? left, XiHan.Framework.Protocols.Webhooks.Receivers.WebhookAck? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Ignore.get -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch!
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Invoke(string! operationId, System.ReadOnlyMemory<byte> payload) -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch!
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.Invoke<TRequest>(string! operationId, TRequest request, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TRequest>! typeInfo) -> XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch!
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.operator !=(XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch? left, XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch.operator ==(XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch? left, XiHan.Framework.Protocols.Webhooks.Receivers.WebhookDispatch? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookKind.IsValid(string? kind) -> bool
+static XiHan.Framework.Protocols.Webhooks.Receivers.WebhookKind.Validate(string! kind) -> string!
+static XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.operator !=(XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord? left, XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord.operator ==(XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord? left, XiHan.Framework.Protocols.Webhooks.Storage.InboundWebhookRecord? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.operator !=(XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult? left, XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult.operator ==(XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult? left, XiHan.Framework.Protocols.Webhooks.Storage.WebhookProcessingResult? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.operator !=(XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult? left, XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult.operator ==(XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult? left, XiHan.Framework.Protocols.Webhooks.Storage.WebhookVerificationResult? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.WebhooksMessages.Catalog.get -> XiHan.Framework.Localization.Abstractions.Messages.MessageCatalog!
+static XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration) -> XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions!
+static XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.operator !=(XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions? left, XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions.operator ==(XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions? left, XiHan.Framework.Protocols.Webhooks.WebhooksProtocolOptions? right) -> bool
+static XiHan.Framework.Protocols.Webhooks.WebhooksServiceCollectionExtensions.AddWebhookReceiver<TReceiver>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! kind) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static XiHan.Framework.Protocols.Webhooks.WebhooksServiceCollectionExtensions.AddWebhookSourceFilter<TFilter>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

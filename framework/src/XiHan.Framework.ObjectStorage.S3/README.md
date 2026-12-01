@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.S3 --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.S3
 ```
 
 ### 使用

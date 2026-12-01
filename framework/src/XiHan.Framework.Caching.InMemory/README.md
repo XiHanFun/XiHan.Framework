@@ -17,7 +17,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Caching.InMemory --prerelease
+dotnet add package XiHan.Framework.Caching.InMemory
 ```
 
 ### 使用

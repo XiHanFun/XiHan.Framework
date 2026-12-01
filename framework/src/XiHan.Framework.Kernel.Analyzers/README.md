@@ -18,7 +18,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Kernel.Analyzers --prerelease
+dotnet add package XiHan.Framework.Kernel.Analyzers
 ```
 
 ### 使用

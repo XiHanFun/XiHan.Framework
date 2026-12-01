@@ -18,7 +18,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.Abstractions --prerelease
+dotnet add package XiHan.Framework.Messaging.Abstractions
 ```
 
 ### 使用

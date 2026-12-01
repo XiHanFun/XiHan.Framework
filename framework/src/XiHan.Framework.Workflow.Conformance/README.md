@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.Conformance --prerelease
+dotnet add package XiHan.Framework.Workflow.Conformance
 ```
 
 ### 使用

@@ -32,7 +32,7 @@ dotnet add package Microsoft.NET.Test.Sdk
 dotnet add package xunit.v3
 dotnet add package xunit.runner.visualstudio
 dotnet add package Microsoft.Testing.Extensions.CodeCoverage
-dotnet add package XiHan.Framework.Testing --prerelease
+dotnet add package XiHan.Framework.Testing
 ```
 
 MTP 模式下 `dotnet test` 用 `--solution` 或 `--project` 指定目标：

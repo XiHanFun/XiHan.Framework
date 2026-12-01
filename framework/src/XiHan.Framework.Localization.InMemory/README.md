@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Localization.InMemory --prerelease
+dotnet add package XiHan.Framework.Localization.InMemory
 ```
 
 ### 使用

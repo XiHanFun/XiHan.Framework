@@ -17,7 +17,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.FileSystem --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.FileSystem
 ```
 
 ### 使用

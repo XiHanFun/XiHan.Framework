@@ -18,7 +18,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.Kafka --prerelease
+dotnet add package XiHan.Framework.Messaging.Kafka
 ```
 
 ### 使用

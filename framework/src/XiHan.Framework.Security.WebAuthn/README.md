@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.WebAuthn --prerelease
+dotnet add package XiHan.Framework.Security.WebAuthn
 ```
 
 ### 使用

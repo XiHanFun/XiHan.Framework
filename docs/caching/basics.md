@@ -60,7 +60,7 @@
 
 内存实现随 `UseStandardProfile()` 装配，不需要额外步骤。换成 Redis 分三步：
 
-1. 引用 `XiHan.Framework.Caching.Redis`：`dotnet add package XiHan.Framework.Caching.Redis --prerelease`。
+1. 引用 `XiHan.Framework.Caching.Redis`：`dotnet add package XiHan.Framework.Caching.Redis`。
 2. 在 `AddXiHan` 里 `UseFeature<RedisCachingFeature>()`：接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的 `Program.cs` 上，只多一行与它的 `using`。
 3. 在配置里给出连接字符串。
 

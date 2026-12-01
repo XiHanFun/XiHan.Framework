@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.InMemory --prerelease
+dotnet add package XiHan.Framework.Auditing.InMemory
 ```
 
 ### 使用

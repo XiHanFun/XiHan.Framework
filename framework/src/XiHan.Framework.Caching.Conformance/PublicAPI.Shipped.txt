@@ -1,1 +1,46 @@
 #nullable enable
+XiHan.Framework.Caching.Conformance.CacheStoreConformance
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.BatchMethods_EmptyInput_ReturnEmpty() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.CacheStoreConformance() -> void
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_Extends_WhileHeld_AndNotAfterReleaseOrExpiry() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_HandleWithoutOptions_KeepsExtendingAfterAFailure() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_IsExclusive_ReleasableAndExpiring() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_RenewsAtTheInterval_UntilReleased() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_SignalsLost_WhenAnotherHolderTookTheLock() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_SignalsLost_WhenRenewalDoesNotFinishBeforeLocalExpiry() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_SignalsLost_WhenTheStoreFailsDuringRenewal() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.DistributedLock_WaitsForRelease_AndTimesOutAtTheDeadline() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.Inspector_ListLimitOutOfRange_IsAValidationResult() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.Inspector_ListsInspectsAndRemovesByPrefix() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.Keys_AtMaxUtf8Bytes_RoundTrip() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.LargeValue_RoundTrips() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.RemoveMany_ReportsPerKey() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.Remove_ReportsExistence() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.SetMany_HonoursPerEntryExpiration_AndGetManyExtendsSliding() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.SetMany_ThenGetMany_KeepsOrder_AndLastWriteWins() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.Set_Overwrites_AndKeysAreCaseSensitive() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.Set_ThenGet_RoundTrips_AndMissingIsNone() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.SlidingExpiration_ExtendsOnRead_ThenExpires() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.TimeToLive_ExpiresEntry() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.TryAdd_Concurrent_ExactlyOneWins() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.TryAdd_OnlyFirstWins_UntilRemoved() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.TryRefresh_RequiresMatchingValue_AndPostponesExpiry() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.CacheStoreConformance.TryRemove_RequiresMatchingValue() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.AfterTheInterval_AllowsAgain() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.ConcurrentAcquires_AllowExactlyTheBurst() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.FromEmpty_AllowsTheBurst_ThenDenies() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.InvalidPermits_Throw() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.Partitions_AreIndependent() -> System.Threading.Tasks.Task!
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.RateLimitStoreConformance() -> void
+XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.SeveralPermits_AreTakenTogether() -> System.Threading.Tasks.Task!
+abstract XiHan.Framework.Caching.Conformance.CacheStoreConformance.CreateStore() -> XiHan.Framework.Caching.Abstractions.Stores.ICacheStore!
+abstract XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.CreateStore() -> XiHan.Framework.Caching.Abstractions.RateLimiting.IRateLimitStore!
+static XiHan.Framework.Caching.Conformance.CacheStoreConformance.Bytes(string! text) -> System.ReadOnlyMemory<byte>
+static XiHan.Framework.Caching.Conformance.CacheStoreConformance.Key() -> XiHan.Framework.Caching.Abstractions.Stores.CacheKey
+static XiHan.Framework.Caching.Conformance.CacheStoreConformance.Text(XiHan.Framework.Primitives.Maybe<System.ReadOnlyMemory<byte>> value) -> string!
+static XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.Partition() -> XiHan.Framework.Caching.Abstractions.Stores.CacheKey
+virtual XiHan.Framework.Caching.Conformance.CacheStoreConformance.ExpirationGrace.get -> System.TimeSpan
+virtual XiHan.Framework.Caching.Conformance.CacheStoreConformance.KeyPrefixBytes.get -> int
+virtual XiHan.Framework.Caching.Conformance.CacheStoreConformance.SupportsRefresh.get -> bool
+virtual XiHan.Framework.Caching.Conformance.RateLimitStoreConformance.ReplenishGrace.get -> System.TimeSpan

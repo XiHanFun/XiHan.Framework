@@ -20,7 +20,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.CloudEvents --prerelease
+dotnet add package XiHan.Framework.Protocols.CloudEvents
 ```
 
 ### 使用

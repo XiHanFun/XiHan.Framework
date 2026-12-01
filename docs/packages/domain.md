@@ -26,10 +26,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Domain --prerelease
+dotnet add package XiHan.Framework.Domain
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性，不需要 `UseFeature`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性，不需要 `UseFeature`。
 
 ## 主要类型
 

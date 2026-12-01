@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.InMemory --prerelease
+dotnet add package XiHan.Framework.Security.InMemory
 ```
 
 ### 使用

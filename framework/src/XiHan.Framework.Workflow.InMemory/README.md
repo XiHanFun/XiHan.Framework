@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.InMemory --prerelease
+dotnet add package XiHan.Framework.Workflow.InMemory
 ```
 
 ### 使用

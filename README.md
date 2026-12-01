@@ -44,9 +44,9 @@ XiHan.Framework is a .NET application framework for long-lived systems, built on
 ## Getting Started
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 ```csharp

@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.InMemory --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.InMemory
 ```
 
 ### 使用

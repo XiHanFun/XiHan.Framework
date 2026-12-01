@@ -30,10 +30,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Abstractions --prerelease
+dotnet add package XiHan.Framework.Scheduling.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记作业接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与作业类：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记作业接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与作业类：
 
 ```csharp
 using XiHan.Framework.Primitives;

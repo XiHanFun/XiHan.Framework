@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.OpenIdConnect --prerelease
+dotnet add package XiHan.Framework.Security.OpenIdConnect
 ```
 
 ### 使用

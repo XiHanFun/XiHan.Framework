@@ -69,7 +69,7 @@ orders.create    orders.get    orders.list    order-lines.delete    orders.cance
 下面以示例应用的订单能力为底：一个 `orders.create` 操作，要求权限 `orders.write`，暴露给 HTTP、gRPC 与 MCP。项目要引用 `XiHan.Framework.Kernel.Generators`（分析器引用，不进运行时依赖），用 NuGet 包时按分析器引用即可：
 
 ```bash
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 操作类与请求、响应类型：

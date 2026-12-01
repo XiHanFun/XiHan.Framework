@@ -30,7 +30,7 @@
 `Profiles.Full` 已经装配默认实现 `InMemoryAuditingFeature`。用 `Profiles.Standard` 或自己组合时显式装配：
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.InMemory --prerelease
+dotnet add package XiHan.Framework.Auditing.InMemory
 ```
 
 ```csharp
@@ -215,7 +215,7 @@ public sealed class FailureStatistics(IAuditTrail trail)
 `Auditing.Database` 依赖 `persistence.relational@1`，事件以 `AuditRecord` 经仓储落库，装配后顶替内存实现：
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Database --prerelease
+dotnet add package XiHan.Framework.Auditing.Database
 ```
 
 ```csharp

@@ -18,10 +18,10 @@
 测试项目的建法、继承基类的示例、依赖真实服务时的跳过约定，以及插件协议的两份黑盒套件，见[一致性套件与门禁](/testing/conformance)；本页只列各套件的基类、要实现的成员与用例覆盖面。安装以缓存套件为例：
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Conformance --prerelease
+dotnet add package XiHan.Framework.Caching.Conformance
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 | 套件包 | 基类 | 用例数 |
 | --- | --- | --- |

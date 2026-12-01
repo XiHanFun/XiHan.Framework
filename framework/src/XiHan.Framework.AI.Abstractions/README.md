@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.AI.Abstractions --prerelease
+dotnet add package XiHan.Framework.AI.Abstractions
 ```
 
 ### 使用

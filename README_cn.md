@@ -44,9 +44,9 @@ XiHan.Framework 是面向长期演进系统的 .NET 应用框架，以微内核�
 ## 快速开始
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 ```csharp

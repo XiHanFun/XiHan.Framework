@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Observability.OpenTelemetry --prerelease
+dotnet add package XiHan.Framework.Observability.OpenTelemetry
 ```
 
 ### 使用

@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.Protocol --prerelease
+dotnet add package XiHan.Framework.Plugins.Protocol
 ```
 
 ### 使用

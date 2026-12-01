@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore --prerelease
+dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore
 ```
 
 ### 使用

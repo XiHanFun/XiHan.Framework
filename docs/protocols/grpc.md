@@ -35,7 +35,7 @@ gRPC 与 MCP 暴露的都是操作契约，它们与 HTTP 适配器读同一个�
 我们在已有 HTTP 宿主的应用上加 gRPC。三步：引用 `XiHan.Framework.Protocols.Grpc` 并装配 `GrpcProtocolFeature`；给 Kestrel 一个 HTTP/2 端点；`UseXiHan()` 之后映射 gRPC 方法与 `.proto` 端点。
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Grpc --prerelease
+dotnet add package XiHan.Framework.Protocols.Grpc
 ```
 
 契约只要在 `Expose` 里带上 `Grpc`，别的不改。下面是 SimpleApp 的下单操作：

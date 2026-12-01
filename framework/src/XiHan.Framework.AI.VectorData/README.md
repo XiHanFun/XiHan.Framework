@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.AI.VectorData --prerelease
+dotnet add package XiHan.Framework.AI.VectorData
 ```
 
 ### 使用

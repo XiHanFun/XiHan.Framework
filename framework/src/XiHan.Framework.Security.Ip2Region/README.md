@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.Ip2Region --prerelease
+dotnet add package XiHan.Framework.Security.Ip2Region
 ```
 
 ### 使用

@@ -14,7 +14,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
 ```
 
 ### 使用

@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Database --prerelease
+dotnet add package XiHan.Framework.Auditing.Database
 ```
 
 ### 使用

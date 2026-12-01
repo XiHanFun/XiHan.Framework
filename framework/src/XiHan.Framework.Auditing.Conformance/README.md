@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Conformance --prerelease
+dotnet add package XiHan.Framework.Auditing.Conformance
 ```
 
 ### 使用

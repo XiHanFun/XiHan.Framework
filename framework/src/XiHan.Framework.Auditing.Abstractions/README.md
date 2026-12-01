@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Abstractions --prerelease
+dotnet add package XiHan.Framework.Auditing.Abstractions
 ```
 
 ### 使用

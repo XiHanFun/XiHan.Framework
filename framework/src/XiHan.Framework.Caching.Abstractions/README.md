@@ -20,7 +20,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Abstractions --prerelease
+dotnet add package XiHan.Framework.Caching.Abstractions
 ```
 
 ### 使用

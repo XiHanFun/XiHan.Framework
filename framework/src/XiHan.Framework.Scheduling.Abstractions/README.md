@@ -18,7 +18,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Abstractions --prerelease
+dotnet add package XiHan.Framework.Scheduling.Abstractions
 ```
 
 ### 使用

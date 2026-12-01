@@ -18,7 +18,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Hosting.CommandLine --prerelease
+dotnet add package XiHan.Framework.Hosting.CommandLine
 ```
 
 ### 使用

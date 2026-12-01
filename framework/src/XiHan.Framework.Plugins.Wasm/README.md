@@ -23,7 +23,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.Wasm --prerelease
+dotnet add package XiHan.Framework.Plugins.Wasm
 ```
 
 ### 使用

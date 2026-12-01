@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Domain --prerelease
+dotnet add package XiHan.Framework.Domain
 ```
 
 ### 使用

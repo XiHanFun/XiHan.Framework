@@ -18,7 +18,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Hybrid --prerelease
+dotnet add package XiHan.Framework.Caching.Hybrid
 ```
 
 ### 使用

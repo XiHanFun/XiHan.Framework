@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.AI.Conformance --prerelease
+dotnet add package XiHan.Framework.AI.Conformance
 ```
 
 ### 使用

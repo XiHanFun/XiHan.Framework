@@ -17,7 +17,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.Abstractions --prerelease
+dotnet add package XiHan.Framework.Persistence.Abstractions
 ```
 
 ### 使用

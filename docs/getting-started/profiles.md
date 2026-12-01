@@ -101,39 +101,39 @@ Minimal 与 Standard 不含协议适配器，按对外暴露的方式加：
 一个内部工具服务：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 一个用 PostgreSQL、Redis 与 RabbitMQ 的业务服务：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Standard --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore --prerelease
-dotnet add package XiHan.Framework.Caching.Redis --prerelease
-dotnet add package XiHan.Framework.Messaging.RabbitMQ --prerelease
-dotnet add package XiHan.Framework.Security.Jwt --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
-dotnet add package XiHan.Framework.Persistence.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Standard
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore
+dotnet add package XiHan.Framework.Caching.Redis
+dotnet add package XiHan.Framework.Messaging.RabbitMQ
+dotnet add package XiHan.Framework.Security.Jwt
+dotnet add package XiHan.Framework.Kernel.Generators
+dotnet add package XiHan.Framework.Persistence.Generators
 ```
 
 一个多租户 SaaS 中后台：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Full --prerelease
-dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
-dotnet add package XiHan.Framework.Caching.Redis --prerelease
-dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
-dotnet add package XiHan.Framework.Security.Jwt --prerelease
-dotnet add package XiHan.Framework.Security.Database --prerelease
-dotnet add package XiHan.Framework.ObjectStorage.S3 --prerelease
-dotnet add package XiHan.Framework.Scheduling.Database --prerelease
-dotnet add package XiHan.Framework.Workflow.Database --prerelease
-dotnet add package XiHan.Framework.Auditing.Database --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
-dotnet add package XiHan.Framework.Persistence.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Full
+dotnet add package XiHan.Framework.Persistence.SqlSugar
+dotnet add package XiHan.Framework.Caching.Redis
+dotnet add package XiHan.Framework.MultiTenancy.Database
+dotnet add package XiHan.Framework.Security.Jwt
+dotnet add package XiHan.Framework.Security.Database
+dotnet add package XiHan.Framework.ObjectStorage.S3
+dotnet add package XiHan.Framework.Scheduling.Database
+dotnet add package XiHan.Framework.Workflow.Database
+dotnet add package XiHan.Framework.Auditing.Database
+dotnet add package XiHan.Framework.Kernel.Generators
+dotnet add package XiHan.Framework.Persistence.Generators
 ```
 
 ## 常见问题

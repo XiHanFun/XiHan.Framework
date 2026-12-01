@@ -35,7 +35,7 @@ tool 名按 `{resource}_{verb}` 推导（`orders.create` → `orders_create`）�
 我们给 SimpleApp 加上 MCP。三步：引用 `XiHan.Framework.Protocols.Mcp` 并装配 `McpProtocolFeature`；在消息目录里给要暴露的操作写标题与描述；`UseXiHan()` 之后调用 `MapXiHanMcp()`。
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Mcp --prerelease
+dotnet add package XiHan.Framework.Protocols.Mcp
 ```
 
 操作在 `Expose` 里带上 `Mcp`（上一页的 `CreateOrder` 已经带了）。标题与描述放在应用的语言文件里，每种语言一个文件，写法见[全球化和本地化](/common/localization)。这是 `Localization/en-US.json`：

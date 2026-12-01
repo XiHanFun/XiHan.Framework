@@ -16,7 +16,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.AI.OpenAI --prerelease
+dotnet add package XiHan.Framework.AI.OpenAI
 ```
 
 ### 使用

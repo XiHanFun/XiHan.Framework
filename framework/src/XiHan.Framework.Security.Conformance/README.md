@@ -15,7 +15,7 @@
 ### 安装
 
 ```bash
-dotnet add package XiHan.Framework.Security.Conformance --prerelease
+dotnet add package XiHan.Framework.Security.Conformance
 ```
 
 ### 使用
