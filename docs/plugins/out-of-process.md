@@ -157,12 +157,12 @@ func main() {
 }
 ```
 
-第三步，构建并把清单放进产物目录，再用规范仓库的黑盒运行器验证协议一致性（[一致性套件与门禁](/testing/conformance)）：
+第三步，构建并把清单放进产物目录，再用规范仓库的黑盒运行器验证协议一致性（[一致性套件与门禁](/testing/conformance)），`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)：
 
 ```bash
 go build -o bin/echo .
 cp xihan.manifest.json bin/
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 ```
 

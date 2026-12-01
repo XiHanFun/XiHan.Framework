@@ -8,10 +8,10 @@
 go get github.com/xihanfun/framework-sdk-go
 ```
 
-需要的 Go 版本见 SDK 仓库的 [`go.mod`](https://github.com/XiHanFun/framework-sdk-go/blob/main/go.mod)。验证插件用的黑盒运行器在规范仓库：
+需要的 Go 版本见 SDK 仓库的 [`go.mod`](https://github.com/XiHanFun/framework-sdk-go/blob/main/go.mod)。验证插件用的黑盒运行器在规范仓库，`<规范标签>` 换成 `go.mod` 里规范模块的版本（不要写 `@latest`，它会解析到已停用的子目录模块的旧版本）：
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 ```
 
 ## 模块
@@ -210,7 +210,7 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 
 ## 设计取舍
 
-- 依赖：`google.golang.org/grpc` 与 `google.golang.org/protobuf`（插件协议），`github.com/Microsoft/go-winio`（Windows 命名管道），规范的一致性模块 `github.com/xihanfun/framework-spec/conformance`（文法与映射表）。协议代码 `plugin/v1` 生成后提交，使用者不需要 buf。
+- 依赖：`google.golang.org/grpc` 与 `google.golang.org/protobuf`（插件协议），`github.com/Microsoft/go-winio`（Windows 命名管道），规范仓库根的模块 `github.com/xihanfun/framework-spec`（一致性包 `…/conformance` 里的文法与映射表，ADR-0372）。协议代码 `plugin/v1` 生成后提交，使用者不需要 buf。
 - 同步的处理器：处理器、中间件与生命周期回调都是普通函数，在调用方的 goroutine 里执行，SDK 不另起 goroutine 放弃它们；取消只是通知。
 - 编程错误 panic、配置与运行期的失败返回值：登记冲突这类错误与 `http.ServeMux` 一样当场 panic，可恢复失败走 `Result`，读清单、建调用器这类可能失败的步骤返回 `error`。
 - 不用 `encoding/json` 读线上文本：它的宽松读法与规范不符（见[与宿主共用的行为](#与宿主共用的行为)）。
@@ -220,7 +220,7 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 - 现状：原语、清单、调用上下文、管道、操作、进程外插件运行时与远程缓存 Provider 的插件侧可用，示例 `examples/echo` 与 `examples/cache` 通过规范黑盒运行器的用例：`examples/echo` 的 `events.list` 回显处理器拿到的信封（`envelopes`，没有 `dataschema` 的写 `null`），以 `--envelopes events.list` 跑，`event-envelope` 通过（ADR-0327）；`examples/cache` 没有订阅与回显操作，`event` 与 `event-envelope` 按规则跳过。
 - 认领的档（RFC-0024）：`core`、`plugin` 与 `provider:caching.distributed@1`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
-- 钉的规范版本：SDK 仓库的 `spec/` 子模块与 `go.mod` 里的一致性模块，两者是同一个规范提交。
+- 钉的规范版本：SDK 仓库的 `spec/` 子模块与 `go.mod` 里的规范模块，两者是同一个规范提交。
 - 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
 - 范围外：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）与 Wasm 载体。
 - 怎样验证：各包的测试经一致性模块读取内嵌的向量并回放，仓库根的 [`vectors_test.go`](https://github.com/XiHanFun/framework-sdk-go/blob/main/vectors_test.go) 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；两个示例的测试构建插件，用 `go.mod` 里同一版本的 `xihan-conformance` 跑全部用例。CI 在 Linux 与 Windows 上都跑。用 Go 实现的分布式缓存另经远程 Provider 适配器通过 .NET 的缓存一致性套件（`framework/samples/CacheGoPlugin`）。
