@@ -28,10 +28,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Hosting.CommandLine --prerelease
+dotnet add package XiHan.Framework.Hosting.CommandLine
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using Microsoft.Extensions.Hosting;
@@ -89,5 +89,5 @@ XIHAN_AUTHORIZATION="ApiKey dev-alice-key" dotnet run --project framework/sample
 
 - [命令行宿主](/protocols/command-line)、[操作契约](/web/operations)
 - [Protocols.Mcp](./protocols-mcp)：`mcp` 命令
-- [Hosting.AspNetCore](./hosting-aspnetcore)、[Cli 命令行工具](./cli)
+- [Hosting.AspNetCore](./hosting-aspnetcore)、[Cli](./cli)
 - 规范：`spec/protocol/commandline.md`《命令行载体》、RFC-0011《操作契约与 XGI》

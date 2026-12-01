@@ -32,10 +32,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Abstractions --prerelease
+dotnet add package XiHan.Framework.Auditing.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。两个 Provider 都依赖本包，装配 Provider 即可；`Profiles.Full` 已包含 `Auditing.InMemory`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。两个 Provider 都依赖本包，装配 Provider 即可；`Profiles.Full` 已包含 `Auditing.InMemory`。
 
 ## 配置
 
@@ -123,5 +123,5 @@ public sealed class CancelOrder : IOperation<CancelOrderRequest, CancelOrderResp
 - [审计](/common/auditing)
 - [Auditing.InMemory](./auditing-inmemory)
 - [Auditing.Database](./auditing-database)
-- [Kernel 内核](./kernel)
+- [Kernel](./kernel)
 - 规范：RFC-0015《审计》

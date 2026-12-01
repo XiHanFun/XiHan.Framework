@@ -32,10 +32,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.Abstractions --prerelease
+dotnet add package XiHan.Framework.Security.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
 
 ## 配置
 
@@ -199,6 +199,6 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 - [授权](/security/authorization)
 - [Security.InMemory](./security-inmemory)
 - [Security.Database](./security-database)
-- [Kernel 内核](./kernel)
-- [Conformance 一致性套件](./conformance)
+- [Kernel](./kernel)
+- [Conformance](./conformance)
 - 规范：RFC-0008《认证与授权》；ADR-0039、ADR-0042、ADR-0045、ADR-0046、ADR-0047

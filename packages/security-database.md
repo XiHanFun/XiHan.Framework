@@ -36,10 +36,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.Database --prerelease
+dotnet add package XiHan.Framework.Security.Database
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseSecurityFeature>()`（命名空间 `XiHan.Framework.Security.Database`），与 `Persistence.SqlSugar`、`Security.Jwt` 一起装配的代码见 [RBAC 授予与条件](/security/grants)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseSecurityFeature>()`（命名空间 `XiHan.Framework.Security.Database`），与 `Persistence.SqlSugar`、`Security.Jwt` 一起装配的代码见 [RBAC 授予与条件](/security/grants)。
 
 `Persistence.EntityFrameworkCore` 的应用在自己的 `DbContext` 里登记实体并应用协议约定，四列的联合唯一索引由实体上的 `[EntityIndex]` 建出：
 

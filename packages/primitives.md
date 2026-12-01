@@ -26,10 +26,10 @@
 一般不单独引用：内核与所有子系统包都依赖它，组合包会带上它。只写共享契约的类库可以单独引用：
 
 ```bash
-dotnet add package XiHan.Framework.Primitives --prerelease
+dotnet add package XiHan.Framework.Primitives
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ## 主要类型
 

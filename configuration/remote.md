@@ -31,7 +31,7 @@
 我们把 Nacos 里 `dataId` 为 `orders` 的 JSON 文档挂到 `Orders` 节下，应用用 `IOptionsMonitor<OrderLimits>` 读它。先安装 Provider：
 
 ```bash
-dotnet add package XiHan.Framework.Configuration.Nacos --prerelease
+dotnet add package XiHan.Framework.Configuration.Nacos
 ```
 
 `Program.cs` 沿用[第一个应用](/getting-started/first-app)的骨架，多出来的是配置源、选项绑定与一个端点：

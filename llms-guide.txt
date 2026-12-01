@@ -262,7 +262,7 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_T
 
 ### 框架能用于生产吗
 
-框架还在预览阶段，公开面多数标为 `Preview` 或 `Experimental`，正式版前仍可能调整。评估与新项目试点可以使用；需要稳定版本的生产系统等正式版。
+能。5.0.0 是正式版，按 LTS 支持（三年活跃支持加一年安全修复）。标为 `Stable` 的公开面在 5.x 内不破坏；多数公开面仍标为 `Preview` 或 `Experimental`，可能在小版本里调整，每次变更都在[更新日志](/changelog)给出迁移方式，升级小版本前先读一遍。
 
 ### 框架不提供哪些能力
 
@@ -498,10 +498,12 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 | 11 月 4 日 | P5 | SqlSugar 读写分离与命令超时；出站地址策略；网络入站不接受自报的租户与主体 |
 | 11 月 5 日 | 5.0.0-preview.1 | 开发分支切到 `dev`，第一个预览版发布到 nuget.org；4.x 转入维护 |
 | 11 月 6 日 | 5.0.0-preview.2 | 全部包的描述与 README 重写，命令行字段选项按请求 Schema 写类型 |
+| 11 月 13 日 | 5.0.0-rc.1 | 第一个候选版；之后到 rc.9 每版都钉在规范的 rc 标签上 |
+| 12 月 1 日 | 5.0.0 | 首个正式版，钉在规范 `v1.0.0` 上；公开面转入 `Shipped`，此后按 LTS 支持 |
 
 ## 现在
 
-5.0 仍是预览版，公开面多数标为 `Preview` 或 `Experimental`。接下来的门槛是 BasicApp 全量跑在框架上、公开 API 审查与冻结、包验证基线与性能基准，然后发布 5.0.0 并声明 LTS。路线见[路线图](/appendix/roadmap)。
+5.0.0 是 5.x 的首个正式版，按 LTS 支持：三年活跃支持加一年安全修复。公开面多数仍标为 `Preview` 或 `Experimental`，会在小版本里逐步转为 `Stable`。之后的内容见[路线图](/appendix/roadmap)。
 
 ## 下一步
 
@@ -725,7 +727,7 @@ XiHan Framework 是一套语言中立的应用框架规范（XiHan Spec）及其
 - 全部包共享一条版本线，大版本每三年一次并对齐一个 .NET LTS，小版本约每六个月，补丁随时。
 - 公开类型都带稳定性标记：`Stable`、`Preview`、`Experimental`、`Internal`、`Deprecated`。`Stable` 大版本内不破坏；`Preview` 与 `Experimental` 可能在小版本变更，每次变更都在更新日志给出迁移方式。原语层在 `Stable` 之上再加「冻结」承诺。
 - 破坏性变更走三阶段弃用：先标 `Deprecated` 并给出迁移说明，至少保留两个小版本；下一个大版本前升级为编译错误；大版本移除并提供代码修复。
-- 当前是预览版，公开面多数标为 `Preview` 或 `Experimental`，正式版前仍可能调整。
+- 5.0.0 是 5.x 的首个正式版；公开面多数仍标为 `Preview` 或 `Experimental`，按上一条在小版本里调整。
 
 ## 与 BasicApp 的关系
 
@@ -758,11 +760,11 @@ P0 定边界 → P1 内核 → P2 子系统 → P3 协议与宿主 → P4 插件
 | P2 子系统 | Domain 与持久化、缓存、消息、安全、多租户五个子系统的抽象、默认实现、一致性套件与首批 Provider；Minimal 与 Standard 组合包；本地化 | Standard 组合应用在零外部设施下运行；换成 EF Core、Redis、RabbitMQ 只改配置与包引用；所有默认实现与 Provider 通过套件 | 完成 |
 | P3 协议与宿主 | 操作契约与源生成器；HTTP、gRPC、MCP、CloudEvents 适配器；命令行宿主；对象存储、调度、远程配置、审计；OpenTelemetry；`xihan pack`；Full 组合包 | 一份契约同时在三种协议上服务，共用一份 Schema；Kubernetes 示例通过探针与停机宽限对齐测试 | 完成 |
 | P4 插件与跨语言 | 进程外插件协议；Wasm 实验实现；Go SDK；规范独立仓库 | Go 写的插件在 .NET 宿主中服务一个操作，崩溃时宿主降级不退出；Go SDK 通过全部一致性向量；规范仓库公开 | 完成 |
-| P5 GA | 批量优先审查、SqlSugar Provider、能力补齐、工作流与 AI 子系统、BasicApp 接入、API 审查、包验证基线、性能基准、文档站 | BasicApp 核心模块全量跑在框架上；全部门禁通过；性能目标达标 | 进行中 |
+| P5 GA | 批量优先审查、SqlSugar Provider、能力补齐、工作流与 AI 子系统、BasicApp 接入、API 审查、包验证基线、性能基准、文档站 | BasicApp 核心模块全量跑在框架上；全部门禁通过；性能目标达标 | 完成 |
 
 ## P5 的进度
 
-P5 的任务按执行顺序排列，前面的已经完成：
+P5 的任务按执行顺序排列，已全部完成：
 
 | 任务 | 状态 |
 | --- | --- |
@@ -775,11 +777,11 @@ P5 的任务按执行顺序排列，前面的已经完成：
 | 十项能力补齐：SqlSugar 多库与分表、Validate 阶段契约校验、领域事件派发、三个数据库 Provider、Resilience 阶段、Provider 健康项、OpenAPI 权限扩展 | 完成 |
 | 雪花标识、OpenAPI 文案与分组、调用来源、条件引擎、IP 归属地、对象存储进阶能力、绕过管道的端点认证、运行信息、作业重试与执行时限、出站地址策略 | 完成 |
 | 第一个与第二个预览版发布到 nuget.org | 完成 |
-| BasicApp 接入：核心模块以能力包与操作契约重写在框架上 | 进行中 |
-| API 审查：所有公开 API 带稳定性标记，公开面从 `Unshipped` 转入 `Shipped` | 审查与修正完成；公开面在 5.0.0 的版本提交里转入 `Shipped` |
-| 包验证基线、性能基准回归、安全审查、SBOM | 进行中：每个包带 SBOM、CI 有性能门禁；包验证基线已接好，5.0.0 上架后启用；安全审查进行中 |
-| 文档站：教程、逐包参考、规范链接 | 进行中，就是你正在读的这一站 |
-| 发布 5.0.0，声明 LTS | 待做 |
+| BasicApp 接入：核心模块以能力包与操作契约重写在框架上 | 完成 |
+| API 审查：所有公开 API 带稳定性标记，公开面从 `Unshipped` 转入 `Shipped` | 完成，在 5.0.0 的版本提交里转入 `Shipped` |
+| 包验证基线、性能基准回归、安全审查、SBOM | 完成：每个包带 SBOM，CI 有性能门禁，包验证以 5.0.0 为基线 |
+| 文档站：教程、逐包参考、规范链接 | 完成，就是你正在读的这一站 |
+| 发布 5.0.0，声明 LTS | 完成，2026 年 12 月 1 日 |
 
 ## 后续版本
 
@@ -804,7 +806,7 @@ P5 的任务按执行顺序排列，前面的已经完成：
 | 大版本 | 每三年一次，对齐一个 .NET LTS；LTS 大版本三年活跃支持加一年安全修复 |
 | 小版本 | 约每六个月；补丁随时 |
 | 目标框架 | 当前 LTS；上一个 LTS 保留 12 个月过渡期 |
-| 预览版 | `X.Y.Z-preview.N`，安装时带 `--prerelease` |
+| 预发布版 | `X.Y.Z-preview.N`、`X.Y.Z-rc.N`，安装时带 `--prerelease` |
 | 破坏性变更 | 大版本内为零；原语层永远为零，必须破坏时发布新包 ID 并存 |
 
 ## 性能目标
@@ -1117,7 +1119,7 @@ SDK 仓库按 `framework-sdk-<语言>` 命名（ADR-0010）。除 .NET 参考实
 | [0002](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0002-manifest.md) | 清单 | 2026-12-01 写明：`worker` 的效果加上工作流的到期书签轮询，发件箱的投递循环不归 `worker`（ADR-0370）；2026-11-30 修订：新增可选成员 `nodeRoles` 与「节点角色」一节，节点按 `XiHan:Hosting:Roles` 只启动角色相交的特性，框架认识 `http` 与 `worker`，插件清单不得声明（ADR-0370）；2026-11-25 写明：`bindings[].required`（缺省 `true`）对插件宿主同样有效；同日修订：装配特性的绑定核对与插件宿主同一套规则，只给了类型的必需绑定算没给，可选的绑定也核对类型；2026-11-24 修订：`activation` 里 `onEvent:` 的模式可以带下划线，与主题文法同一字符集，`onOperation:` 不变；参考实现 `Kernel.Capabilities`，激活事件的文法在 `Primitives` 的 `ActivationEvent` |
 | [0003](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0003-invocation-context.md) | 调用上下文与传播 | 2026-11-24 修订：截止时间的文本只有一条文法（规则 8），HTTP 的 `xihan-deadline` 与插件元数据的 `deadline` 共用，读不出当作没有；规则 8 同时是消息信封 `time` 的文法；截止时间不为空而读不出时宿主应当记一条不含原值的限频告警（`protocol/http.md`、`protocol/grpc.md`、`plugin/invocation.md`）；参考实现 `Primitives` 的 `DeadlineText`，载体映射随协议适配器实现 |
 | [0004](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0004-pipeline-stages.md) | 管道阶段与排序 | 2026-11-29 修订：熔断器不把下游写下的限流结果 `KERNEL_UNAVAILABLE_002` 算作失败，按调用方的限流指向 RFC-0006「限流」；参考实现 `Kernel.Pipeline` |
-| [0005](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0005-persistence.md) | 领域协议与持久化 | 2026-11-30 修订：SqlSugar 的 PostgreSQL 连接固定会话时区 UTC；2026-11-24 修订：新增「管道外的工作单元」，单例存储、后台循环与健康探针开工作单元的开始与收尾只有一种写法；参考实现 `Domain`、`Persistence.Abstractions`，套件 `Persistence.Conformance` |
+| [0005](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0005-persistence.md) | 领域协议与持久化 | 2026-12-01 修订：「批量」写明后端对一条命令有上限时 Provider 分成几条命令、仍在同一事务里，SqlSugar 的批量写入与按主键取行按数据库的参数个数与 `IN` 列表上限分段（ADR-0371）；2026-11-30 修订：SqlSugar 的 PostgreSQL 连接固定会话时区 UTC；2026-11-24 修订：新增「管道外的工作单元」，单例存储、后台循环与健康探针开工作单元的开始与收尾只有一种写法；参考实现 `Domain`、`Persistence.Abstractions`，套件 `Persistence.Conformance` |
 | [0006](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0006-caching.md) | 缓存、分布式锁、幂等与限流 | 2026-12-01 修订：本地到期、自动续期与失锁通知只用于带选项获取的锁句柄，不带选项获取的句柄续约失败不留状态、不触发失锁（ADR-0369）；2026-11-30 增补：分布式锁的等待获取、本地到期、自动续期与失锁通知（ADR-0369）；2026-11-29 增补「限流」：可选的限流存储 `IRateLimitStore`（GCRA，内存与 Redis 实现）、按操作 / 来源地址 / 租户 / 主体分区的规则与两处判定位置、`caching/rate-limits.json` 与 `RateLimitStoreConformance`；2026-11-27 修订：Redis 实现的键前缀不含孤立的代理项；同日写明：幂等记录成功的响应时编不出，用编不出的错误替换「处理中」标记并作为本次调用的结果，重试回放同一个错误、不再执行（「幂等」第 2 条）；2026-11-26 修订：键与键前缀不能含孤立的代理项（成对的照常合法），代数缓存区散列范围与条目时按 WTF-8 取字节，`provider/caching-distributed.md` §2 写明远程 Provider 的适配器写出请求时严格编码键、编不成按编程错误抛出，`caching/cache-keys.json` 补孤立与成对的代理项；同日写明：插件代理交回空载荷时幂等记下没有响应体，回放时按描述解码空载荷（「幂等」第 2、4 条）；2026-11-24 修订：`GetOrCreateAsync` 在同一个缓存实例上合并同键并发，只回源一次；键与键前缀的长度按 UTF-8 编码后的字节数计，不超过 512 字节，代数缓存区的区名与直写的范围、条目各不超过 128 字节；参考实现 `Caching.Abstractions`、`Caching.InMemory`、`Caching.Redis`、`Caching.Hybrid`，套件 `Caching.Conformance` |
 | [0007](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0007-multitenancy.md) | 多租户 | 2026-11-24 修订：租户解析器 `ResolveAsync(context)` 不另传取消令牌；参考实现 `MultiTenancy.Abstractions`、`MultiTenancy.InMemory`，套件 `MultiTenancy.Conformance`；Provider `MultiTenancy.Database` |
 | [0008](https://github.com/XiHanFun/framework-spec/blob/main/rfcs/0008-security.md) | 认证与授权 | 2026-11-27 修订：资源名的 ID 段不含孤立的代理项，新增向量 `security/resource-names.json`；同日再修订：ID 段也不含控制字符（U+0000–U+001F 与 U+007F–U+009F），`resource-names.json` 补用例；2026-11-24 修订：凭据处理器改名 `ICredentialHandler` 且不另传取消令牌，策略判定的结果改名 `AuthorizationDecision`；授权要求的记法改成 `AuthorizationRequirement { Policy, Resource? }`；参考实现 `Security.Abstractions`、`Security.InMemory`、`Security.Jwt`、`Security.OpenIdConnect`，套件 `Security.Conformance`；Provider `Security.Database`、`Security.Ip2Region`（IP 归属地） |
@@ -1222,7 +1224,7 @@ XiHan Framework 与整个曦寒懿生态自发布以来一直采用 MIT 协议�
 | 需要第三方用其他语言写插件，或要求插件崩溃不拖垮宿主 | 适合 |
 | 目标是 Native AOT 发布或冷启动敏感的服务 | 适合，非 AOT 的 Provider 需替换或接受 JIT |
 | 短期项目，只要几个 CRUD 接口 | 直接用 ASP.NET Core 最小 API 更省事 |
-| 必须马上上生产、需要正式版 | 框架仍是预览版，见本页末尾的「当前限制」 |
+| 要求用到的 API 在大版本内不变 | 只用标为 `Stable` 的公开面；`Preview` 与 `Experimental` 可能在小版本调整，见本页末尾的「当前限制」 |
 
 ## 五个痛点与解法
 
@@ -1306,8 +1308,7 @@ xihan.persistence.inmemory <版本> (default)
 
 ## 当前限制
 
-- 当前只有预览版，安装要带 `--prerelease`，见[环境与安装](/getting-started/installation)。
-- 公开面多数标为 `Preview` 或 `Experimental`，正式版前仍可能调整。
+- 公开面多数仍标为 `Preview` 或 `Experimental`，可能在 5.x 的小版本里调整，每次变更都在[更新日志](/changelog)给出迁移方式。
 - 框架不提供机器人、消息通知渠道、模板引擎、脚本引擎、搜索引擎、HTTP 客户端封装、网关、SignalR 封装、对象映射，替代做法见[常见问题](/appendix/faq)。
 - Provider 覆盖面以[包参考](/packages/)列出的为准：持久化有 EF Core 与 SqlSugar，没有 MongoDB；远程配置有 Nacos，没有 Apollo 与 Vault；对象存储有文件系统与 S3 兼容服务。
 
@@ -1459,9 +1460,9 @@ Ring 0  原语层          Primitives
 ```bash
 dotnet new web -n HelloXiHan
 cd HelloXiHan
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 三个包分别是：组合包（内核、ASP.NET Core 宿主与内存本地化）、HTTP 协议适配器、操作源生成器。确认项目文件里 `RootNamespace` 是 `HelloXiHan`，生成的登记代码会放在这个命名空间下。
@@ -1691,18 +1692,18 @@ dotnet --version
 
 输出以 `10.` 开头即可。
 
-## 框架处于预览阶段
+## 版本与稳定性
 
-当前所有包都是预览版，版本号带 `-preview.N` 后缀，安装时要带 `--prerelease`。公开面多数标为 `Preview` 或 `Experimental`，正式版前仍可能调整。正式版发布后，去掉 `--prerelease` 即可。
+5.0.0 起是正式版，安装不用带 `--prerelease`。公开类型都带稳定性标记：`Stable` 在 5.x 内不破坏；多数公开面仍标为 `Preview` 或 `Experimental`，可能在小版本里调整，每次变更都在[更新日志](/changelog)给出迁移方式。
 
 ## 方式一：从 NuGet 安装
 
 适合只使用框架、不改框架源码的场景，也是推荐方式。一个最小的 Web 应用需要三个包：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 | 包 | 作用 |
@@ -1777,7 +1778,7 @@ dotnet add package XiHan.Framework.Kernel.Generators --prerelease
 `xihan` 是一个 .NET 工具，用来转发应用的自省命令、生成部署产物、以 stdio 提供框架知识库给 AI 编码助手。按需安装：
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 ```
 
 用法见 [xihan 工具](/agents/cli)。
@@ -1786,7 +1787,7 @@ dotnet tool install --global XiHan.Framework.Cli --prerelease
 
 ### 还原时报找不到包
 
-预览包只在带 `--prerelease` 时可见。手写 `PackageReference` 时版本号要写完整的预览版本，不能只写大版本。
+确认包源里有 nuget.org。候选版与预览版（`-rc.N`、`-preview.N`）只在带 `--prerelease` 时可见；手写 `PackageReference` 时版本号写完整，不能只写大版本。
 
 ### `dotnet test` 报不认识 `--solution`
 
@@ -1904,39 +1905,39 @@ Minimal 与 Standard 不含协议适配器，按对外暴露的方式加：
 一个内部工具服务：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 一个用 PostgreSQL、Redis 与 RabbitMQ 的业务服务：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Standard --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore --prerelease
-dotnet add package XiHan.Framework.Caching.Redis --prerelease
-dotnet add package XiHan.Framework.Messaging.RabbitMQ --prerelease
-dotnet add package XiHan.Framework.Security.Jwt --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
-dotnet add package XiHan.Framework.Persistence.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Standard
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore
+dotnet add package XiHan.Framework.Caching.Redis
+dotnet add package XiHan.Framework.Messaging.RabbitMQ
+dotnet add package XiHan.Framework.Security.Jwt
+dotnet add package XiHan.Framework.Kernel.Generators
+dotnet add package XiHan.Framework.Persistence.Generators
 ```
 
 一个多租户 SaaS 中后台：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Full --prerelease
-dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
-dotnet add package XiHan.Framework.Caching.Redis --prerelease
-dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
-dotnet add package XiHan.Framework.Security.Jwt --prerelease
-dotnet add package XiHan.Framework.Security.Database --prerelease
-dotnet add package XiHan.Framework.ObjectStorage.S3 --prerelease
-dotnet add package XiHan.Framework.Scheduling.Database --prerelease
-dotnet add package XiHan.Framework.Workflow.Database --prerelease
-dotnet add package XiHan.Framework.Auditing.Database --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
-dotnet add package XiHan.Framework.Persistence.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Full
+dotnet add package XiHan.Framework.Persistence.SqlSugar
+dotnet add package XiHan.Framework.Caching.Redis
+dotnet add package XiHan.Framework.MultiTenancy.Database
+dotnet add package XiHan.Framework.Security.Jwt
+dotnet add package XiHan.Framework.Security.Database
+dotnet add package XiHan.Framework.ObjectStorage.S3
+dotnet add package XiHan.Framework.Scheduling.Database
+dotnet add package XiHan.Framework.Workflow.Database
+dotnet add package XiHan.Framework.Auditing.Database
+dotnet add package XiHan.Framework.Kernel.Generators
+dotnet add package XiHan.Framework.Persistence.Generators
 ```
 
 ## 常见问题
@@ -4496,7 +4497,7 @@ builder.Services.AddOptions<BannerOptions>()
 我们把 Nacos 里 `dataId` 为 `orders` 的 JSON 文档挂到 `Orders` 节下，应用用 `IOptionsMonitor<OrderLimits>` 读它。先安装 Provider：
 
 ```bash
-dotnet add package XiHan.Framework.Configuration.Nacos --prerelease
+dotnet add package XiHan.Framework.Configuration.Nacos
 ```
 
 `Program.cs` 沿用[第一个应用](/getting-started/first-app)的骨架，多出来的是配置源、选项绑定与一个端点：
@@ -5140,7 +5141,7 @@ ASP.NET Core 自己就能承载 Web 应用，但它不知道什么是调用上�
 4. 需要探针时调用 `app.MapXiHanHealth()`。
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Standard --prerelease
+dotnet add package XiHan.Framework.Profiles.Standard
 ```
 
 宿主自己的部分只有下面几行，完整的 `Program.cs` 见[第一个应用](/getting-started/first-app)：
@@ -5654,7 +5655,7 @@ orders.create    orders.get    orders.list    order-lines.delete    orders.cance
 下面以示例应用的订单能力为底：一个 `orders.create` 操作，要求权限 `orders.write`，暴露给 HTTP、gRPC 与 MCP。项目要引用 `XiHan.Framework.Kernel.Generators`（分析器引用，不进运行时依赖），用 NuGet 包时按分析器引用即可：
 
 ```bash
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 操作类与请求、响应类型：
@@ -6096,7 +6097,7 @@ builder.Services.AddMessageHandler<SessionsRevokedHandler>("sessions.revoked", S
 3. 在 `app.UseXiHan()` 之后调用 `app.MapXiHanOperations()`。
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
+dotnet add package XiHan.Framework.Protocols.Http
 ```
 
 这三步就是[第一个应用](/getting-started/first-app)的 `Program.cs`，这里把组合包换成 Standard，业务特性换成 `OrdersFeature`：
@@ -6899,7 +6900,7 @@ EF Core 是 .NET 上最常用的 ORM，有迁移、变更跟踪与完整的 LINQ
 安装本包与一个数据库驱动（本包不依赖任何 SQLite 包，版本由应用的驱动引用决定；SQLite 用最新版的 `Microsoft.EntityFrameworkCore.Sqlite`，它修复了并发打开连接时的连接池竞态）：
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore --prerelease
+dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite
 ```
 
@@ -7484,7 +7485,7 @@ builder.Services.AddRepository<Order, Guid>();
 | 方法 | 语义 |
 | --- | --- |
 | `FindAsync(id, ct)` | 返回 `ValueTask<Maybe<TEntity>>`；已软删除或不属于当前租户的实体视为不存在 |
-| `FindManyAsync(ids, ct)` | 一次往返；只返回存在且可见的实体，顺序按入参，缺失的省略，重复的标识只返回一次 |
+| `FindManyAsync(ids, ct)` | 一次往返（SqlSugar 在标识很多时分几次查询，见下文「批量方法」）；只返回存在且可见的实体，顺序按入参，缺失的省略，重复的标识只返回一次 |
 | `ListAsync(query, ct)` | 按 `EntityQuery<TEntity>` 过滤、排序、分页 |
 | `CountAsync(query, ct)` | 计数，忽略查询的排序与分页 |
 
@@ -7614,7 +7615,7 @@ public sealed class RenameOrder(IRepository<Order, Guid> orders) : IOperation<Re
 对多个实体的读写用批量方法，不在循环里调用单条方法。单条是批量的特例，两者语义相同：
 
 - `AddRangeAsync`、`UpdateRangeAsync`、`RemoveRangeAsync` 返回与入参等长、顺序一一对应的 `IReadOnlyList<Result>`。标识重复、缺租户、不存在、并发冲突按项报告。
-- 通过校验的项一次写入：内存实现一次进覆盖层；EF Core 用一次 `IN` 查询取回目标行、逐项校验后一次 `SaveChanges`；SqlSugar 用一次主键 `IN` 查询取回目标行，再一次多行插入、更新或删除。写入阶段的失败对本次写入的全部项统一报告，包括写入时才撞上的标识重复，这时 `id` 是第一个撞上的标识。
+- 通过校验的项一次写入：内存实现一次进覆盖层；EF Core 用一次 `IN` 查询取回目标行、逐项校验后一次 `SaveChanges`；SqlSugar 用主键 `IN` 查询取回目标行，再多行插入、更新或删除；行多时按数据库的参数个数与 `IN` 列表上限分成几条命令依次执行，仍在同一事务里（见 [SqlSugar Provider](/persistence/sqlsugar#批量写入分段)）。写入阶段的失败对本次写入的全部项统一报告，包括写入时才撞上的标识重复，这时 `id` 是第一个撞上的标识。
 - 批内重复项按入参顺序逐项施加：同一标识新增两次，第二次返回 `PERSISTENCE_CONFLICT_002`；同一实体删除两次，第二次返回 `PERSISTENCE_NOTFOUND_001`；实现 `IHasConcurrencyStamp` 的实体，同一标识的游离实例更新两次，第二次因并发戳已刷新返回 `PERSISTENCE_CONFLICT_001`。
 - 空集合不访问数据库、返回空列表，但仍要求活动的工作单元。
 - 进入数据库之前检查取消；写入是一步，不在中途取消留下半批。
@@ -8048,6 +8049,19 @@ new SqlSugarPersistenceFeature((binding, config) =>
 
 周期探测把不可读的从库摘除，全部不可读时读回到主库，恢复之后过了冷却窗口才放回读流量；健康项 `persistence.sqlsugar.replicas` 有从库不可读时是 Degraded（`PERSISTENCE_UNAVAILABLE_009`），应用仍然就绪，只探连通、不看复制延迟。主库不同的连接共用同一个从库是装配错误（`PERSISTENCE_VALIDATION_009`）：回调不看 `ConfigId` 时，租户的读会读到平台库。
 
+## 批量写入分段
+
+SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）与 `TimeOnly`、`DateOnly` 等列每行生成一个参数，其余值内联成字面量；按主键取行把主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
+
+所以仓储的批量方法分段执行，对调用方透明：
+
+- 按主键取行（`FindManyAsync`、批量方法的标识预查与加锁取回）每段最多 500 个主键。
+- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他数据库按 2000；按列数算是上界，SqlSugar 每列最多生成一个参数。
+- 各段在同一连接、同一事务里依次执行。逐项结果与读己之写不变；任何一段写入失败时，标识重复与唯一键重复按这次写入的全部项核对与报告，工作单元只能回滚，前面几段写入的行一起撤销。
+- 分表实体每段再按分表字段落表；开了差异日志的实体每段各自触发回调，前后值只含这一段的行。
+
+行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段（ADR-0371）。
+
 ## 差异日志
 
 `DiffLog` 选出的实体，仓储的插入、更新（含软删除）、物理删除与批量方法都带 SqlSugar 的 `EnableDiffLogEvent`，应用在连接配置的 `AopEvents.OnDiffLogEvent` 上收到操作类型、表、主键与前后值，`BusinessData` 是 `SqlSugarDiffLogData`：
@@ -8075,7 +8089,7 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 };
 ```
 
-`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。审计子系统本身见[审计](/common/auditing)。
+`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。行多的批量写入分成几条命令（见[批量写入分段](#批量写入分段)），每条命令各自触发回调，按行合并，不要假设一次批量只有一条事件。审计子系统本身见[审计](/common/auditing)。
 
 ## 命令超时
 
@@ -8424,7 +8438,7 @@ var recorded = await scope.ServiceProvider.GetRequiredService<IOperationInvoker>
 ## 最小示例
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.Database
 ```
 
 本包必须和一个持久化 Provider 一起装配。下面用 `Persistence.SqlSugar`，它按约定映射 `TenantRecord`，不需要登记。接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的 `Program.cs` 上，`AddXiHan` 多两个特性：
@@ -9541,7 +9555,7 @@ public static class OrderRequirements
 `Security.Database` 只换授予存储：检查器、策略目录与 Authorize 阶段中间件与内存实现是同一套，`IPermissionFilter` 与 `IPermissionGrantSource` 照常生效。它只提供 `security.authorization@1`，不提供认证：与 `Security.InMemory` 同时装配时顶替它的授权部分，内存实现只剩 ApiKey 认证；认证也可以换成 `Security.Jwt` 或 `Security.OpenIdConnect`。它依赖 `persistence.relational@1` 与 `caching.local@1`：Standard / Full 组合包已带内存缓存，自己挑特性的宿主要加 `InMemoryCachingFeature`。
 
 ```bash
-dotnet add package XiHan.Framework.Security.Database --prerelease
+dotnet add package XiHan.Framework.Security.Database
 ```
 
 本包必须和一个持久化 Provider 一起装配。接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的 `Program.cs` 上，`AddXiHan` 多三个特性：
@@ -9754,7 +9768,7 @@ public static class OfficeHoursCondition
 ## 最小示例
 
 ```bash
-dotnet add package XiHan.Framework.Security.Ip2Region --prerelease
+dotnet add package XiHan.Framework.Security.Ip2Region
 ```
 
 xdb 文件随应用发布，例如在项目文件里复制到输出目录：
@@ -10271,7 +10285,7 @@ var registered = ceremonies.VerifyRegistration(response, options.Challenge).Valu
 
 内存实现随 `UseStandardProfile()` 装配，不需要额外步骤。换成 Redis 分三步：
 
-1. 引用 `XiHan.Framework.Caching.Redis`：`dotnet add package XiHan.Framework.Caching.Redis --prerelease`。
+1. 引用 `XiHan.Framework.Caching.Redis`：`dotnet add package XiHan.Framework.Caching.Redis`。
 2. 在 `AddXiHan` 里 `UseFeature<RedisCachingFeature>()`：接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的 `Program.cs` 上，只多一行与它的 `using`。
 3. 在配置里给出连接字符串。
 
@@ -11991,7 +12005,7 @@ CloudEvents 1.0 是 CNCF 定义的事件信封标准，框架的消息子系统�
 我们让 SimpleApp 接收外部系统推来的 `orders.placed` 事件。三步：引用 `XiHan.Framework.Protocols.CloudEvents` 并装配 `CloudEventsProtocolFeature`（它依赖消息队列能力 `messaging.queue@1`，`UseStandardProfile()` 的内存消息实现即可满足）；订阅主题；`UseXiHan()` 之后映射端点并加上权限要求。
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.CloudEvents --prerelease
+dotnet add package XiHan.Framework.Protocols.CloudEvents
 ```
 
 处理器就是普通的 `IMessageHandler`，在特性的 `Configure` 里订阅，权限码也在那里登记：
@@ -12187,9 +12201,9 @@ CloudEvents 适配器不新造概念，它只是消息子系统在 HTTP 上的�
 ```bash
 dotnet new console -n SimpleCli
 dotnet add package Microsoft.Extensions.Hosting
-dotnet add package XiHan.Framework.Hosting.CommandLine --prerelease
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Mcp --prerelease
+dotnet add package XiHan.Framework.Hosting.CommandLine
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Mcp
 ```
 
 操作把 `Expose` 写成 `CommandLine | Mcp`，一份契约同时是命令与 MCP tool：
@@ -12436,7 +12450,7 @@ gRPC 与 MCP 暴露的都是操作契约，它们与 HTTP 适配器读同一个�
 我们在已有 HTTP 宿主的应用上加 gRPC。三步：引用 `XiHan.Framework.Protocols.Grpc` 并装配 `GrpcProtocolFeature`；给 Kestrel 一个 HTTP/2 端点；`UseXiHan()` 之后映射 gRPC 方法与 `.proto` 端点。
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Grpc --prerelease
+dotnet add package XiHan.Framework.Protocols.Grpc
 ```
 
 契约只要在 `Expose` 里带上 `Grpc`，别的不改。下面是 SimpleApp 的下单操作：
@@ -12654,7 +12668,7 @@ tool 名按 `{resource}_{verb}` 推导（`orders.create` → `orders_create`）�
 我们给 SimpleApp 加上 MCP。三步：引用 `XiHan.Framework.Protocols.Mcp` 并装配 `McpProtocolFeature`；在消息目录里给要暴露的操作写标题与描述；`UseXiHan()` 之后调用 `MapXiHanMcp()`。
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Mcp --prerelease
+dotnet add package XiHan.Framework.Protocols.Mcp
 ```
 
 操作在 `Expose` 里带上 `Mcp`（上一页的 `CreateOrder` 已经带了）。标题与描述放在应用的语言文件里，每种语言一个文件，写法见[全球化和本地化](/common/localization)。这是 `Localization/en-US.json`：
@@ -13125,7 +13139,7 @@ public sealed class IndexRebuilder(ILeaderElection election)
 我们写一个每天凌晨三点运行的清理作业。两步：实现 `IJob`；用 `AddJob<TJob>(name, schedule)` 登记并装配 `InMemorySchedulingFeature`。
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.InMemory --prerelease
+dotnet add package XiHan.Framework.Scheduling.InMemory
 ```
 
 接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多两处：`builder.Build()` 之前登记作业，特性链上多一行 `UseFeature`。
@@ -13684,7 +13698,7 @@ Provider 实现五个契约：`IWorkflowDefinitionStore`、`IWorkflowInstanceSto
 两个实现二选一：默认的 [Workflow.InMemory](/packages/workflow-inmemory)（`Profiles.Full` 已包含）适合单实例、开发与测试，重启后实例丢失；[Workflow.Database](/packages/workflow-database) 把状态放在应用的关系库里（`persistence.relational@1`），适合多实例与需要持久化的部署。存储、事务、实例锁与轮询的逐项对比见[存储与实例锁](/workflow/activities#存储与实例锁)。
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.InMemory --prerelease
+dotnet add package XiHan.Framework.Workflow.InMemory
 ```
 
 接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多一行 `UseFeature`：
@@ -14647,7 +14661,7 @@ S3 命名实例的定义可能来自应用的库，端点可能是租户填的�
 `Profiles.Full` 已装配文件系统存储；其他情况显式加入，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多一个 `using` 与一行 `UseFeature`：
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.FileSystem --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.FileSystem
 ```
 
 ```csharp
@@ -14892,7 +14906,7 @@ S3 的不覆盖写入靠服务端的条件写入（`If-None-Match: *`），服�
 `Profiles.Full` 已经装配默认实现 `InMemoryAuditingFeature`。用 `Profiles.Standard` 或自己组合时显式装配：
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.InMemory --prerelease
+dotnet add package XiHan.Framework.Auditing.InMemory
 ```
 
 ```csharp
@@ -15077,7 +15091,7 @@ public sealed class FailureStatistics(IAuditTrail trail)
 `Auditing.Database` 依赖 `persistence.relational@1`，事件以 `AuditRecord` 经仓储落库，装配后顶替内存实现：
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Database --prerelease
+dotnet add package XiHan.Framework.Auditing.Database
 ```
 
 ```csharp
@@ -15558,7 +15572,7 @@ public sealed class SetTranslations(MessageTranslationStore store) : IOperation<
 装配 OpenTelemetry 导出，把追踪、指标与日志发到本机的 OTLP 收集器：
 
 ```bash
-dotnet add package XiHan.Framework.Observability.OpenTelemetry --prerelease
+dotnet add package XiHan.Framework.Observability.OpenTelemetry
 ```
 
 ```csharp
@@ -15691,7 +15705,7 @@ Linux 与 Windows 读全部项；macOS 等其他平台只有 BCL 读得到的部
 把运行信息暴露给服务监控页：
 
 ```bash
-dotnet add package XiHan.Framework.Observability.Host --prerelease
+dotnet add package XiHan.Framework.Observability.Host
 ```
 
 ```csharp
@@ -16116,7 +16130,7 @@ Database 包本身兼容，但它们经仓储访问数据库，实际能否 AOT 
 3. 装配 `AIToolsFeature`（`Profiles.Full` 已包含）、`OpenAIFeature` 与业务特性。
 
 ```bash
-dotnet add package XiHan.Framework.AI.OpenAI --prerelease
+dotnet add package XiHan.Framework.AI.OpenAI
 ```
 
 ```json
@@ -16520,7 +16534,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 `AI.VectorData` 把 `IKnowledgeStore` 映射到应用登记的 `Microsoft.Extensions.VectorData` 的 `VectorStore`，任何连接器都行；容器里没有 `VectorStore` 时启动失败。向量库连接器由应用选择并自行引用其包，下例用内存连接器，只适合开发：
 
 ```bash
-dotnet add package XiHan.Framework.AI.VectorData --prerelease
+dotnet add package XiHan.Framework.AI.VectorData
 ```
 
 ```csharp
@@ -19153,7 +19167,7 @@ curl -s localhost:5100/leader      # election 为 InMemoryLeaderElection，isLea
 `xihan` 是 .NET 工具包 `XiHan.Framework.Cli`，全局安装：
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 xihan version
 ```
 
@@ -19358,7 +19372,7 @@ dotnet add package Microsoft.NET.Test.Sdk
 dotnet add package xunit.v3
 dotnet add package xunit.runner.visualstudio
 dotnet add package Microsoft.Testing.Extensions.CodeCoverage
-dotnet add package XiHan.Framework.Testing --prerelease
+dotnet add package XiHan.Framework.Testing
 ```
 
 MTP 模式下 `dotnet test` 用 `--solution` 或 `--project` 指定目标：
@@ -20394,10 +20408,10 @@ dotnet run --project framework/samples/SimpleCli -- invoke greetings.create --js
 
 ## xihan 工具
 
-`XiHan.Framework.Cli` 是一个 .NET 工具，命令名 `xihan`。当前是预览版，安装要带 `--prerelease`：
+`XiHan.Framework.Cli` 是一个 .NET 工具，命令名 `xihan`。安装：
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 ```
 
 | 命令 | 说明 |

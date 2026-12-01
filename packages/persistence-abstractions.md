@@ -27,15 +27,15 @@
 
 ## 何时使用
 
-写操作契约、领域服务、后台任务等需要读写实体的代码引用本包。装配哪个 Provider 是应用入口的事，见[持久化](/persistence/overview)。实现自己的 Provider 时实现 `IRepository<TEntity, TKey>`、`IUnitOfWork` 与 `IRepositoryRegistrar`，并通过 [Conformance 一致性套件](./conformance)。
+写操作契约、领域服务、后台任务等需要读写实体的代码引用本包。装配哪个 Provider 是应用入口的事，见[持久化](/persistence/overview)。实现自己的 Provider 时实现 `IRepository<TEntity, TKey>`、`IUnitOfWork` 与 `IRepositoryRegistrar`，并通过一致性套件 [Conformance](./conformance)。
 
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.Abstractions --prerelease
+dotnet add package XiHan.Framework.Persistence.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已包含本包与内存实现。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已包含本包与内存实现。
 
 本包的契约不需要启用；雪花标识需要显式装配：
 

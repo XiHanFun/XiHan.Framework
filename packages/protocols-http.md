@@ -32,10 +32,10 @@ HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
+dotnet add package XiHan.Framework.Protocols.Http
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包，`UseFullProfile()` 会装配 `HttpProtocolFeature`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包，`UseFullProfile()` 会装配 `HttpProtocolFeature`。
 
 ```csharp
 // using XiHan.Framework.Protocols.Http; .Routing; .OpenApi;

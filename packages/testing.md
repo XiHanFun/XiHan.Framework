@@ -35,10 +35,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Testing --prerelease
+dotnet add package XiHan.Framework.Testing
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。测试项目的其余配置（xUnit v3、Microsoft.Testing.Platform）见[测试与一致性套件](/testing/basics)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。测试项目的其余配置（xUnit v3、Microsoft.Testing.Platform）见[测试与一致性套件](/testing/basics)。
 
 ## 主要类型
 
@@ -245,4 +245,4 @@ public sealed class InvocationTelemetryTests
 ## 相关
 
 - [测试与一致性套件](/testing/basics)
-- [Conformance 一致性套件](./conformance)、[Kernel](./kernel)
+- [Conformance](./conformance)、[Kernel](./kernel)

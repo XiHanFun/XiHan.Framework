@@ -14,7 +14,7 @@
 | 需要第三方用其他语言写插件，或要求插件崩溃不拖垮宿主 | 适合 |
 | 目标是 Native AOT 发布或冷启动敏感的服务 | 适合，非 AOT 的 Provider 需替换或接受 JIT |
 | 短期项目，只要几个 CRUD 接口 | 直接用 ASP.NET Core 最小 API 更省事 |
-| 必须马上上生产、需要正式版 | 框架仍是预览版，见本页末尾的「当前限制」 |
+| 要求用到的 API 在大版本内不变 | 只用标为 `Stable` 的公开面；`Preview` 与 `Experimental` 可能在小版本调整，见本页末尾的「当前限制」 |
 
 ## 五个痛点与解法
 
@@ -98,8 +98,7 @@ xihan.persistence.inmemory <版本> (default)
 
 ## 当前限制
 
-- 当前只有预览版，安装要带 `--prerelease`，见[环境与安装](/getting-started/installation)。
-- 公开面多数标为 `Preview` 或 `Experimental`，正式版前仍可能调整。
+- 公开面多数仍标为 `Preview` 或 `Experimental`，可能在 5.x 的小版本里调整，每次变更都在[更新日志](/changelog)给出迁移方式。
 - 框架不提供机器人、消息通知渠道、模板引擎、脚本引擎、搜索引擎、HTTP 客户端封装、网关、SignalR 封装、对象映射，替代做法见[常见问题](/appendix/faq)。
 - Provider 覆盖面以[包参考](/packages/)列出的为准：持久化有 EF Core 与 SqlSugar，没有 MongoDB；远程配置有 Nacos，没有 Apollo 与 Vault；对象存储有文件系统与 S3 兼容服务。
 

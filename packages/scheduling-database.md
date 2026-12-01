@@ -46,11 +46,11 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Database --prerelease
-dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
+dotnet add package XiHan.Framework.Scheduling.Database
+dotnet add package XiHan.Framework.Persistence.SqlSugar
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。装配一个持久化 Provider 和本包，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多这两项；装配后顶替默认的 `Scheduling.InMemory`：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。装配一个持久化 Provider 和本包，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多这两项；装配后顶替默认的 `Scheduling.InMemory`：
 
 ```csharp
 using SqlSugar;

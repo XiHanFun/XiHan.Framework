@@ -30,10 +30,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.Abstractions --prerelease
+dotnet add package XiHan.Framework.Workflow.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记自定义活动与指派规则接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与两个类：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记自定义活动与指派规则接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与两个类：
 
 ```csharp
 using XiHan.Framework.Primitives;
@@ -212,5 +212,5 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 - [Workflow.InMemory](./workflow-inmemory)
 - [Workflow.Database](./workflow-database)
 - [Scheduling.Abstractions](./scheduling-abstractions)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0021《工作流：持久化执行》；ADR-0016、ADR-0020、ADR-0059、ADR-0077

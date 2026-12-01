@@ -32,10 +32,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.InProcess --prerelease
+dotnet add package XiHan.Framework.Plugins.InProcess
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，失败结果的文案要由宿主应用注册消息目录（RFC-0010）：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，失败结果的文案要由宿主应用注册消息目录（RFC-0010）：
 
 ```csharp
 using XiHan.Framework.Localization.Abstractions;

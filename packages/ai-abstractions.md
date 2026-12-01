@@ -35,10 +35,10 @@ AI 的抽象包：以 `Microsoft.Extensions.AI` 为线格式的 Provider 目录�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.AI.Abstractions --prerelease
+dotnet add package XiHan.Framework.AI.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已装配 `AIToolsFeature`；其他组合里 `UseFeature<AIToolsFeature>()`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已装配 `AIToolsFeature`；其他组合里 `UseFeature<AIToolsFeature>()`。
 
 ## 配置
 

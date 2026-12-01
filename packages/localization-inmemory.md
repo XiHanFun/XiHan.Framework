@@ -30,10 +30,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Localization.InMemory --prerelease
+dotnet add package XiHan.Framework.Localization.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 用组合包时已经装配，不需要再写；只用内核时显式加入：
 

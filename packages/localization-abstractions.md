@@ -39,10 +39,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Localization.Abstractions --prerelease
+dotnet add package XiHan.Framework.Localization.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Minimal`（以及包含它的 `Standard`、`Full`）已引用本包与默认实现。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Minimal`（以及包含它的 `Standard`、`Full`）已引用本包与默认实现。
 
 应用的语言文件以固定逻辑名嵌入：
 
@@ -157,5 +157,5 @@ var chain = options.FallbackChain("zh-HK");          // zh-HK, zh-CN, zh-TW, en-
 - [国际化](/common/localization)
 - [Localization.InMemory](./localization-inmemory)
 - [Localization.Database](./localization-database)
-- [Primitives 原语层](./primitives)
+- [Primitives](./primitives)
 - 规范：RFC-0010《本地化》

@@ -41,10 +41,10 @@ AI 的抽象包：以 `Microsoft.Extensions.AI` 为线格式的 Provider 目录�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.AI.Abstractions --prerelease
+dotnet add package XiHan.Framework.AI.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已装配 `AIToolsFeature`；其他组合里 `UseFeature<AIToolsFeature>()`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已装配 `AIToolsFeature`；其他组合里 `UseFeature<AIToolsFeature>()`。
 
 ## 配置
 
@@ -233,10 +233,10 @@ AI 的 OpenAI 兼容 Provider：`Kind = openai` 的 Provider 都由本包按配�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.AI.OpenAI --prerelease
+dotnet add package XiHan.Framework.AI.OpenAI
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多两个特性：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多两个特性：
 
 ```csharp
 using XiHan.Framework.AI.Abstractions;
@@ -372,10 +372,10 @@ AI 知识库的存储 Provider：把 `IKnowledgeStore` 映射到应用登记的 
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.AI.VectorData --prerelease
+dotnet add package XiHan.Framework.AI.VectorData
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。还需要一个提供 `ai.embedding@1` 的 Provider（如 [AI.OpenAI](./ai-openai)）与一个向量库连接器。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多下面几行：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。还需要一个提供 `ai.embedding@1` 的 Provider（如 [AI.OpenAI](./ai-openai)）与一个向量库连接器。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多下面几行：
 
 ```csharp
 using CommunityToolkit.VectorData.InMemory;
@@ -464,7 +464,7 @@ public sealed class HandbookSearch(IKnowledgeIngestor ingestor, IKnowledgeRetrie
 - [AI](/ai/tools)
 - [AI.Abstractions](./ai-abstractions)
 - [AI.OpenAI](./ai-openai)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0022《AI：聊天、嵌入、工具与知识》
 
 ---
@@ -503,10 +503,10 @@ public sealed class HandbookSearch(IKnowledgeIngestor ingestor, IKnowledgeRetrie
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Abstractions --prerelease
+dotnet add package XiHan.Framework.Auditing.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。两个 Provider 都依赖本包，装配 Provider 即可；`Profiles.Full` 已包含 `Auditing.InMemory`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。两个 Provider 都依赖本包，装配 Provider 即可；`Profiles.Full` 已包含 `Auditing.InMemory`。
 
 ## 配置
 
@@ -594,7 +594,7 @@ public sealed class CancelOrder : IOperation<CancelOrderRequest, CancelOrderResp
 - [审计](/common/auditing)
 - [Auditing.InMemory](./auditing-inmemory)
 - [Auditing.Database](./auditing-database)
-- [Kernel 内核](./kernel)
+- [Kernel](./kernel)
 - 规范：RFC-0015《审计》
 
 ---
@@ -636,10 +636,10 @@ public sealed class CancelOrder : IOperation<CancelOrderRequest, CancelOrderResp
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Database --prerelease
+dotnet add package XiHan.Framework.Auditing.Database
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包要求 `persistence.relational@1`，与一个持久化 Provider 一起装配：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包要求 `persistence.relational@1`，与一个持久化 Provider 一起装配：
 
 ```csharp
 using SqlSugar;
@@ -831,10 +831,10 @@ public static class AuditTestExtensions
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.InMemory --prerelease
+dotnet add package XiHan.Framework.Auditing.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包；用其他组合时：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包；用其他组合时：
 
 ```csharp
 using XiHan.Framework.Auditing.InMemory;
@@ -967,10 +967,10 @@ public sealed class AuditTrailTests
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Abstractions --prerelease
+dotnet add package XiHan.Framework.Caching.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，服务由 Provider 的特性注册。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，服务由 Provider 的特性注册。
 
 ## 配置
 
@@ -1086,7 +1086,7 @@ public sealed class OneShotGate(ICacheStore store)
 
 - [缓存与分布式锁](/caching/basics)
 - [Caching.InMemory](./caching-inmemory)、[Caching.Redis](./caching-redis)、[Caching.Hybrid](./caching-hybrid)、[Caching.Remote](./caching-remote)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0006《缓存、分布式锁、幂等与限流》；ADR-0012、ADR-0055、ADR-0058、ADR-0229、ADR-0361、ADR-0369
 
 ---
@@ -1136,10 +1136,10 @@ L1 里每个条目的存活时间是它自己的过期时长与 `LocalTimeToLive
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Hybrid --prerelease
+dotnet add package XiHan.Framework.Caching.Hybrid
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包需要一个 `caching.distributed` 的提供者作 L2，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包需要一个 `caching.distributed` 的提供者作 L2，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
 
 ```csharp
 using XiHan.Framework.Caching.Hybrid;
@@ -1257,10 +1257,10 @@ public sealed class HybridCacheCheck(ICache cache, ILogger<HybridCacheCheck> log
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.InMemory --prerelease
+dotnet add package XiHan.Framework.Caching.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已经装配本包；不用组合包时，在[第一个应用](/getting-started/first-app)的 `Program.cs` 里单独装配：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已经装配本包；不用组合包时，在[第一个应用](/getting-started/first-app)的 `Program.cs` 里单独装配：
 
 ```csharp
 using XiHan.Framework.Caching.InMemory;
@@ -1395,10 +1395,10 @@ public sealed class ObjectEntries(ICache cache)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Redis --prerelease
+dotnet add package XiHan.Framework.Caching.Redis
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
 
 ```csharp
 using XiHan.Framework.Caching.Redis;
@@ -1554,15 +1554,15 @@ public sealed class LocalMirror : IDisposable
 
 - 缓存后端由别的语言实现，或团队已有 Go 等语言的存储客户端，想替换 [Caching.Redis](./caching-redis) 而不写 .NET 代码。
 - 后端就是 Redis 时直接用 Caching.Redis：它多了键管理与变更通知，少一次进程间往返。
-- 本包是 Experimental，契约可能在正式版前调整。
+- 本包是 Experimental，契约可能在小版本里调整。
 
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Remote --prerelease
+dotnet add package XiHan.Framework.Caching.Remote
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包只提供能力，不启动插件进程，插件由 [Plugins.OutOfProcess](./plugins-outofprocess) 按目录发现。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包只提供能力，不启动插件进程，插件由 [Plugins.OutOfProcess](./plugins-outofprocess) 按目录发现。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
 
 ```csharp
 using XiHan.Framework.Caching.Remote;
@@ -1690,11 +1690,11 @@ xihan-conformance plugin --dir bin --sample 'cache-entries.set={"key":"k","value
 ## 安装与启用
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 xihan version
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。不安装也可以从源码运行（在仓库根执行）：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。不安装也可以从源码运行（在仓库根执行）：
 
 ```bash
 dotnet run --project framework/src/XiHan.Framework.Cli -- pack --manifest framework/samples/SimpleApp/xihan.app.json --output ./artifacts/simple-app-deploy
@@ -1856,10 +1856,10 @@ dnx XiHan.Framework.Cli@<版本> --yes -- setup --client claude    # 不安装�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Configuration.Abstractions --prerelease
+dotnet add package XiHan.Framework.Configuration.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 引用了本包。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 引用了本包。
 
 本包没有特性。配置源加在 `builder.Configuration` 上，并且要在 `AddXiHan` 之前，框架在 `AddXiHan` 里读取各包选项与绑定。应用自己实现的 Provider 要让错误按调用方语言翻译时，注册本包的消息目录：
 
@@ -1998,7 +1998,7 @@ if (secret.TryGetValue(out var value))
 
 - [配置与选项](/configuration/options)
 - [Configuration.Nacos](./configuration-nacos)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0014《远程配置与密钥》
 
 ---
@@ -2036,10 +2036,10 @@ if (secret.TryGetValue(out var value))
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Configuration.Nacos --prerelease
+dotnet add package XiHan.Framework.Configuration.Nacos
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Configuration.Abstractions.Remote;
@@ -2185,10 +2185,10 @@ app.MapGet("/config/orders", async (IRemoteConfigurationClient client, Cancellat
 测试项目的建法、继承基类的示例、依赖真实服务时的跳过约定，以及插件协议的两份黑盒套件，见[一致性套件与门禁](/testing/conformance)；本页只列各套件的基类、要实现的成员与用例覆盖面。安装以缓存套件为例：
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Conformance --prerelease
+dotnet add package XiHan.Framework.Caching.Conformance
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 | 套件包 | 基类 | 用例数 |
 | --- | --- | --- |
@@ -2382,7 +2382,7 @@ public sealed class InMemoryJobSchedulerConformanceTests : JobSchedulerConforman
 ## 相关
 
 - [测试与一致性套件](/testing/basics)、[扩展与二次开发](/extending/provider)
-- [Testing 测试基座](./testing)
+- [Testing](./testing)
 
 ---
 
@@ -2416,10 +2416,10 @@ public sealed class InMemoryJobSchedulerConformanceTests : JobSchedulerConforman
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Domain --prerelease
+dotnet add package XiHan.Framework.Domain
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性，不需要 `UseFeature`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性，不需要 `UseFeature`。
 
 ## 主要类型
 
@@ -2538,10 +2538,10 @@ ASP.NET Core 宿主适配：把 HTTP 请求翻译成调用上下文并经内核�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Hosting.AspNetCore --prerelease
+dotnet add package XiHan.Framework.Hosting.AspNetCore
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 `builder.AddXiHan(...)` 装配，`app.UseXiHan()`（放在路由之后、端点之前）把请求接进内核管道，`app.MapXiHanHealth()` 映射探针；完整的 `Program.cs` 见[第一个应用](/getting-started/first-app)。
 
@@ -2684,10 +2684,10 @@ SignalR Hub 的认证与在 Hub 里调用操作见[实时通信](/web/realtime)�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Hosting.CommandLine --prerelease
+dotnet add package XiHan.Framework.Hosting.CommandLine
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using Microsoft.Extensions.Hosting;
@@ -2745,7 +2745,7 @@ XIHAN_AUTHORIZATION="ApiKey dev-alice-key" dotnet run --project framework/sample
 
 - [命令行宿主](/protocols/command-line)、[操作契约](/web/operations)
 - [Protocols.Mcp](./protocols-mcp)：`mcp` 命令
-- [Hosting.AspNetCore](./hosting-aspnetcore)、[Cli 命令行工具](./cli)
+- [Hosting.AspNetCore](./hosting-aspnetcore)、[Cli](./cli)
 - 规范：`spec/protocol/commandline.md`《命令行载体》、RFC-0011《操作契约与 XGI》
 
 ---
@@ -2763,7 +2763,7 @@ XiHan Framework 由一组可以独立引用的 NuGet 包组成，按环层组织
 | 某个包有什么：能力 ID、配置键、主要类型、AOT 与限制 | 本册 |
 :::
 
-当前是预览版，全部包共享一条版本线，取得方式见[环境与安装](/getting-started/installation)。
+全部包共享一条版本线，取得方式见[环境与安装](/getting-started/installation)。
 
 ## 命名规则
 
@@ -2922,10 +2922,10 @@ Roslyn 分析器：把公开 API 的稳定性标注与级别依赖、Stable 不�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Kernel.Analyzers --prerelease
+dotnet add package XiHan.Framework.Kernel.Analyzers
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。框架包对分析器的引用带 `PrivateAssets="all"`，不会传递给应用；应用要用 XH0003 时自己引用。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。框架包对分析器的引用带 `PrivateAssets="all"`，不会传递给应用；应用要用 XH0003 时自己引用。
 
 框架包规则与零反射规则只在对应的 MSBuild 属性存在时生效。分析器经 `build_property.*` 读取它们，属性必须声明为编译器可见：包里带的 `buildTransitive/XiHan.Framework.Kernel.Analyzers.props` 已把 `XiHanFrameworkPackage` 与 `XiHanRing` 声明为 `CompilerVisibleProperty`，以包引用分析器的项目只需设置属性（框架仓库内以项目引用分析器，由 `framework/src/Directory.Build.props` 声明同样的两项）：
 
@@ -3050,10 +3050,10 @@ Schema 的生成规则：
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在框架仓库里以项目引用的分析器形式使用（`samples/SimpleApp` 就这样引用）：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在框架仓库里以项目引用的分析器形式使用（`samples/SimpleApp` 就这样引用）：
 
 ```xml
 <ProjectReference Include="../../src/XiHan.Framework.Kernel.Generators/XiHan.Framework.Kernel.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -3198,10 +3198,10 @@ public void Configure(FeatureContext context)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Kernel --prerelease
+dotnet add package XiHan.Framework.Kernel
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 在通用宿主上直接使用内核（没有 HTTP）：
 
@@ -3387,10 +3387,10 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Localization.Abstractions --prerelease
+dotnet add package XiHan.Framework.Localization.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Minimal`（以及包含它的 `Standard`、`Full`）已引用本包与默认实现。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Minimal`（以及包含它的 `Standard`、`Full`）已引用本包与默认实现。
 
 应用的语言文件以固定逻辑名嵌入：
 
@@ -3505,7 +3505,7 @@ var chain = options.FallbackChain("zh-HK");          // zh-HK, zh-CN, zh-TW, en-
 - [国际化](/common/localization)
 - [Localization.InMemory](./localization-inmemory)
 - [Localization.Database](./localization-database)
-- [Primitives 原语层](./primitives)
+- [Primitives](./primitives)
 - 规范：RFC-0010《本地化》
 
 ---
@@ -3545,10 +3545,10 @@ var chain = options.FallbackChain("zh-HK");          // zh-HK, zh-CN, zh-TW, en-
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Localization.Database --prerelease
+dotnet add package XiHan.Framework.Localization.Database
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 builder.AddXiHan(xihan => xihan
@@ -3695,10 +3695,10 @@ catch (FrameworkException exception) when (exception.Code == CachingErrors.Store
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Localization.InMemory --prerelease
+dotnet add package XiHan.Framework.Localization.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 用组合包时已经装配，不需要再写；只用内核时显式加入：
 
@@ -3801,10 +3801,10 @@ using (MessageScope.Use(localizer, "ja-JP"))
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.Abstractions --prerelease
+dotnet add package XiHan.Framework.Messaging.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。订阅写在特性的 `Configure` 里，或直接写在 `builder.Services` 上；发件箱按需装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。订阅写在特性的 `Configure` 里，或直接写在 `builder.Services` 上；发件箱按需装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
 
 ```csharp
 using XiHan.Framework.Messaging.Abstractions.Outbox;
@@ -3939,7 +3939,7 @@ public sealed class DeliveryLoggingMiddleware(ILogger<DeliveryLoggingMiddleware>
 - [消息与事件](/messaging/pubsub)
 - [Messaging.InMemory](./messaging-inmemory)、[Messaging.RabbitMQ](./messaging-rabbitmq)、[Messaging.Kafka](./messaging-kafka)、[Messaging.Redis](./messaging-redis)、[Protocols.CloudEvents](./protocols-cloudevents)
 - [Persistence.Abstractions](./persistence-abstractions)：工作单元与 `IDomainEventDispatcher` 端口
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0009《消息、CloudEvents 信封与发件箱》；ADR-0012、ADR-0019、ADR-0025、ADR-0272、ADR-0275
 
 ---
@@ -3984,10 +3984,10 @@ public sealed class DeliveryLoggingMiddleware(ILogger<DeliveryLoggingMiddleware>
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.InMemory --prerelease
+dotnet add package XiHan.Framework.Messaging.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已经装配本包；不用组合包时，在[第一个应用](/getting-started/first-app)的 `Program.cs` 里单独装配：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已经装配本包；不用组合包时，在[第一个应用](/getting-started/first-app)的 `Program.cs` 里单独装配：
 
 ```csharp
 using XiHan.Framework.Messaging.InMemory;
@@ -4097,10 +4097,10 @@ public sealed class DeadLetterProbe(InMemoryMessageBroker broker)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.Kafka --prerelease
+dotnet add package XiHan.Framework.Messaging.Kafka
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
 
 ```csharp
 using XiHan.Framework.Messaging.Kafka;
@@ -4273,10 +4273,10 @@ docker run -d -p 9092:9092 apache/kafka
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.RabbitMQ --prerelease
+dotnet add package XiHan.Framework.Messaging.RabbitMQ
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
 
 ```csharp
 using XiHan.Framework.Messaging.RabbitMQ;
@@ -4441,10 +4441,10 @@ context.Services.AddMessageHandler<PaymentCapturedHandler>("payments");
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Messaging.Redis --prerelease
+dotnet add package XiHan.Framework.Messaging.Redis
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，`AddXiHan` 里多一行：
 
 ```csharp
 using XiHan.Framework.Messaging.Redis;
@@ -4597,10 +4597,10 @@ public sealed class DeadLetterReplayer(IConnectionMultiplexer redis, IMessagePub
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.Abstractions --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
 
 ## 配置
 
@@ -4735,7 +4735,7 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 - [多租户](/multi-tenancy/resolution)
 - [MultiTenancy.InMemory](./multitenancy-inmemory)
 - [MultiTenancy.Database](./multitenancy-database)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0007《多租户》；ADR-0018、ADR-0057、ADR-0229
 
 ---
@@ -4776,10 +4776,10 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.Database
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseMultiTenancyFeature>()`（命名空间 `XiHan.Framework.MultiTenancy.Database`），顶替 Standard 组合包里的内存多租户。`Persistence.SqlSugar` 按约定映射 `TenantRecord`，不需要登记；`Persistence.EntityFrameworkCore` 的应用在自己的 `DbContext` 里登记实体。两种写法的装配代码与配置示例见[数据库租户目录](/multi-tenancy/database)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseMultiTenancyFeature>()`（命名空间 `XiHan.Framework.MultiTenancy.Database`），顶替 Standard 组合包里的内存多租户。`Persistence.SqlSugar` 按约定映射 `TenantRecord`，不需要登记；`Persistence.EntityFrameworkCore` 的应用在自己的 `DbContext` 里登记实体。两种写法的装配代码与配置示例见[数据库租户目录](/multi-tenancy/database)。
 
 ## 配置
 
@@ -4864,10 +4864,10 @@ dotnet add package XiHan.Framework.MultiTenancy.Database --prerelease
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.InMemory --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 与 `Profiles.Full` 已包含本包；单独装配时在 `AddXiHan` 里 `UseFeature`，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 与 `Profiles.Full` 已包含本包；单独装配时在 `AddXiHan` 里 `UseFeature`，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
 using XiHan.Framework.MultiTenancy.InMemory;
@@ -4996,10 +4996,10 @@ public sealed class TenantMoves(ITenantAdministration tenants)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.Abstractions --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已引用本包与文件系统实现。本包没有特性，装配任一存储包后即可注入上述接口。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已引用本包与文件系统实现。本包没有特性，装配任一存储包后即可注入上述接口。
 
 ## 配置
 
@@ -5157,7 +5157,7 @@ HTTP 宿主按错误码的类别段映射状态码，见[结果与错误处理](
 - [ObjectStorage.FileSystem](./objectstorage-filesystem)
 - [ObjectStorage.S3](./objectstorage-s3)
 - [Hosting.AspNetCore](./hosting-aspnetcore)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0012《对象存储》、ADR-0049、ADR-0050、ADR-0266
 
 ---
@@ -5201,10 +5201,10 @@ HTTP 宿主按错误码的类别段映射状态码，见[结果与错误处理](
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.FileSystem --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.FileSystem
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 builder.AddXiHan(xihan => xihan.UseFeature<FileSystemObjectStorageFeature>());
@@ -5323,10 +5323,10 @@ Console.WriteLine($"{put.ValueOrThrow().ETag}, used {store.UsedBytes} bytes");
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.S3 --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.S3
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 builder.AddXiHan(xihan => xihan.UseFullProfile().UseFeature<S3ObjectStorageFeature>());
@@ -5591,10 +5591,10 @@ var link = (await signer.SignAsync(new ContainerName("invoices"), new BlobKey("2
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Observability.Abstractions --prerelease
+dotnet add package XiHan.Framework.Observability.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。两个实现包都依赖本包，`Profiles.Full` 已包含。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。两个实现包都依赖本包，`Profiles.Full` 已包含。
 
 ## 主要类型
 
@@ -5703,10 +5703,10 @@ public sealed class CapacityCheck(IHostMonitor monitor)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Observability.Host --prerelease
+dotnet add package XiHan.Framework.Observability.Host
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 builder.AddXiHan(xihan => xihan
@@ -5840,10 +5840,10 @@ ASP.NET Core 与 `HttpClient` 不装检测包，按名字订阅它们原生发�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Observability.OpenTelemetry --prerelease
+dotnet add package XiHan.Framework.Observability.OpenTelemetry
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 builder.AddXiHan(xihan => xihan
@@ -5959,7 +5959,7 @@ public sealed class TracingTests
 - [可观测性](/common/observability#导出到-opentelemetry)
 - [Observability.Abstractions](./observability-abstractions)
 - [Observability.Host](./observability-host)
-- [Kernel 内核](./kernel)
+- [Kernel](./kernel)
 - 规范：RFC-0023《可观测性：导出与运行信息》
 
 ---
@@ -5993,15 +5993,15 @@ public sealed class TracingTests
 
 ## 何时使用
 
-写操作契约、领域服务、后台任务等需要读写实体的代码引用本包。装配哪个 Provider 是应用入口的事，见[持久化](/persistence/overview)。实现自己的 Provider 时实现 `IRepository<TEntity, TKey>`、`IUnitOfWork` 与 `IRepositoryRegistrar`，并通过 [Conformance 一致性套件](./conformance)。
+写操作契约、领域服务、后台任务等需要读写实体的代码引用本包。装配哪个 Provider 是应用入口的事，见[持久化](/persistence/overview)。实现自己的 Provider 时实现 `IRepository<TEntity, TKey>`、`IUnitOfWork` 与 `IRepositoryRegistrar`，并通过一致性套件 [Conformance](./conformance)。
 
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.Abstractions --prerelease
+dotnet add package XiHan.Framework.Persistence.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已包含本包与内存实现。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已包含本包与内存实现。
 
 本包的契约不需要启用；雪花标识需要显式装配：
 
@@ -6229,11 +6229,11 @@ public sealed class OrderCatalog(IRepository<Order, Guid> orders)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore --prerelease
+dotnet add package XiHan.Framework.Persistence.EntityFrameworkCore
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。数据库驱动按所用数据库引用（Sqlite、Npgsql、SqlServer 等）。SQLite 用最新版的 `Microsoft.EntityFrameworkCore.Sqlite`：它带来的 `Microsoft.Data.Sqlite.Core` 修复了连接池激活的竞态（dotnet/efcore#39008：并发打开连接时两个连接可能共用一个原生连接），修复之前的版本带着它。本包不依赖任何 SQLite 包，版本由应用的驱动引用决定（ADR-0097）。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。数据库驱动按所用数据库引用（Sqlite、Npgsql、SqlServer 等）。SQLite 用最新版的 `Microsoft.EntityFrameworkCore.Sqlite`：它带来的 `Microsoft.Data.Sqlite.Core` 修复了连接池激活的竞态（dotnet/efcore#39008：并发打开连接时两个连接可能共用一个原生连接），修复之前的版本带着它。本包不依赖任何 SQLite 包，版本由应用的驱动引用决定（ADR-0097）。
 
 装配分三步，完整代码见 [EF Core Provider](/persistence/entity-framework-core#最小示例)：定义 `DbContext` 并在 `OnModelCreating` 末尾调用 `ApplyPersistenceConventions(Database)`（引用了 [Persistence.Generators](./persistence-generators) 时换成生成的 `ApplyGeneratedEntities(Database)`），用 `AddRepository<TEntity, TKey>()` 登记实体，装配 `EntityFrameworkCorePersistenceFeature<TContext>` 并在回调里用绑定 `db` 配置连接。
 
@@ -6395,10 +6395,10 @@ ALTER TABLE "ef_temp_TimedRow" RENAME TO "TimedRow";
 以分析器引用，不把生成器程序集带进运行时：
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.Generators --prerelease
+dotnet add package XiHan.Framework.Persistence.Generators
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在仓库里以项目引用时写成：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在仓库里以项目引用时写成：
 
 ```xml
 <ProjectReference Include="../../src/XiHan.Framework.Persistence.Generators/XiHan.Framework.Persistence.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -6474,7 +6474,7 @@ var count = await db.Set<Order>().Where(OrderFilters.ActiveFor("acme").Criteria)
 - [领域模型](/persistence/domain)
 - [Persistence.Abstractions](./persistence-abstractions)
 - [Persistence.EntityFrameworkCore](./persistence-entityframeworkcore)
-- [Kernel.Generators 操作生成器](./kernel-generators)
+- [Kernel.Generators](./kernel-generators)
 - 规范：RFC-0005《领域协议与持久化》的「实体登记」一节
 
 ---
@@ -6512,10 +6512,10 @@ var count = await db.Set<Order>().Where(OrderFilters.ActiveFor("acme").Criteria)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.InMemory --prerelease
+dotnet add package XiHan.Framework.Persistence.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已包含本包，`UseStandardProfile()` 即装配；单独使用时：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Standard` 已包含本包，`UseStandardProfile()` 即装配；单独使用时：
 
 ```csharp
 using XiHan.Framework.Persistence.Abstractions.Repositories;
@@ -6617,7 +6617,7 @@ host.Services.GetRequiredService<InMemoryStore>().Clear();
 
 客户端有两种来源。方式一由特性按配置回调创建作用域内的 `SqlSugarClient`，自动施加 `SqlSugarConventions`；方式二由应用自己注册 `ISqlSugarClient`（`SqlSugarScope`、多库等），应用在创建客户端前对每个 `ConnectionConfig` 调用 `SqlSugarConventions.Apply`。两种方式下仓储、工作单元与查询语义相同。
 
-SqlSugar 没有变更跟踪，仓储的每次写入立即执行。工作单元在第一次写入时经 `AsTenant()` 在默认连接与已经取用过的连接上开事务，此后首次取用的连接再补开，只读调用不开事务；提交逐连接提交，回滚逐连接回滚。开没开由 `HasTransaction` 报告（ADR-0109）：第一次 `EnsureTransactionAsync`（仓储每次写入前都经它）开事务即为真，多连接时一个值，提交、回滚或作用域释放时复位；绑定命名连接的工作单元只报告那个连接。更新与删除先在事务内加行锁取回当前行，比对并发戳后把调用方的实例整行写入；批量方法用一次主键 `IN` 查询取回目标行，逐项校验后一次多行插入、更新或删除。
+SqlSugar 没有变更跟踪，仓储的每次写入立即执行。工作单元在第一次写入时经 `AsTenant()` 在默认连接与已经取用过的连接上开事务，此后首次取用的连接再补开，只读调用不开事务；提交逐连接提交，回滚逐连接回滚。开没开由 `HasTransaction` 报告（ADR-0109）：第一次 `EnsureTransactionAsync`（仓储每次写入前都经它）开事务即为真，多连接时一个值，提交、回滚或作用域释放时复位；绑定命名连接的工作单元只报告那个连接。更新与删除先在事务内加行锁取回当前行，比对并发戳后把调用方的实例整行写入；批量方法用主键 `IN` 查询取回目标行，逐项校验后多行插入、更新或删除；行多时按数据库的参数个数与 `IN` 列表上限分成几条命令，在同一事务里依次执行（见下文「写入与事务」）。
 
 软删除与租户过滤以表达式显式施加在每个查询上，不用 SqlSugar 的全局过滤器，不会与应用自己的过滤器互相覆盖。规约在交给 SqlSugar 前先改写（ADR-0035 与其修订）：可空值类型与 `null` 的比较换成 `SqlFunc.EqualsNull` / `HasValue`（字面量 null、求值为 null 的变量或静态成员、左右互换都算，与非 null 值的比较不动），逻辑非下推到叶子，结果在 SQL 三值逻辑下不变；改写的原因与直接用客户端时的写法见 [SqlSugar Provider](/persistence/sqlsugar#可空值类型判空)。
 
@@ -6635,10 +6635,10 @@ SqlSugar 没有变更跟踪，仓储的每次写入立即执行。工作单元�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
+dotnet add package XiHan.Framework.Persistence.SqlSugar
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包依赖 `SqlSugarCore`；应用改用 `SqlSugarCoreNoDrive` 加单个驱动时要整体替换，两者不能并存。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包依赖 `SqlSugarCore`；应用改用 `SqlSugarCoreNoDrive` 加单个驱动时要整体替换，两者不能并存。
 
 本包还显式依赖 `Microsoft.Data.Sqlite`（ADR-0097）。`SqlSugarCore` 声明的下限版本带着连接池激活的竞态（dotnet/efcore#39008），NuGet 按下限解析就会用到它：SQLite 上并发打开连接时两个连接可能共用同一个原生连接，报 "cannot start a transaction within a transaction"，清池时正在打开的连接被释放、报 `ObjectDisposedException`。有了这条依赖，引用本包的应用解析到修复后的版本，不用自己钉版本；项目里直接引用了更低版本的，NuGet 报降级 `NU1605`，删掉那条引用或抬到本包要求的版本。
 
@@ -6774,6 +6774,7 @@ var logs = await loginLogs.ListAsync(query, cancellationToken);
 - 游离实例更新：并发戳与当前行不同返回 `PERSISTENCE_CONFLICT_001`；通过后把调用方的实例整行写入，创建时间、租户与删除标记取当前行的值，调用方实例上的这几个值不生效，写入后调用方实例拿到它们。按主键更新影响 0 行（行在加锁前已被删除）也返回 `PERSISTENCE_CONFLICT_001`。
 - 并发新增同一标识：检查之后别的事务提交了同一标识，插入撞上主键约束。PostgreSQL 系语句失败后整个事务进入中止状态，所以仓储另开一个不在事务里的连接核对这些标识：确已存在就返回 `PERSISTENCE_CONFLICT_002`，批量时这次写入的项统一报告；否则异常原样抛出。之后工作单元只能回滚：处理器忽略失败返回成功时，提交回滚并返回同一错误，不会对一个已中止的事务执行 `COMMIT`。
 - 唯一键重复：新增、更新、软删除的写入失败又不是标识重复时，同样另开连接核对实体的唯一索引（这次写入里两项同键，或已提交的另一行同键；软删除实体的部分唯一索引只比较未删除的行；实体自己的唯一 `[SugarIndex]` 也核对，分表实体不核对），撞上返回 `PERSISTENCE_CONFLICT_003`（参数 `index` 是索引名），这次写入的项统一报告，工作单元随后只能回滚；核对不到的（与本工作单元先前未提交的行冲突、大小写不敏感排序规则下只差大小写、键含空值）异常原样抛出。
+- 批量分段（ADR-0371，规则见 [SqlSugar Provider](/persistence/sqlsugar#批量写入分段)）：按主键取行每段最多 500 个主键；写入每条命令的行数是参数预算（SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他按 2000）除以实体的列数、最多 500 行；各段在同一事务里依次执行，任何一段失败按这次写入的全部项报告并整体回滚；开了差异日志的实体每段各自触发回调。
 - 软删除：在取回的当前行上打标并整行写回，调用方实例随后拿到删除标记，以及当前行的修改时间与并发戳。
 - 实体类型没有 `new()` 约束（开了差异日志的实体除外）。不提供按查询条件的批量更新 / 删除（`Updateable().SetColumns().Where()`）：它绕过审计、并发戳与软删除协议；需要时应用直接用客户端。
 - 只读工作单元不开事务、拒绝写入（`PERSISTENCE_UNEXPECTED_001`，仓储写入的通用规则见 [Persistence.Abstractions](./persistence-abstractions)）。直接用客户端写入（`Insertable` / `Updateable` / `Deleteable`）之前先调 `EnsureTransactionAsync`，它在只读工作单元里抛出携带这个码的 `FrameworkException`（Transaction 阶段转为同码结果）；不经它直接执行的写入不受守卫，也不在事务里。
@@ -6853,10 +6854,10 @@ await db.Deleteable<Doc>().Where(d => d.Id == id).ExecuteCommandAsync(); // 代�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.InProcess --prerelease
+dotnet add package XiHan.Framework.Plugins.InProcess
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，失败结果的文案要由宿主应用注册消息目录（RFC-0010）：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，失败结果的文案要由宿主应用注册消息目录（RFC-0010）：
 
 ```csharp
 using XiHan.Framework.Localization.Abstractions;
@@ -7010,10 +7011,10 @@ Console.WriteLine(unloaded.IsSuccess);
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.OutOfProcess --prerelease
+dotnet add package XiHan.Framework.Plugins.OutOfProcess
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Plugins.OutOfProcess;
@@ -7166,10 +7167,10 @@ static async Task<OperationResponse> EchoAsync(IServiceProvider services)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.Protocol --prerelease
+dotnet add package XiHan.Framework.Plugins.Protocol
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口；两个插件宿主特性在 `Configure` 时自己登记消息目录 `PluginMessages.Catalog`（目录名 `plugins.protocol`，10 种区域各一个文件）。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口；两个插件宿主特性在 `Configure` 时自己登记消息目录 `PluginMessages.Catalog`（目录名 `plugins.protocol`，10 种区域各一个文件）。
 
 ## 主要类型
 
@@ -7310,10 +7311,10 @@ Wasm 插件宿主（`isolation: wasm`，Experimental）：用 wasmtime 在进程
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.Wasm --prerelease
+dotnet add package XiHan.Framework.Plugins.Wasm
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Plugins.Wasm;
@@ -7507,10 +7508,10 @@ cp target/wasm32-wasip1/release/echo_wasm_plugin.wasm plugin/echo.wasm
 一般不单独引用：内核与所有子系统包都依赖它，组合包会带上它。只写共享契约的类库可以单独引用：
 
 ```bash
-dotnet add package XiHan.Framework.Primitives --prerelease
+dotnet add package XiHan.Framework.Primitives
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ## 主要类型
 
@@ -7670,10 +7671,10 @@ Full 组合包（元包）：Standard 加对象存储、调度、审计、工作
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Full --prerelease
+dotnet add package XiHan.Framework.Profiles.Full
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Profiles.Full;
@@ -7748,10 +7749,10 @@ Minimal 组合包（元包）：一个包引用带上原语层、内核、ASP.NE
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Profiles.Minimal;
@@ -7824,10 +7825,10 @@ Standard 组合包（元包）：Minimal 加 `Domain` 与持久化、缓存、�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Standard --prerelease
+dotnet add package XiHan.Framework.Profiles.Standard
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Messaging.Abstractions.Outbox;
@@ -7903,10 +7904,10 @@ CloudEvents 协议适配器，提供 `protocols.cloudevents@1`：消息子系统
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.CloudEvents --prerelease
+dotnet add package XiHan.Framework.Protocols.CloudEvents
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包。
 
 ```csharp
 using XiHan.Framework.Protocols.CloudEvents;
@@ -8050,10 +8051,10 @@ gRPC 协议适配器，提供 `protocols.grpc@1`：把 `Expose.Grpc` 的操作�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Grpc --prerelease
+dotnet add package XiHan.Framework.Protocols.Grpc
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包。
 
 ```csharp
 using XiHan.Framework.Protocols.Grpc;
@@ -8192,10 +8193,10 @@ HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
+dotnet add package XiHan.Framework.Protocols.Http
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包，`UseFullProfile()` 会装配 `HttpProtocolFeature`。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包，`UseFullProfile()` 会装配 `HttpProtocolFeature`。
 
 ```csharp
 // using XiHan.Framework.Protocols.Http; .Routing; .OpenApi;
@@ -8332,10 +8333,10 @@ MCP 协议版本 `2025-06-18`。`McpProtocolFeature` 登记选项、本包的消
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Mcp --prerelease
+dotnet add package XiHan.Framework.Protocols.Mcp
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包。
 
 ```csharp
 using XiHan.Framework.Protocols.Mcp;
@@ -8466,10 +8467,10 @@ tool 描述的消息键、提示的推导表与 JSON-RPC 错误表见 [gRPC、MC
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Protocols.Webhooks --prerelease
+dotnet add package XiHan.Framework.Protocols.Webhooks
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Protocols.Webhooks;
@@ -8618,10 +8619,10 @@ var replayed = await replayer.ReplayAsync([id1, id2], cancellationToken);
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Abstractions --prerelease
+dotnet add package XiHan.Framework.Scheduling.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记作业接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与作业类：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记作业接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与作业类：
 
 ```csharp
 using XiHan.Framework.Primitives;
@@ -8813,7 +8814,7 @@ public sealed class ExportRunner(IJobScheduler scheduler)
 - [Scheduling.Database](./scheduling-database)
 - [Scheduling.Kubernetes](./scheduling-kubernetes)
 - [Workflow.Abstractions](./workflow-abstractions)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0013《调度与领导选举》；ADR-0020、ADR-0053、ADR-0060
 
 ---
@@ -8866,11 +8867,11 @@ public sealed class ExportRunner(IJobScheduler scheduler)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Database --prerelease
-dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
+dotnet add package XiHan.Framework.Scheduling.Database
+dotnet add package XiHan.Framework.Persistence.SqlSugar
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。装配一个持久化 Provider 和本包，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多这两项；装配后顶替默认的 `Scheduling.InMemory`：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。装配一个持久化 Provider 和本包，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多这两项；装配后顶替默认的 `Scheduling.InMemory`：
 
 ```csharp
 using SqlSugar;
@@ -9034,10 +9035,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.InMemory --prerelease
+dotnet add package XiHan.Framework.Scheduling.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已经装配本包；用别的组合或自己组合时显式装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上只多一行 `UseFeature`：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已经装配本包；用别的组合或自己组合时显式装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上只多一行 `UseFeature`：
 
 ```csharp
 using XiHan.Framework.Scheduling.InMemory;
@@ -9171,10 +9172,10 @@ public sealed class HeartbeatJob(ILogger<HeartbeatJob> logger) : IJob
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.Kubernetes --prerelease
+dotnet add package XiHan.Framework.Scheduling.Kubernetes
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。示例应用 `framework/samples/KubernetesApp` 只在 Pod 内装配本包（`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)）：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。示例应用 `framework/samples/KubernetesApp` 只在 Pod 内装配本包（`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)）：
 
 ```csharp
 using XiHan.Framework.Profiles.Full;
@@ -9306,10 +9307,10 @@ public sealed record LeaderView(string Holder, bool IsLeader);
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.Abstractions --prerelease
+dotnet add package XiHan.Framework.Security.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
 
 ## 配置
 
@@ -9473,8 +9474,8 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 - [授权](/security/authorization)
 - [Security.InMemory](./security-inmemory)
 - [Security.Database](./security-database)
-- [Kernel 内核](./kernel)
-- [Conformance 一致性套件](./conformance)
+- [Kernel](./kernel)
+- [Conformance](./conformance)
 - 规范：RFC-0008《认证与授权》；ADR-0039、ADR-0042、ADR-0045、ADR-0046、ADR-0047
 
 ---
@@ -9517,10 +9518,10 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.Database --prerelease
+dotnet add package XiHan.Framework.Security.Database
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseSecurityFeature>()`（命名空间 `XiHan.Framework.Security.Database`），与 `Persistence.SqlSugar`、`Security.Jwt` 一起装配的代码见 [RBAC 授予与条件](/security/grants)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包必须和一个持久化 Provider 一起装配：在 `AddXiHan` 里 `UseFeature<DatabaseSecurityFeature>()`（命名空间 `XiHan.Framework.Security.Database`），与 `Persistence.SqlSugar`、`Security.Jwt` 一起装配的代码见 [RBAC 授予与条件](/security/grants)。
 
 `Persistence.EntityFrameworkCore` 的应用在自己的 `DbContext` 里登记实体并应用协议约定，四列的联合唯一索引由实体上的 `[EntityIndex]` 建出：
 
@@ -9649,10 +9650,10 @@ public sealed class GrantListing(IPermissionGrantAdministration grants)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.InMemory --prerelease
+dotnet add package XiHan.Framework.Security.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。单独装配时在 `AddXiHan` 里 `UseFeature`，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。单独装配时在 `AddXiHan` 里 `UseFeature`，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
 using XiHan.Framework.Security.InMemory;
@@ -9796,10 +9797,10 @@ IP 归属地的 ip2region 离线库 Provider：按宿主提供的 IPv4 / IPv6 xd
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.Ip2Region --prerelease
+dotnet add package XiHan.Framework.Security.Ip2Region
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
 using XiHan.Framework.Security.Ip2Region;
@@ -9916,10 +9917,10 @@ public sealed class LoginLocation(IServiceProvider services)
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.Jwt --prerelease
+dotnet add package XiHan.Framework.Security.Jwt
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
 using XiHan.Framework.Security.Jwt;
@@ -10049,10 +10050,10 @@ public static class TokenCheck
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.OpenIdConnect --prerelease
+dotnet add package XiHan.Framework.Security.OpenIdConnect
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
 using XiHan.Framework.Security.OpenIdConnect;
@@ -10177,10 +10178,10 @@ builder.AddXiHan(xihan => xihan.UseStandardProfile().UseFeature<OpenIdConnectSec
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Security.WebAuthn --prerelease
+dotnet add package XiHan.Framework.Security.WebAuthn
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `AddXiHan` 里装配特性，`Program.cs` 的其余部分见[第一个应用](/getting-started/first-app)：
 
 ```csharp
 using XiHan.Framework.Security.WebAuthn;
@@ -10335,10 +10336,10 @@ if (verified.TryGetValue(out var assertion))
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Testing --prerelease
+dotnet add package XiHan.Framework.Testing
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。测试项目的其余配置（xUnit v3、Microsoft.Testing.Platform）见[测试与一致性套件](/testing/basics)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。测试项目的其余配置（xUnit v3、Microsoft.Testing.Platform）见[测试与一致性套件](/testing/basics)。
 
 ## 主要类型
 
@@ -10545,7 +10546,7 @@ public sealed class InvocationTelemetryTests
 ## 相关
 
 - [测试与一致性套件](/testing/basics)
-- [Conformance 一致性套件](./conformance)、[Kernel](./kernel)
+- [Conformance](./conformance)、[Kernel](./kernel)
 
 ---
 
@@ -10581,10 +10582,10 @@ public sealed class InvocationTelemetryTests
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.Abstractions --prerelease
+dotnet add package XiHan.Framework.Workflow.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记自定义活动与指派规则接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与两个类：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。各 Provider 包与 `Profiles.Full` 都传递引用本包。登记自定义活动与指派规则接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上（`builder.Build()` 之前），只多下面两行与两个类：
 
 ```csharp
 using XiHan.Framework.Primitives;
@@ -10763,7 +10764,7 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 - [Workflow.InMemory](./workflow-inmemory)
 - [Workflow.Database](./workflow-database)
 - [Scheduling.Abstractions](./scheduling-abstractions)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0021《工作流：持久化执行》；ADR-0016、ADR-0020、ADR-0059、ADR-0077
 
 ---
@@ -10811,11 +10812,11 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.Database --prerelease
-dotnet add package XiHan.Framework.Persistence.SqlSugar --prerelease
+dotnet add package XiHan.Framework.Workflow.Database
+dotnet add package XiHan.Framework.Persistence.SqlSugar
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。装配一个持久化 Provider 和本包，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多这两项（连接串来自绑定 `db`）；装配后顶替默认的 `Workflow.InMemory`：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。装配一个持久化 Provider 和本包，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多这两项（连接串来自绑定 `db`）；装配后顶替默认的 `Workflow.InMemory`：
 
 ```csharp
 using SqlSugar;
@@ -11060,10 +11061,10 @@ UPDATE WorkflowInstanceRecord SET StatusOrder = CASE Status WHEN 'Running' THEN 
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.InMemory --prerelease
+dotnet add package XiHan.Framework.Workflow.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已经装配本包；用别的组合或自己组合时显式装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上只多一行 `UseFeature`：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已经装配本包；用别的组合或自己组合时显式装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上只多一行 `UseFeature`：
 
 ```csharp
 using XiHan.Framework.Workflow.InMemory;

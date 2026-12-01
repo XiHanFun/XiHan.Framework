@@ -13,9 +13,9 @@
 ```bash
 dotnet new web -n HelloXiHan
 cd HelloXiHan
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 三个包分别是：组合包（内核、ASP.NET Core 宿主与内存本地化）、HTTP 协议适配器、操作源生成器。确认项目文件里 `RootNamespace` 是 `HelloXiHan`，生成的登记代码会放在这个命名空间下。

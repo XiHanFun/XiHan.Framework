@@ -36,10 +36,10 @@
 以分析器引用，不把生成器程序集带进运行时：
 
 ```bash
-dotnet add package XiHan.Framework.Persistence.Generators --prerelease
+dotnet add package XiHan.Framework.Persistence.Generators
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在仓库里以项目引用时写成：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在仓库里以项目引用时写成：
 
 ```xml
 <ProjectReference Include="../../src/XiHan.Framework.Persistence.Generators/XiHan.Framework.Persistence.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -115,5 +115,5 @@ var count = await db.Set<Order>().Where(OrderFilters.ActiveFor("acme").Criteria)
 - [领域模型](/persistence/domain)
 - [Persistence.Abstractions](./persistence-abstractions)
 - [Persistence.EntityFrameworkCore](./persistence-entityframeworkcore)
-- [Kernel.Generators 操作生成器](./kernel-generators)
+- [Kernel.Generators](./kernel-generators)
 - 规范：RFC-0005《领域协议与持久化》的「实体登记」一节

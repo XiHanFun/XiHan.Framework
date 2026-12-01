@@ -62,7 +62,7 @@
 `xihan` 是 .NET 工具包 `XiHan.Framework.Cli`，全局安装：
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 xihan version
 ```
 

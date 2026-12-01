@@ -39,10 +39,10 @@ Wasm 插件宿主（`isolation: wasm`，Experimental）：用 wasmtime 在进程
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Plugins.Wasm --prerelease
+dotnet add package XiHan.Framework.Plugins.Wasm
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Plugins.Wasm;

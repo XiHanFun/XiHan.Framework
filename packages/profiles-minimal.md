@@ -28,10 +28,10 @@ Minimal 组合包（元包）：一个包引用带上原语层、内核、ASP.NE
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 using XiHan.Framework.Profiles.Minimal;

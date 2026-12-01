@@ -30,10 +30,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.MultiTenancy.Abstractions --prerelease
+dotnet add package XiHan.Framework.MultiTenancy.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，`Profiles.Standard` 与 `Profiles.Full` 已经引用它。
 
 ## 配置
 
@@ -168,5 +168,5 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 - [多租户](/multi-tenancy/resolution)
 - [MultiTenancy.InMemory](./multitenancy-inmemory)
 - [MultiTenancy.Database](./multitenancy-database)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0007《多租户》；ADR-0018、ADR-0057、ADR-0229

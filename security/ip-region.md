@@ -28,7 +28,7 @@
 ## 最小示例
 
 ```bash
-dotnet add package XiHan.Framework.Security.Ip2Region --prerelease
+dotnet add package XiHan.Framework.Security.Ip2Region
 ```
 
 xdb 文件随应用发布，例如在项目文件里复制到输出目录：

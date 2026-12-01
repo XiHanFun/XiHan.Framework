@@ -28,10 +28,10 @@ ASP.NET Core 宿主适配：把 HTTP 请求翻译成调用上下文并经内核�
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Hosting.AspNetCore --prerelease
+dotnet add package XiHan.Framework.Hosting.AspNetCore
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 `builder.AddXiHan(...)` 装配，`app.UseXiHan()`（放在路由之后、端点之前）把请求接进内核管道，`app.MapXiHanHealth()` 映射探针；完整的 `Program.cs` 见[第一个应用](/getting-started/first-app)。
 

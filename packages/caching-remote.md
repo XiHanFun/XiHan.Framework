@@ -43,15 +43,15 @@
 
 - 缓存后端由别的语言实现，或团队已有 Go 等语言的存储客户端，想替换 [Caching.Redis](./caching-redis) 而不写 .NET 代码。
 - 后端就是 Redis 时直接用 Caching.Redis：它多了键管理与变更通知，少一次进程间往返。
-- 本包是 Experimental，契约可能在正式版前调整。
+- 本包是 Experimental，契约可能在小版本里调整。
 
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Remote --prerelease
+dotnet add package XiHan.Framework.Caching.Remote
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包只提供能力，不启动插件进程，插件由 [Plugins.OutOfProcess](./plugins-outofprocess) 按目录发现。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包只提供能力，不启动插件进程，插件由 [Plugins.OutOfProcess](./plugins-outofprocess) 按目录发现。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
 
 ```csharp
 using XiHan.Framework.Caching.Remote;

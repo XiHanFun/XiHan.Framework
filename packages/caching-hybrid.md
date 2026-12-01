@@ -43,10 +43,10 @@ L1 里每个条目的存活时间是它自己的过期时长与 `LocalTimeToLive
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Hybrid --prerelease
+dotnet add package XiHan.Framework.Caching.Hybrid
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包需要一个 `caching.distributed` 的提供者作 L2，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包需要一个 `caching.distributed` 的提供者作 L2，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上：
 
 ```csharp
 using XiHan.Framework.Caching.Hybrid;

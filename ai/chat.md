@@ -28,7 +28,7 @@
 3. 装配 `AIToolsFeature`（`Profiles.Full` 已包含）、`OpenAIFeature` 与业务特性。
 
 ```bash
-dotnet add package XiHan.Framework.AI.OpenAI --prerelease
+dotnet add package XiHan.Framework.AI.OpenAI
 ```
 
 ```json

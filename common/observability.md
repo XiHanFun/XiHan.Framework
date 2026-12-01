@@ -54,7 +54,7 @@
 装配 OpenTelemetry 导出，把追踪、指标与日志发到本机的 OTLP 收集器：
 
 ```bash
-dotnet add package XiHan.Framework.Observability.OpenTelemetry --prerelease
+dotnet add package XiHan.Framework.Observability.OpenTelemetry
 ```
 
 ```csharp
@@ -187,7 +187,7 @@ Linux 与 Windows 读全部项；macOS 等其他平台只有 BCL 读得到的部
 把运行信息暴露给服务监控页：
 
 ```bash
-dotnet add package XiHan.Framework.Observability.Host --prerelease
+dotnet add package XiHan.Framework.Observability.Host
 ```
 
 ```csharp

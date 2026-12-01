@@ -174,7 +174,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 `AI.VectorData` 把 `IKnowledgeStore` 映射到应用登记的 `Microsoft.Extensions.VectorData` 的 `VectorStore`，任何连接器都行；容器里没有 `VectorStore` 时启动失败。向量库连接器由应用选择并自行引用其包，下例用内存连接器，只适合开发：
 
 ```bash
-dotnet add package XiHan.Framework.AI.VectorData --prerelease
+dotnet add package XiHan.Framework.AI.VectorData
 ```
 
 ```csharp

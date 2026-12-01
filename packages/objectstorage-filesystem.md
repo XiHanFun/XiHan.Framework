@@ -37,10 +37,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.FileSystem --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.FileSystem
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ```csharp
 builder.AddXiHan(xihan => xihan.UseFeature<FileSystemObjectStorageFeature>());

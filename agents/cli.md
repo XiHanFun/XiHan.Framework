@@ -24,10 +24,10 @@ dotnet run --project framework/samples/SimpleCli -- invoke greetings.create --js
 
 ## xihan 工具
 
-`XiHan.Framework.Cli` 是一个 .NET 工具，命令名 `xihan`。当前是预览版，安装要带 `--prerelease`：
+`XiHan.Framework.Cli` 是一个 .NET 工具，命令名 `xihan`。安装：
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 ```
 
 | 命令 | 说明 |

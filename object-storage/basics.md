@@ -29,7 +29,7 @@
 `Profiles.Full` 已装配文件系统存储；其他情况显式加入，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多一个 `using` 与一行 `UseFeature`：
 
 ```bash
-dotnet add package XiHan.Framework.ObjectStorage.FileSystem --prerelease
+dotnet add package XiHan.Framework.ObjectStorage.FileSystem
 ```
 
 ```csharp

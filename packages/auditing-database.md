@@ -35,10 +35,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.Database --prerelease
+dotnet add package XiHan.Framework.Auditing.Database
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包要求 `persistence.relational@1`，与一个持久化 Provider 一起装配：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包要求 `persistence.relational@1`，与一个持久化 Provider 一起装配：
 
 ```csharp
 using SqlSugar;

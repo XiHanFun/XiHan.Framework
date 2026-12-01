@@ -41,10 +41,10 @@ AI 知识库的存储 Provider：把 `IKnowledgeStore` 映射到应用登记的 
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.AI.VectorData --prerelease
+dotnet add package XiHan.Framework.AI.VectorData
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。还需要一个提供 `ai.embedding@1` 的 Provider（如 [AI.OpenAI](./ai-openai)）与一个向量库连接器。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多下面几行：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。还需要一个提供 `ai.embedding@1` 的 Provider（如 [AI.OpenAI](./ai-openai)）与一个向量库连接器。接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多下面几行：
 
 ```csharp
 using CommunityToolkit.VectorData.InMemory;
@@ -133,5 +133,5 @@ public sealed class HandbookSearch(IKnowledgeIngestor ingestor, IKnowledgeRetrie
 - [AI](/ai/tools)
 - [AI.Abstractions](./ai-abstractions)
 - [AI.OpenAI](./ai-openai)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0022《AI：聊天、嵌入、工具与知识》

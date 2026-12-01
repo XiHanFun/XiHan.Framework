@@ -34,10 +34,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.InMemory --prerelease
+dotnet add package XiHan.Framework.Workflow.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已经装配本包；用别的组合或自己组合时显式装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上只多一行 `UseFeature`：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已经装配本包；用别的组合或自己组合时显式装配，接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上只多一行 `UseFeature`：
 
 ```csharp
 using XiHan.Framework.Workflow.InMemory;

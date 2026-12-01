@@ -38,10 +38,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Caching.Abstractions --prerelease
+dotnet add package XiHan.Framework.Caching.Abstractions
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，服务由 Provider 的特性注册。
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。本包没有特性入口，服务由 Provider 的特性注册。
 
 ## 配置
 
@@ -157,5 +157,5 @@ public sealed class OneShotGate(ICacheStore store)
 
 - [缓存与分布式锁](/caching/basics)
 - [Caching.InMemory](./caching-inmemory)、[Caching.Redis](./caching-redis)、[Caching.Hybrid](./caching-hybrid)、[Caching.Remote](./caching-remote)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0006《缓存、分布式锁、幂等与限流》；ADR-0012、ADR-0055、ADR-0058、ADR-0229、ADR-0361、ADR-0369

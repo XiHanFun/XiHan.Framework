@@ -21,18 +21,18 @@ dotnet --version
 
 输出以 `10.` 开头即可。
 
-## 框架处于预览阶段
+## 版本与稳定性
 
-当前所有包都是预览版，版本号带 `-preview.N` 后缀，安装时要带 `--prerelease`。公开面多数标为 `Preview` 或 `Experimental`，正式版前仍可能调整。正式版发布后，去掉 `--prerelease` 即可。
+5.0.0 起是正式版，安装不用带 `--prerelease`。公开类型都带稳定性标记：`Stable` 在 5.x 内不破坏；多数公开面仍标为 `Preview` 或 `Experimental`，可能在小版本里调整，每次变更都在[更新日志](/changelog)给出迁移方式。
 
 ## 方式一：从 NuGet 安装
 
 适合只使用框架、不改框架源码的场景，也是推荐方式。一个最小的 Web 应用需要三个包：
 
 ```bash
-dotnet add package XiHan.Framework.Profiles.Minimal --prerelease
-dotnet add package XiHan.Framework.Protocols.Http --prerelease
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Profiles.Minimal
+dotnet add package XiHan.Framework.Protocols.Http
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
 | 包 | 作用 |
@@ -107,7 +107,7 @@ dotnet add package XiHan.Framework.Kernel.Generators --prerelease
 `xihan` 是一个 .NET 工具，用来转发应用的自省命令、生成部署产物、以 stdio 提供框架知识库给 AI 编码助手。按需安装：
 
 ```bash
-dotnet tool install --global XiHan.Framework.Cli --prerelease
+dotnet tool install --global XiHan.Framework.Cli
 ```
 
 用法见 [xihan 工具](/agents/cli)。
@@ -116,7 +116,7 @@ dotnet tool install --global XiHan.Framework.Cli --prerelease
 
 ### 还原时报找不到包
 
-预览包只在带 `--prerelease` 时可见。手写 `PackageReference` 时版本号要写完整的预览版本，不能只写大版本。
+确认包源里有 nuget.org。候选版与预览版（`-rc.N`、`-preview.N`）只在带 `--prerelease` 时可见；手写 `PackageReference` 时版本号写完整，不能只写大版本。
 
 ### `dotnet test` 报不认识 `--solution`
 

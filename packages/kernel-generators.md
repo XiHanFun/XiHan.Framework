@@ -55,10 +55,10 @@ Schema 的生成规则：
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Kernel.Generators --prerelease
+dotnet add package XiHan.Framework.Kernel.Generators
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。在框架仓库里以项目引用的分析器形式使用（`samples/SimpleApp` 就这样引用）：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在框架仓库里以项目引用的分析器形式使用（`samples/SimpleApp` 就这样引用）：
 
 ```xml
 <ProjectReference Include="../../src/XiHan.Framework.Kernel.Generators/XiHan.Framework.Kernel.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />

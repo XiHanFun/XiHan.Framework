@@ -28,10 +28,10 @@
 ## 安装与启用
 
 ```bash
-dotnet add package XiHan.Framework.Auditing.InMemory --prerelease
+dotnet add package XiHan.Framework.Auditing.InMemory
 ```
 
-当前是预览版，安装要带 `--prerelease`；从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包；用其他组合时：
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。`Profiles.Full` 已包含本包；用其他组合时：
 
 ```csharp
 using XiHan.Framework.Auditing.InMemory;

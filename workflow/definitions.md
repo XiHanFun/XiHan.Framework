@@ -55,7 +55,7 @@
 两个实现二选一：默认的 [Workflow.InMemory](/packages/workflow-inmemory)（`Profiles.Full` 已包含）适合单实例、开发与测试，重启后实例丢失；[Workflow.Database](/packages/workflow-database) 把状态放在应用的关系库里（`persistence.relational@1`），适合多实例与需要持久化的部署。存储、事务、实例锁与轮询的逐项对比见[存储与实例锁](/workflow/activities#存储与实例锁)。
 
 ```bash
-dotnet add package XiHan.Framework.Workflow.InMemory --prerelease
+dotnet add package XiHan.Framework.Workflow.InMemory
 ```
 
 接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，特性链上只多一行 `UseFeature`：

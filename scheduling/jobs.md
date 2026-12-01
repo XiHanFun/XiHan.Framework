@@ -35,7 +35,7 @@
 我们写一个每天凌晨三点运行的清理作业。两步：实现 `IJob`；用 `AddJob<TJob>(name, schedule)` 登记并装配 `InMemorySchedulingFeature`。
 
 ```bash
-dotnet add package XiHan.Framework.Scheduling.InMemory --prerelease
+dotnet add package XiHan.Framework.Scheduling.InMemory
 ```
 
 接在[第一个应用](/getting-started/first-app)的 `Program.cs` 上，只多两处：`builder.Build()` 之前登记作业，特性链上多一行 `UseFeature`。
