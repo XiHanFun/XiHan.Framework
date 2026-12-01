@@ -10,7 +10,12 @@
 
 ## 名字的由来
 
-曦，是清晨的第一缕光；寒，是冬日的清冷。我把这两个字放在一起给框架命名，是想让它像冬天的早晨：清冷、克制、不喧哗，但光一出来，一整天的工作就能看得清楚。框架、视图组件、基础应用和四款设计器共用「曦寒」这个前缀，组织叫曦寒懿（XiHanFun），寓意这一整套东西是一个有完整生态的家族，而不是零散的仓库。
+> 碧落降恩承淑颜，共挚崎缘挽曦寒。
+> 迁般故事终成忆，谨此葳蕤换思短。
+
+曦寒（XiHan），名字便源于此。它承载着一段珍藏于心的故事，也寄托着一份未曾改变的初心。无论项目如何成长、未来扩展成怎样的生态，它始终都会叫做 XiHan。
+
+框架、视图组件、基础应用和四款设计器都以「曦寒」为名，社区叫曦寒懿（XiHanFun）。完整的介绍见组织门户的[项目简介](https://docs.xihanfun.com/cosmos/guide)。
 
 ## 文档地址
 
@@ -33,6 +38,11 @@
 | NuGet | [XiHanFun](https://www.nuget.org/profiles/XiHanFun) |
 | 规范 | [XiHanFun/framework-spec](https://github.com/XiHanFun/framework-spec) |
 | Go SDK | [XiHanFun/framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) |
+| TypeScript SDK | [XiHanFun/framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) |
+| Rust SDK | [XiHanFun/framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) |
+| Java SDK | [XiHanFun/framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) |
+| Python SDK | [XiHanFun/framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) |
+| PHP SDK | [XiHanFun/framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) |
 
 ## 框架包
 

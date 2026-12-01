@@ -49,6 +49,11 @@ XiHan Framework 与整个曦寒懿生态自发布以来一直采用 MIT 协议�
 | 打印、流程、表单、报表设计器 | 四款可嵌入的设计器 | [组织门户](https://docs.xihanfun.com) |
 | framework-spec | XiHan Spec：RFC、术语表、一致性向量与黑盒运行器 | [GitHub](https://github.com/XiHanFun/framework-spec) |
 | framework-sdk-go | Go SDK，用于编写进程外插件与远程 Provider | [GitHub](https://github.com/XiHanFun/framework-sdk-go) |
+| framework-sdk-typescript | TypeScript SDK（npm `xihan-framework`），用于编写进程外插件 | [GitHub](https://github.com/XiHanFun/framework-sdk-typescript) |
+| framework-sdk-rust | Rust SDK（crate `xihan-framework`），用于编写进程外插件 | [GitHub](https://github.com/XiHanFun/framework-sdk-rust) |
+| framework-sdk-java | Java SDK（`com.xihanfun:xihan-framework`），用于编写进程外插件 | [GitHub](https://github.com/XiHanFun/framework-sdk-java) |
+| framework-sdk-python | Python SDK（`xihan-framework`），用于编写进程外插件 | [GitHub](https://github.com/XiHanFun/framework-sdk-python) |
+| framework-sdk-php | PHP SDK（`xihanfun/xihan-framework`），用于编写进程外插件 | [GitHub](https://github.com/XiHanFun/framework-sdk-php) |
 
 ## 下一步
 
