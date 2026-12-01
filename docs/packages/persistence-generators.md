@@ -113,5 +113,5 @@ var count = await db.Set<Order>().Where(OrderFilters.ActiveFor("acme").Criteria)
 - [领域模型](/persistence/domain)
 - [Persistence.Abstractions](./persistence-abstractions)
 - [Persistence.EntityFrameworkCore](./persistence-entityframeworkcore)
-- [Kernel.Generators 操作生成器](./kernel-generators)
+- [Kernel.Generators](./kernel-generators)
 - 规范：RFC-0005《领域协议与持久化》的「实体登记」一节

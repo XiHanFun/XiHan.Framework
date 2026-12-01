@@ -243,4 +243,4 @@ public sealed class InvocationTelemetryTests
 ## 相关
 
 - [测试与一致性套件](/testing/basics)
-- [Conformance 一致性套件](./conformance)、[Kernel](./kernel)
+- [Conformance](./conformance)、[Kernel](./kernel)

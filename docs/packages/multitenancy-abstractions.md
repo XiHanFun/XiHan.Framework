@@ -166,5 +166,5 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 - [多租户](/multi-tenancy/resolution)
 - [MultiTenancy.InMemory](./multitenancy-inmemory)
 - [MultiTenancy.Database](./multitenancy-database)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0007《多租户》；ADR-0018、ADR-0057、ADR-0229

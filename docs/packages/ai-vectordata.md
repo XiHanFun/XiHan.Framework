@@ -131,5 +131,5 @@ public sealed class HandbookSearch(IKnowledgeIngestor ingestor, IKnowledgeRetrie
 - [AI](/ai/tools)
 - [AI.Abstractions](./ai-abstractions)
 - [AI.OpenAI](./ai-openai)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0022《AI：聊天、嵌入、工具与知识》

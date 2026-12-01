@@ -173,5 +173,5 @@ if (secret.TryGetValue(out var value))
 
 - [配置与选项](/configuration/options)
 - [Configuration.Nacos](./configuration-nacos)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0014《远程配置与密钥》

@@ -121,5 +121,5 @@ public sealed class CancelOrder : IOperation<CancelOrderRequest, CancelOrderResp
 - [审计](/common/auditing)
 - [Auditing.InMemory](./auditing-inmemory)
 - [Auditing.Database](./auditing-database)
-- [Kernel 内核](./kernel)
+- [Kernel](./kernel)
 - 规范：RFC-0015《审计》

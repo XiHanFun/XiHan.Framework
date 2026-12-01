@@ -151,5 +151,5 @@ public sealed class TracingTests
 - [可观测性](/common/observability#导出到-opentelemetry)
 - [Observability.Abstractions](./observability-abstractions)
 - [Observability.Host](./observability-host)
-- [Kernel 内核](./kernel)
+- [Kernel](./kernel)
 - 规范：RFC-0023《可观测性：导出与运行信息》

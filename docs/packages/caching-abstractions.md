@@ -155,5 +155,5 @@ public sealed class OneShotGate(ICacheStore store)
 
 - [缓存与分布式锁](/caching/basics)
 - [Caching.InMemory](./caching-inmemory)、[Caching.Redis](./caching-redis)、[Caching.Hybrid](./caching-hybrid)、[Caching.Remote](./caching-remote)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0006《缓存、分布式锁、幂等与限流》；ADR-0012、ADR-0055、ADR-0058、ADR-0229、ADR-0361、ADR-0369

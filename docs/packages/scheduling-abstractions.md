@@ -225,5 +225,5 @@ public sealed class ExportRunner(IJobScheduler scheduler)
 - [Scheduling.Database](./scheduling-database)
 - [Scheduling.Kubernetes](./scheduling-kubernetes)
 - [Workflow.Abstractions](./workflow-abstractions)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0013《调度与领导选举》；ADR-0020、ADR-0053、ADR-0060

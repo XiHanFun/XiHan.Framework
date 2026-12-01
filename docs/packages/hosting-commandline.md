@@ -87,5 +87,5 @@ XIHAN_AUTHORIZATION="ApiKey dev-alice-key" dotnet run --project framework/sample
 
 - [命令行宿主](/protocols/command-line)、[操作契约](/web/operations)
 - [Protocols.Mcp](./protocols-mcp)：`mcp` 命令
-- [Hosting.AspNetCore](./hosting-aspnetcore)、[Cli 命令行工具](./cli)
+- [Hosting.AspNetCore](./hosting-aspnetcore)、[Cli](./cli)
 - 规范：`spec/protocol/commandline.md`《命令行载体》、RFC-0011《操作契约与 XGI》

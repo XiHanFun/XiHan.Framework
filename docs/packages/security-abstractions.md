@@ -197,6 +197,6 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 - [授权](/security/authorization)
 - [Security.InMemory](./security-inmemory)
 - [Security.Database](./security-database)
-- [Kernel 内核](./kernel)
-- [Conformance 一致性套件](./conformance)
+- [Kernel](./kernel)
+- [Conformance](./conformance)
 - 规范：RFC-0008《认证与授权》；ADR-0039、ADR-0042、ADR-0045、ADR-0046、ADR-0047

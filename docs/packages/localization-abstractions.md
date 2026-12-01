@@ -155,5 +155,5 @@ var chain = options.FallbackChain("zh-HK");          // zh-HK, zh-CN, zh-TW, en-
 - [国际化](/common/localization)
 - [Localization.InMemory](./localization-inmemory)
 - [Localization.Database](./localization-database)
-- [Primitives 原语层](./primitives)
+- [Primitives](./primitives)
 - 规范：RFC-0010《本地化》

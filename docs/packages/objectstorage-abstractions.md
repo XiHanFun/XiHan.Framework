@@ -189,5 +189,5 @@ HTTP 宿主按错误码的类别段映射状态码，见[结果与错误处理](
 - [ObjectStorage.FileSystem](./objectstorage-filesystem)
 - [ObjectStorage.S3](./objectstorage-s3)
 - [Hosting.AspNetCore](./hosting-aspnetcore)
-- [Conformance 一致性套件](./conformance)
+- [Conformance](./conformance)
 - 规范：RFC-0012《对象存储》、ADR-0049、ADR-0050、ADR-0266
