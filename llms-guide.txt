@@ -1048,10 +1048,10 @@ XiHan.Framework 引用到 `framework/spec`，各语言 SDK 引用到 `spec`。`p
 | 数据驱动向量 | `conformance/vectors/` | JSON 文件，按主题分目录（`primitives/`、`manifest/`、`context/`、`pipeline/`、`operations/`、`caching/`、`plugin/`、`security/`、`provider/`，以及各子系统的目录）：`Result` 与 `Error` 编码、清单校验、版本解析、管道排序、上下文传播、包 ID 与能力 ID 文法、操作 ID 的文法与 128 个字符的上限（`primitives/operation-ids.json`）、HTTP 载体从请求头读出的截止时间（`context/http-deadline.json`）、缓存键与键前缀必须接受与必须拒绝的样例（`caching/cache-keys.json`，含孤立与成对的代理项）、已登记 Baggage 键的值能否进入调用上下文（`primitives/baggage-keys.json` 的 `values`，以码元写出的孤立与成对代理项另放在 `acceptableUtf16` 与 `unacceptableUtf16`）、统一资源名的文法（`security/resource-names.json`，ID 段不含 `/`、空白、控制字符与孤立的代理项），以及插件的握手行、回调端点、截止时间、回调状态的映射、错误的读入、下发给插件的绑定（`plugin/binding-properties.json`：属性的文法与上限，按清单的 `required` 与类型核对，绑定目录的文件大小与条目数上限，整个 `Configure` 请求 2097152 字节的两侧）、插件发布的信封的 `time`（`plugin/envelope-times.json`，档 `host` 与 `plugin`：宿主读得出与必须拒绝的写法、宿主写给插件的写法，前两类对 SDK 的读入同样适用）与 SDK 一侧读写的信封 `time`（`plugin/sdk-envelope-times.json`，档 `plugin`：按纳秒、100 纳秒、微秒、毫秒四种时间类型精度各给写出的文本与读出的时刻，另有必须读不出的文本；期望值由一致性模块的规则算出，100 纳秒一列另由 .NET 核对），以及写进插件协议的 `Error` 文案按最大子部分换成 U+FFFD（`plugin/error-text-writing.json`，档 `plugin`：UTF-16 码元、码点、字节三组输入，各语言回放与自己存放字符串的方式相同的那一组；期望值由 .NET 算出，Python 的标准库与一致性模块的规则函数核对） | 各语言 SDK 的单元测试直接读取这些文件；Go 可以 `go get github.com/xihanfun/framework-spec/conformance` 后经内嵌的 `conformance.Vectors` 读取 |
 | 黑盒运行器 | `conformance/cmd/xihan-conformance` | 语言中立，以宿主身份启动任意语言写的进程外插件；运行器本身用 Go 写成 | 插件作者、远程 Provider 作者 |
 
-安装运行器：
+安装运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)。不要写 `@latest`：Go 取提供这个包的最长模块路径，会装到已停用的子目录模块 `…/conformance` 的旧版本。
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 ```
 
 | 命令 | 作用 |
@@ -1071,7 +1071,7 @@ JSON 字符串写不出孤立的代理项（转义出的孤立代理项，System
 
 ## 规范的版本
 
-规范以独立的语义化版本 `vX.Y.Z` 打标签，与框架的版本线分开（RFC-0024）；Go 的一致性模块在同一提交另打 `conformance/vX.Y.Z`：
+规范以独立的语义化版本 `vX.Y.Z` 打标签，与框架的版本线分开（RFC-0024）；Go 的一致性模块是规范仓库根的模块 `github.com/xihanfun/framework-spec`，随同一个标签发布（`v1.0.1` 起，ADR-0372）：
 
 - PATCH 不改规范性内容。
 - MINOR 只增，或把以前不作规定的行为写死，但不能让按较早 MINOR 实现的对端互通失败。
@@ -1086,14 +1086,14 @@ JSON 字符串写不出孤立的代理项（转义出的孤立代理项，System
 | 语言 | 包名 | 仓库 | 认领的档 | 成熟度 |
 | --- | --- | --- | --- | --- |
 | .NET | `XiHan.Framework.*` | [XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework) | `plugin` 之外的全部档：`core`、`host`、`wasm`、全部子系统档、`provider:caching.distributed@1`（适配器） | Reference |
-| [Go](/sdks/go) | `github.com/xihanfun/framework-sdk-go` | [framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) | `core`、`plugin`、`provider:caching.distributed@1`（插件） | Experimental |
-| [TypeScript](/sdks/typescript) | npm `xihan-framework` | [framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) | `core`、`plugin` | Experimental |
-| [Rust](/sdks/rust) | crate `xihan-framework` | [framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) | `core`、`plugin` | Experimental |
-| [Java](/sdks/java) | `com.xihanfun:xihan-framework` | [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | `core`、`plugin` | Experimental |
-| [Python](/sdks/python) | `xihan-framework` | [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | `core`、`plugin` | Experimental |
-| [PHP](/sdks/php) | `xihanfun/xihan-framework` | [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | `core`、`plugin` | Experimental |
+| [Go](/sdks/go) | `github.com/xihanfun/framework-sdk-go` | [framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) | `core`、`plugin`、`provider:caching.distributed@1`（插件） | Stable |
+| [TypeScript](/sdks/typescript) | npm `xihan-framework` | [framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) | `core`、`plugin` | Stable |
+| [Rust](/sdks/rust) | crate `xihan-framework` | [framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) | `core`、`plugin` | Stable |
+| [Java](/sdks/java) | `com.xihanfun:xihan-framework` | [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | `core`、`plugin` | Stable |
+| [Python](/sdks/python) | `xihan-framework` | [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | `core`、`plugin` | Stable |
+| [PHP](/sdks/php) | `xihanfun/xihan-framework` | [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | `core`、`plugin` | Stable |
 
-七个实现在认领的档里都没有缺口。六个 SDK 都提供原语、清单、调用上下文、管道、操作契约与进程外插件运行时，Go 还用于远程 Provider；它们都已有钉在规范 rc 标签上的预发布版，还是 Experimental：Stable 要求钉在规范正式版标签上的发布版。
+七个实现在认领的档里都没有缺口。六个 SDK 都提供原语、清单、调用上下文、管道、操作契约与进程外插件运行时，Go 还用于远程 Provider；它们都已发布钉在规范正式版标签上的正式版，成熟度是 Stable。
 
 成熟度按认领的档判定（RFC-0024）：
 
@@ -16763,12 +16763,12 @@ func main() {
 }
 ```
 
-第三步，构建并把清单放进产物目录，再用规范仓库的黑盒运行器验证协议一致性（[一致性套件与门禁](/testing/conformance)）：
+第三步，构建并把清单放进产物目录，再用规范仓库的黑盒运行器验证协议一致性（[一致性套件与门禁](/testing/conformance)），`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)：
 
 ```bash
 go build -o bin/echo .
 cp xihan.manifest.json bin/
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 ```
 
@@ -17380,10 +17380,10 @@ wasmtime 处理陷阱时改写线程上下文，与 Windows 用户态影子栈�
 go get github.com/xihanfun/framework-sdk-go
 ```
 
-需要的 Go 版本见 SDK 仓库的 [`go.mod`](https://github.com/XiHanFun/framework-sdk-go/blob/main/go.mod)。验证插件用的黑盒运行器在规范仓库：
+需要的 Go 版本见 SDK 仓库的 [`go.mod`](https://github.com/XiHanFun/framework-sdk-go/blob/main/go.mod)。验证插件用的黑盒运行器在规范仓库，`<规范标签>` 换成 `go.mod` 里规范模块的版本（不要写 `@latest`，它会解析到已停用的子目录模块的旧版本）：
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 ```
 
 ## 模块
@@ -17582,7 +17582,7 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 
 ## 设计取舍
 
-- 依赖：`google.golang.org/grpc` 与 `google.golang.org/protobuf`（插件协议），`github.com/Microsoft/go-winio`（Windows 命名管道），规范的一致性模块 `github.com/xihanfun/framework-spec/conformance`（文法与映射表）。协议代码 `plugin/v1` 生成后提交，使用者不需要 buf。
+- 依赖：`google.golang.org/grpc` 与 `google.golang.org/protobuf`（插件协议），`github.com/Microsoft/go-winio`（Windows 命名管道），规范仓库根的模块 `github.com/xihanfun/framework-spec`（一致性包 `…/conformance` 里的文法与映射表，ADR-0372）。协议代码 `plugin/v1` 生成后提交，使用者不需要 buf。
 - 同步的处理器：处理器、中间件与生命周期回调都是普通函数，在调用方的 goroutine 里执行，SDK 不另起 goroutine 放弃它们；取消只是通知。
 - 编程错误 panic、配置与运行期的失败返回值：登记冲突这类错误与 `http.ServeMux` 一样当场 panic，可恢复失败走 `Result`，读清单、建调用器这类可能失败的步骤返回 `error`。
 - 不用 `encoding/json` 读线上文本：它的宽松读法与规范不符（见[与宿主共用的行为](#与宿主共用的行为)）。
@@ -17592,8 +17592,8 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 - 现状：原语、清单、调用上下文、管道、操作、进程外插件运行时与远程缓存 Provider 的插件侧可用，示例 `examples/echo` 与 `examples/cache` 通过规范黑盒运行器的用例：`examples/echo` 的 `events.list` 回显处理器拿到的信封（`envelopes`，没有 `dataschema` 的写 `null`），以 `--envelopes events.list` 跑，`event-envelope` 通过（ADR-0327）；`examples/cache` 没有订阅与回显操作，`event` 与 `event-envelope` 按规则跳过。
 - 认领的档（RFC-0024）：`core`、`plugin` 与 `provider:caching.distributed@1`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
-- 钉的规范版本：SDK 仓库的 `spec/` 子模块与 `go.mod` 里的一致性模块，两者是同一个规范提交。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 钉的规范版本：SDK 仓库的 `spec/` 子模块与 `go.mod` 里的规范模块，两者是同一个规范提交。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 范围外：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）与 Wasm 载体。
 - 怎样验证：各包的测试经一致性模块读取内嵌的向量并回放，仓库根的 [`vectors_test.go`](https://github.com/XiHanFun/framework-sdk-go/blob/main/vectors_test.go) 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；两个示例的测试构建插件，用 `go.mod` 里同一版本的 `xihan-conformance` 跑全部用例。CI 在 Linux 与 Windows 上都跑。用 Go 实现的分布式缓存另经远程 Provider 适配器通过 .NET 的缓存一致性套件（`framework/samples/CacheGoPlugin`）。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的纳秒一列（ADR-0310）。作者给的时刻经 `ToProtoEnvelope` 写出的文本与 `text.nanoseconds` 逐字相同，宿主写来的文本经 `FromProtoEnvelope` 读出的时刻与 `utc.nanoseconds` 相等，`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`time.Time` 是纳秒精度，不截断，没有跳过的用例。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -17603,8 +17603,9 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
+- 依赖由子目录模块 `github.com/xihanfun/framework-spec/conformance` 换成规范仓库根的模块 `github.com/xihanfun/framework-spec`（ADR-0372）→ 升级后执行 `go mod edit -droprequire github.com/xihanfun/framework-spec/conformance` 再 `go mod tidy`。`go.mod` 里留着旧模块时，Go 先从它解析 `…/conformance/rules`，SDK 会按旧版本的规范规则编译，不报错。
 - 线上编码遇到不是合法 JSON 数字的 `json.Number`（含带空白的 `" 1"`）报错，不再原样写出或写成 `0` → 放进 `Result` 的值与错误细节之前保证它是数字文本。
 - `errors.Is` / `errors.As` 沿 `Error.Inner` 往里匹配 → 只想比较最外层错误码的地方改为直接比较 `Code`。
 - `Maybe` 作模板参数或进日志时的文本由 `{值 true}` 变为 `Some(值)` / `None` → 匹配旧文本的地方改掉。
@@ -17639,7 +17640,7 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 
 ## 安装
 
-需要 JDK 21+。Maven 坐标 `com.xihanfun:xihan-framework`，发布在 Maven Central；目前只有预发布版，`${xihan-framework.version}` 换成 [Releases](https://github.com/XiHanFun/framework-sdk-java/releases) 里的版本（不带 `v`）：
+需要 JDK 21+。Maven 坐标 `com.xihanfun:xihan-framework`，发布在 Maven Central；`${xihan-framework.version}` 换成 [Releases](https://github.com/XiHanFun/framework-sdk-java/releases) 里的最新版本（不带 `v`）：
 
 ```xml
 <dependency>
@@ -17838,7 +17839,7 @@ Java 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
 - 怎样验证：测试直接读取 `spec/conformance/vectors`，期望值逐字相等；`VectorCoverageTest` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；`EchoConformanceTest` 用 submodule 里的黑盒运行器跑示例插件的全部用例。CI 在 Linux 与 Windows 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的纳秒一列（ADR-0310）。写出的文本与 `text.nanoseconds` 逐字相同，读出的时刻与 `utc.nanoseconds` 相等，`unreadable` 的每一条投递都以 `INVALID_ARGUMENT` 拒绝。`Instant` 是纳秒精度，不截断，没有跳过的用例。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -17847,7 +17848,7 @@ Java 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - 弃用 `Context.cancellation()`（旧名仍可用）→ 改用 `Context.cancellationError()`。
 - 弃用 `Host.INVOKE_PERMISSION` / `Host.PUBLISH_PERMISSION`（旧名仍可用）→ 改用 `Host.PERMISSION_INVOKE` / `Host.PERMISSION_PUBLISH`。
@@ -17886,10 +17887,10 @@ Java 的写法与差异：
 ## 安装
 
 ```bash
-composer require xihanfun/xihan-framework:<版本>
+composer require xihanfun/xihan-framework
 ```
 
-要求 PHP 8.3+，运行时只依赖 PHP 核心与 `ext-json`。插件运行时另需可选依赖（见[写一个插件](#写一个插件)）。目前只有预发布版，Composer 默认只装稳定版，要写明版本号：`<版本>` 换成 [Releases](https://github.com/XiHanFun/framework-sdk-php/releases) 里的版本（不带 `v`）。
+要求 PHP 8.3+，运行时只依赖 PHP 核心与 `ext-json`。插件运行时另需可选依赖（见[写一个插件](#写一个插件)）。版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-php/releases)。
 
 ## 模块
 
@@ -17988,7 +17989,7 @@ echo json_encode($response->outcome), ' ', $response->payload; // {"ok":true} {"
 这一节是插件一侧用 PHP 的写法；宿主怎样发现、启动与降级插件，见[进程外插件](/plugins/out-of-process)。插件运行时的依赖是可选的，用到时再装：
 
 ```bash
-composer require xihanfun/xihan-framework:<版本> amphp/socket amphp/http google/protobuf
+composer require xihanfun/xihan-framework amphp/socket amphp/http google/protobuf
 ```
 
 缺依赖时 `Runtime::serve()` 拒绝启动：在 stderr 记一条 `error` 日志（写明要装的包），返回非零的退出码。入口脚本：
@@ -18108,7 +18109,7 @@ PHP 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）；管道运行期的成组登记与按归属撤回是宿主能力，不提供。
 - 怎样验证：测试直接回放 `spec/conformance/vectors`；[`tests/VectorCoverageTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/VectorCoverageTest.php) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；`tests/Plugin/ConformanceTest.php` 用黑盒运行器对示例插件跑全部用例，要求全部通过、没有跳过。CI 在 ubuntu 与 windows 上都跑，并核对插件协议的生成代码与 `plugin.proto` 一致。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的微秒一列（ADR-0310）。写出的文本与 `text.microseconds` 逐字相同，读出的时刻与 `utc.microseconds` 相等（比微秒更细的小数截断），`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -18117,7 +18118,7 @@ PHP 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - 内核错误码集中到 `Primitives\KernelErrors`，`Context`、`PipelineBuilder`、`Manifest` 与 `OperationErrors` 上的错误码常量（如 `Context::ERROR_CODE_CANCELLED`、`OperationErrors::NOT_FOUND`）弃用，旧名仍可用 → 改用 `KernelErrors::*`。
 - `Context` 与 `OperationErrors` 上的消息键常量（`MESSAGE_*`）弃用，旧名仍可用 → 改用 `KernelMessages::*`。
@@ -18150,12 +18151,12 @@ PHP 的写法与差异：
 ## 安装
 
 ```bash
-pip install "xihan-framework==<版本>"
+pip install xihan-framework
 ```
 
 导入名是 `xihan_framework`。核心五块运行时零依赖；写进程外插件要装 extra `plugin`（见[写一个插件](#写一个插件)）。
 
-目前只有预发布版，要写明版本号：`<版本>` 换成 PyPI 上的版本，按 PEP 440 写（标签的 `-rc.N` 写作 `rcN`），版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-python/releases)；不写版本会装到 PyPI 上占名用的旧版本。
+版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-python/releases)。
 
 ## 模块
 
@@ -18238,7 +18239,7 @@ asyncio.run(main())
 这一节是插件一侧用 Python 的写法；宿主怎样发现、启动与降级插件，见[进程外插件](/plugins/out-of-process)。
 
 ```bash
-pip install "xihan-framework[plugin]==<版本>"
+pip install "xihan-framework[plugin]"
 ```
 
 grpcio 与 protobuf 只在 extra `plugin` 里，核心五块不依赖它们；没有装就导入 `xihan_framework.plugin` 时，错误里给出这条安装命令。
@@ -18381,7 +18382,7 @@ Python 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
 - 怎样验证：单元测试直接读取 `spec/conformance/vectors/` 下的向量回放；`tests/test_vectors.py` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；示例插件 echo 由规范的黑盒运行器跑全部用例。CI 在 Linux 与 Windows 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的微秒一列（ADR-0310）。写出的文本与 `text.microseconds` 逐字相同，读出的时刻与 `utc.microseconds` 相等（比微秒更细的小数截断），`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -18390,7 +18391,7 @@ Python 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - `Contract` 的 `expose` 在构造时校验并存成 `operation.Expose` 成员：五个协议之外的名字、单个字符串都抛 `FrameworkError`，原先不校验 → 写成元组 `(Expose.HTTP,)`，去掉不认识的名字；`EXPOSE_*` 常量照常可用。
 - 区域名按 RFC-0010 校验并归一：`set_default_messages` 与 `Catalog` 遇到不合文法的区域名、只差大小写的两个区域名抛 `FrameworkError`，原先接受 → 区域名写成 `zh-CN` 这样的 BCP 47 形式。
@@ -18428,18 +18429,18 @@ Python 的写法与差异：
 ## 安装
 
 ```bash
-cargo add xihan-framework@<版本>
+cargo add xihan-framework
 ```
 
 写插件时打开 feature `plugin`：
 
 ```bash
-cargo add xihan-framework@<版本> --features plugin
+cargo add xihan-framework --features plugin
 ```
 
 `plugin` 模块是可选的：它带来 tonic、prost 与 tokio，不打开这个 feature 时这些依赖都不进来，其余模块也不依赖任何异步运行时。最低 Rust 版本见仓库 `Cargo.toml` 的 `rust-version`。
 
-目前只有预发布版，要写明版本号：`<版本>` 换成 [Releases](https://github.com/XiHanFun/framework-sdk-rust/releases) 里的版本（不带 `v`）；不写版本会装到 crates.io 上占名用的旧版本。
+版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-rust/releases)。
 
 ## 模块
 
@@ -18524,7 +18525,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 这一节是插件一侧用 Rust 的写法；宿主怎样发现、启动与降级插件，见[进程外插件](/plugins/out-of-process)。
 
 ```bash
-cargo add xihan-framework@<版本> --features plugin
+cargo add xihan-framework --features plugin
 cargo add tokio --features macros,rt
 cargo add serde --features derive
 ```
@@ -18693,7 +18694,7 @@ RFC-0010「模板」。模板参数与错误细节是 `serde_json::Value`：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的规范标签。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供（不在认领的档里）：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 插件（RFC-0018，见 [Wasm 插件](/plugins/wasm)）与远程 Provider 的操作集（RFC-0019，首个是 `caching.distributed@1`）。
 - 怎样验证：测试直接读取 `spec/conformance/vectors/`；[`tests/conformance_vectors.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/conformance_vectors.rs) 按档表核对认领的档要求的每个向量要么被回放、要么列为缺口；[`tests/plugin_conformance.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/plugin_conformance.rs) 构建示例 echo，用黑盒运行器跑全部用例。CI 在 ubuntu 与 windows 上跑这些测试，另以最低 Rust 版本编译库、测试与示例。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 里本平台 `SystemTime` 精度的一列（ADR-0310）：Windows 取 `hundredNanoseconds`，其余平台取 `nanoseconds`。写出的文本与 `text` 逐字相同，读出的时刻与 `utc` 相等，`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。Windows 的 `SystemTime` 从 1601 年起，表示不了更早的时刻：换算成 UTC 早于 1601 年的两条写出用例（0001 年）跳过，读入里「最早的时刻之后 100 纳秒」按读不出核对，投递以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -18702,7 +18703,7 @@ RFC-0010「模板」。模板参数与错误细节是 `serde_json::Value`：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - `plugin::Network`、`Level`、`SubscriptionMode`、`HealthStatus` 与 `manifest::Kind` 加了 `#[non_exhaustive]` → crate 外穷尽的 `match` 加上通配分支。
 - `manifest::Kind` / `Role` / `Isolation` 的 serde 只按字符串读写，不再接受 `{"plugin":null}` 这种写法 → 自己用 serde 存这些枚举的数据改成字符串。
@@ -18736,7 +18737,7 @@ pnpm add xihan-framework
 pnpm add @grpc/grpc-js @bufbuild/protobuf   # 只在写插件时需要
 ```
 
-目前只有预发布版，正式版之前公开 API 还可能调整；版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-typescript/releases)。需要的 Node 版本见 `package.json` 的 `engines`。
+版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-typescript/releases)。需要的 Node 版本见 `package.json` 的 `engines`。
 
 ## 模块
 
@@ -18930,7 +18931,7 @@ TypeScript 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
 - 怎样验证：[`test/conformance-vectors.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/conformance-vectors.test.ts) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；[`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 用黑盒运行器跑示例插件 echo。CI 在 Windows 与 Linux 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的毫秒一列（ADR-0310）。写出的文本与 `text.milliseconds` 逐字相同；读出的时刻与 `utc.milliseconds` 相等，纪元之前的时刻向下截到毫秒；`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -18939,7 +18940,7 @@ TypeScript 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - `PluginHooks.configure` 与 `start` 多了参数 `{ signal }` → 自己调用钩子的代码（包装钩子的装饰器）把这个参数转交下去。
 - `OperationHandler` 与 `EventHandler` 的返回类型放宽为 `Result` 或 `Promise<Result>` → 自己调用处理器的代码用 `await` 接结果。
@@ -19704,10 +19705,10 @@ public sealed class EchoWasmPluginConformanceTests : WasmPluginConformance
 
 可覆写的成员：`Timeout`（每次协议调用，缺省 15 秒，进程外）、`VerifiesSessionToken`（进程外，缺省为真；只在插件 SDK 还没有发布校验会话令牌的版本时临时关掉）、`ConfigurationJson`（`Configure` 下发的配置节，缺省 `{}`）、`SampleRequests`（没有样例的操作以 `{}` 调用；样例严格编码成 UTF-8，有孤立的代理项即用例以 `InvalidOperationException` 失败）、`ExcludedOperations`（故意崩溃或依赖宿主回调的操作）、`EnvelopeOperation`（进程外，回显交给处理器的信封的操作，以 `{}` 调用、载荷是 `{"envelopes":[{"id":…,"dataSchema":…}]}`，没有的写 `null`；缺省为空，`event-envelope` 那条用例跳过）、`TrapOperation`（Wasm，给出时才跑陷阱后重建用例）。跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`：套件会故意触发陷阱，影子栈强制时整个测试进程 fail-fast（[Wasm 插件](/plugins/wasm)）。
 
-非 .NET 的插件用 Go 运行器，不需要 .NET 环境：
+非 .NET 的插件用 Go 运行器，不需要 .NET 环境；`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，不要写 `@latest`：
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 xihan-conformance plugin --dir ./bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
 xihan-conformance plugin --dir ./bin --json
 xihan-conformance vectors

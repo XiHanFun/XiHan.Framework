@@ -87,10 +87,10 @@ XiHan.Framework 引用到 `framework/spec`，各语言 SDK 引用到 `spec`。`p
 | 数据驱动向量 | `conformance/vectors/` | JSON 文件，按主题分目录（`primitives/`、`manifest/`、`context/`、`pipeline/`、`operations/`、`caching/`、`plugin/`、`security/`、`provider/`，以及各子系统的目录）：`Result` 与 `Error` 编码、清单校验、版本解析、管道排序、上下文传播、包 ID 与能力 ID 文法、操作 ID 的文法与 128 个字符的上限（`primitives/operation-ids.json`）、HTTP 载体从请求头读出的截止时间（`context/http-deadline.json`）、缓存键与键前缀必须接受与必须拒绝的样例（`caching/cache-keys.json`，含孤立与成对的代理项）、已登记 Baggage 键的值能否进入调用上下文（`primitives/baggage-keys.json` 的 `values`，以码元写出的孤立与成对代理项另放在 `acceptableUtf16` 与 `unacceptableUtf16`）、统一资源名的文法（`security/resource-names.json`，ID 段不含 `/`、空白、控制字符与孤立的代理项），以及插件的握手行、回调端点、截止时间、回调状态的映射、错误的读入、下发给插件的绑定（`plugin/binding-properties.json`：属性的文法与上限，按清单的 `required` 与类型核对，绑定目录的文件大小与条目数上限，整个 `Configure` 请求 2097152 字节的两侧）、插件发布的信封的 `time`（`plugin/envelope-times.json`，档 `host` 与 `plugin`：宿主读得出与必须拒绝的写法、宿主写给插件的写法，前两类对 SDK 的读入同样适用）与 SDK 一侧读写的信封 `time`（`plugin/sdk-envelope-times.json`，档 `plugin`：按纳秒、100 纳秒、微秒、毫秒四种时间类型精度各给写出的文本与读出的时刻，另有必须读不出的文本；期望值由一致性模块的规则算出，100 纳秒一列另由 .NET 核对），以及写进插件协议的 `Error` 文案按最大子部分换成 U+FFFD（`plugin/error-text-writing.json`，档 `plugin`：UTF-16 码元、码点、字节三组输入，各语言回放与自己存放字符串的方式相同的那一组；期望值由 .NET 算出，Python 的标准库与一致性模块的规则函数核对） | 各语言 SDK 的单元测试直接读取这些文件；Go 可以 `go get github.com/xihanfun/framework-spec/conformance` 后经内嵌的 `conformance.Vectors` 读取 |
 | 黑盒运行器 | `conformance/cmd/xihan-conformance` | 语言中立，以宿主身份启动任意语言写的进程外插件；运行器本身用 Go 写成 | 插件作者、远程 Provider 作者 |
 
-安装运行器：
+安装运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)。不要写 `@latest`：Go 取提供这个包的最长模块路径，会装到已停用的子目录模块 `…/conformance` 的旧版本。
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 ```
 
 | 命令 | 作用 |
@@ -110,7 +110,7 @@ JSON 字符串写不出孤立的代理项（转义出的孤立代理项，System
 
 ## 规范的版本
 
-规范以独立的语义化版本 `vX.Y.Z` 打标签，与框架的版本线分开（RFC-0024）；Go 的一致性模块在同一提交另打 `conformance/vX.Y.Z`：
+规范以独立的语义化版本 `vX.Y.Z` 打标签，与框架的版本线分开（RFC-0024）；Go 的一致性模块是规范仓库根的模块 `github.com/xihanfun/framework-spec`，随同一个标签发布（`v1.0.1` 起，ADR-0372）：
 
 - PATCH 不改规范性内容。
 - MINOR 只增，或把以前不作规定的行为写死，但不能让按较早 MINOR 实现的对端互通失败。
@@ -125,14 +125,14 @@ JSON 字符串写不出孤立的代理项（转义出的孤立代理项，System
 | 语言 | 包名 | 仓库 | 认领的档 | 成熟度 |
 | --- | --- | --- | --- | --- |
 | .NET | `XiHan.Framework.*` | [XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework) | `plugin` 之外的全部档：`core`、`host`、`wasm`、全部子系统档、`provider:caching.distributed@1`（适配器） | Reference |
-| [Go](/sdks/go) | `github.com/xihanfun/framework-sdk-go` | [framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) | `core`、`plugin`、`provider:caching.distributed@1`（插件） | Experimental |
-| [TypeScript](/sdks/typescript) | npm `xihan-framework` | [framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) | `core`、`plugin` | Experimental |
-| [Rust](/sdks/rust) | crate `xihan-framework` | [framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) | `core`、`plugin` | Experimental |
-| [Java](/sdks/java) | `com.xihanfun:xihan-framework` | [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | `core`、`plugin` | Experimental |
-| [Python](/sdks/python) | `xihan-framework` | [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | `core`、`plugin` | Experimental |
-| [PHP](/sdks/php) | `xihanfun/xihan-framework` | [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | `core`、`plugin` | Experimental |
+| [Go](/sdks/go) | `github.com/xihanfun/framework-sdk-go` | [framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) | `core`、`plugin`、`provider:caching.distributed@1`（插件） | Stable |
+| [TypeScript](/sdks/typescript) | npm `xihan-framework` | [framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) | `core`、`plugin` | Stable |
+| [Rust](/sdks/rust) | crate `xihan-framework` | [framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) | `core`、`plugin` | Stable |
+| [Java](/sdks/java) | `com.xihanfun:xihan-framework` | [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | `core`、`plugin` | Stable |
+| [Python](/sdks/python) | `xihan-framework` | [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | `core`、`plugin` | Stable |
+| [PHP](/sdks/php) | `xihanfun/xihan-framework` | [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | `core`、`plugin` | Stable |
 
-七个实现在认领的档里都没有缺口。六个 SDK 都提供原语、清单、调用上下文、管道、操作契约与进程外插件运行时，Go 还用于远程 Provider；它们都已有钉在规范 rc 标签上的预发布版，还是 Experimental：Stable 要求钉在规范正式版标签上的发布版。
+七个实现在认领的档里都没有缺口。六个 SDK 都提供原语、清单、调用上下文、管道、操作契约与进程外插件运行时，Go 还用于远程 Provider；它们都已发布钉在规范正式版标签上的正式版，成熟度是 Stable。
 
 成熟度按认领的档判定（RFC-0024）：
 

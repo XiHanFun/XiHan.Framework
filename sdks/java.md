@@ -6,7 +6,7 @@
 
 ## 安装
 
-需要 JDK 21+。Maven 坐标 `com.xihanfun:xihan-framework`，发布在 Maven Central；目前只有预发布版，`${xihan-framework.version}` 换成 [Releases](https://github.com/XiHanFun/framework-sdk-java/releases) 里的版本（不带 `v`）：
+需要 JDK 21+。Maven 坐标 `com.xihanfun:xihan-framework`，发布在 Maven Central；`${xihan-framework.version}` 换成 [Releases](https://github.com/XiHanFun/framework-sdk-java/releases) 里的最新版本（不带 `v`）：
 
 ```xml
 <dependency>
@@ -205,7 +205,7 @@ Java 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
 - 怎样验证：测试直接读取 `spec/conformance/vectors`，期望值逐字相等；`VectorCoverageTest` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；`EchoConformanceTest` 用 submodule 里的黑盒运行器跑示例插件的全部用例。CI 在 Linux 与 Windows 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的纳秒一列（ADR-0310）。写出的文本与 `text.nanoseconds` 逐字相同，读出的时刻与 `utc.nanoseconds` 相等，`unreadable` 的每一条投递都以 `INVALID_ARGUMENT` 拒绝。`Instant` 是纳秒精度，不截断，没有跳过的用例。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -214,7 +214,7 @@ Java 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - 弃用 `Context.cancellation()`（旧名仍可用）→ 改用 `Context.cancellationError()`。
 - 弃用 `Host.INVOKE_PERMISSION` / `Host.PUBLISH_PERMISSION`（旧名仍可用）→ 改用 `Host.PERMISSION_INVOKE` / `Host.PERMISSION_PUBLISH`。

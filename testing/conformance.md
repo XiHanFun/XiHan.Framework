@@ -98,10 +98,10 @@ public sealed class EchoWasmPluginConformanceTests : WasmPluginConformance
 
 可覆写的成员：`Timeout`（每次协议调用，缺省 15 秒，进程外）、`VerifiesSessionToken`（进程外，缺省为真；只在插件 SDK 还没有发布校验会话令牌的版本时临时关掉）、`ConfigurationJson`（`Configure` 下发的配置节，缺省 `{}`）、`SampleRequests`（没有样例的操作以 `{}` 调用；样例严格编码成 UTF-8，有孤立的代理项即用例以 `InvalidOperationException` 失败）、`ExcludedOperations`（故意崩溃或依赖宿主回调的操作）、`EnvelopeOperation`（进程外，回显交给处理器的信封的操作，以 `{}` 调用、载荷是 `{"envelopes":[{"id":…,"dataSchema":…}]}`，没有的写 `null`；缺省为空，`event-envelope` 那条用例跳过）、`TrapOperation`（Wasm，给出时才跑陷阱后重建用例）。跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`：套件会故意触发陷阱，影子栈强制时整个测试进程 fail-fast（[Wasm 插件](/plugins/wasm)）。
 
-非 .NET 的插件用 Go 运行器，不需要 .NET 环境：
+非 .NET 的插件用 Go 运行器，不需要 .NET 环境；`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，不要写 `@latest`：
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@latest
+go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
 xihan-conformance plugin --dir ./bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
 xihan-conformance plugin --dir ./bin --json
 xihan-conformance vectors

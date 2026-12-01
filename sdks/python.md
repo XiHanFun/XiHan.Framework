@@ -7,12 +7,12 @@
 ## 安装
 
 ```bash
-pip install "xihan-framework==<版本>"
+pip install xihan-framework
 ```
 
 导入名是 `xihan_framework`。核心五块运行时零依赖；写进程外插件要装 extra `plugin`（见[写一个插件](#写一个插件)）。
 
-目前只有预发布版，要写明版本号：`<版本>` 换成 PyPI 上的版本，按 PEP 440 写（标签的 `-rc.N` 写作 `rcN`），版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-python/releases)；不写版本会装到 PyPI 上占名用的旧版本。
+版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-python/releases)。
 
 ## 模块
 
@@ -95,7 +95,7 @@ asyncio.run(main())
 这一节是插件一侧用 Python 的写法；宿主怎样发现、启动与降级插件，见[进程外插件](/plugins/out-of-process)。
 
 ```bash
-pip install "xihan-framework[plugin]==<版本>"
+pip install "xihan-framework[plugin]"
 ```
 
 grpcio 与 protobuf 只在 extra `plugin` 里，核心五块不依赖它们；没有装就导入 `xihan_framework.plugin` 时，错误里给出这条安装命令。
@@ -238,7 +238,7 @@ Python 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
 - 怎样验证：单元测试直接读取 `spec/conformance/vectors/` 下的向量回放；`tests/test_vectors.py` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；示例插件 echo 由规范的黑盒运行器跑全部用例。CI 在 Linux 与 Windows 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的微秒一列（ADR-0310）。写出的文本与 `text.microseconds` 逐字相同，读出的时刻与 `utc.microseconds` 相等（比微秒更细的小数截断），`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -247,7 +247,7 @@ Python 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - `Contract` 的 `expose` 在构造时校验并存成 `operation.Expose` 成员：五个协议之外的名字、单个字符串都抛 `FrameworkError`，原先不校验 → 写成元组 `(Expose.HTTP,)`，去掉不认识的名字；`EXPOSE_*` 常量照常可用。
 - 区域名按 RFC-0010 校验并归一：`set_default_messages` 与 `Catalog` 遇到不合文法的区域名、只差大小写的两个区域名抛 `FrameworkError`，原先接受 → 区域名写成 `zh-CN` 这样的 BCP 47 形式。

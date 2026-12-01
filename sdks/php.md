@@ -7,10 +7,10 @@
 ## 安装
 
 ```bash
-composer require xihanfun/xihan-framework:<版本>
+composer require xihanfun/xihan-framework
 ```
 
-要求 PHP 8.3+，运行时只依赖 PHP 核心与 `ext-json`。插件运行时另需可选依赖（见[写一个插件](#写一个插件)）。目前只有预发布版，Composer 默认只装稳定版，要写明版本号：`<版本>` 换成 [Releases](https://github.com/XiHanFun/framework-sdk-php/releases) 里的版本（不带 `v`）。
+要求 PHP 8.3+，运行时只依赖 PHP 核心与 `ext-json`。插件运行时另需可选依赖（见[写一个插件](#写一个插件)）。版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-php/releases)。
 
 ## 模块
 
@@ -109,7 +109,7 @@ echo json_encode($response->outcome), ' ', $response->payload; // {"ok":true} {"
 这一节是插件一侧用 PHP 的写法；宿主怎样发现、启动与降级插件，见[进程外插件](/plugins/out-of-process)。插件运行时的依赖是可选的，用到时再装：
 
 ```bash
-composer require xihanfun/xihan-framework:<版本> amphp/socket amphp/http google/protobuf
+composer require xihanfun/xihan-framework amphp/socket amphp/http google/protobuf
 ```
 
 缺依赖时 `Runtime::serve()` 拒绝启动：在 stderr 记一条 `error` 日志（写明要装的包），返回非零的退出码。入口脚本：
@@ -229,7 +229,7 @@ PHP 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）；管道运行期的成组登记与按归属撤回是宿主能力，不提供。
 - 怎样验证：测试直接回放 `spec/conformance/vectors`；[`tests/VectorCoverageTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/VectorCoverageTest.php) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；`tests/Plugin/ConformanceTest.php` 用黑盒运行器对示例插件跑全部用例，要求全部通过、没有跳过。CI 在 ubuntu 与 windows 上都跑，并核对插件协议的生成代码与 `plugin.proto` 一致。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的微秒一列（ADR-0310）。写出的文本与 `text.microseconds` 逐字相同，读出的时刻与 `utc.microseconds` 相等（比微秒更细的小数截断），`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -238,7 +238,7 @@ PHP 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - 内核错误码集中到 `Primitives\KernelErrors`，`Context`、`PipelineBuilder`、`Manifest` 与 `OperationErrors` 上的错误码常量（如 `Context::ERROR_CODE_CANCELLED`、`OperationErrors::NOT_FOUND`）弃用，旧名仍可用 → 改用 `KernelErrors::*`。
 - `Context` 与 `OperationErrors` 上的消息键常量（`MESSAGE_*`）弃用，旧名仍可用 → 改用 `KernelMessages::*`。

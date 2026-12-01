@@ -11,7 +11,7 @@ pnpm add xihan-framework
 pnpm add @grpc/grpc-js @bufbuild/protobuf   # 只在写插件时需要
 ```
 
-目前只有预发布版，正式版之前公开 API 还可能调整；版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-typescript/releases)。需要的 Node 版本见 `package.json` 的 `engines`。
+版本列表见 [Releases](https://github.com/XiHanFun/framework-sdk-typescript/releases)。需要的 Node 版本见 `package.json` 的 `engines`。
 
 ## 模块
 
@@ -205,7 +205,7 @@ TypeScript 的写法与差异：
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
-- 成熟度：Experimental。已有钉在规范 rc 标签上的预发布版，到 Stable 还要钉在规范正式版标签上的发布版。
+- 成熟度：Stable。发布版钉在规范正式版标签上。
 - 尚未提供：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
 - 怎样验证：[`test/conformance-vectors.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/conformance-vectors.test.ts) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；[`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 用黑盒运行器跑示例插件 echo。CI 在 Windows 与 Linux 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的毫秒一列（ADR-0310）。写出的文本与 `text.milliseconds` 逐字相同；读出的时刻与 `utc.milliseconds` 相等，纪元之前的时刻向下截到毫秒；`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 现在同在 `plugin` 档。
@@ -214,7 +214,7 @@ TypeScript 的写法与差异：
 
 ## 破坏性改动与迁移
 
-首个对外版本是 `v0.2.0-rc.1`。之后的变化：
+首个对外版本是预发布版 `v0.2.0-rc.1`。升到首个正式版 `v1.0.0` 的变化：
 
 - `PluginHooks.configure` 与 `start` 多了参数 `{ signal }` → 自己调用钩子的代码（包装钩子的装饰器）把这个参数转交下去。
 - `OperationHandler` 与 `EventHandler` 的返回类型放宽为 `Result` 或 `Promise<Result>` → 自己调用处理器的代码用 `await` 接结果。
