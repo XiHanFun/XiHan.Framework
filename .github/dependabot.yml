@@ -1,9 +1,11 @@
 # 依赖自动更新：NuGet 每月一查、Actions 每周一查，限制并发 PR 数量避免刷屏。
 # 版本号以仓库手工「chore: 升级依赖」为准，Dependabot 只负责发现与提醒。
+# PR 开到 dev：main 与 preview 只接收从 dev 快进的发版提交。
 version: 2
 updates:
   - package-ecosystem: "nuget"
     directory: "/framework"
+    target-branch: "dev"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 5
@@ -11,8 +13,20 @@ updates:
       - "dependencies"
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # 自研分析器与生成器的编译目标锁在较低的 Roslyn 版本以兼容更多编译器，Workspaces 必须与它同版本
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
+      - dependency-name: "Microsoft.CodeAnalysis.Analyzers"
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp.Workspaces"
+      - dependency-name: "Microsoft.CodeAnalysis.Workspaces.Common"
+      # Microsoft 与 System 的包跟随目标框架的版本线，大版本随目标框架一起手工升级
+      - dependency-name: "Microsoft.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
