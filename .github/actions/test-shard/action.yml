@@ -29,7 +29,7 @@ runs:
     - name: 安装 Go
       # Plugins.OutOfProcess.Tests 与 Caching.Remote.Tests 在运行时构建 samples 里的 Go 插件；没有 go 会跳过
       if: inputs.go == 'true'
-      uses: actions/setup-go@v6
+      uses: actions/setup-go@v7
       with:
         go-version-file: framework/samples/EchoGoPlugin/go.mod
         cache-dependency-path: framework/samples/EchoGoPlugin/go.sum

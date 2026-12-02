@@ -104,7 +104,7 @@ jobs:
     timeout-minutes: 20
     services:
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -123,14 +123,14 @@ jobs:
           --health-retries 12
       qdrant:
         # AI.VectorData 的真实 Qdrant 用例（一致性套件与摄入、检索）。镜像里没有 curl、wget，不配健康检查；用到它之前还有安装、还原与构建，够它就绪
-        image: qdrant/qdrant:v1.18.2
+        image: qdrant/qdrant:v1.20.3
         ports:
           - 6334:6334
       rustfs:
         # ObjectStorage.S3 的门控用例（两套一致性套件、条件写入探测、命名实例、健康项、预签名直连），用例自己建桶。
-        # 钉 1.0.6（摘要 sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a）：本机 S3 实测所用的版本，28 条门控用例全过（ADR-0327）。
+        # 钉 1.0.7（摘要 sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c）：本机 S3 实测所用的版本，28 条门控用例全过（ADR-0327）。
         # 镜像缺省以 /data 起服务、自建目录，内建不要求认证的 /health，带 curl；凭据只给 CI 的一次性容器用
-        image: rustfs/rustfs:1.0.6
+        image: rustfs/rustfs:1.0.7
         env:
           RUSTFS_ACCESS_KEY: rustfsadmin
           RUSTFS_SECRET_KEY: rustfsadmin
@@ -170,7 +170,8 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17-alpine
+        # 停在 18：19 起 standard_conforming_strings 只能为 on，库默认关掉它的那几条用例（18 及以前的库仍可能这样配）在 19 上建不出前提
+        image: postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -182,7 +183,7 @@ jobs:
           --health-retries 10
       sqlserver:
         # 筛选索引、库结构读取与一致性套件；口令只给 CI 的一次性容器用
-        image: mcr.microsoft.com/mssql/server:2022-latest
+        image: mcr.microsoft.com/mssql/server:2025-latest
         env:
           ACCEPT_EULA: "Y"
           MSSQL_SA_PASSWORD: XiHan_Test_2026
