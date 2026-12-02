@@ -170,8 +170,8 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        # 停在 18：19 起 standard_conforming_strings 只能为 on，库默认关掉它的那几条用例（18 及以前的库仍可能这样配）在 19 上建不出前提
-        image: postgres:18-alpine
+        # 19 起 standard_conforming_strings 只能为 on：把它设成 off 的那几条用例在这里跳过，只在 18 及以前的服务器上跑
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:

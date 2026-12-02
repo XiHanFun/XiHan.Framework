@@ -16,7 +16,7 @@ namespace XiHan.Framework.Persistence.SqlSugar.Tests;
 /// 库的缺省字面量规则是 off 时值照样保留（ADR-0100）
 /// </summary>
 /// <remarks>
-/// 库的缺省 <c>standard_conforming_strings</c> 是 off 时，批量写入与按主键的读取照样保留反斜杠、单引号与换行。环境变量 <c>XIHAN_TEST_POSTGRES</c>，未设置即跳过。每个用例一个临时库，建库后 <c>ALTER DATABASE … SET standard_conforming_strings = off</c>，之后的新会话都是 off。SqlSugar 在多行写入、批量更新、按主键删除、<c>In</c> 与集合 <c>Contains</c> 里把字符串内联成 <c>'…'</c> 字面量，只把单引号写成两个：off 下普通字面量里的反斜杠是转义符，<c>x\'y</c> 让语句不合法（42601），<c>a\b</c>、<c>line\n</c> 被静默改成退格与换行，按主键的更新、删除与查找静默漏掉行。约定在 PostgreSQL 连接串的启动参数里写 <c>-c standard_conforming_strings=on</c>，会话从建立起就是 on，库与角色上的缺省值不再起作用
+/// 库的缺省 <c>standard_conforming_strings</c> 是 off 时，批量写入与按主键的读取照样保留反斜杠、单引号与换行。环境变量 <c>XIHAN_TEST_POSTGRES</c>，未设置即跳过；服务器是 PostgreSQL 19 及以后（只能为 on）也跳过。每个用例一个临时库，建库后 <c>ALTER DATABASE … SET standard_conforming_strings = off</c>，之后的新会话都是 off。SqlSugar 在多行写入、批量更新、按主键删除、<c>In</c> 与集合 <c>Contains</c> 里把字符串内联成 <c>'…'</c> 字面量，只把单引号写成两个：off 下普通字面量里的反斜杠是转义符，<c>x\'y</c> 让语句不合法（42601），<c>a\b</c>、<c>line\n</c> 被静默改成退格与换行，按主键的更新、删除与查找静默漏掉行。约定在 PostgreSQL 连接串的启动参数里写 <c>-c standard_conforming_strings=on</c>，会话从建立起就是 on，库与角色上的缺省值不再起作用
 /// </remarks>
 public sealed class PostgresStandardConformingStringsTests : IDisposable
 {
@@ -125,8 +125,12 @@ public sealed class PostgresStandardConformingStringsTests : IDisposable
     /// <summary>
     /// 建临时库，并把它的缺省 <c>standard_conforming_strings</c> 设为 off
     /// </summary>
+    /// <remarks>
+    /// PostgreSQL 19 及以后不能设成 off，建库前就跳过，不留下临时库
+    /// </remarks>
     private static PostgresDatabase CreateDatabase()
     {
+        PostgresTestServer.SkipUnlessStandardConformingStringsCanBeOff();
         var database = PostgresTestServer.CreateDatabase();
         using var maintenance = PostgresTestServer.Maintenance(PostgresTestServer.RequireConfiguration().TrimEnd(';'));
         maintenance.Ado.ExecuteCommand($"ALTER DATABASE \"{database.Name}\" SET standard_conforming_strings = off");

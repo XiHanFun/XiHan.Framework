@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Globalization;
 using Npgsql;
 using SqlSugar;
 
@@ -37,6 +38,23 @@ internal static class PostgresTestServer
     {
         Assert.SkipWhen(string.IsNullOrWhiteSpace(Configuration), $"Set the environment variable '{EnvironmentVariable}' to a PostgreSQL server connection string (without Database) to run this test.");
         return Configuration!;
+    }
+
+    /// <summary>
+    /// 服务器不能把 <c>standard_conforming_strings</c> 设成 off 时跳过当前用例
+    /// </summary>
+    /// <remarks>
+    /// PostgreSQL 19 起这个设置只能为 on，设成 off 报 0A000，库或会话缺省是 off 的前提建不出来；18 及以前仍可设成 off，约定的启动参数（ADR-0100）为它们而设。未设置连接串时同样跳过
+    /// </remarks>
+    public static void SkipUnlessStandardConformingStringsCanBeOff()
+    {
+        int version;
+        using (var maintenance = Maintenance(RequireConfiguration().TrimEnd(';')))
+        {
+            version = int.Parse(maintenance.Ado.GetString("SHOW server_version_num"), CultureInfo.InvariantCulture);
+        }
+
+        Assert.SkipWhen(version >= 190000, $"PostgreSQL {version / 10000} only allows 'standard_conforming_strings = on'; run this test against PostgreSQL 18 or earlier.");
     }
 
     /// <summary>
