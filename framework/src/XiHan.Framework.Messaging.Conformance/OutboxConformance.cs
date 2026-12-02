@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -400,21 +401,26 @@ public abstract class OutboxConformance
     /// 用例 9：还没到期的排期行不算积压，到了之后从最早投递时刻起算等待时间
     /// </summary>
     /// <remarks>
-    /// 装配发件箱特性，经健康项 <c>messaging.outbox.backlog</c> 的数据核对；投递循环与周期探测都配成一天一次，用例里只显式探测（ADR-0366）
+    /// 装配发件箱特性，经健康项 <c>messaging.outbox.backlog</c> 的数据核对；投递循环配成一天一次、周期探测两天一次，用例里只显式探测（ADR-0366）。
+    /// 投递循环的第一轮在宿主启动后另起任务执行，用例先等它跑完、开始等下一轮，再写入与推进时钟：晚到的第一轮会把推进之后到期的行发出去
     /// </remarks>
     [Fact]
     public async Task RowsNotYetDue_AreNotBacklog_AndWaitFromNotBefore()
     {
-        var clock = new FakeTimeProvider(_start);
+        var pollInterval = TimeSpan.FromDays(1);
+        var clock = new DelayWatchingTimeProvider(_start, pollInterval);
         var configuration = new List<KeyValuePair<string, string?>>(Configuration)
         {
-            new($"{OutboxOptions.ConfigurationSection}:PollIntervalSeconds", "86400"),
-            new($"{OutboxOptions.ConfigurationSection}:HealthProbeIntervalSeconds", "86400"),
+            new($"{OutboxOptions.ConfigurationSection}:PollIntervalSeconds", pollInterval.TotalSeconds.ToString(CultureInfo.InvariantCulture)),
+            // 周期探测以重探间隔作单次探测的超时，也在时钟上建一次性计时器：间隔与投递循环错开，等待只认投递循环
+            new($"{OutboxOptions.ConfigurationSection}:HealthProbeIntervalSeconds", (2 * pollInterval).TotalSeconds.ToString(CultureInfo.InvariantCulture)),
         };
         await using var host = await TestHost.StartAsync(
             builder => builder.UseFeature(CreateFeature()).UseFeature(new ScriptedMessagingFeature()).UseFeature<OutboxFeature>(),
             configuration,
             services => services.AddSingleton<TimeProvider>(clock)).ConfigureAwait(false);
+        // 等投递循环跑完启动时的第一轮：之后它在假时钟上等一天，推进 90 秒不会叫醒它
+        await clock.Waiting.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         var t0 = clock.GetUtcNow();
         (await host.InvokeAsync(async ctx =>
         {
