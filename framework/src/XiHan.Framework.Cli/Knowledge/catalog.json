@@ -12,7 +12,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.AI.Abstractions",
-          "version": "10.11.0"
+          "version": "10.11.1"
         },
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
@@ -64,11 +64,11 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.AI",
-          "version": "10.11.0"
+          "version": "10.11.1"
         },
         {
           "id": "Microsoft.Extensions.AI.OpenAI",
-          "version": "10.11.0"
+          "version": "10.11.1"
         },
         {
           "id": "Microsoft.Extensions.Http",
@@ -88,7 +88,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.VectorData.Abstractions",
-          "version": "10.11.0"
+          "version": "10.11.1"
         }
       ],
       "frameworkReferences": []
@@ -185,7 +185,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.TimeProvider.Testing",
-          "version": "10.11.0"
+          "version": "10.11.1"
         },
         {
           "id": "xunit.v3.assert",
@@ -530,7 +530,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.TimeProvider.Testing",
-          "version": "10.11.0"
+          "version": "10.11.1"
         },
         {
           "id": "xunit.v3.assert",
@@ -1180,7 +1180,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.TimeProvider.Testing",
-          "version": "10.11.0"
+          "version": "10.11.1"
         },
         {
           "id": "xunit.v3.assert",
@@ -1323,7 +1323,7 @@
       "dependencies": [
         {
           "id": "Microsoft.IdentityModel.JsonWebTokens",
-          "version": "8.23.0"
+          "version": "8.25.0"
         }
       ],
       "frameworkReferences": []
@@ -1339,7 +1339,7 @@
       "dependencies": [
         {
           "id": "Microsoft.IdentityModel.JsonWebTokens",
-          "version": "8.23.0"
+          "version": "8.25.0"
         }
       ],
       "frameworkReferences": []
