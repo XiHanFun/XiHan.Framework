@@ -1,0 +1,433 @@
+/*
+ * 正文图的公共样式：颜色只取 VitePress 的变量，亮、暗两套主题自动适配。
+ * HTML 积木：xd-row / xd-col / xd-grid 排版，xd-box 方框，xd-group 虚线分组，xd-layer 分层横条，
+ * xd-arrow 箭头，xd-tag 标签，xd-table 对比表。SVG 积木：xd-s-* 类名给形状、连线与文字上色。
+ */
+
+.xd {
+  margin: 24px 0;
+}
+
+.xd-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  background-color: var(--vp-c-bg);
+}
+
+.xd-scroll:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+.xd-canvas {
+  box-sizing: border-box;
+  padding: 20px;
+  color: var(--vp-c-text-1);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.xd-caption {
+  margin-top: 8px;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* 排版 */
+
+.xd-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: safe center;
+}
+
+/* 横排里的方框不被压缩：画布不够宽时整体横向滚动，而不是让文字叠在一起 */
+.xd-row > :not(.xd-fill) {
+  flex-shrink: 0;
+}
+
+.xd-row.is-top {
+  align-items: stretch;
+}
+
+.xd-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.xd-col.is-center {
+  align-items: center;
+}
+
+.xd-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--xd-cols, 3), minmax(0, 1fr));
+  gap: 10px;
+}
+
+.xd-fill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.xd-gap {
+  height: 12px;
+}
+
+/* 方框 */
+
+.xd-box {
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  background-color: var(--vp-c-bg-soft);
+  text-align: center;
+}
+
+.xd-box.is-brand {
+  border-color: var(--vp-c-brand-1);
+  background-color: var(--vp-c-brand-soft);
+}
+
+.xd-box.is-muted {
+  border-style: dashed;
+  background-color: transparent;
+  color: var(--vp-c-text-2);
+}
+
+.xd-box.is-left {
+  text-align: left;
+}
+
+.xd-title {
+  display: block;
+  font-weight: 600;
+}
+
+.xd-sub {
+  display: block;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+}
+
+.xd-box code,
+.xd-layer code,
+.xd-group code,
+.xd-table code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background-color: var(--vp-c-default-soft);
+  font-size: 12px;
+}
+
+/* 虚线分组：进程、节点、边界 */
+
+.xd-group {
+  position: relative;
+  box-sizing: border-box;
+  padding: 22px 12px 12px;
+  border: 1px dashed var(--vp-c-divider);
+  border-radius: 8px;
+}
+
+.xd-group.is-brand {
+  border-color: var(--vp-c-brand-1);
+}
+
+.xd-group-label {
+  position: absolute;
+  top: 4px;
+  left: 10px;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* 分层横条：左侧层名，右侧内容 */
+
+.xd-layer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  background-color: var(--vp-c-bg-soft);
+}
+
+.xd-layer.is-brand {
+  border-color: var(--vp-c-brand-1);
+  background-color: var(--vp-c-brand-soft);
+}
+
+.xd-layer-name {
+  flex: 0 0 120px;
+  font-weight: 600;
+}
+
+.xd-layer-body {
+  flex: 1 1 auto;
+  color: var(--vp-c-text-2);
+}
+
+/* 箭头：横向默认向右，is-left / is-down / is-up 改方向，is-both 双向，带文字时写在 data-label */
+
+.xd-arrow {
+  position: relative;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 12px;
+}
+
+.xd-arrow::before {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  left: 0;
+  height: 2px;
+  background-color: var(--vp-c-text-3);
+  content: "";
+}
+
+.xd-arrow::after {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid var(--vp-c-text-3);
+  content: "";
+}
+
+.xd-arrow.is-long {
+  width: 56px;
+}
+
+.xd-arrow.is-left {
+  transform: scaleX(-1);
+}
+
+.xd-arrow.is-down,
+.xd-arrow.is-up {
+  width: 12px;
+  height: 24px;
+  align-self: center;
+}
+
+.xd-arrow.is-down::before,
+.xd-arrow.is-up::before {
+  top: 0;
+  right: auto;
+  bottom: 6px;
+  left: 5px;
+  width: 2px;
+  height: auto;
+}
+
+.xd-arrow.is-down::after,
+.xd-arrow.is-up::after {
+  top: auto;
+  right: auto;
+  bottom: 0;
+  left: 1px;
+  border-top: 8px solid var(--vp-c-text-3);
+  border-right: 5px solid transparent;
+  border-bottom: 0;
+  border-left: 5px solid transparent;
+}
+
+.xd-arrow.is-up {
+  transform: scaleY(-1);
+}
+
+.xd-arrow.is-brand::before {
+  background-color: var(--vp-c-brand-1);
+}
+
+.xd-arrow.is-brand::after {
+  border-left-color: var(--vp-c-brand-1);
+}
+
+.xd-arrow.is-brand.is-down::after,
+.xd-arrow.is-brand.is-up::after {
+  border-top-color: var(--vp-c-brand-1);
+  border-left-color: transparent;
+}
+
+.xd-arrow-label {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+}
+
+/* 标签 */
+
+.xd-tag {
+  display: inline-block;
+  margin: 2px;
+  padding: 0 8px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+  background-color: var(--vp-c-bg);
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.xd-tag.is-brand {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.xd-note {
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+}
+
+/* 对比表：.vp-doc table 的块级与滚动样式在图里不需要 */
+
+.vp-doc .xd-table {
+  display: table;
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  overflow: visible;
+}
+
+.vp-doc .xd-table th,
+.vp-doc .xd-table td {
+  padding: 6px 10px;
+  border: 1px solid var(--vp-c-divider);
+  font-size: 13px;
+  text-align: center;
+}
+
+.vp-doc .xd-table th {
+  background-color: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .xd-table tr {
+  background-color: transparent;
+}
+
+.vp-doc .xd-table td:first-child,
+.vp-doc .xd-table th:first-child {
+  text-align: left;
+}
+
+.xd-good {
+  color: var(--vp-c-green-1, var(--vp-c-brand-1));
+  font-weight: 600;
+}
+
+.xd-mid {
+  color: var(--vp-c-yellow-1, var(--vp-c-text-2));
+  font-weight: 600;
+}
+
+.xd-bad {
+  color: var(--vp-c-red-1, var(--vp-c-text-2));
+  font-weight: 600;
+}
+
+/* SVG：固定画布尺寸，窄屏由外框横向滚动 */
+
+.xd-svg {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.xd-s-box {
+  fill: var(--vp-c-bg-soft);
+  stroke: var(--vp-c-divider);
+  stroke-width: 1;
+}
+
+.xd-s-brand {
+  fill: var(--vp-c-brand-soft);
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 1;
+}
+
+.xd-s-plain {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-divider);
+  stroke-width: 1;
+}
+
+.xd-s-group {
+  fill: none;
+  stroke: var(--vp-c-divider);
+  stroke-dasharray: 5 4;
+  stroke-width: 1;
+}
+
+.xd-s-line {
+  fill: none;
+  stroke: var(--vp-c-text-3);
+  stroke-width: 1.5;
+}
+
+.xd-s-line.is-brand {
+  stroke: var(--vp-c-brand-1);
+}
+
+.xd-s-line.is-dash {
+  stroke-dasharray: 5 4;
+}
+
+.xd-s-head {
+  fill: var(--vp-c-text-3);
+}
+
+.xd-s-head.is-brand {
+  fill: var(--vp-c-brand-1);
+}
+
+.xd-s-text {
+  fill: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-base);
+  font-size: 13px;
+}
+
+.xd-s-title {
+  fill: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-base);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.xd-s-sub {
+  fill: var(--vp-c-text-2);
+  font-family: var(--vp-font-family-base);
+  font-size: 12px;
+}
+
+.xd-s-mono {
+  fill: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+}
+
+.xd-s-accent {
+  fill: var(--vp-c-brand-1);
+  font-family: var(--vp-font-family-base);
+  font-size: 12px;
+  font-weight: 600;
+}

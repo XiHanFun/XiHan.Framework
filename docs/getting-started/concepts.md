@@ -73,6 +73,8 @@ Egress：Result 与 Error 翻译回协议（HTTP 为 RFC 9457 Problem Details，
 
 面向人的文案不写在代码里。代码只引用消息键常量，每种语言一个文件 `Localization/<区域>.json`，内置十种区域，默认 `en-US`。取文案用 `key.L()`，按当前调用的区域渲染。详见[全球化和本地化](/common/localization)。
 
+
+<KernelRingLayersDiagram />
 ## 环层与依赖规则
 
 包按环层组织，依赖只能指向更低的环，同环之间只经抽象包往来，规则由架构测试执行：

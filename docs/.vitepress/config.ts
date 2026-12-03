@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { DefaultTheme } from "vitepress";
 import { defineXiHanConfig } from "@xihanfun/vitepress-theme/config";
@@ -10,402 +11,420 @@ const description: string = "快速、轻量、高效、用心的 .NET 微内核
 const keywords: string =
   "曦寒,曦寒懿,开发框架,DotNet,微内核,能力图谱,操作契约,官方文档,开源,XiHanFun,XiHan.Framework";
 
-/** 一章：一个目录，侧栏里是一个可折叠分组 */
+/** 一章：侧栏里的一个可折叠分组 */
 interface Chapter {
-  /** 章名 */
+  /** 章名，不带编号 */
   text: string;
-  /** 目录名，页面都在 docs/<dir>/ 下 */
-  dir: string;
-  /** 本章的页：[标题, 文件名]，按阅读顺序排列 */
-  pages: [text: string, name: string][];
+  /** 本章的页：[标题, 路径]，路径相对 docs/、不带扩展名，按阅读顺序排列 */
+  pages: [text: string, path: string][];
 }
 
-// 教程目录：每章都是一个分组，不放单篇文章；页面 H1 与条目标题一致，不带编号
+// 教程目录：每章是一个分组，不放单篇文章。页面 H1 与条目标题一致；章与页的编号只由下面的数组顺序生成，
+// 标题与条目文本里都不手写编号，调整顺序只改这里
 const chapters: Chapter[] = [
   {
-    text: "附录",
-    dir: "appendix",
+    text: "关于曦寒",
     pages: [
-      ["介绍", "introduction"],
-      ["示例说明", "samples"],
-      ["支持曦寒", "support"],
-      ["发展大事记", "milestones"],
-      ["路线图", "roadmap"],
-      ["框架定位", "positioning"],
-      ["为什么是曦寒", "why"],
-      ["设计哲学", "philosophy"],
-      ["规范与多语言", "spec"],
-      ["常见问题", "faq"],
-      ["贡献指南", "contributing"],
+      ["介绍", "appendix/introduction"],
+      ["框架定位", "appendix/positioning"],
+      ["为什么是曦寒", "appendix/why"],
+      ["设计哲学", "appendix/philosophy"],
     ],
   },
   {
     text: "入门指南",
-    dir: "getting-started",
     pages: [
-      ["环境与安装", "installation"],
-      ["第一个应用", "first-app"],
-      ["核心概念", "concepts"],
-      ["组合包与选包", "profiles"],
-      ["项目结构建议", "project-structure"],
+      ["环境与安装", "getting-started/installation"],
+      ["第一个应用", "getting-started/first-app"],
+      ["核心概念", "getting-started/concepts"],
+      ["组合包与选包", "getting-started/profiles"],
+      ["项目结构建议", "getting-started/project-structure"],
+      ["示例说明", "appendix/samples"],
+    ],
+  },
+  {
+    text: "基础概念",
+    pages: [
+      ["概念总览", "concepts/index"],
+      [".NET 与 ASP.NET Core", "concepts/dotnet"],
+      ["HTTP", "concepts/http"],
+      ["REST 与 OpenAPI", "concepts/rest-openapi"],
+      ["gRPC", "concepts/grpc"],
+      ["MCP", "concepts/mcp"],
+      ["CloudEvents 与 Webhook", "concepts/cloudevents-webhooks"],
+      ["依赖注入与控制反转", "concepts/dependency-injection"],
+      ["模块化", "concepts/modularity"],
+      ["微内核", "concepts/microkernel"],
+      ["管道与中间件", "concepts/middleware"],
+      ["面向切面编程", "concepts/aop"],
+      ["渐进式框架", "concepts/progressive"],
+      ["动态 API", "concepts/dynamic-api"],
+      ["领域驱动设计", "concepts/ddd"],
+      ["CQRS", "concepts/cqrs"],
+      ["事件驱动", "concepts/event-driven"],
+      ["缓存", "concepts/caching"],
+      ["消息队列", "concepts/message-queue"],
+      ["分布式锁", "concepts/distributed-lock"],
+      ["可观测性", "concepts/observability"],
+      ["多租户", "concepts/multi-tenancy"],
+      ["语言中立规范与多语言 SDK", "concepts/language-neutral"],
     ],
   },
   {
     text: "应用启动",
-    dir: "startup",
     pages: [
-      ["装配入口", "bootstrap"],
-      ["特性与清单", "features"],
-      ["能力图谱与 Provider", "capabilities"],
-      ["生命周期与健康", "lifecycle"],
-      ["依赖注入", "dependency-injection"],
-      ["执行管道", "pipeline"],
-      ["调用上下文", "invocation-context"],
+      ["装配入口", "startup/bootstrap"],
+      ["特性与清单", "startup/features"],
+      ["能力图谱与 Provider", "startup/capabilities"],
+      ["生命周期与健康", "startup/lifecycle"],
+      ["依赖注入", "startup/dependency-injection"],
+      ["执行管道", "startup/pipeline"],
+      ["调用上下文", "startup/invocation-context"],
     ],
   },
   {
     text: "配置与选项",
-    dir: "configuration",
     pages: [
-      ["配置模型与选项", "options"],
-      ["配置目录与热更新", "config-directory"],
-      ["资源绑定", "bindings"],
-      ["远程配置与密钥", "remote"],
+      ["配置模型与选项", "configuration/options"],
+      ["配置目录与热更新", "configuration/config-directory"],
+      ["资源绑定", "configuration/bindings"],
+      ["远程配置与密钥", "configuration/remote"],
     ],
   },
   {
     text: "Web 应用开发",
-    dir: "web",
     pages: [
-      ["ASP.NET Core 宿主", "hosting"],
-      ["操作契约", "operations"],
-      ["HTTP 路由与载荷", "routing"],
-      ["端点里使用框架", "endpoints"],
-      ["实时通信", "realtime"],
-      ["规范化接口文档（OpenAPI）", "openapi"],
-      ["结果与错误处理", "errors"],
-      ["数据校验", "validation"],
+      ["ASP.NET Core 宿主", "web/hosting"],
+      ["操作契约", "web/operations"],
+      ["HTTP 路由与载荷", "web/routing"],
+      ["端点里使用框架", "web/endpoints"],
+      ["实时通信", "web/realtime"],
+      ["规范化接口文档（OpenAPI）", "web/openapi"],
+      ["结果与错误处理", "web/errors"],
+      ["数据校验", "web/validation"],
     ],
   },
   {
     text: "数据库操作指南",
-    dir: "persistence",
     pages: [
-      ["领域模型", "domain"],
-      ["持久化与 Provider", "overview"],
-      ["仓储读写", "repositories"],
-      ["工作单元与事务", "unit-of-work"],
-      ["EF Core Provider", "entity-framework-core"],
-      ["SqlSugar Provider", "sqlsugar"],
-      ["建表约定与索引", "schema"],
-      ["连接与运行时数据源", "connections"],
-      ["标识生成", "identifiers"],
+      ["领域模型", "persistence/domain"],
+      ["持久化与 Provider", "persistence/overview"],
+      ["仓储读写", "persistence/repositories"],
+      ["工作单元与事务", "persistence/unit-of-work"],
+      ["EF Core Provider", "persistence/entity-framework-core"],
+      ["SqlSugar Provider", "persistence/sqlsugar"],
+      ["建表约定与索引", "persistence/schema"],
+      ["连接与运行时数据源", "persistence/connections"],
+      ["标识生成", "persistence/identifiers"],
     ],
   },
   {
     text: "SaaS 多租户",
-    dir: "multi-tenancy",
     pages: [
-      ["租户解析与隔离", "resolution"],
-      ["租户分片与分库", "sharding"],
-      ["数据库租户目录", "database"],
+      ["租户解析与隔离", "multi-tenancy/resolution"],
+      ["租户分片与分库", "multi-tenancy/sharding"],
+      ["数据库租户目录", "multi-tenancy/database"],
     ],
   },
   {
     text: "安全鉴权",
-    dir: "security",
     pages: [
-      ["认证", "authentication"],
-      ["授权与权限", "authorization"],
-      ["RBAC 授予与条件", "grants"],
-      ["通行密钥", "webauthn"],
-      ["IP 归属地", "ip-region"],
-      ["出站地址策略", "outbound"],
+      ["认证", "security/authentication"],
+      ["授权与权限", "security/authorization"],
+      ["RBAC 授予与条件", "security/grants"],
+      ["通行密钥", "security/webauthn"],
+      ["IP 归属地", "security/ip-region"],
+      ["出站地址策略", "security/outbound"],
     ],
   },
   {
     text: "分布式缓存",
-    dir: "caching",
     pages: [
-      ["缓存读写", "basics"],
-      ["分布式锁与幂等", "locks"],
-      ["分区限流", "rate-limiting"],
-      ["两级缓存与键管理", "hybrid"],
+      ["缓存读写", "caching/basics"],
+      ["分布式锁与幂等", "caching/locks"],
+      ["分区限流", "caching/rate-limiting"],
+      ["两级缓存与键管理", "caching/hybrid"],
     ],
   },
   {
     text: "消息与事件",
-    dir: "messaging",
     pages: [
-      ["发布与订阅", "pubsub"],
-      ["领域事件与发件箱", "domain-events"],
-      ["延迟投递", "delayed"],
-      ["队列与流", "streams"],
+      ["发布与订阅", "messaging/pubsub"],
+      ["领域事件与发件箱", "messaging/domain-events"],
+      ["延迟投递", "messaging/delayed"],
+      ["队列与流", "messaging/streams"],
     ],
   },
   {
     text: "多协议暴露",
-    dir: "protocols",
     pages: [
-      ["gRPC", "grpc"],
-      ["MCP", "mcp"],
-      ["CloudEvents", "cloudevents"],
-      ["入站 Webhook", "webhooks"],
-      ["命令行宿主", "command-line"],
+      ["gRPC", "protocols/grpc"],
+      ["MCP", "protocols/mcp"],
+      ["CloudEvents", "protocols/cloudevents"],
+      ["入站 Webhook", "protocols/webhooks"],
+      ["命令行宿主", "protocols/command-line"],
     ],
   },
   {
     text: "定时任务",
-    dir: "scheduling",
     pages: [
-      ["作业与计划", "jobs"],
-      ["集群与管理", "cluster"],
+      ["作业与计划", "scheduling/jobs"],
+      ["集群与管理", "scheduling/cluster"],
     ],
   },
   {
     text: "工作流",
-    dir: "workflow",
     pages: [
-      ["定义与发布", "definitions"],
-      ["实例与用户任务", "instances"],
-      ["活动与扩展", "activities"],
+      ["定义与发布", "workflow/definitions"],
+      ["实例与用户任务", "workflow/instances"],
+      ["活动与扩展", "workflow/activities"],
     ],
   },
   {
     text: "对象存储",
-    dir: "object-storage",
     pages: [
-      ["读写与列举", "basics"],
-      ["分片、预签名与命名实例", "advanced"],
+      ["读写与列举", "object-storage/basics"],
+      ["分片、预签名与命名实例", "object-storage/advanced"],
     ],
   },
   {
     text: "通用能力",
-    dir: "common",
     pages: [
-      ["全球化和本地化", "localization"],
-      ["审计", "auditing"],
-      ["日志与可观测性", "observability"],
-      ["弹性与限流", "resilience"],
-      ["JSON 序列化与 Native AOT", "serialization"],
+      ["全球化和本地化", "common/localization"],
+      ["审计", "common/auditing"],
+      ["日志与可观测性", "common/observability"],
+      ["弹性与限流", "common/resilience"],
+      ["JSON 序列化与 Native AOT", "common/serialization"],
     ],
   },
   {
     text: "AI",
-    dir: "ai",
     pages: [
-      ["模型与对话", "chat"],
-      ["工具与知识库", "tools"],
+      ["模型与对话", "ai/chat"],
+      ["工具与知识库", "ai/tools"],
     ],
   },
   {
     text: "插件",
-    dir: "plugins",
     pages: [
-      ["隔离级别与清单", "overview"],
-      ["进程外插件", "out-of-process"],
-      ["Wasm 插件", "wasm"],
+      ["隔离级别与清单", "plugins/overview"],
+      ["进程外插件", "plugins/out-of-process"],
+      ["Wasm 插件", "plugins/wasm"],
     ],
   },
   {
-    text: "多语言 SDK",
-    dir: "sdks",
+    text: "规范与多语言 SDK",
     pages: [
-      ["Go SDK", "go"],
-      ["TypeScript SDK", "typescript"],
-      ["Rust SDK", "rust"],
-      ["Java SDK", "java"],
-      ["Python SDK", "python"],
-      ["PHP SDK", "php"],
+      ["规范与多语言", "appendix/spec"],
+      ["Go SDK", "sdks/go"],
+      ["TypeScript SDK", "sdks/typescript"],
+      ["Rust SDK", "sdks/rust"],
+      ["Java SDK", "sdks/java"],
+      ["Python SDK", "sdks/python"],
+      ["PHP SDK", "sdks/php"],
     ],
   },
   {
     text: "托管、部署、发布",
-    dir: "deployment",
     pages: [
-      ["应用清单与 xihan pack", "pack"],
-      ["Kubernetes", "kubernetes"],
+      ["应用清单与 xihan pack", "deployment/pack"],
+      ["Kubernetes", "deployment/kubernetes"],
     ],
   },
   {
     text: "测试指南",
-    dir: "testing",
     pages: [
-      ["单元与集成测试", "basics"],
-      ["一致性套件与门禁", "conformance"],
+      ["单元与集成测试", "testing/basics"],
+      ["一致性套件与门禁", "testing/conformance"],
     ],
   },
   {
     text: "扩展与二次开发",
-    dir: "extending",
     pages: [
-      ["写一个 Provider", "provider"],
-      ["能力包与中间件", "feature"],
+      ["写一个 Provider", "extending/provider"],
+      ["能力包与中间件", "extending/feature"],
     ],
   },
   {
     text: "AI 辅助开发",
-    dir: "agents",
     pages: [
-      ["For Agents", "agents"],
-      ["MCP Server", "mcp"],
-      ["xihan 工具", "cli"],
-      ["LLMs.txt", "llms"],
+      ["For Agents", "agents/agents"],
+      ["MCP Server", "agents/mcp"],
+      ["xihan 工具", "agents/cli"],
+      ["LLMs.txt", "agents/llms"],
+    ],
+  },
+  {
+    text: "附录",
+    pages: [
+      ["常见问题", "appendix/faq"],
+      ["路线图", "appendix/roadmap"],
+      ["发展大事记", "appendix/milestones"],
+      ["贡献指南", "appendix/contributing"],
+      ["支持曦寒", "appendix/support"],
     ],
   },
 ];
 
-// 生成章节的侧栏分组：标题即章名，条目即页名，都不带编号
-function chapterItem(chapter: Chapter): DefaultTheme.SidebarItem {
+/** 页面路径转成站内链接：目录首页 index 落到目录本身 */
+function pageLink(path: string): string {
+  return `/${path.replace(/(^|\/)index$/, "$1")}`;
+}
+
+// 章与页的编号按数组下标生成：章「1. 章名」，页「1.1 页名」
+function chapterItem(chapter: Chapter, index: number): DefaultTheme.SidebarItem {
+  const no = index + 1;
   return {
-    text: chapter.text,
+    text: `${no}. ${chapter.text}`,
     collapsed: true,
-    items: chapter.pages.map(([text, name]) => ({ text, link: `/${chapter.dir}/${name}` })),
+    items: chapter.pages.map(([text, path], page) => ({ text: `${no}.${page + 1} ${text}`, link: pageLink(path) })),
   };
 }
 
-// 生成单个包参考条目
-function pkg(text: string, name: string): DefaultTheme.SidebarItem {
-  return { text, link: `/packages/${name}` };
+/** 包参考的一组：同一领域先列抽象包，再列默认实现与 Provider */
+interface PackageGroup {
+  /** 组名，不带编号 */
+  text: string;
+  /** 本组的包：[侧栏标题, 页名]，页面在 docs/packages/ 下 */
+  packages: [text: string, name: string][];
 }
 
-// 包参考按领域分组：每组先列抽象包，再列默认实现与 Provider；环层写在各包页的信息表里
+// 包参考目录：编号同样只由数组顺序生成；环层写在各包页的信息表里
+const packageGroups: PackageGroup[] = [
+  {
+    text: "原语与内核",
+    packages: [
+      ["Primitives", "primitives"],
+      ["Kernel", "kernel"],
+      ["Kernel.Generators", "kernel-generators"],
+      ["Kernel.Analyzers", "kernel-analyzers"],
+    ],
+  },
+  {
+    text: "领域与持久化",
+    packages: [
+      ["Domain", "domain"],
+      ["Persistence.Abstractions", "persistence-abstractions"],
+      ["Persistence.InMemory", "persistence-inmemory"],
+      ["Persistence.EntityFrameworkCore", "persistence-entityframeworkcore"],
+      ["Persistence.SqlSugar", "persistence-sqlsugar"],
+      ["Persistence.Generators", "persistence-generators"],
+    ],
+  },
+  {
+    text: "多租户 · 安全",
+    packages: [
+      ["MultiTenancy.Abstractions", "multitenancy-abstractions"],
+      ["MultiTenancy.InMemory", "multitenancy-inmemory"],
+      ["MultiTenancy.Database", "multitenancy-database"],
+      ["Security.Abstractions", "security-abstractions"],
+      ["Security.InMemory", "security-inmemory"],
+      ["Security.Database", "security-database"],
+      ["Security.Jwt", "security-jwt"],
+      ["Security.OpenIdConnect", "security-openidconnect"],
+      ["Security.Ip2Region", "security-ip2region"],
+      ["Security.WebAuthn", "security-webauthn"],
+    ],
+  },
+  {
+    text: "缓存 · 消息",
+    packages: [
+      ["Caching.Abstractions", "caching-abstractions"],
+      ["Caching.InMemory", "caching-inmemory"],
+      ["Caching.Redis", "caching-redis"],
+      ["Caching.Hybrid", "caching-hybrid"],
+      ["Caching.Remote", "caching-remote"],
+      ["Messaging.Abstractions", "messaging-abstractions"],
+      ["Messaging.InMemory", "messaging-inmemory"],
+      ["Messaging.RabbitMQ", "messaging-rabbitmq"],
+      ["Messaging.Kafka", "messaging-kafka"],
+      ["Messaging.Redis", "messaging-redis"],
+    ],
+  },
+  {
+    text: "调度 · 工作流",
+    packages: [
+      ["Scheduling.Abstractions", "scheduling-abstractions"],
+      ["Scheduling.InMemory", "scheduling-inmemory"],
+      ["Scheduling.Database", "scheduling-database"],
+      ["Scheduling.Kubernetes", "scheduling-kubernetes"],
+      ["Workflow.Abstractions", "workflow-abstractions"],
+      ["Workflow.InMemory", "workflow-inmemory"],
+      ["Workflow.Database", "workflow-database"],
+    ],
+  },
+  {
+    text: "本地化 · 存储 · 配置",
+    packages: [
+      ["Localization.Abstractions", "localization-abstractions"],
+      ["Localization.InMemory", "localization-inmemory"],
+      ["Localization.Database", "localization-database"],
+      ["ObjectStorage.Abstractions", "objectstorage-abstractions"],
+      ["ObjectStorage.FileSystem", "objectstorage-filesystem"],
+      ["ObjectStorage.S3", "objectstorage-s3"],
+      ["Configuration.Abstractions", "configuration-abstractions"],
+      ["Configuration.Nacos", "configuration-nacos"],
+    ],
+  },
+  {
+    text: "审计 · 可观测性 · AI",
+    packages: [
+      ["Auditing.Abstractions", "auditing-abstractions"],
+      ["Auditing.InMemory", "auditing-inmemory"],
+      ["Auditing.Database", "auditing-database"],
+      ["Observability.Abstractions", "observability-abstractions"],
+      ["Observability.Host", "observability-host"],
+      ["Observability.OpenTelemetry", "observability-opentelemetry"],
+      ["AI.Abstractions", "ai-abstractions"],
+      ["AI.OpenAI", "ai-openai"],
+      ["AI.VectorData", "ai-vectordata"],
+    ],
+  },
+  {
+    text: "宿主与协议",
+    packages: [
+      ["Hosting.AspNetCore", "hosting-aspnetcore"],
+      ["Hosting.CommandLine", "hosting-commandline"],
+      ["Protocols.Http", "protocols-http"],
+      ["Protocols.Grpc", "protocols-grpc"],
+      ["Protocols.Mcp", "protocols-mcp"],
+      ["Protocols.CloudEvents", "protocols-cloudevents"],
+      ["Protocols.Webhooks", "protocols-webhooks"],
+    ],
+  },
+  {
+    text: "插件",
+    packages: [
+      ["Plugins.Protocol", "plugins-protocol"],
+      ["Plugins.InProcess", "plugins-inprocess"],
+      ["Plugins.OutOfProcess", "plugins-outofprocess"],
+      ["Plugins.Wasm", "plugins-wasm"],
+    ],
+  },
+  {
+    text: "组合包与工具链",
+    packages: [
+      ["Profiles.Minimal", "profiles-minimal"],
+      ["Profiles.Standard", "profiles-standard"],
+      ["Profiles.Full", "profiles-full"],
+      ["Cli", "cli"],
+      ["Testing", "testing"],
+      ["Conformance", "conformance"],
+    ],
+  },
+];
+
 const packagesGroup: DefaultTheme.SidebarItem = {
   text: "包参考",
   link: "/packages/",
-  items: [
-    {
-      text: "原语与内核",
+  items: packageGroups.map((group, index) => {
+    const no = index + 1;
+    return {
+      text: `${no}. ${group.text}`,
       collapsed: true,
-      items: [
-        pkg("Primitives", "primitives"),
-        pkg("Kernel", "kernel"),
-        pkg("Kernel.Generators", "kernel-generators"),
-        pkg("Kernel.Analyzers", "kernel-analyzers"),
-      ],
-    },
-    {
-      text: "领域与持久化",
-      collapsed: true,
-      items: [
-        pkg("Domain", "domain"),
-        pkg("Persistence.Abstractions", "persistence-abstractions"),
-        pkg("Persistence.InMemory", "persistence-inmemory"),
-        pkg("Persistence.EntityFrameworkCore", "persistence-entityframeworkcore"),
-        pkg("Persistence.SqlSugar", "persistence-sqlsugar"),
-        pkg("Persistence.Generators", "persistence-generators"),
-      ],
-    },
-    {
-      text: "多租户 · 安全",
-      collapsed: true,
-      items: [
-        pkg("MultiTenancy.Abstractions", "multitenancy-abstractions"),
-        pkg("MultiTenancy.InMemory", "multitenancy-inmemory"),
-        pkg("MultiTenancy.Database", "multitenancy-database"),
-        pkg("Security.Abstractions", "security-abstractions"),
-        pkg("Security.InMemory", "security-inmemory"),
-        pkg("Security.Database", "security-database"),
-        pkg("Security.Jwt", "security-jwt"),
-        pkg("Security.OpenIdConnect", "security-openidconnect"),
-        pkg("Security.Ip2Region", "security-ip2region"),
-        pkg("Security.WebAuthn", "security-webauthn"),
-      ],
-    },
-    {
-      text: "缓存 · 消息",
-      collapsed: true,
-      items: [
-        pkg("Caching.Abstractions", "caching-abstractions"),
-        pkg("Caching.InMemory", "caching-inmemory"),
-        pkg("Caching.Redis", "caching-redis"),
-        pkg("Caching.Hybrid", "caching-hybrid"),
-        pkg("Caching.Remote", "caching-remote"),
-        pkg("Messaging.Abstractions", "messaging-abstractions"),
-        pkg("Messaging.InMemory", "messaging-inmemory"),
-        pkg("Messaging.RabbitMQ", "messaging-rabbitmq"),
-        pkg("Messaging.Kafka", "messaging-kafka"),
-        pkg("Messaging.Redis", "messaging-redis"),
-      ],
-    },
-    {
-      text: "调度 · 工作流",
-      collapsed: true,
-      items: [
-        pkg("Scheduling.Abstractions", "scheduling-abstractions"),
-        pkg("Scheduling.InMemory", "scheduling-inmemory"),
-        pkg("Scheduling.Database", "scheduling-database"),
-        pkg("Scheduling.Kubernetes", "scheduling-kubernetes"),
-        pkg("Workflow.Abstractions", "workflow-abstractions"),
-        pkg("Workflow.InMemory", "workflow-inmemory"),
-        pkg("Workflow.Database", "workflow-database"),
-      ],
-    },
-    {
-      text: "本地化 · 存储 · 配置",
-      collapsed: true,
-      items: [
-        pkg("Localization.Abstractions", "localization-abstractions"),
-        pkg("Localization.InMemory", "localization-inmemory"),
-        pkg("Localization.Database", "localization-database"),
-        pkg("ObjectStorage.Abstractions", "objectstorage-abstractions"),
-        pkg("ObjectStorage.FileSystem", "objectstorage-filesystem"),
-        pkg("ObjectStorage.S3", "objectstorage-s3"),
-        pkg("Configuration.Abstractions", "configuration-abstractions"),
-        pkg("Configuration.Nacos", "configuration-nacos"),
-      ],
-    },
-    {
-      text: "审计 · 可观测性 · AI",
-      collapsed: true,
-      items: [
-        pkg("Auditing.Abstractions", "auditing-abstractions"),
-        pkg("Auditing.InMemory", "auditing-inmemory"),
-        pkg("Auditing.Database", "auditing-database"),
-        pkg("Observability.Abstractions", "observability-abstractions"),
-        pkg("Observability.Host", "observability-host"),
-        pkg("Observability.OpenTelemetry", "observability-opentelemetry"),
-        pkg("AI.Abstractions", "ai-abstractions"),
-        pkg("AI.OpenAI", "ai-openai"),
-        pkg("AI.VectorData", "ai-vectordata"),
-      ],
-    },
-    {
-      text: "宿主与协议",
-      collapsed: true,
-      items: [
-        pkg("Hosting.AspNetCore", "hosting-aspnetcore"),
-        pkg("Hosting.CommandLine", "hosting-commandline"),
-        pkg("Protocols.Http", "protocols-http"),
-        pkg("Protocols.Grpc", "protocols-grpc"),
-        pkg("Protocols.Mcp", "protocols-mcp"),
-        pkg("Protocols.CloudEvents", "protocols-cloudevents"),
-        pkg("Protocols.Webhooks", "protocols-webhooks"),
-      ],
-    },
-    {
-      text: "插件",
-      collapsed: true,
-      items: [
-        pkg("Plugins.Protocol", "plugins-protocol"),
-        pkg("Plugins.InProcess", "plugins-inprocess"),
-        pkg("Plugins.OutOfProcess", "plugins-outofprocess"),
-        pkg("Plugins.Wasm", "plugins-wasm"),
-      ],
-    },
-    {
-      text: "组合包与工具链",
-      collapsed: true,
-      items: [
-        pkg("Profiles.Minimal", "profiles-minimal"),
-        pkg("Profiles.Standard", "profiles-standard"),
-        pkg("Profiles.Full", "profiles-full"),
-        pkg("Cli", "cli"),
-        pkg("Testing", "testing"),
-        pkg("Conformance", "conformance"),
-      ],
-    },
-  ],
+      items: group.packages.map(([text, name], page) => ({ text: `${no}.${page + 1} ${text}`, link: `/packages/${name}` })),
+    };
+  }),
 };
 
 // 侧栏按路径分开：/packages/ 下只显示包参考（顶部导航「包」进入），其余页面显示教程章节；
@@ -427,6 +446,7 @@ const nav: DefaultTheme.NavItem[] = [
           { text: "环境与安装", link: "/getting-started/installation" },
           { text: "第一个应用", link: "/getting-started/first-app" },
           { text: "核心概念", link: "/getting-started/concepts" },
+          { text: "基础概念", link: "/concepts/" },
         ],
       },
       {
@@ -503,10 +523,26 @@ const nav: DefaultTheme.NavItem[] = [
   },
 ];
 
-// llms.txt 的栏目按章节顺序登记，栏目名与侧栏分组一致；根目录只有首页与更新日志
+// 机读正文里没有图，把 <XxxDiagram /> 换成图注；图注取自图组件 XdFigure 的 caption
+const diagramDir = new URL("./theme/diagrams/", import.meta.url);
+function diagramCaption(name: string): string | undefined {
+  const file = new URL(`${name}.vue`, diagramDir);
+  if (!existsSync(file)) {
+    return undefined;
+  }
+  return /<XdFigure[^>]*\scaption="([^"]+)"/.exec(readFileSync(file, "utf8"))?.[1];
+}
+
+// llms.txt 的栏目按顶层目录登记、按首次出现在目录里的顺序排列；一个目录分在几章时取第一章的章名，
+// appendix 既有开头的「关于曦寒」也有末尾的「附录」，单独起名；根目录只有首页与更新日志
+const guideDirs = [...new Set(chapters.flatMap((chapter) => chapter.pages.map(([, path]) => path.split("/")[0])))];
+const dirLabels: Record<string, string> = { appendix: "关于曦寒与附录" };
 const llmsSections = [
   { dir: ".", label: "首页与更新日志" },
-  ...chapters.map((chapter) => ({ dir: chapter.dir, label: chapter.text })),
+  ...guideDirs.map((dir) => ({
+    dir,
+    label: dirLabels[dir] ?? chapters.find((chapter) => chapter.pages.some(([, path]) => path.startsWith(`${dir}/`)))!.text,
+  })),
   { dir: "packages", label: "包参考" },
 ];
 
@@ -526,8 +562,13 @@ export default defineXiHanConfig({
     summary:
       "XiHan Framework 是一套语言中立的应用框架规范（XiHan Spec）及其 .NET 10 参考实现：原语层与微内核之上，子系统以抽象包、零外部依赖的默认实现与可替换的 Provider 组成；特性在清单里按能力 ID 声明依赖，内核求解能力图谱后显式装配；每次调用经过固定十一个阶段的管道；一份操作契约同时经 HTTP、gRPC、MCP 与命令行暴露。",
     sections: llmsSections,
+    transform: (body) =>
+      body.replace(/^[ \t]*<([A-Z]\w*Diagram)\s*\/>[ \t]*$/gm, (_tag, name: string) => {
+        const caption = diagramCaption(name);
+        return caption ? `> 图：${caption}` : "";
+      }),
     bundles: [
-      { name: "guide", label: "教程", dirs: chapters.map((chapter) => chapter.dir) },
+      { name: "guide", label: "教程", dirs: guideDirs },
       { name: "packages", label: "包参考", dirs: ["packages"] },
     ],
   },
