@@ -141,10 +141,11 @@ trace=4bf92f3577b34da6a3ce929d0e0e4736 locale=zh-CN
 - 应用不在服务状态（`Ready` 或 `Degraded`）时直接回 503，错误码 `KERNEL_UNAVAILABLE_001`。
 - 从请求头建调用上下文，规则见下一节。端点元数据上的授权要求与操作描述（`MapXiHanOperations` 映射的端点）进入上下文；操作端点的载荷不在这里读，只把绑定委托作为来源放进上下文，Validate 阶段（Authorize 之后）才读请求体并绑定，匿名、无权限或被限流的调用不会让宿主缓冲请求体。
 - 经内核管道 `Ingress → Observe → Resilience → Authenticate → Tenant → Authorize → Validate → Idempotency → Transaction → Handle → Egress` 执行，ASP.NET Core 剩下的中间件与端点委托就是 Handle 阶段。端点抛出的异常由内核翻译成 `KERNEL_UNEXPECTED_001`。
+- 操作端点（`MapXiHanOperations` 映射的端点）在 Handle 阶段执行操作并编码响应，但不写出；管道结束、调用仍是成功时，宿主按操作端点的约定写出状态码与正文。这时 Transaction 阶段的派发与提交都已完成，提交失败的调用拿到的是失败，不会先收到成功。
 - 幂等回放（Idempotency 阶段命中了首次调用的记录，Handle 没有执行）时，宿主按操作端点的约定把记录的响应重新写出。
 - 调用结果是失败、且响应还没有开始写出时，宿主写 Problem Details；端点已经写出正文时保留端点的内容。
 
-成功的调用宿主不改动响应，端点返回什么就写出什么。管道阶段的含义见[执行管道](/startup/pipeline)。
+自己映射的 ASP.NET Core 端点（`MapGet`、`MapPost` 等）在 Handle 阶段内自己写响应，宿主不改动它；它写出之后 Transaction 阶段再失败，响应改不回来，所以要随事务提交的写入放进操作里。管道阶段的含义见[执行管道](/startup/pipeline)。
 
 ### 请求如何变成调用上下文
 

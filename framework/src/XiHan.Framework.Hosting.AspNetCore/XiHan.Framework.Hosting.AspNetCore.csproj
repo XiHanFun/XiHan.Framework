@@ -16,4 +16,9 @@
     <ProjectReference Include="../XiHan.Framework.Localization.Abstractions/XiHan.Framework.Localization.Abstractions.csproj" />
     <ProjectReference Include="../XiHan.Framework.ObjectStorage.Abstractions/XiHan.Framework.ObjectStorage.Abstractions.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- 操作端点把编码好的成功响应交给 UseXiHan() 在管道结束之后写出（ADR-0375） -->
+    <InternalsVisibleTo Include="XiHan.Framework.Protocols.Http" />
+  </ItemGroup>
 </Project>

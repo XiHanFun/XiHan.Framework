@@ -19,7 +19,7 @@ HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（�
 
 <WebHttpAdapterDiagram />
 
-端点元数据带着操作描述、载荷绑定委托（`OperationPayloadBinder`）与响应写出委托（`OperationResponseWriter`）。`UseXiHan()` 把描述放进上下文，Authorize 阶段按契约判定；载荷到 Validate 阶段才读请求体并绑定，再按 Schema 校验，匿名或无权限的调用不会让宿主缓冲请求体。成功时 `create` 返回 201、其余 200；失败由宿主写成 Problem Details。带幂等键的请求重放时端点不执行，`UseXiHan()` 用同一个写出委托写出首次的状态码与正文（[幂等键](/caching/locks#幂等键)）。
+端点元数据带着操作描述、载荷绑定委托（`OperationPayloadBinder`）与响应写出委托（`OperationResponseWriter`）。`UseXiHan()` 把描述放进上下文，Authorize 阶段按契约判定；载荷到 Validate 阶段才读请求体并绑定，再按 Schema 校验，匿名或无权限的调用不会让宿主缓冲请求体。成功时 `create` 返回 201、其余 200：端点只编码响应，由 `UseXiHan()` 在管道结束（Transaction 阶段的派发与提交完成）之后写出，提交失败的调用拿到的是失败；失败由宿主写成 Problem Details。带幂等键的请求重放时端点不执行，`UseXiHan()` 用同一个写出委托写出首次的状态码与正文（[幂等键](/caching/locks#幂等键)）。
 
 端点跟随操作登记表：`MapXiHanOperations()` 映射的是一个随登记表变化的端点集合，插件运行期加载的操作登记之后立即有路由，撤回之后随即没有，返回值上的约定作用于此后出现的端点。映射时已登记的两个操作推导出同一条路由，启动失败；此后登记的一组与已有的或组内的冲突，整组不登记，登记返回 `PROTOCOLS_CONFLICT_002`。
 
@@ -110,7 +110,7 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 - OpenAPI 文档端点绕过内核管道、不鉴权；文档按 `(分组, 区域)` 各缓存一份，装配了本地化时按 `Accept-Language` 协商区域。
 - 普通端点的 JSON 类型只引用已登记操作的 Schema，不做第二套推导。
 - 路由推导与载荷绑定的规则（实例级与集合级、嵌套对象改用 POST、只读的自定义动词走 GET、路由值与查询串按属性类型写成 JSON）见 [HTTP 路由与载荷](/web/routing)。是否含 `id`、是否有嵌套对象看请求的序列化元数据，没有类型化元数据的插件代理看请求 Schema 的 `properties`。
-- 响应：幂等回放时端点不执行，由 `UseXiHan()` 用挂在端点元数据上的 `OperationResponseWriter` 写出首次的状态码与正文；失败写成 RFC 9457 Problem Details，见 [ASP.NET Core 宿主](/web/hosting#problem-details)。授权在 Authorize 阶段按契约的权限或策略判定（描述经端点元数据进入上下文）。
+- 响应：端点在 Handle 阶段编码响应，`UseXiHan()` 在管道成功结束之后用挂在端点元数据上的 `OperationResponseWriter` 写出；幂等回放时端点不执行，同样由它写出首次的状态码与正文；失败写成 RFC 9457 Problem Details，见 [ASP.NET Core 宿主](/web/hosting#problem-details)。授权在 Authorize 阶段按契约的权限或策略判定（描述经端点元数据进入上下文）。
 - OpenAPI：文档的输入、认证方案、权限扩展、按区域的文案与分组、普通端点的收录规则与不经宿主的导出入口，都在[规范化接口文档](/web/openapi)里。
 
 | 情形 | 何时 | 错误码 |

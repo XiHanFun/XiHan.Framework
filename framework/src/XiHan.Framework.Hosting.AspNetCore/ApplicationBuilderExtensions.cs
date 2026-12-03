@@ -37,7 +37,7 @@ public static partial class ApplicationBuilderExtensions
     /// 让其余 ASP.NET Core 管道在内核管道内执行
     /// </summary>
     /// <remarks>
-    /// 请求头翻译为调用上下文，端点元数据上的 <see cref="AuthorizationRequirement"/> 与 <see cref="OperationDescriptor"/> 进入上下文（带 <see cref="OperationPayloadBinder"/> 时先绑定载荷），失败结果在响应未开始时以 Problem Details 回写（装配了本地化时 <c>detail</c> 按调用方区域翻译）；成功而端点没有执行（幂等回放）时用端点元数据上的 <see cref="OperationResponseWriter"/> 写出上下文里的响应，响应写不出时与端点里写不出一样以 <c>KERNEL_UNEXPECTED_001</c> 的 Problem Details 结束、记一条 Error 日志（ADR-0357）；应用未就绪时返回 503。带 <see cref="PipelineBypassMetadata"/> 的端点（含探针）不经过内核管道。宿主建请求管道时（路由已全部映射）核对端点元数据上的授权要求引用的策略都存在，引用了不存在的策略或未登记的权限码即启动失败（<c>SECURITY_VALIDATION_004</c>，ADR-0080）。放在路由之后
+    /// 请求头翻译为调用上下文，端点元数据上的 <see cref="AuthorizationRequirement"/> 与 <see cref="OperationDescriptor"/> 进入上下文（带 <see cref="OperationPayloadBinder"/> 时先绑定载荷），失败结果在响应未开始时以 Problem Details 回写（装配了本地化时 <c>detail</c> 按调用方区域翻译）；成功时用端点元数据上的 <see cref="OperationResponseWriter"/> 在管道结束之后写出：操作端点放下的响应在 Transaction 阶段提交之后才写出（ADR-0375），端点没有执行（幂等回放）时写出上下文里的响应，响应写不出时与端点里写不出一样以 <c>KERNEL_UNEXPECTED_001</c> 的 Problem Details 结束、记一条 Error 日志（ADR-0357）；应用未就绪时返回 503。带 <see cref="PipelineBypassMetadata"/> 的端点（含探针）不经过内核管道。宿主建请求管道时（路由已全部映射）核对端点元数据上的授权要求引用的策略都存在，引用了不存在的策略或未登记的权限码即启动失败（<c>SECURITY_VALIDATION_004</c>，ADR-0080）。放在路由之后
     /// </remarks>
     public static IApplicationBuilder UseXiHan(this IApplicationBuilder app)
     {
@@ -102,10 +102,21 @@ public static partial class ApplicationBuilderExtensions
         // 其余 ASP.NET Core 管道作为内核管道的 Handle 阶段执行；端点通过上下文设置结果，异常由内核翻译为失败结果
         var outcome = await xihan.InvokeAsync(context, async _ => await next(httpContext).ConfigureAwait(false)).ConfigureAwait(false);
 
-        // 管道成功结束而端点没有写出（Idempotency 阶段回放了首次调用的结果与响应，Handle 没有执行）：按端点的约定写出上下文里的响应
+        // 管道成功结束（Transaction 阶段的派发与提交都已完成）：操作端点的成功响应到这里才写出，提交失败的调用不会先收到成功（ADR-0375）
         if (outcome.IsSuccess
             && !httpContext.Response.HasStarted
             && endpoint?.Metadata.GetMetadata<OperationResponseWriter>() is { } writer
+            && context.FindOperation().TryGetValue(out var executed)
+            && PendingOperationResponse.Find(context).TryGetValue(out var pending))
+        {
+            await writer(httpContext, executed, pending, context.CancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // 管道成功结束而端点没有执行（Idempotency 阶段回放了首次调用的结果与响应，Handle 没有执行）：按端点的约定写出上下文里的响应
+        if (outcome.IsSuccess
+            && !httpContext.Response.HasStarted
+            && endpoint?.Metadata.GetMetadata<OperationResponseWriter>() is { } replayWriter
             && context.FindOperation().TryGetValue(out var replayed)
             && context.FindOperationResponse().TryGetValue(out var response))
         {
@@ -124,7 +135,7 @@ public static partial class ApplicationBuilderExtensions
                 return;
             }
 
-            await writer(httpContext, replayed, payload, context.CancellationToken).ConfigureAwait(false);
+            await replayWriter(httpContext, replayed, payload, context.CancellationToken).ConfigureAwait(false);
             return;
         }
 

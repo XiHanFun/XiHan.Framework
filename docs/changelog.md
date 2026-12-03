@@ -5,6 +5,7 @@
 ## 未发布
 
 - **新增** `Configuration.Nacos` 支持 Nacos 3.x：缺省按地址自动选 v1 或 v3 接口，也可用 `ApiVersion` 写死；连 3.x 时配置变化按 `PollInterval` 轮询感知
+- **修复** HTTP 操作端点的成功响应改在 Transaction 阶段提交之后写出：领域事件派发或事务提交失败时，调用方收到对应错误码的 Problem Details，不再收到 201 / 200；`XiHan.Framework.Protocols.Http` 对 `XiHan.Framework.Hosting.AspNetCore` 的依赖改为精确版本
 - **调整** `xihan pack` 生成的依赖服务镜像升到最新：PostgreSQL `19-alpine`（数据卷改挂 `/var/lib/postgresql`）、Redis `8-alpine`、RustFS `1.0.7`、Kafka `4.4.0`、Nacos `v3.3.1`（鉴权全关）；PostgreSQL 数据卷里已有数据的，先用旧编排 `pg_dumpall` 导出，删卷后用新编排起库再导入
 
 ## v5.0.0（2026-12-01）

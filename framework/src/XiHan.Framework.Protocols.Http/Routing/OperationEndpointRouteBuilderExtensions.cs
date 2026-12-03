@@ -18,7 +18,7 @@ namespace XiHan.Framework.Protocols.Http.Routing;
 /// 把登记表里暴露给 HTTP 的操作映射为端点
 /// </summary>
 /// <remarks>
-/// 路由按操作 ID 推导或由选项覆盖，端点元数据携带 <see cref="OperationDescriptor"/> 与 <see cref="OperationPayloadBinder"/>（<c>UseXiHan()</c> 据此在进入管道前把描述放入上下文并把路由值、请求体与查询串绑定为 XGI 载荷，Authorize 阶段按契约判定、Validate 阶段按 Schema 校验并解码），端点内只在当前调用里执行；失败结果留在上下文，由 <c>UseXiHan()</c> 写成 Problem Details。必须放在 <c>UseXiHan()</c> 之后
+/// 路由按操作 ID 推导或由选项覆盖，端点元数据携带 <see cref="OperationDescriptor"/> 与 <see cref="OperationPayloadBinder"/>（<c>UseXiHan()</c> 据此在进入管道前把描述放入上下文并把路由值、请求体与查询串绑定为 XGI 载荷，Authorize 阶段按契约判定、Validate 阶段按 Schema 校验并解码），端点内只在当前调用里执行；成功的响应编码后留给 <c>UseXiHan()</c> 在管道结束之后写出，失败结果留在上下文，由 <c>UseXiHan()</c> 写成 Problem Details（ADR-0375）。必须放在 <c>UseXiHan()</c> 之后
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public static class OperationEndpointRouteBuilderExtensions
@@ -50,7 +50,7 @@ public static class OperationEndpointRouteBuilderExtensions
             return endpoints.MapGroup(string.Empty);
         }
 
-        // 写出方式挂在元数据上：端点执行成功时用它，Idempotency 阶段回放（端点没有执行）时 UseXiHan() 用它写出同样的状态码与正文
+        // 写出方式挂在元数据上：UseXiHan() 在管道结束之后用它写出端点放下的响应，Idempotency 阶段回放（端点没有执行）时写出首次调用的同样的状态码与正文
         var source = new OperationEndpointDataSource(registry, options, endpoints.ServiceProvider, HandleAsync, BinderOf, WriteResponseAsync);
         endpoints.DataSources.Add(source);
         return source.Conventions;
@@ -69,7 +69,8 @@ public static class OperationEndpointRouteBuilderExtensions
     /// 端点处理
     /// </summary>
     /// <remarks>
-    /// 用 Validate 阶段读好的载荷在当前调用里执行操作（已解码时直接执行）；关掉内置中间件、没有 Validate 阶段时在这里读。成功写 JSON 响应，失败把结果留给宿主
+    /// 用 Validate 阶段读好的载荷在当前调用里执行操作（已解码时直接执行）；关掉内置中间件、没有 Validate 阶段时在这里读。
+    /// 成功时只把编码好的响应交给宿主，由 <c>UseXiHan()</c> 在 Transaction 阶段提交之后写出；失败把结果留给宿主（ADR-0375）
     /// </remarks>
     private static async Task HandleAsync(HttpContext httpContext, OperationDescriptor descriptor)
     {
@@ -100,7 +101,9 @@ public static class OperationEndpointRouteBuilderExtensions
             return;
         }
 
-        await WriteResponseAsync(httpContext, descriptor, response.Payload, context.CancellationToken).ConfigureAwait(false);
+        // 这里还在 Handle 阶段，Transaction 阶段的派发与提交在其后：响应一旦开始写出就改不了状态码，提交失败时调用方会收到成功，
+        // 所以只放下编码好的正文，等管道结束、调用仍是成功时由 UseXiHan() 写出（ADR-0375）
+        PendingOperationResponse.Hold(context, response.Payload);
     }
 
     /// <summary>
