@@ -126,7 +126,7 @@ Tenant 阶段按下面的顺序处理，任一步失败即以结果结束调用�
 
 ### 网络入站不接受自报租户
 
-Baggage 里的租户只来自进程内：消息派发时取信封的扩展属性 `xihantenant`，作业与工作流带上发起时的租户，命令行宿主用 `--tenant`。
+Baggage 里的租户只来自进程内：消息派发时取信封的扩展属性 `xihantenant`，工作流引擎带上实例的租户，命令行宿主用 `--tenant`；作业的调用只带关联 ID（运行 ID），不带租户。
 
 HTTP、gRPC、MCP 的网络入站不收 `xihan.tenant` 与 `xihan.principal`：`baggage` 头是调用方自己写的，解析器只核对租户存在且启用，不核对调用方属不属于它。所以这些调用方的租户只来自认证（令牌或 ApiKey 的租户声明）。
 
@@ -276,7 +276,7 @@ Tenant 阶段核对存储时发现 `IsEnabled` 为假，调用以 `MULTITENANCY_
 
 ### 后台作业里怎样拿到租户
 
-作业没有网络调用方，租户随作业在发起时记下并放进 Baggage，`BaggageTenantResolver` 在作业的调用里读出来；见[作业与计划](/scheduling/jobs)。自己建服务作用域、不经管道的代码没有安全上下文，租户与分片都要显式给出，见[租户分片与分库](/multi-tenancy/sharding)的「管道外绑定分片」。
+作业的调用里没有租户：调度器只把运行 ID 作为关联 ID 放进 Baggage，作业以无租户身份运行。要按租户处理数据，作业逐个租户开作用域，用 `TenantShardScope` 绑定分片、用 `UnitOfWorkOptions.TenantId` 给出租户，写法见[租户分片与分库](/multi-tenancy/sharding#管道外绑定分片)。工作流不同：引擎以实例的租户开调用，租户写进 Baggage，`BaggageTenantResolver` 读出来，见[实例与用户任务](/workflow/instances)。自己建服务作用域、不经管道的代码没有安全上下文，租户与分片都要显式给出，见[租户分片与分库](/multi-tenancy/sharding)的「管道外绑定分片」。
 
 ### 一个用户属于多个租户怎么办
 
