@@ -138,7 +138,7 @@ public sealed class OrderWebhookForwarder(CloudEventsWebhookPublisher webhooks) 
 - **出站不补扩展**：信封按原样发出，不像 `DirectPublisher`、`OutboxPublisher` 那样从当前调用补齐 `traceparent`、租户、主体、关联与区域扩展，内部标识不会外推给第三方；要让接收方拿到的扩展由调用方显式写进信封。
 - **HTTP 追踪头缺省不传播**：命名客户端的主处理器是关掉传播器的 `SocketsHttpHandler`（`ActivityHeadersPropagator = null`）。`PropagateTraceContext = true` 时按 .NET 的全局传播器写，只影响这个客户端，出站请求的客户端跨度照常记录。调连接参数用 `UseSocketsHttpHandler` 配置同一个处理器（设置保留），用 `ConfigurePrimaryHttpMessageHandler` 整个替换主处理器时由替换后的处理器决定是否传播。
 - **出站地址策略**：命名客户端的连接与重定向都过出站地址策略，接收方在内网时写进 `XiHan:Security:Outbound:AllowedHosts`；被拒绝按连接失败报告 `PROTOCOLS_UNAVAILABLE_002`，`reason` 是 `OutboundAddressDeniedException` 的类型全名。
-- **出站失败**：发布者只读响应头（`ResponseHeadersRead`），响应体不读；只把 `HttpRequestException` 转成结果，`HttpClient.Timeout` 到期的 `TaskCanceledException` 照常抛出。发布者自己不重试，超时与重试经命名 HttpClient 配置，或放在消息处理器 / 发件箱里获得至少一次语义。
+- **出站失败**：发布者只读响应头（`ResponseHeadersRead`），响应体不读；连接失败（`HttpRequestException`）与超时（`HttpClient.Timeout` 到期，或处理器在调用方没有取消时放弃了请求）都返回 `PROTOCOLS_UNAVAILABLE_002`，超时的 `reason` 是 `System.TimeoutException`；调用方的 `CancellationToken` 取消时照常抛出 `OperationCanceledException`。发布者自己不重试，超时与重试经命名 HttpClient 配置，或放在消息处理器 / 发件箱里获得至少一次语义。
 
 | 错误码 | 情形 |
 | --- | --- |
@@ -150,7 +150,7 @@ public sealed class OrderWebhookForwarder(CloudEventsWebhookPublisher webhooks) 
 | `PROTOCOLS_NOTFOUND_003` | 派发模式下主题在本实例两种订阅方式都没有处理器（404） |
 | `PROTOCOLS_NOTFOUND_004` | 主题没有配置出站 Webhook |
 | `PROTOCOLS_UNAVAILABLE_001` | Webhook 返回非 2xx，`status` 在错误细节里 |
-| `PROTOCOLS_UNAVAILABLE_002` | Webhook 无法连接，或地址被出站地址策略拒绝；完整异常记 Warning 日志 |
+| `PROTOCOLS_UNAVAILABLE_002` | Webhook 无法连接、地址被出站地址策略拒绝，或超时；完整异常记 Warning 日志 |
 
 ## 扩展点
 
@@ -161,9 +161,9 @@ public sealed class OrderWebhookForwarder(CloudEventsWebhookPublisher webhooks) 
 
 ## 常见问题
 
-### 发送方的超时没有变成 `PROTOCOLS_UNAVAILABLE_002`
+### 出站超时时得到什么
 
-发布者只把 `HttpRequestException` 转成结果；`HttpClient.Timeout` 到期抛的是 `TaskCanceledException`，会从处理器抛出，由消息子系统按处理器异常处理。想让超时也走 `Result`，在处理器里捕获它。
+命名客户端的 `HttpClient.Timeout` 到期时，`PublishAsync` 返回 `PROTOCOLS_UNAVAILABLE_002`，`reason` 是 `System.TimeoutException`，完整异常记 Warning 日志，与连不上走同一条路，由处理器或发件箱按失败结果重试。抛出 `OperationCanceledException` 只说明调用方自己的 `CancellationToken` 取消了（比如应用正在停止）。弹性策略（如 `AddStandardResilienceHandler`）的超时以策略库自己的异常抛出，不在这条转换之内。
 
 ### 入站 404 `PROTOCOLS_NOTFOUND_003`
 

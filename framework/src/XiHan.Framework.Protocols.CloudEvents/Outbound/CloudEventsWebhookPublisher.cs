@@ -14,7 +14,7 @@ namespace XiHan.Framework.Protocols.CloudEvents.Outbound;
 /// 出站 Webhook 发布者
 /// </summary>
 /// <remarks>
-/// 把信封以 CloudEvents（binary 或 structured）POST 到主题配置的 URL（<c>XiHan:Protocols:CloudEvents:Webhooks:&lt;主题&gt;</c>）；批量发布多条时用 batch 内容模式一次 POST，响应对整批生效。作为具体类型注册，不替换消息代理的 <see cref="IMessagePublisher"/>；非 2xx 与连接失败都是 UNAVAILABLE，由调用方决定重试（例如经发件箱）
+/// 把信封以 CloudEvents（binary 或 structured）POST 到主题配置的 URL（<c>XiHan:Protocols:CloudEvents:Webhooks:&lt;主题&gt;</c>）；批量发布多条时用 batch 内容模式一次 POST，响应对整批生效。作为具体类型注册，不替换消息代理的 <see cref="IMessagePublisher"/>；非 2xx、连接失败与超时都是 UNAVAILABLE，由调用方决定重试（例如经发件箱）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
@@ -95,10 +95,10 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     }
 
     /// <summary>
-    /// 发送请求：2xx 成功，其余状态码为 Webhook 失败，连不上为不可达
+    /// 发送请求：2xx 成功，其余状态码为 Webhook 失败，连不上或超时为不可达
     /// </summary>
     /// <remarks>
-    /// 结果只看状态码：读到响应头即判定，响应体一个字节也不读，接收方返回的正文再大也不进内存（ADR-0188）
+    /// 结果只看状态码：读到响应头即判定，响应体一个字节也不读，接收方返回的正文再大也不进内存（ADR-0188）。调用方的令牌取消时照常抛出 <see cref="OperationCanceledException"/>（ADR-0379）
     /// </remarks>
     private async Task<Result> SendAsync(HttpRequestMessage request, string topic, CancellationToken cancellationToken)
     {
@@ -112,11 +112,29 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
         }
         catch (HttpRequestException exception)
         {
-            // 连接异常的消息常带订阅方的主机与端口：reason 只写类型，完整异常只进日志；地址被策略拒绝时写拒绝的类型，运维一眼能看出不是对方的问题
-            LogWebhookUnreachable(_logger, topic, exception);
+            // 地址被策略拒绝时写拒绝的类型，运维一眼能看出不是对方的问题
             var type = exception.InnerException is OutboundAddressDeniedException denied ? denied.GetType() : exception.GetType();
-            return Error.Unavailable(CloudEventsErrors.WebhookUnreachable, CloudEventsMessages.WebhookUnreachable, MessageArguments.Of(("topic", topic), ("reason", type.FullName ?? type.Name)));
+            return Unreachable(topic, exception, type);
         }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // 调用方没有取消却被取消：HttpClient.Timeout 到期（TaskCanceledException，内部异常是 TimeoutException）或处理器自己放弃了请求，
+            // 与连不上一样是可恢复的失败；调用方取消时过滤条件不成立，照常抛出
+            var type = exception.InnerException is TimeoutException timeout ? timeout.GetType() : exception.GetType();
+            return Unreachable(topic, exception, type);
+        }
+    }
+
+    /// <summary>
+    /// 记下完整异常并构造 Webhook 不可达的错误
+    /// </summary>
+    /// <remarks>
+    /// 连接与超时异常的消息常带订阅方的主机与端口：<c>reason</c> 只写 <paramref name="reason"/> 的类型全名，完整异常只进日志（ADR-0115）
+    /// </remarks>
+    private Error Unreachable(string topic, Exception exception, Type reason)
+    {
+        LogWebhookUnreachable(_logger, topic, exception);
+        return Error.Unavailable(CloudEventsErrors.WebhookUnreachable, CloudEventsMessages.WebhookUnreachable, MessageArguments.Of(("topic", topic), ("reason", reason.FullName ?? reason.Name)));
     }
 
     /// <summary>
@@ -135,8 +153,8 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     }
 
     /// <summary>
-    /// Webhook 连不上
+    /// Webhook 连不上或超时
     /// </summary>
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The CloudEvents webhook of topic '{Topic}' could not be reached.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The CloudEvents webhook of topic '{Topic}' could not be reached or did not answer in time.")]
     private static partial void LogWebhookUnreachable(ILogger logger, string topic, Exception exception);
 }

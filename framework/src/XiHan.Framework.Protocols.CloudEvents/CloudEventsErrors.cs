@@ -53,7 +53,10 @@ public static class CloudEventsErrors
     public const string WebhookFailed = "PROTOCOLS_UNAVAILABLE_001";
 
     /// <summary>
-    /// Webhook 无法连接
+    /// Webhook 无法连接或没有及时作答
     /// </summary>
+    /// <remarks>
+    /// 连接失败、地址被出站地址策略拒绝，以及调用方没有取消时请求被取消（如 <see cref="HttpClient.Timeout"/> 到期）；调用方取消照常抛出 <see cref="OperationCanceledException"/>
+    /// </remarks>
     public const string WebhookUnreachable = "PROTOCOLS_UNAVAILABLE_002";
 }

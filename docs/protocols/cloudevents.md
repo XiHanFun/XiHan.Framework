@@ -284,6 +284,8 @@ builder.Services.AddHttpClient(CloudEventsWebhookPublisher.HttpClientName, clien
 | 主题没有配置 Webhook | `PROTOCOLS_NOTFOUND_004` | — |
 | Webhook 返回非 2xx | `PROTOCOLS_UNAVAILABLE_001` | `details.status` 是状态码；只读响应头，响应体不读 |
 | 连接失败，或地址被出站地址策略拒绝 | `PROTOCOLS_UNAVAILABLE_002` | `reason` 只写异常类型的全名（被策略拒绝时是 `OutboundAddressDeniedException`，不发起连接），完整异常记 Warning 日志 |
+| 超时：命名客户端的 `HttpClient.Timeout` 到期，或处理器在调用方没有取消时放弃了请求 | `PROTOCOLS_UNAVAILABLE_002` | `reason` 是 `System.TimeoutException`（处理器自己取消时是取消异常的类型全名），完整异常记 Warning 日志 |
+| 调用方的 `CancellationToken` 取消 | — | 照常抛出 `OperationCanceledException`，不记日志 |
 
 发布者自己不重试，重试由调用方决定：像上例那样放在消息处理器里，或经发件箱投递，得到至少一次语义。
 
@@ -326,7 +328,7 @@ CloudEvents 适配器不新造概念，它只是消息子系统在 HTTP 上的�
 
 ### 出站的治理
 
-- 超时与重试在命名客户端上配。注意发布者只把 `HttpRequestException` 转成 `PROTOCOLS_UNAVAILABLE_002`；`HttpClient.Timeout` 到期抛出的 `TaskCanceledException` 不被转换，会从处理器抛出，由消息子系统按处理器异常处理。想让超时也走 `Result`，在处理器里捕获它。
+- 超时与重试在命名客户端上配。`HttpClient.Timeout` 到期与连不上一样返回 `PROTOCOLS_UNAVAILABLE_002`，由处理器按失败结果决定是否重试；只有调用方自己的取消（如应用停止）照常抛出。弹性策略的超时抛出的是策略库自己的异常，不经这条转换。
 - 接收方要求签名时，在命名客户端上挂一个 `DelegatingHandler` 计算签名头；签名密钥放在配置或密钥管理里，按接收方的轮换规则更新。
 - 不要把 `PropagateTraceContext` 对外部第三方打开；它适合组织内部、共享同一套追踪后端的服务之间。
 
