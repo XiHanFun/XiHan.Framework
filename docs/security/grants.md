@@ -376,5 +376,5 @@ public sealed class ManagerInheritsEditorGrantSource(SecurityOptions options) : 
 - 错误码：[Security.Abstractions](/packages/security-abstractions#错误码)
 - 相关章节：[授权与权限](/security/authorization)、[两级缓存与键管理](/caching/hybrid)、[仓储读写](/persistence/repositories)
 - 规范：RFC-0008《认证与授权》
-- 外部：[基于角色的访问控制（维基百科）](https://zh.wikipedia.org/wiki/以角色為基礎的存取控制)、[基于属性的访问控制（维基百科）](https://zh.wikipedia.org/wiki/基于属性的访问控制)
+- 外部：[基于角色的访问控制（维基百科）](https://zh.wikipedia.org/wiki/以角色為基礎的存取控制)、[Attribute-based access control（维基百科英文版）](https://en.wikipedia.org/wiki/Attribute-based_access_control)
 - 下一步：[IP 归属地](/security/ip-region)

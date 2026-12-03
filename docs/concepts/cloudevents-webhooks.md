@@ -244,4 +244,4 @@ public sealed record BillingSecret(byte[] Key);
 - 相关概念：[事件驱动](/concepts/event-driven)、[消息队列](/concepts/message-queue)、[HTTP](/concepts/http)
 - [CloudEvents 官网](https://cloudevents.io/)、[CloudEvents 规范 1.0.2](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md)、[HTTP 协议绑定](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/bindings/http-protocol-binding.md)、[HTTP Webhook 规范](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/http-webhook.md)
 - [RFC 2104：HMAC](https://www.rfc-editor.org/rfc/rfc2104.html)、[CryptographicOperations.FixedTimeEquals](https://learn.microsoft.com/zh-cn/dotnet/api/system.security.cryptography.cryptographicoperations.fixedtimeequals)、[IncrementalHash](https://learn.microsoft.com/zh-cn/dotnet/api/system.security.cryptography.incrementalhash)
-- [维基百科：Webhook](https://zh.wikipedia.org/wiki/Webhook)、[维基百科：重放攻击](https://zh.wikipedia.org/wiki/重放攻击)、[维基百科：HMAC](https://zh.wikipedia.org/wiki/HMAC)
+- [维基百科：网络钩子](https://zh.wikipedia.org/wiki/网络钩子)、[维基百科：重放攻击](https://zh.wikipedia.org/wiki/重放攻击)、[维基百科：HMAC](https://zh.wikipedia.org/wiki/HMAC)

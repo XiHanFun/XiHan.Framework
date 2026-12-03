@@ -4,7 +4,7 @@
 
 ## 概念
 
-限流的一般算法（令牌桶、漏桶、固定窗口、滑动窗口）见维基百科的[令牌桶](https://zh.wikipedia.org/wiki/令牌桶)与 [Generic cell rate algorithm](https://en.wikipedia.org/wiki/Generic_cell_rate_algorithm)。框架里有两种限流，防的是不同的事：
+限流的一般算法（令牌桶、漏桶、固定窗口、滑动窗口）见维基百科的 [Token bucket](https://en.wikipedia.org/wiki/Token_bucket)与 [Generic cell rate algorithm](https://en.wikipedia.org/wiki/Generic_cell_rate_algorithm)。框架里有两种限流，防的是不同的事：
 
 | | 内核按操作限流 | 分区限流（本页） |
 | --- | --- | --- |
@@ -314,5 +314,5 @@ builder.AddXiHan(xihan => xihan
 - 本章：[缓存读写](/caching/basics)、[分布式锁与幂等](/caching/locks)、[两级缓存与键管理](/caching/hybrid)
 - 内核按操作的限流与熔断：[弹性与限流](/common/resilience)；中间件的阶段与登记：[执行管道](/startup/pipeline)
 - 包参考：[Caching.Abstractions](/packages/caching-abstractions#限流)、[Caching.InMemory](/packages/caching-inmemory)、[Caching.Redis](/packages/caching-redis)
-- 维基百科：[令牌桶](https://zh.wikipedia.org/wiki/令牌桶)、[Generic cell rate algorithm](https://en.wikipedia.org/wiki/Generic_cell_rate_algorithm)
+- 维基百科：[Token bucket](https://en.wikipedia.org/wiki/Token_bucket)、[Generic cell rate algorithm](https://en.wikipedia.org/wiki/Generic_cell_rate_algorithm)
 - HTTP 429 与 `Retry-After`：[429 Too Many Requests](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Status/429)、[Retry-After](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Headers/Retry-After)、[RFC 6585](https://www.rfc-editor.org/rfc/rfc6585)
