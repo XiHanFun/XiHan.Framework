@@ -17,7 +17,7 @@ public static class MessagingCapabilities
     public const string Queue = "messaging.queue";
 
     /// <summary>
-    /// 流（预留）
+    /// 流：同一主题内同键的消息按发布顺序投递，位点按消费组保存，可按时刻重放
     /// </summary>
     public const string Stream = "messaging.stream";
 
