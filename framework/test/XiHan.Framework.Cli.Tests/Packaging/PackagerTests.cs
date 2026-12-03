@@ -180,12 +180,13 @@ public sealed class PackagerTests
         Assert.Contains("XiHan__Bindings__cache__value: cache:6379", compose, StringComparison.Ordinal);
         Assert.Contains("XiHan__Bindings__queue__value: amqp://guest:guest@queue:5672", compose, StringComparison.Ordinal);
         Assert.Contains("XiHan__Bindings__blob__value: http://blob:9000\n      XiHan__Bindings__blob__accessKey: xihan\n      XiHan__Bindings__blob__secretKey: xihanxihan\n", compose, StringComparison.Ordinal);
-        Assert.Contains("  blob:\n    image: rustfs/rustfs:1.0.4\n    environment:\n      RUSTFS_ACCESS_KEY: xihan\n      RUSTFS_SECRET_KEY: xihanxihan\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fs\", \"http://localhost:9000/health\"]\n      interval: 5s\n    volumes:\n      - blob-data:/data\n", compose, StringComparison.Ordinal);
+        Assert.Contains("  blob:\n    image: rustfs/rustfs:1.0.7\n    environment:\n      RUSTFS_ACCESS_KEY: xihan\n      RUSTFS_SECRET_KEY: xihanxihan\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fs\", \"http://localhost:9000/health\"]\n      interval: 5s\n    volumes:\n      - blob-data:/data\n", compose, StringComparison.Ordinal);
         Assert.DoesNotContain("minio", compose, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("XiHan__Bindings__queue__password", compose, StringComparison.Ordinal);
         Assert.Contains("depends_on:\n      blob:\n        condition: service_healthy", compose, StringComparison.Ordinal);
-        Assert.Contains("  db:\n    image: postgres:17-alpine", compose, StringComparison.Ordinal);
-        Assert.Contains("  cache:\n    image: redis:7-alpine", compose, StringComparison.Ordinal);
+        Assert.Contains("  db:\n    image: postgres:19-alpine", compose, StringComparison.Ordinal);
+        Assert.Contains("      interval: 5s\n    volumes:\n      - db-data:/var/lib/postgresql\n", compose, StringComparison.Ordinal);
+        Assert.Contains("  cache:\n    image: redis:8-alpine", compose, StringComparison.Ordinal);
         Assert.Contains("  queue:\n    image: rabbitmq:4-alpine", compose, StringComparison.Ordinal);
         Assert.Contains("volumes:\n  blob-data: {}\n  db-data: {}", compose, StringComparison.Ordinal);
     }
@@ -202,7 +203,7 @@ public sealed class PackagerTests
         Assert.Contains("var db = builder.AddPostgres(\"db\").AddDatabase(\"orders\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var cache = builder.AddRedis(\"cache\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var queue = builder.AddRabbitMQ(\"queue\");", aspire, StringComparison.Ordinal);
-        Assert.Contains("var blob = builder.AddContainer(\"blob\", \"rustfs/rustfs\", \"1.0.4\").WithEnvironment(\"RUSTFS_ACCESS_KEY\", \"xihan\").WithEnvironment(\"RUSTFS_SECRET_KEY\", \"xihanxihan\").WithHttpEndpoint(port: 9000, targetPort: 9000, name: \"api\");\n", aspire, StringComparison.Ordinal);
+        Assert.Contains("var blob = builder.AddContainer(\"blob\", \"rustfs/rustfs\", \"1.0.7\").WithEnvironment(\"RUSTFS_ACCESS_KEY\", \"xihan\").WithEnvironment(\"RUSTFS_SECRET_KEY\", \"xihanxihan\").WithHttpEndpoint(port: 9000, targetPort: 9000, name: \"api\");\n", aspire, StringComparison.Ordinal);
         Assert.DoesNotContain("minio", aspire, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("builder.AddProject<Projects.Orders>(\"orders\")", aspire, StringComparison.Ordinal);
         Assert.Contains(".WithHttpEndpoint(port: 8080, name: \"http\")", aspire, StringComparison.Ordinal);
@@ -264,7 +265,7 @@ public sealed class PackagerTests
                   stream:
                     condition: service_healthy
               nacos:
-                image: nacos/nacos-server:v2.5.1
+                image: nacos/nacos-server:v2.5.5
                 environment:
                   MODE: standalone
                 healthcheck:
@@ -274,7 +275,7 @@ public sealed class PackagerTests
                 volumes:
                   - nacos-data:/home/nacos/data
               stream:
-                image: apache/kafka:4.1.0
+                image: apache/kafka:4.4.0
                 environment:
                   KAFKA_NODE_ID: "1"
                   KAFKA_PROCESS_ROLES: "broker,controller"
@@ -306,7 +307,7 @@ public sealed class PackagerTests
 
         Assert.Contains("// 需要的包：Aspire.Hosting.Kafka\n", aspire, StringComparison.Ordinal);
         Assert.Contains("var stream = builder.AddKafka(\"stream\");", aspire, StringComparison.Ordinal);
-        Assert.Contains("var nacos = builder.AddContainer(\"nacos\", \"nacos/nacos-server\", \"v2.5.1\").WithEnvironment(\"MODE\", \"standalone\").WithHttpEndpoint(port: 8848, targetPort: 8848, name: \"http\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var nacos = builder.AddContainer(\"nacos\", \"nacos/nacos-server\", \"v2.5.5\").WithEnvironment(\"MODE\", \"standalone\").WithHttpEndpoint(port: 8848, targetPort: 8848, name: \"http\");", aspire, StringComparison.Ordinal);
         Assert.Contains(".WithEnvironment(\"XiHan__Bindings__nacos__type\", \"configuration:remote\")\n            .WithEnvironment(\"XiHan__Bindings__nacos__value\", nacos.GetEndpoint(\"http\"))\n", aspire, StringComparison.Ordinal);
         Assert.Contains(".WithEnvironment(\"XiHan__Bindings__stream__type\", \"stream\")\n            .WithEnvironment(\"XiHan__Bindings__stream__value\", stream)\n            .WithReference(stream)\n", aspire, StringComparison.Ordinal);
         Assert.DoesNotContain(".WithReference(nacos)", aspire, StringComparison.Ordinal);

@@ -19,12 +19,12 @@ internal sealed record BindingKind(string Type, string Image, int Port)
     /// </remarks>
     public static IReadOnlyList<BindingKind> All { get; } =
     [
-        new("connection:relational", "postgres:17-alpine", 5432),
-        new("cache:distributed", "redis:7-alpine", 6379),
+        new("connection:relational", "postgres:19-alpine", 5432),
+        new("cache:distributed", "redis:8-alpine", 6379),
         new("queue", "rabbitmq:4-alpine", 5672),
-        new("blob", "rustfs/rustfs:1.0.4", 9000),
-        new("stream", "apache/kafka:4.1.0", 9092),
-        new("configuration:remote", "nacos/nacos-server:v2.5.1", 8848),
+        new("blob", "rustfs/rustfs:1.0.7", 9000),
+        new("stream", "apache/kafka:4.4.0", 9092),
+        new("configuration:remote", "nacos/nacos-server:v2.5.5", 8848),
     ];
 
     /// <summary>

@@ -62,6 +62,6 @@ public sealed class BindingKindTests
             Assert.Equal(kind.Image, kind.ImageName + ":" + kind.ImageTag);
         }
 
-        Assert.Equal(("rustfs/rustfs", "1.0.4"), (BindingKind.Find("blob")!.ImageName, BindingKind.Find("blob")!.ImageTag));
+        Assert.Equal(("rustfs/rustfs", "1.0.7"), (BindingKind.Find("blob")!.ImageName, BindingKind.Find("blob")!.ImageTag));
     }
 }

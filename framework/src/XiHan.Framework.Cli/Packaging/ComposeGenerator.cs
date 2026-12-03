@@ -85,7 +85,8 @@ internal static class ComposeGenerator
                         .Line(6, "test: [\"CMD-SHELL\", \"pg_isready -U xihan\"]")
                         .Pair(6, "interval", "5s")
                         .Line(4, "volumes:")
-                        .Line(6, "- " + binding + "-data:/var/lib/postgresql/data");
+                        // 18 起的官方镜像把数据放在 /var/lib/postgresql/<大版本>/docker，卷挂在 /var/lib/postgresql/data 时拒绝启动
+                        .Line(6, "- " + binding + "-data:/var/lib/postgresql");
                     volumes.Add(binding + "-data");
                     break;
                 case "cache:distributed":
