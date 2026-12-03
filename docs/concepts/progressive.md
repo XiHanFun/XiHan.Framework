@@ -59,7 +59,7 @@
 | --- | --- | --- | --- |
 | `Profiles.Minimal` | `UseMinimalProfile()` | 原语层、内核、ASP.NET Core 宿主、内存本地化 | 边缘服务、工具、插件宿主、只要几个操作的服务 |
 | `Profiles.Standard` | `UseStandardProfile()` | Minimal 加领域模型，以及持久化、缓存、多租户、安全、消息的抽象与内存默认实现 | 大多数业务服务 |
-| `Profiles.Full` | `UseFullProfile()` | Standard 加对象存储、调度、审计、工作流的默认实现，AI 工具目录，OpenTelemetry 导出与运行信息，HTTP、gRPC、MCP、CloudEvents 四种协议适配器 | 中后台、SaaS |
+| `Profiles.Full` | `UseFullProfile()` | Standard 加对象存储、调度、审计、工作流的默认实现，AI 工具目录，OpenTelemetry 导出与运行信息，HTTP、gRPC、MCP、CloudEvents 协议适配器 | 中后台、SaaS |
 
 Minimal 与 Standard 不含协议适配器，按对外暴露的方式另加；Full 装配了协议特性，端点仍要在宿主上映射。各组合包展开后的完整 `UseFeature` 列表见[组合包与选包](/getting-started/profiles)。
 
@@ -117,7 +117,7 @@ builder.AddXiHan(xihan => xihan
 ```
 
 ```csharp [平台化]
-// Full 组合带上对象存储、调度、审计、工作流与四种协议
+// Full 组合带上对象存储、调度、审计、工作流与各协议
 builder.AddXiHan(xihan => xihan
     .UseFullProfile()
     .UseFeature<SqlSugarPersistenceFeature>()

@@ -3,7 +3,7 @@ import XdFigure from "../components/XdFigure.vue";
 </script>
 
 <template>
-  <XdFigure caption="三个组合包逐层嵌套：Full 含 Standard，Standard 含 Minimal；在选中的组合包之上，再按暴露方式加协议适配器、按外部设施加 Provider、按开发需要加开发期依赖" :min-width="860">
+  <XdFigure caption="组合包逐层嵌套：Full 含 Standard，Standard 含 Minimal；在选中的组合包之上，再按暴露方式加协议适配器、按外部设施加 Provider、按开发需要加开发期依赖" :min-width="860">
     <div class="xd-row is-top">
       <div class="xd-group is-brand xd-fill">
         <span class="xd-group-label">Profiles.Full：UseFullProfile()</span>

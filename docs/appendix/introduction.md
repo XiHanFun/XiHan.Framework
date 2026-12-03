@@ -48,7 +48,7 @@
 
 ## 框架包
 
-框架由一组可以独立引用的 NuGet 包组成，全部共享一条版本线。包名由术语表与文法推出：`XiHan.Framework.<领域>[.<角色>]`。多数应用只需要记住三个组合包（`Profiles.Minimal`、`Profiles.Standard`、`Profiles.Full`），再按需加协议适配器与 Provider：三个组合包各含什么、怎样选包见[组合包与选包](/getting-started/profiles)，全部包按领域列在[包参考](/packages/)。
+框架由一组可以独立引用的 NuGet 包组成，全部共享一条版本线。包名由术语表与文法推出：`XiHan.Framework.<领域>[.<角色>]`。多数应用只需要记住组合包（`Profiles.Minimal`、`Profiles.Standard`、`Profiles.Full`），再按需加协议适配器与 Provider：各组合包含什么、怎样选包见[组合包与选包](/getting-started/profiles)，全部包按领域列在[包参考](/packages/)。
 
 ## 框架特点
 

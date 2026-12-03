@@ -8,15 +8,15 @@
 
 粒度没有因此牺牲。组合包里除了这个扩展方法没有别的代码，任何时候都可以不用它，改成逐个引用单包、逐个 `UseFeature`。
 
-## 三个组合包
+## 组合包一览
 
 <IntroProfileNestingDiagram />
 
 | 组合包 | 包含 | 装配方法 | 适合 |
 | --- | --- | --- | --- |
 | `Profiles.Minimal` | 原语层、内核、ASP.NET Core 宿主、本地化的抽象与内存实现 | `UseMinimalProfile()` | 边缘服务、命令行工具、插件宿主、只有几个操作的服务 |
-| `Profiles.Standard` | Minimal 加领域模型，以及持久化、缓存、多租户、安全、消息五个子系统的抽象与内存默认实现 | `UseStandardProfile()` | 大多数业务服务 |
-| `Profiles.Full` | Standard 加对象存储、调度、审计、工作流的默认实现，AI 工具目录，OpenTelemetry 导出与运行信息，HTTP、gRPC、MCP、CloudEvents 四种协议适配器 | `UseFullProfile()` | 中后台、SaaS |
+| `Profiles.Standard` | Minimal 加领域模型，以及持久化、缓存、多租户、安全、消息这些子系统的抽象与内存默认实现 | `UseStandardProfile()` | 大多数业务服务 |
+| `Profiles.Full` | Standard 加对象存储、调度、审计、工作流的默认实现，AI 工具目录，OpenTelemetry 导出与运行信息，HTTP、gRPC、MCP、CloudEvents 协议适配器 | `UseFullProfile()` | 中后台、SaaS |
 
 三个都能在零外部设施下启动。它们在代码里就是嵌套的 `UseFeature`，`UseMinimalProfile()` 只装配内存本地化（内核与宿主由 `AddXiHan` 本身提供）：
 

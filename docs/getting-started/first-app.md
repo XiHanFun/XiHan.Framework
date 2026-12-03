@@ -311,7 +311,7 @@ builder.AddXiHan(xihan => xihan
     .UseFeature<GreetingsFeature>());
 ```
 
-再运行，能力图谱里多了持久化、缓存、多租户、安全与消息五个子系统的内存默认实现，管道从四行变成九行：
+再运行，能力图谱里多了持久化、缓存、多租户、安全与消息这些子系统的内存默认实现，管道从四行变成九行：
 
 ```text
 Pipeline:

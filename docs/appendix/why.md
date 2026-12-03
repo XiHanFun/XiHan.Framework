@@ -58,7 +58,7 @@ xihan.persistence.inmemory <版本> (default)
 | 实体 | 继承 `Entity<TKey>` 等基类 | 只提供接口（`IEntity<TKey>`、`ISoftDeletable`、`IMultiTenant`），按需组合 |
 | 扩展机制 | 拦截器加虚方法重写 | 固定阶段的管道中间件加源生成器 |
 | 动态代理 | 运行时代理 | 不用代理，登记代码在编译期生成 |
-| 包结构 | 按模块分包 | 内核只有 `Primitives` 与 `Kernel`，其余按领域分抽象包、默认实现包与 Provider 包，三个组合包收口 |
+| 包结构 | 按模块分包 | 内核只有 `Primitives` 与 `Kernel`，其余按领域分抽象包、默认实现包与 Provider 包，组合包收口 |
 | 依赖注入 | 按约定自动注册 | 原生 MS DI 加显式注册，生成器产出的登记由特性显式调用 |
 | 对外暴露 | 自动 API 控制器（HTTP） | 操作契约，一份契约暴露为 HTTP、gRPC、MCP、命令行 |
 | 跨语言 | 无 | 规范、一致性向量与六种语言的 SDK |

@@ -101,7 +101,7 @@ using XiHan.Framework.Protocols.Http.Routing;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 装配特性：内核、宿主与五个子系统的内存默认实现，再加 HTTP 协议适配器
+// 装配特性：内核、宿主与各子系统的内存默认实现，再加 HTTP 协议适配器
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
     .UseFeature<HttpProtocolFeature>());
@@ -193,7 +193,7 @@ Kestrel 由 ASP.NET Core 按它自己的方式配置（`appsettings.json` 的 `K
 
 ### 只写命令行工具，也要带上 ASP.NET Core 吗
 
-命令行宿主 `Hosting.CommandLine` 本身不依赖 ASP.NET Core。三个组合包都包含 `Hosting.AspNetCore`，协议适配器（包括 MCP）也以共享框架引用 ASP.NET Core，所以用了组合包或协议适配器时会带上它。
+命令行宿主 `Hosting.CommandLine` 本身不依赖 ASP.NET Core。各组合包都包含 `Hosting.AspNetCore`，协议适配器（包括 MCP）也以共享框架引用 ASP.NET Core，所以用了组合包或协议适配器时会带上它。
 
 ## 延伸阅读
 
