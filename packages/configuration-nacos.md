@@ -270,7 +270,7 @@ app.MapGet("/config/orders", async (IRemoteConfigurationClient client, Cancellat
   - 地址经网关只放行部分路径（例如只转发 `/nacos/v3/client/**`）时探测会失败，写死 `ApiVersion`。
 - 登录：配置了 `UserName` 与 `Password` 时先按地址顺序调用该地址接口版本的登录接口（缺省即 `/nacos/v1/auth/login` 或 `/nacos/v3/auth/user/login`）取 `accessToken`，任何失败都换下一个地址；在到期前一分钟续期，响应没有 `tokenTtl` 时按 18000 秒计，应答不是 JSON 或没有令牌按失败处理。令牌经请求头 `Authorization: Bearer <令牌>` 发送，不进查询串（查询串会进访问日志）；请求失败时原因只带动作与状态码，不带响应正文。
 - 明文凭据：配置了用户名或密码而某个地址是非本机的 `http` 时，创建客户端即抛出 `ArgumentException`，`AllowInsecureHttp = true` 才放行；回环地址不受限。
-- 多地址：取配置时按 `ServerAddresses` 的顺序尝试，连接失败、超时或探测不出版本换下一个，全部如此返回不可达；服务端作答了（非 2xx、不认得的应答）不换地址。一次取值在同一个地址上完成（v1 的监听与随后的取配置），连不上时整次换到下一个地址。
+- 多地址：取配置时按 `ServerAddresses` 的顺序尝试，连接失败、超时或探测不出版本换下一个，全部如此返回不可达；服务端作答了（非 2xx、不认得的应答）不换地址。一次取值在同一个地址上完成（v1 的监听与随后的取配置），连不上时整次换到下一个地址。首次加载时各地址的尝试共用 `RemoteConfigurationOptions.LoadTimeout`：前面的地址挂住不应答时，每个要等满 `RequestTimeout` 才换下一个。缺省两者都是 10 秒，第一个地址挂住就到不了第二个，首次加载以 `CONFIGURATION_UNAVAILABLE_001`（`load timeout`）失败。要靠后面的地址兜底，把 `LoadTimeout` 设得长于前面地址的 `RequestTimeout` 之和（`ApiVersion = Auto` 时正常地址还要多一次探测）。
 - 编码：服务端交来的配置内容与接口应答按宽松的 UTF-8 解码，非法的字节换成 U+FFFD，不报错。命名空间（即 Data ID）有孤立的代理项时 `RemoteConfigurationOptions` 构造即抛出。
 - 版本：服务端没有给出 `Content-MD5`（例如中间的代理去掉了这个头）时，客户端按 Nacos 的算法自己算，即内容按 UTF-8 编码的 MD5（小写十六进制），监听接口照样认得这个版本，长轮询不受影响。
 - 上下文路径：地址的路径就是 Nacos 的上下文路径（`server.servlet.contextPath`），探测、登录、取配置、监听的接口路径接在它后面；地址没有路径（或只有 `/`）时用 Nacos 的缺省值 `/nacos`，所以 `http://nacos:8848` 与 `http://nacos:8848/nacos` 等价。Nacos 改了上下文路径时写 `http://nacos:8848/config`；经网关挂在前缀下时把网关前缀连同上下文路径写全，例如网关把 `/config-center/` 转发到 Nacos 的根上，就写 `http://gateway/config-center/nacos`。上下文路径设成根（`/`）的 Nacos 无法用地址表达，不受支持。

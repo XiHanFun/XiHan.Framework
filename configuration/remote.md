@@ -124,7 +124,7 @@ curl http://localhost:5000/limits
 `AddXiHanRemoteConfiguration` 的行为：
 
 1. 构建配置时同步加载一次。`IConfigurationProvider.Load` 是同步契约，取值在线程池上执行并等待，受 `LoadTimeout` 约束。
-2. 首次加载失败（客户端返回失败结果、超过 `LoadTimeout`，或客户端抛出异常，后两者都归 `CONFIGURATION_UNAVAILABLE_001`）时先回调 `OnError`；`Optional` 为 `false` 时随后抛出带错误码的 `FrameworkException`（客户端抛出的异常是它的内部异常），启动失败；为 `true` 时该源为空。
+2. 首次加载失败（客户端返回失败结果、超过 `LoadTimeout`，或客户端抛出异常，后两者都归 `CONFIGURATION_UNAVAILABLE_001`；超时时客户端按契约返回无值，同样算超过 `LoadTimeout`）时先回调 `OnError`；`Optional` 为 `false` 时随后抛出带错误码的 `FrameworkException`（客户端抛出的异常是它的内部异常），启动失败；为 `true` 时该源为空。
 3. 不论首次加载成败，之后都按 `PollInterval` 带已知版本轮询；首次失败时已知版本为空，第一次成功的轮询装入整份文档。拿到不同的版本就整体替换这个源的数据，键值确有变化时触发重载令牌，`IOptionsMonitor<T>` 随之更新。
 4. 轮询失败只回调 `OnError`，保留最后一份成功的数据。
 5. 配置根释放时先停轮询，再按归属释放客户端。

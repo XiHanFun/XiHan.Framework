@@ -13,6 +13,7 @@
 - **修复** 要合并的客户端配置读不了（JSONC、顶层不是对象、不是合法 UTF-8）时 `xihan setup --dry-run` 也报 `CLI_VALIDATION_006`、打印不出失败文案让手工合并的片段；现在试运行照样打印这一项的片段并在 stderr 说明原因，退出码 0、不写文件，不带 `--dry-run` 时照旧失败
 - **修复** `Scheduling.Kubernetes` 获取、续约或释放 Lease 时 API Server 返回失败状态（如权限不够的 403）、不可达或超时，按 Lease 名与原因写日志：同一原因第一次记 Warning、持续时记 Debug，恢复时记 Information
 - **修复** `Protocols.CloudEvents` 出站 Webhook 的 `HttpClient.Timeout` 到期时返回 `PROTOCOLS_UNAVAILABLE_002`（`reason` 为 `System.TimeoutException`）并记 Warning，不再抛出 `TaskCanceledException`；调用方取消时照常抛出 `OperationCanceledException`
+- **修复** 远程配置（如 Nacos）首次加载超过 `LoadTimeout` 时，`Optional` 为假的源带着空配置照常启动、`OnError` 也不回调；现在按 `CONFIGURATION_UNAVAILABLE_001`（`reason` 为 `load timeout`）回调 `OnError` 并让启动失败，可选的源照旧为空
 - **调整** `xihan pack` 生成的依赖服务镜像升到最新：PostgreSQL `19-alpine`（数据卷改挂 `/var/lib/postgresql`）、Redis `8-alpine`、RustFS `1.0.7`、Kafka `4.4.0`、Nacos `v3.3.1`（鉴权全关）；PostgreSQL 数据卷里已有数据的，先用旧编排 `pg_dumpall` 导出，删卷后用新编排起库再导入
 
 ## v5.0.0（2026-12-01）
