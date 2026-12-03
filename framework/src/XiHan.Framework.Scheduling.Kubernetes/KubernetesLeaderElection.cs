@@ -14,7 +14,8 @@ namespace XiHan.Framework.Scheduling.Kubernetes;
 /// 以 Kubernetes Lease 实现的领导选举
 /// </summary>
 /// <remarks>
-/// Lease 不存在就创建，持有者为空或 <c>renewTime + leaseDurationSeconds</c> 已过就接管（交接次数加一），否则返回被占用；并发竞争由 resourceVersion 裁决。存活时间按秒向上取整写进 Lease，本地判定仍用精确值
+/// Lease 不存在就创建，持有者为空或 <c>renewTime + leaseDurationSeconds</c> 已过就接管（交接次数加一），否则返回被占用；并发竞争由 resourceVersion 裁决。存活时间按秒向上取整写进 Lease，本地判定仍用精确值。
+/// 获取、续约与释放时 API Server 不可达、超时或返回失败状态，按 Lease 名与原因记日志：同一原因第一次记 Warning、持续时记 Debug，重新作答时记 Information（ADR-0378）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed partial class KubernetesLeaderElection : ILeaderElection
@@ -45,6 +46,11 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
     private readonly string _holder;
 
     /// <summary>
+    /// API Server 请求失败与恢复的日志，本实例取得的租约共用
+    /// </summary>
+    private readonly LeaseFailureLog _failures;
+
+    /// <summary>
     /// 创建
     /// </summary>
     public KubernetesLeaderElection(KubernetesLeaseClient client, KubernetesSchedulingOptions options, TimeProvider clock, ILoggerFactory loggerFactory)
@@ -55,6 +61,7 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _logger = loggerFactory.CreateLogger<KubernetesLeaderElection>();
         _holder = options.ResolveHolder();
+        _failures = new LeaseFailureLog(_logger);
     }
 
     /// <summary>
@@ -71,6 +78,21 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
         }
 
         var name = _options.LeaseNameFor(resource);
+        var acquired = await AcquireAsync(name, resource, timeToLive, cancellationToken).ConfigureAwait(false);
+        _failures.Report(name, LeaseFailureLog.Acquire, acquired.Error);
+        if (acquired.IsSuccess)
+        {
+            LogAcquired(_logger, name, _holder);
+        }
+
+        return acquired;
+    }
+
+    /// <summary>
+    /// 读取 Lease 后创建或接管
+    /// </summary>
+    private async ValueTask<Result<LeaderLease>> AcquireAsync(string name, JobName resource, TimeSpan timeToLive, CancellationToken cancellationToken)
+    {
         var now = _clock.GetUtcNow();
         var seconds = (int)Math.Ceiling(timeToLive.TotalSeconds);
         var existing = await _client.GetAsync(name, cancellationToken).ConfigureAwait(false);
@@ -115,8 +137,7 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
             return written.Error!;
         }
 
-        LogAcquired(_logger, name, _holder);
-        return Result.Success<LeaderLease>(new KubernetesLeaderLease(_client, _clock, resource, _holder, timeToLive, document));
+        return Result.Success<LeaderLease>(new KubernetesLeaderLease(_client, _clock, resource, _holder, timeToLive, document, _failures));
     }
 
     /// <summary>

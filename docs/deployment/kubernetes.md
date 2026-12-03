@@ -333,14 +333,15 @@ patches:
 
 集群里没有装配 `KubernetesSchedulingFeature`，两个 Pod 各用进程内选举、各自都是领导。确认程序在 Pod 里装配了它（示例按 `KUBERNETES_SERVICE_HOST` 判断），Deployment 里有 `XiHan__Scheduling__Kubernetes__Lease`，`kubectl get lease` 能看到持有者。
 
-### 没有 Pod 成为领导，日志里也没有错误
+### 没有 Pod 成为领导
 
-获取 Lease 失败（403、API Server 不可达）时引擎不写日志，只是下一个周期再试；持有者的日志里应当有 `Acquired Kubernetes lease …`。按顺序查：
+获取 Lease 失败（403、API Server 不可达、超时）时引擎下一个周期再试，原因记在日志里：`The API Server request to acquire Kubernetes lease '<名字>' failed with 'SCHEDULING_UNAVAILABLE_002' (<原因>)`，同一原因只在第一次记 Warning，之后每轮记 Debug。持有者的日志里应当有 `Acquired Kubernetes lease …`。按顺序查：
 
-1. `kubectl get lease <名字>` 是否存在；不存在多半是 `create` 被拒或命名空间不对。
-2. ServiceAccount 有没有权限：`kubectl auth can-i update leases.coordination.k8s.io/<名字> --as=system:serviceaccount:<命名空间>:<服务账号> -n <命名空间>`。
-3. 改过 `XiHan:Scheduling:LeaseResource` 时，Lease 名是 `<Lease>-<资源>`，Role 的 `resourceNames` 要补上。
-4. Pod 有没有 `worker` 角色；没有的节点从不参与选举。
+1. 日志里的原因：`HTTP 403: …` 是权限不够，`HTTP 401` 是令牌没挂上，连接或 `HttpClient.Timeout` 的消息是网络或 API Server 地址的问题。
+2. `kubectl get lease <名字>` 是否存在；不存在多半是 `create` 被拒或命名空间不对。
+3. ServiceAccount 有没有权限：`kubectl auth can-i update leases.coordination.k8s.io/<名字> --as=system:serviceaccount:<命名空间>:<服务账号> -n <命名空间>`。
+4. 改过 `XiHan:Scheduling:LeaseResource` 时，Lease 名是 `<Lease>-<资源>`，Role 的 `resourceNames` 要补上。
+5. Pod 有没有 `worker` 角色；没有的节点从不参与选举，也不会有上面的失败日志。
 
 ### 持有者 Pod 被强杀后多久接管
 

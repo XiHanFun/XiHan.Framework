@@ -24,7 +24,8 @@
 - 获取：Lease 不存在就创建；持有者为空，或 `renewTime + leaseDurationSeconds` 已过，就接管并把 `leaseTransitions` 加一；否则返回 `SCHEDULING_CONFLICT_002`。并发竞争由 `resourceVersion` 裁决，409 也视为被占用。
 - 续约写 `renewTime`，释放清空 `holderIdentity`。引擎每个轮询周期续约一次。
 - 存活时间按秒向上取整写进 Lease（Kubernetes 只有整数秒），本地判断是否持有仍用精确值。
-- API Server 不可达、超时（客户端超时 10 秒）或返回别的失败状态（如权限不够的 403；GET 的 404 转为创建、409 视为被占用）→ `SCHEDULING_UNAVAILABLE_002`。引擎把获取失败与被别人持有一样当作这个周期没抢到，不写日志，下个周期重试；判断办法见[常见问题](#所有-pod-都不是领导-集群唯一的作业不跑)。
+- API Server 不可达、超时（客户端超时 10 秒）或返回别的失败状态（如权限不够的 403；GET 的 404 转为创建、409 视为被占用）→ `SCHEDULING_UNAVAILABLE_002`。引擎把获取失败与被别人持有一样当作这个周期没抢到，下个周期重试。
+- 获取、续约与释放的这类失败由本包记日志，带 Lease 名、错误码与原因（状态码与 API Server 的 Status 消息，或连接、超时异常的消息），不带令牌：同一个 Lease 同一原因第一次记 Warning，之后每轮记 Debug，原因变了再记 Warning；API Server 重新作答（成功，或答复 Lease 被别人持有）时记一条 Information。被别人持有是正常竞争，不记。排查办法见[常见问题](#所有-pod-都不是领导-集群唯一的作业不跑)。
 
 ### 与数据库选举的取舍
 
@@ -165,10 +166,11 @@ public sealed record LeaderView(string Holder, bool IsLeader);
 
 ### 所有 Pod 都不是领导，集群唯一的作业不跑
 
-没抢到 Lease 时引擎不写日志：API Server 不可达、权限不够（403）与 Lease 被别人持有一样，只是这个周期没拿到，下个周期再试；健康项也照常是就绪。从外部这样判断：
+API Server 不可达、权限不够（403）时，引擎与 Lease 被别人持有一样当作这个周期没拿到，下个周期再试；健康项也照常是就绪。原因在本包的日志里，按下面的顺序查：
 
+- 找 Warning `The API Server request to acquire Kubernetes lease '<Lease 名>' failed with 'SCHEDULING_UNAVAILABLE_002' (<原因>)`：原因是 `HTTP 403: …` 时看 Status 消息里缺的动词与资源名，是 `HTTP 401` 时查令牌挂载，是连接或 `HttpClient.Timeout` 的消息时查网络与 API Server 地址。同一原因持续时之后每轮只记 Debug，要看每一轮就把类别 `XiHan.Framework.Scheduling.Kubernetes.KubernetesLeaderElection` 的级别调到 Debug；续约与释放失败时操作写作 `renew`、`release`。
 - 用快速开始里的 `/leader` 端点（`JobSchedulerEngine.IsLeader`）逐个 Pod 看，全为假即没有领导。
-- 日志里找不到引擎的 `Acquired the leader lease for 'scheduling.jobs'` 与本包的 `Acquired Kubernetes lease '<Lease 名>' as '<持有者>'`；持有过又续约失败时有一条警告 `Lost the leader lease for 'scheduling.jobs'`。
+- 日志里找不到引擎的 `Acquired the leader lease for 'scheduling.jobs'` 与本包的 `Acquired Kubernetes lease '<Lease 名>' as '<持有者>'`；持有过又续约失败时有一条警告 `Lost the leader lease for 'scheduling.jobs'`。没有失败日志又一直拿不到，说明 Lease 被别的持有者占着。
 - `kubectl get lease <Lease 名> -n <命名空间> -o yaml`：Lease 不存在说明连 `create` 都没成功；存在但 `holderIdentity` 是已经不在的 Pod、`renewTime` 停在很久以前，说明新 Pod 接管不了。
 - `kubectl auth can-i get leases --as=system:serviceaccount:<命名空间>:<ServiceAccount> -n <命名空间>`（`create`、`update` 同样）核对权限：ServiceAccount 是否绑定了上面的 Role、Role 的 `resourceNames` 是否就是配置的 Lease 名、命名空间是否一致。
 

@@ -9,6 +9,7 @@
 - **修复** 进程外与 Wasm 插件在时间窗内用完重启次数之后停在 `Failed`：之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`，不再按需拉起进程或重建实例；改正配置后要 `UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重启次数
 - **修复** `xihan mcp` 启动时把启动 Banner 写进 stdout、排在 JSON-RPC 消息之前；现在 stdout 只有协议消息，Banner 不再打印
 - **修复** 要合并的客户端配置读不了（JSONC、顶层不是对象、不是合法 UTF-8）时 `xihan setup --dry-run` 也报 `CLI_VALIDATION_006`、打印不出失败文案让手工合并的片段；现在试运行照样打印这一项的片段并在 stderr 说明原因，退出码 0、不写文件，不带 `--dry-run` 时照旧失败
+- **修复** `Scheduling.Kubernetes` 获取、续约或释放 Lease 时 API Server 返回失败状态（如权限不够的 403）、不可达或超时，按 Lease 名与原因写日志：同一原因第一次记 Warning、持续时记 Debug，恢复时记 Information
 - **调整** `xihan pack` 生成的依赖服务镜像升到最新：PostgreSQL `19-alpine`（数据卷改挂 `/var/lib/postgresql`）、Redis `8-alpine`、RustFS `1.0.7`、Kafka `4.4.0`、Nacos `v3.3.1`（鉴权全关）；PostgreSQL 数据卷里已有数据的，先用旧编排 `pg_dumpall` 导出，删卷后用新编排起库再导入
 
 ## v5.0.0（2026-12-01）

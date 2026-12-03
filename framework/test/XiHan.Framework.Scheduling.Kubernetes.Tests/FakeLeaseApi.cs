@@ -12,7 +12,7 @@ namespace XiHan.Framework.Scheduling.Kubernetes.Tests;
 /// 内存里的 API Server 桩
 /// </summary>
 /// <remarks>
-/// 只实现 Lease 的 GET / POST / PUT，带 resourceVersion 乐观并发、令牌校验，可注入一次失败
+/// 只实现 Lease 的 GET / POST / PUT，带 resourceVersion 乐观并发、令牌校验，可注入一次失败，也可让之后的请求一直失败或连不上
 /// </remarks>
 internal sealed class FakeLeaseApi : HttpMessageHandler
 {
@@ -42,6 +42,21 @@ internal sealed class FakeLeaseApi : HttpMessageHandler
     public bool FailNext { get; set; }
 
     /// <summary>
+    /// 不为空时之后的每个请求都以这个状态码作答，直到清空
+    /// </summary>
+    public HttpStatusCode? FailWith { get; set; }
+
+    /// <summary>
+    /// 为真时之后的每个请求都抛出连接异常，直到清空
+    /// </summary>
+    public bool Unreachable { get; set; }
+
+    /// <summary>
+    /// 为真时之后的每个请求都不作答，直到被取消
+    /// </summary>
+    public bool Hang { get; set; }
+
+    /// <summary>
     /// 收到的请求数
     /// </summary>
     public int Requests { get; private set; }
@@ -61,6 +76,16 @@ internal sealed class FakeLeaseApi : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests++;
+        if (Unreachable)
+        {
+            throw new HttpRequestException("Connection refused (api.test:443)");
+        }
+
+        if (Hang)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
         if (request.Headers.Authorization is not { Scheme: "Bearer", Parameter: Token })
         {
             return Status(HttpStatusCode.Unauthorized, "Unauthorized", "missing or wrong token");
@@ -70,6 +95,11 @@ internal sealed class FakeLeaseApi : HttpMessageHandler
         {
             FailNext = false;
             return Status(HttpStatusCode.InternalServerError, "InternalError", "injected failure");
+        }
+
+        if (FailWith is { } status)
+        {
+            return Status(status, status.ToString(), "injected persistent failure");
         }
 
         var segments = request.RequestUri!.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);

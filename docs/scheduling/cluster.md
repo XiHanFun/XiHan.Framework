@@ -202,7 +202,7 @@ public async ValueTask<IReadOnlyList<JobRunView>> FailuresAsync(JobName job, Can
 | --- | --- | --- | --- |
 | `InMemoryLeaderElection` | 每次获取新生成的随机值 | 进程内字典，只在本进程内互斥 | — |
 | `DatabaseLeaderElection` | 节点 ID（`XiHan:Scheduling:NodeId`），每次获取另带随机令牌 | 与作业同库的一行，并发戳裁决 | `SCHEDULING_UNAVAILABLE_002`，持有状态不变 |
-| `KubernetesLeaderElection` | Pod 名 | `coordination.k8s.io/v1` Lease，`resourceVersion` 裁决并发 | `SCHEDULING_UNAVAILABLE_002`，下个周期重试 |
+| `KubernetesLeaderElection` | Pod 名 | `coordination.k8s.io/v1` Lease，`resourceVersion` 裁决并发 | `SCHEDULING_UNAVAILABLE_002`，下个周期重试；按 Lease 名与原因记日志，同一原因只在第一次记 Warning |
 
 应用自己的单例工作也可以用它竞争领导权：
 
