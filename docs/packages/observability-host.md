@@ -1,6 +1,6 @@
 # XiHan.Framework.Observability.Host
 
-运行信息的默认实现：单例 `IHostMonitor` 读进程与所在主机的 CPU、内存、磁盘、网卡、GPU、主板与运行时长，后台采样 CPU 使用率与网卡速率。提供 `observability.host@1`，供管理界面的服务监控使用。
+运行信息的默认实现：单例 `IHostMonitor` 读进程与所在主机的 CPU、内存、磁盘、网卡、GPU、主板与运行时长，后台采样 CPU 使用率与网卡速率。这页讲它怎样采样、各平台从哪里读、读不到什么，以及容器与生产环境里要注意的地方。
 
 | 项 | 内容 |
 | --- | --- |
@@ -9,15 +9,21 @@
 | 能力 | 提供 `observability.host@1`（`role: default`）；依赖 `kernel.hosting@1` |
 | 特性入口 | `HostObservabilityFeature`（清单 `xihan.observability.host`，`IHostedFeature`） |
 | 配置节 | `XiHan:Observability:Host` |
-| 依赖 | `XiHan.Framework.Kernel`、`XiHan.Framework.Observability.Abstractions`；`Microsoft.Extensions.Logging.Abstractions`；没有其他第三方包 |
+| 依赖 | `XiHan.Framework.Kernel`、`XiHan.Framework.Observability.Abstractions`、`Microsoft.Extensions.Logging.Abstractions`；没有其他第三方包 |
 | AOT | 兼容（系统调用经 `LibraryImport` 源生成） |
 | 稳定性 | Preview |
 
 ## 概述
 
-特性被选中时注册三个单例：按当前操作系统创建的平台读取器、后台采样器与 `IHostMonitor`。`StartAsync` 同步采第一次样再起采样循环，`StopAsync` 结束循环，最近算出的值保留（RFC-0023，ADR-0056）。
+特性被选中时注册三个单例：按当前操作系统创建的平台读取器（Linux、Windows，其他平台只用 BCL）、后台采样器与 `IHostMonitor`。`StartAsync` 同步采第一次样，再起后台循环 `observability.host.sampler`；`StopAsync` 结束循环，最近算出的值保留。没被选中时只登记选项。
 
-读取分两类。静态项（CPU 型号与核心、GPU、主板）首次读取后缓存；动态项（内存、磁盘、网卡、运行时）每次当场读。使用率与速率要两次采样求差，由采样器按间隔计算：
+读取分三类，契约见 [Observability.Abstractions](/packages/observability-abstractions#概述)：
+
+- **首次读取后缓存**：CPU 型号与核心、GPU、主板。第一次读取放到线程池，之后直接返回缓存。
+- **每次当场读**：内存、磁盘、网卡与运行时。内存、磁盘与网卡的读取放到线程池，按调用方的取消令牌放弃等待，挂起的网络盘不占请求线程。
+- **后台采样的差值**：使用率与速率要两次采样求差，由采样器按间隔计算，读取只返回最近算出的值。
+
+<OpsHostSamplerDiagram />
 
 | 量 | 算法 |
 | --- | --- |
@@ -25,11 +31,13 @@
 | 进程 CPU 使用率 | 进程处理器时间增量 /（经过时间 × 逻辑核心数） |
 | 网卡收发速率 | 累计字节增量 / 经过时间 |
 
-计数变小（回绕、网卡重建）或总增量为零时该项为空；百分比限制在 0 到 100，不取整。一次采样失败记一条警告，保留上一次的值，循环继续。
+计数变小（回绕、网卡重建）或总增量为零时该项为空；百分比限制在 0 到 100，不取整。一次采样失败以 Warning 记一条日志（`Host sampling failed; the previous usage values are kept.`），保留上一次的值，循环继续。
 
 ## 何时使用
 
-管理界面要显示服务器状态、运维脚本要按阈值告警时。指标与链路的导出用 [Observability.OpenTelemetry](./observability-opentelemetry)，两者互不依赖。`Profiles.Full` 已装配本包；不需要运行信息又想省下后台采样时，改用 `Profiles.Standard` 自行组合。
+管理界面要显示服务器状态、运维脚本要按阈值做简单检查时。它给的是当前快照，不保留历史；要看趋势和持续告警，用 [Observability.OpenTelemetry](/packages/observability-opentelemetry) 导出的运行时指标，以及 Collector 的主机指标采集。两个包互不依赖。
+
+`Profiles.Full` 已装配本包；不需要运行信息、又想省下后台采样时，改用 `Profiles.Standard` 自行组合。
 
 ## 安装与启用
 
@@ -45,35 +53,42 @@ builder.AddXiHan(xihan => xihan
     .UseFeature<HostObservabilityFeature>());
 ```
 
+服务监控页的端点与序列化上下文见[日志与可观测性](/common/observability#运行信息)。
+
 ## 配置
 
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| `XiHan:Observability:Host:SampleIntervalSeconds` | 数值，(0, 3600] | 5 | 采样间隔（秒），CPU 使用率与网卡速率是相邻两次采样之差 |
+| `XiHan:Observability:Host:SampleIntervalSeconds` | 秒，(0, 3600]，可带小数 | 5 | 采样间隔，CPU 使用率与网卡速率是相邻两次采样之差 |
 
 ```json
 { "XiHan": { "Observability": { "Host": { "SampleIntervalSeconds": 5 } } } }
 ```
 
-取值越界或不是数值时 `HostObservabilityOptions.FromConfiguration` 抛出 `ArgumentException`；上限是 `HostObservabilityOptions.MaxSampleInterval`（1 小时）。
+取值越界或不是数值时 `HostObservabilityOptions.FromConfiguration` 抛出 `ArgumentException`（消息带配置键），应用在装配阶段失败；上限是 `HostObservabilityOptions.MaxSampleInterval`（1 小时）。
 
 ## 主要类型
 
 | 类型 | 说明 |
 | --- | --- |
 | `HostObservabilityFeature` | 能力包入口；启动时采第一次样并起采样循环 |
-| `HostObservabilityOptions` | `SampleInterval`（缺省 5 秒）；`ConfigurationSection` 为 `XiHan:Observability:Host` |
-| `IHostMonitor`（抽象包） | 七个读取方法，见 [Observability.Abstractions](./observability-abstractions#主要类型) |
+| `HostObservabilityOptions` | `SampleInterval`（`TimeSpan`，缺省 5 秒，配置键是 `SampleIntervalSeconds`）、`MaxSampleInterval`；`ConfigurationSection` 为 `XiHan:Observability:Host`；`FromConfiguration(IConfiguration)` |
+| `IHostMonitor`（抽象包） | 七个读取方法，见 [Observability.Abstractions](/packages/observability-abstractions#主要类型) |
+
+平台读取器与采样器是内部类型，应用只通过 `IHostMonitor` 读取。
 
 ## 使用示例
 
-服务监控页的端点见[可观测性](/common/observability#运行信息)。在测试里等第一次使用率出来再断言：
+在测试里把采样间隔调短，等第一次使用率出来再断言：
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Observability.Abstractions;
 using XiHan.Framework.Observability.Host;
 using XiHan.Framework.Testing;
+using Xunit;
+
+namespace MyApp.Tests;
 
 public sealed class MonitorTests
 {
@@ -103,7 +118,7 @@ public sealed class MonitorTests
 ## 行为与限制
 
 - 不启动外部命令：只读 BCL、`/proc` 与 `/sys`、`pci.ids`、注册表与 kernel32 的 `GetSystemTimes`、`GetLogicalProcessorInformation`、`K32GetPerformanceInfo`；不用 WMI、PowerShell、`dmidecode`、`lspci`、`nvidia-smi`、`top`。
-- 读不到的项为 `null`，列表读不到为空列表；字符串去掉首尾空白后为空也视为读不到。单项失败（权限不足、文件缺失、平台不支持）不影响其他项，读取不抛出、不睡眠、不等待采样。
+- 读不到的项为 `null`，列表读不到为空列表；字符串去掉首尾空白后为空也视为读不到。单项失败（权限不足、文件缺失、平台不支持）不影响其他项，读取不抛出、不睡眠、不等待采样；取消令牌触发时抛出 `OperationCanceledException`。
 - 不暴露命令行参数、环境变量与当前目录。
 
 各平台的读取来源：
@@ -125,10 +140,37 @@ public sealed class MonitorTests
 
 已知的取舍：没有 NVIDIA 专有驱动的显存与温度、GPU 与显存使用率；Windows 没有 GPU 温度与主板序列号、没有空闲内存；Linux 的 `board_serial` 只有 root 读得到；容器里的内存与 CPU 使用率是宿主机的数值，不是 cgroup 限额，逻辑核心数是 .NET 看到的可用核心数。完整的取舍列在 RFC-0023。
 
+## 进阶与大型项目
+
+- **采样间隔**：缺省 5 秒对服务监控页足够。调短（如 1 秒）让使用率更跟手，代价是每秒多读一次 `/proc/stat` 或 `GetSystemTimes` 与网卡计数，开销很小但不为零；调长则使用率是更长时间的平均值，短时尖峰会被抹平。
+- **容器**：Kubernetes 里读到的是节点的 CPU 与内存，多个 Pod 读到同一组数。按容器限额显示时，界面上另给 `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes` 与 `Environment.ProcessorCount`；容量告警交给 Collector 的 cgroup 或 kubelet 指标。
+- **安全**：运行信息含机器名、运行账户、网卡地址、网关与 DNS，监控端点只给认证过的管理员，不要挂在匿名路由上。
+- **多实例**：每个实例只读自己所在的主机。管理界面要汇总时，逐个实例调用它们的监控端点，或者改用集中的指标系统。
+
+## 扩展与二次开发
+
+- **自写实现**：要在其他平台读到更多项，或从外部监控代理读取，写一个提供 `observability.host@1` 的 Provider，要点见 [Observability.Abstractions](/packages/observability-abstractions#扩展与二次开发)。显式 Provider 被选中后，本包只登记选项。
+- **健康条目**：把磁盘、内存阈值变成 `/health/details` 里的条目时，在后台定时读取，`Check()` 只交出算好的状态，示例见[日志与可观测性](/common/observability#扩展与二次开发)。
+- **一致性向量**：Linux 的取法有向量 `observability/host-usage.json` 的 `linux` 一节，本包的测试回放它；自写实现可以用同一份向量核对 `/proc` 的解析。
+
+## 常见问题
+
+### 启动后 CPU 使用率为什么是空的
+
+使用率要两次采样之差，启动后第一个间隔内还没有第二次采样，读取返回 `null`。界面显示「采样中」即可，等一个 `SampleIntervalSeconds` 就有值。
+
+### macOS 上大部分字段都是空的
+
+内置实现只为 Linux 与 Windows 读系统文件与系统调用，其他平台只有 BCL 读得到的部分（运行时、磁盘、网卡、系统运行时长）。
+
+### 读取会不会卡住请求
+
+不会。使用率与速率只返回后台算好的值；可能阻塞的读取（磁盘、首次的硬件探测）放在线程池，调用方的取消令牌触发就不再等待。
+
 ## 相关
 
-- [可观测性](/common/observability#运行信息)
-- [Observability.Abstractions](./observability-abstractions)
-- [Observability.OpenTelemetry](./observability-opentelemetry)
-- [Profiles.Full](./profiles-full)
+- [日志与可观测性](/common/observability#运行信息)
+- [Observability.Abstractions](/packages/observability-abstractions)
+- [Observability.OpenTelemetry](/packages/observability-opentelemetry)
+- [Profiles.Full](/packages/profiles-full)
 - 规范：RFC-0023《可观测性：导出与运行信息》
