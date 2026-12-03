@@ -265,11 +265,17 @@ public sealed class PackagerTests
                   stream:
                     condition: service_healthy
               nacos:
-                image: nacos/nacos-server:v2.5.5
+                image: nacos/nacos-server:v3.3.1
                 environment:
                   MODE: standalone
+                  NACOS_AUTH_ENABLE: "false"
+                  NACOS_AUTH_ADMIN_ENABLE: "false"
+                  NACOS_AUTH_CONSOLE_ENABLE: "false"
+                  NACOS_AUTH_TOKEN: eGloYW4tbG9jYWwtbmFjb3MtYXV0aC10b2tlbi0wMTIzNDU2Nzg5
+                  NACOS_AUTH_IDENTITY_KEY: xihan
+                  NACOS_AUTH_IDENTITY_VALUE: xihan
                 healthcheck:
-                  test: ["CMD", "curl", "-fs", "http://localhost:8848/nacos/v1/console/health/readiness"]
+                  test: ["CMD", "curl", "-fs", "http://localhost:8848/nacos/v3/admin/core/state/readiness"]
                   interval: 10s
                   start_period: 60s
                 volumes:
@@ -307,7 +313,7 @@ public sealed class PackagerTests
 
         Assert.Contains("// 需要的包：Aspire.Hosting.Kafka\n", aspire, StringComparison.Ordinal);
         Assert.Contains("var stream = builder.AddKafka(\"stream\");", aspire, StringComparison.Ordinal);
-        Assert.Contains("var nacos = builder.AddContainer(\"nacos\", \"nacos/nacos-server\", \"v2.5.5\").WithEnvironment(\"MODE\", \"standalone\").WithHttpEndpoint(port: 8848, targetPort: 8848, name: \"http\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var nacos = builder.AddContainer(\"nacos\", \"nacos/nacos-server\", \"v3.3.1\").WithEnvironment(\"MODE\", \"standalone\").WithEnvironment(\"NACOS_AUTH_ENABLE\", \"false\").WithEnvironment(\"NACOS_AUTH_ADMIN_ENABLE\", \"false\").WithEnvironment(\"NACOS_AUTH_CONSOLE_ENABLE\", \"false\").WithEnvironment(\"NACOS_AUTH_TOKEN\", \"eGloYW4tbG9jYWwtbmFjb3MtYXV0aC10b2tlbi0wMTIzNDU2Nzg5\").WithEnvironment(\"NACOS_AUTH_IDENTITY_KEY\", \"xihan\").WithEnvironment(\"NACOS_AUTH_IDENTITY_VALUE\", \"xihan\").WithHttpEndpoint(port: 8848, targetPort: 8848, name: \"http\");", aspire, StringComparison.Ordinal);
         Assert.Contains(".WithEnvironment(\"XiHan__Bindings__nacos__type\", \"configuration:remote\")\n            .WithEnvironment(\"XiHan__Bindings__nacos__value\", nacos.GetEndpoint(\"http\"))\n", aspire, StringComparison.Ordinal);
         Assert.Contains(".WithEnvironment(\"XiHan__Bindings__stream__type\", \"stream\")\n            .WithEnvironment(\"XiHan__Bindings__stream__value\", stream)\n            .WithReference(stream)\n", aspire, StringComparison.Ordinal);
         Assert.DoesNotContain(".WithReference(nacos)", aspire, StringComparison.Ordinal);

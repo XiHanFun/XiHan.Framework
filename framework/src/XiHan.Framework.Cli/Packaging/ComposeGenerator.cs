@@ -121,10 +121,15 @@ internal static class ComposeGenerator
                     break;
                 case "configuration:remote":
                     // standalone 用内嵌 Derby 存配置，挂卷才能在重建容器后保留；JVM 启动慢，启动期内的失败不计入重试
-                    yaml.Line(4, "environment:")
-                        .Pair(6, "MODE", "standalone")
-                        .Line(4, "healthcheck:")
-                        .Line(6, $"test: [\"CMD\", \"curl\", \"-fs\", \"http://localhost:{kind.Port}/nacos/v1/console/health/readiness\"]")
+                    // 3.x 缺省开鉴权且没有缺省用户：本地联调全关，应用不注入凭据；就绪接口是公开的 v3 管理接口（ADR-0374）
+                    yaml.Line(4, "environment:");
+                    foreach (var (name, value) in BindingKind.NacosEnvironment)
+                    {
+                        yaml.Pair(6, name, value);
+                    }
+
+                    yaml.Line(4, "healthcheck:")
+                        .Line(6, $"test: [\"CMD\", \"curl\", \"-fs\", \"http://localhost:{kind.Port}/nacos/v3/admin/core/state/readiness\"]")
                         .Pair(6, "interval", "10s")
                         .Pair(6, "start_period", "60s")
                         .Line(4, "volumes:")

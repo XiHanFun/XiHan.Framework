@@ -69,9 +69,15 @@ internal static class AspireGenerator
                     references.Add(variable);
                     break;
                 case "configuration:remote":
-                    // Aspire 没有 Nacos 集成：以容器运行 standalone，注入端点 URL（路径缺省即上下文路径 /nacos）
+                    // Aspire 没有 Nacos 集成：以容器运行 standalone、鉴权全关（与 Compose 同一组环境变量，ADR-0374），注入端点 URL（路径缺省即上下文路径 /nacos）
                     var nacos = BindingKind.Find(settings.Type)!;
-                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddContainer(\"{binding}\", \"{nacos.ImageName}\", \"{nacos.ImageTag}\").WithEnvironment(\"MODE\", \"standalone\").WithHttpEndpoint(port: {nacos.Port}, targetPort: {nacos.Port}, name: \"http\");\n");
+                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddContainer(\"{binding}\", \"{nacos.ImageName}\", \"{nacos.ImageTag}\")");
+                    foreach (var (name, value) in BindingKind.NacosEnvironment)
+                    {
+                        builder.Append(CultureInfo.InvariantCulture, $".WithEnvironment(\"{name}\", \"{value}\")");
+                    }
+
+                    builder.Append(CultureInfo.InvariantCulture, $".WithHttpEndpoint(port: {nacos.Port}, targetPort: {nacos.Port}, name: \"http\");\n");
                     break;
                 default:
                     // Aspire 没有 RustFS 集成：以容器运行，用固定的本地联调凭据启动，应用经 blob 绑定的属性拿到同一对凭据（RFC-0016）；

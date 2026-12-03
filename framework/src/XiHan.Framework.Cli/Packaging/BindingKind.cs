@@ -24,7 +24,7 @@ internal sealed record BindingKind(string Type, string Image, int Port)
         new("queue", "rabbitmq:4-alpine", 5672),
         new("blob", "rustfs/rustfs:1.0.7", 9000),
         new("stream", "apache/kafka:4.4.0", 9092),
-        new("configuration:remote", "nacos/nacos-server:v2.5.5", 8848),
+        new("configuration:remote", "nacos/nacos-server:v3.3.1", 8848),
     ];
 
     /// <summary>
@@ -74,4 +74,21 @@ internal sealed record BindingKind(string Type, string Image, int Port)
     /// RustFS 以它启动（<c>RUSTFS_SECRET_KEY</c>），并作为 <c>blob</c> 绑定的属性 <c>secretKey</c> 注入应用；取至少 8 个字符，兼容服务多有此下限。只用于本地联调
     /// </remarks>
     public const string BlobSecretKey = "xihanxihan";
+
+    /// <summary>
+    /// 本地联调的 Nacos 容器的环境变量
+    /// </summary>
+    /// <remarks>
+    /// standalone，三处鉴权（客户端、管理、控制台）都关：与 Redis、Kafka 一样不开认证，应用不必注入凭据。3.x 的启动脚本不论开关都要求签名令牌（Base64）与集群内身份的键值，取固定值；鉴权关掉后令牌不签发也不校验，只用于本地联调（ADR-0374）
+    /// </remarks>
+    public static IReadOnlyList<KeyValuePair<string, string>> NacosEnvironment { get; } =
+    [
+        new("MODE", "standalone"),
+        new("NACOS_AUTH_ENABLE", "false"),
+        new("NACOS_AUTH_ADMIN_ENABLE", "false"),
+        new("NACOS_AUTH_CONSOLE_ENABLE", "false"),
+        new("NACOS_AUTH_TOKEN", "eGloYW4tbG9jYWwtbmFjb3MtYXV0aC10b2tlbi0wMTIzNDU2Nzg5"),
+        new("NACOS_AUTH_IDENTITY_KEY", "xihan"),
+        new("NACOS_AUTH_IDENTITY_VALUE", "xihan"),
+    ];
 }

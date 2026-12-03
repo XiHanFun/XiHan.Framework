@@ -154,9 +154,9 @@ Compose 用于本地联调：`stop_grace_period` 取 `shutdown.graceSeconds`，�
 | `queue` | RabbitMQ | `amqp://guest:guest@<绑定名>:5672` | `AddRabbitMQ(<绑定名>)` |
 | `blob` | RustFS（S3 兼容） | `http://<绑定名>:9000` | `AddContainer(<绑定名>, "rustfs/rustfs", …)`，注入它的 `api` 端点 |
 | `stream` | Kafka（单节点 KRaft） | `<绑定名>:9092` | `AddKafka(<绑定名>)` |
-| `configuration:remote` | Nacos（standalone） | `http://<绑定名>:8848` | `AddContainer(<绑定名>, "nacos/nacos-server", …)`，注入它的 `http` 端点 |
+| `configuration:remote` | Nacos 3.x（standalone，鉴权全关） | `http://<绑定名>:8848` | `AddContainer(<绑定名>, "nacos/nacos-server", …)`，同样关掉鉴权，注入它的 `http` 端点 |
 
-依赖服务的镜像标签由生成器固定，`image.tag` 之外的版本不在清单里。`blob` 的凭据不在主值里：两者都以固定的开发账号启动 RustFS，并把同一对值作为绑定属性 `XiHan__Bindings__<绑定名>__accessKey` / `__secretKey` 注入，覆盖 S3 配置节里的同名键；其余类型的凭据已在主值里，或依赖服务没开认证。这些账号口令都是本地联调用的固定开发值。依赖服务都不映射宿主机端口，要从宿主机访问时另加一份 override 文件声明 `ports`。
+依赖服务的镜像标签由生成器固定，`image.tag` 之外的版本不在清单里。`blob` 的凭据不在主值里：两者都以固定的开发账号启动 RustFS，并把同一对值作为绑定属性 `XiHan__Bindings__<绑定名>__accessKey` / `__secretKey` 注入，覆盖 S3 配置节里的同名键；其余类型的凭据已在主值里，或依赖服务没开认证。Nacos 3.x 缺省开启鉴权，生成的服务把三个鉴权开关都关掉，镜像启动必需的签名令牌与身份键值取固定值，应用不必带凭据（ADR-0374）。这些账号口令都是本地联调用的固定开发值。依赖服务都不映射宿主机端口，要从宿主机访问时另加一份 override 文件声明 `ports`。
 
 应用服务的 healthcheck 用镜像里的就绪探针（`dotnet /xihan/healthprobe/XiHanHealthProbe.dll <端口> /health/ready`）请求本机的 `/health/ready`，`interval`、`timeout`、`start_period` 分别取 `probes.periodSeconds`、`timeoutSeconds`、`startupSeconds`；探针发一次 HTTP/1.1 `GET`，2xx 退出 0，其余状态、连接失败或 10 秒无应答退出 1。Kubernetes 用 `httpGet` 探针，不使用它。RustFS 不会自动建桶，应用开 `XiHan:ObjectStorage:S3:EnsureBuckets` 或先自行建桶，并配好 `XiHan:ObjectStorage:S3:HealthBucket`（[ObjectStorage.S3](/packages/objectstorage-s3)）。
 
