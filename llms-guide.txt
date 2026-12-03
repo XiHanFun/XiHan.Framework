@@ -1690,6 +1690,8 @@ xihan.persistence.inmemory <版本> (default)
 
 级别在同一大版本内只升不降。`Stable` 的成员不引用 `Preview` 或 `Experimental` 的类型，也不声明可选参数（用重载或选项记录代替），分别由分析器 `XH0006` 与 `XH0008` 在编译期检查。要求升级时不改代码，就只用 `Stable` 的 API。
 
+特性清单里也有一个 `stability`，用同样的五个级别，说的是另一件事：这个包作为一项能力实现有多成熟、适合用在哪里。它与包里公开类型的 `[ApiLevel]` 各自标注，不必相同。比如一个内存实现的特性类型与选项是 `Stable`，调用它们的代码在大版本内不用改；清单却可以标 `Preview`，表示这项能力实现的成熟度还在预览。包参考各页信息表的「稳定性」一行把两者分开写。
+
 ## 一页速查
 
 | 词 | 一句话 | 详见 |
@@ -6242,7 +6244,7 @@ context.AddMiddleware<ReportsFreezeMiddleware>(PipelineStage.Validate, Placement
 4. 最后按 `Before` / `After` 约束做稳定的拓扑排序。约束成环报 `KERNEL_PIPELINE_001`；约束引用了没有登记或不在同一阶段的中间件报 `KERNEL_PIPELINE_003`。
 
 ::: warning 字典序不表达依赖
-归属的字典序只为了结果可复现。一个中间件要用到另一个包中间件的产出（认证后的主体、解析后的租户、开启的工作单元）时，必须用 `After` / `Before` 写明，例如 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`；内核不会按清单的 `Requires` 推导中间件的先后。
+归属的字典序只为了结果可复现。同一阶段里一个中间件要用到另一个包中间件的产出时，必须用 `After` / `Before` 写明。例如应用在 Authenticate 阶段登记了自己的 `SessionGateMiddleware`（应用侧的示例类型，框架没有它），要读 `AuthenticationMiddleware` 认证出的主体，就写 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`；内核不会按清单的 `Requires` 推导中间件的先后。不同阶段之间按阶段次序执行，不用也不能写约束。
 :::
 
 最终顺序可以打印：启动日志里 `Pipeline:` 之后一行一个中间件，命令行宿主的 `pipeline` 命令与 `App.DescribePipeline()` 输出同样的内容。登记方法的全集、运行期按归属成组改动管道的规则见[执行管道](/startup/pipeline#排序规则)。
@@ -6525,7 +6527,7 @@ public sealed class BillingFeature : IFeature
 
 执行管道的 Tenant 阶段在 Authenticate 之后、Authorize 之前，每次调用解析一次租户：
 
-1. 按顺序调用租户解析器：先 `ClaimTenantResolver` 读已认证主体的租户声明（类型由 `TenantClaim` 决定，缺省 `tenant`），再 `BaggageTenantResolver` 读 Baggage `xihan.tenant`；应用自己的 `ITenantResolver` 排在它们之后。
+1. 按顺序调用租户解析器：先 `ClaimTenantResolver` 读已认证主体的租户声明（类型由 `TenantClaim` 决定，缺省 `tenant`），再 `BaggageTenantResolver` 读 Baggage `xihan.tenant`；应用自己的 `ITenantResolver` 按登记先后排，在依赖 `multitenancy.context` 的特性里登记时排在它们之后，见[租户解析](/multi-tenancy/resolution#解析流程)。
 2. 都没有时用 `DefaultTenant`；仍没有而 `RequireTenant` 为真时拒绝调用。
 3. 校验租户 ID 文法（小写字母、数字与 `.`、`_`、`-`，最长 64 个字符），再按 `ValidateAgainstStore`（缺省开启）查租户目录：不存在、已停用、目录不可达各有错误码。
 4. 写进安全上下文，读取只有一个入口：`context.GetSecurity().Tenant`。框架没有全局的「当前租户」访问器。
@@ -7402,7 +7404,7 @@ builder.Services.AddSingleton(StartupBannerOptions.FromConfiguration(
 builder.AddXiHan(xihan => xihan.UseStandardProfile());
 ```
 
-命令行宿主不同：一条命令启动一次宿主，stdout 只承载命令的 JSON 输出与 `mcp` 的 stdio 消息流，所以 `AddXiHanCommandLine()` 移除已有的登记，换成缺省关闭、写 stderr 的选项，先于或晚于 `AddXiHan` 调用都一样。配置 `XiHan:Kernel:Banner:Enabled=true` 后 Banner 写到 stderr，stdout 仍然只有命令输出，见[命令行宿主](/protocols/command-line)。
+命令行宿主不同：一条命令启动一次宿主，stdout 只承载命令的 JSON 输出与 `mcp` 的 stdio 消息流，所以 `AddXiHanCommandLine()` 移除已有的登记，换成缺省关闭、写 stderr 的选项，先于或晚于 `AddXiHan` 调用都一样。配置 `XiHan:Kernel:Banner:Enabled=true` 后 Banner 写到 stderr，stdout 仍然只有命令输出，见[命令行宿主](/protocols/command-line)。`xihan mcp` 内嵌的知识库应用不读配置，Banner 始终不打印，见 [Cli 包](/packages/cli#mcp)。
 
 ### 启动日志怎么读
 
@@ -9676,7 +9678,7 @@ builder.AddXiHan(xihan => xihan
 内核的内置中间件都登记在各自阶段的开头。注意第 2 条：同样登记在开头、归属字典序更小的中间件（例如归属 `app`）会排在内置中间件之前；要排在它们之后，用 `End` 或写约束。
 
 ::: warning 跨包依赖必须写约束
-归属字典序只保证结果可复现，不表达依赖：`xihan.basicapp.identity` 会排在 `xihan.security.jwt` 之前。一个中间件要用到另一个包中间件的产出（认证后的主体、解析后的租户、开启的工作单元）时，必须用 `After` / `Before` 声明，例如 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`。内核不按清单的 `Requires` 推导中间件次序。
+归属字典序只保证结果可复现，不表达依赖：`xihan.basicapp.identity` 会排在 `xihan.security.jwt` 之前。同一阶段里一个中间件要用到另一个包中间件的产出时，必须用 `After` / `Before` 声明。例如应用在 Authenticate 阶段登记了自己的 `SessionGateMiddleware`（应用侧的示例类型，框架没有它），要读 `AuthenticationMiddleware` 认证出的主体，就写 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`。内核不按清单的 `Requires` 推导中间件次序。约束只在同一阶段内有效，引用别的阶段的中间件报 `KERNEL_PIPELINE_003`。
 :::
 
 同一类型默认只能登记一次；需要多个实例时用 `UseNamedInstance`，此时不能再用按类型的 `Before` / `After` 约束它，改用按名字的 `Before(名字, 目标)` / `After(名字, 目标)`。Wasm 插件清单里的 `before` / `after` 就是这样落到管道上的，见 [Wasm 插件](/plugins/wasm)。
@@ -9747,7 +9749,7 @@ ASP.NET Core 宿主里，`app.UseXiHan()` 之后映射的最小 API 端点在 Ha
 | `AppBuilder.ConfigurePipeline` | 应用自己的中间件与约束，归属缺省 `app` |
 | `Placement`、`Before` / `After` | 控制阶段内位置 |
 | `UseOwned` / `RemoveOwnedBy` | 运行期成组接入、撤出（插件宿主用） |
-| `UseBuiltInMiddleware=false` | 换掉内置的 Observe、Resilience、Validate 中间件 |
+| `UseBuiltInMiddleware=false` | 换掉内置的 Observe、截止时间、Resilience、Validate 四个中间件 |
 
 写成能力包发布的完整流程见[能力包与中间件](/extending/feature)。
 
@@ -10583,7 +10585,7 @@ builder.AddXiHan(xihan => xihan
 | `StartTimeoutSeconds` | 秒 > 0 | `30` | 单个特性的启动超时（秒） |
 | `StopTimeoutSeconds` | 秒 > 0 | `30` | 单个特性的停止超时（秒） |
 | `FailurePolicy` | `TerminateStartup` / `IsolateFeature` | `TerminateStartup` | 特性启动失败时终止启动还是隔离该特性（不区分大小写） |
-| `UseBuiltInMiddleware` | 布尔 | `true` | 是否自动加入内核的内置中间件（Observe、Resilience 阶段） |
+| `UseBuiltInMiddleware` | 布尔 | `true` | 是否自动加入内核的四个内置中间件（Observe、截止时间、Resilience、Validate） |
 
 #### XiHan:Kernel:Banner
 
@@ -11350,7 +11352,7 @@ builder.AddXiHan(xihan => xihan
 | `HealthIntervalSeconds` | 秒 > 0 | `10` | 健康推送不可用时的轮询间隔（秒） |
 | `RestartWindowSeconds` | 秒 > 0 | `600` | 统计自动重启次数的时间窗（秒） |
 | `HealthFailures` | 整数 ≥ 1 | `3` | 连续多少次健康探测失败视为进程失效 |
-| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重启次数，之后保持 Failed |
+| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重启次数，之后保持 Failed，直到卸载再加载 |
 
 #### XiHan:Plugins:Wasm
 
@@ -11371,7 +11373,7 @@ builder.AddXiHan(xihan => xihan
 | `HealthIntervalSeconds` | 秒 > 0 | `10` | 健康轮询间隔（秒） |
 | `RestartWindowSeconds` | 秒 > 0 | `600` | 统计自动重建次数的时间窗（秒） |
 | `HealthFailures` | 整数 ≥ 1 | `3` | 连续多少次健康探测失败视为实例失效 |
-| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重建次数，之后保持 Failed |
+| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重建次数，之后保持 Failed，直到卸载再加载 |
 
 ## 进阶与大型项目
 
@@ -11701,6 +11703,8 @@ builder.Configuration.AddXiHanSecrets(
 | `PrincipalRecord`（`Security.InMemory`） | `ApiKey` |
 | `TenantShard` | `ConnectionString` |
 | `BindingValue` | `Value`（绑定的主值） |
+
+不走 `PrintMembers` 的另有三处：`SecretValue.ToString()` 固定打印 `***`；数据源定义 `DataSourceDefinition.ToString()` 只打印名字与数据库类型，不含连接串；驱动异常的消息进错误与健康详情之前，经 Persistence.Abstractions 的 `ConnectionStrings.Redact` / `Describe` 把整串连接串与口令类键（键名含 `password`、`pwd`、`secret`、`token`、`key`）的值换成 `***`，主机名、端口、库名与用户名保留，见 [Persistence.Abstractions](/packages/persistence-abstractions#连接、运行时数据源与库结构)。
 
 应用自己的选项若是记录且带凭据，同样手写 `PrintMembers` 并用 `Redaction.Redact`：
 
@@ -12742,10 +12746,11 @@ trace=4bf92f3577b34da6a3ce929d0e0e4736 locale=zh-CN
 - 应用不在服务状态（`Ready` 或 `Degraded`）时直接回 503，错误码 `KERNEL_UNAVAILABLE_001`。
 - 从请求头建调用上下文，规则见下一节。端点元数据上的授权要求与操作描述（`MapXiHanOperations` 映射的端点）进入上下文；操作端点的载荷不在这里读，只把绑定委托作为来源放进上下文，Validate 阶段（Authorize 之后）才读请求体并绑定，匿名、无权限或被限流的调用不会让宿主缓冲请求体。
 - 经内核管道 `Ingress → Observe → Resilience → Authenticate → Tenant → Authorize → Validate → Idempotency → Transaction → Handle → Egress` 执行，ASP.NET Core 剩下的中间件与端点委托就是 Handle 阶段。端点抛出的异常由内核翻译成 `KERNEL_UNEXPECTED_001`。
+- 操作端点（`MapXiHanOperations` 映射的端点）在 Handle 阶段执行操作并编码响应，但不写出；管道结束、调用仍是成功时，宿主按操作端点的约定写出状态码与正文。这时 Transaction 阶段的派发与提交都已完成，提交失败的调用拿到的是失败，不会先收到成功。
 - 幂等回放（Idempotency 阶段命中了首次调用的记录，Handle 没有执行）时，宿主按操作端点的约定把记录的响应重新写出。
 - 调用结果是失败、且响应还没有开始写出时，宿主写 Problem Details；端点已经写出正文时保留端点的内容。
 
-成功的调用宿主不改动响应，端点返回什么就写出什么。管道阶段的含义见[执行管道](/startup/pipeline)。
+自己映射的 ASP.NET Core 端点（`MapGet`、`MapPost` 等）在 Handle 阶段内自己写响应，宿主不改动它；它写出之后 Transaction 阶段再失败，响应改不回来，所以要随事务提交的写入放进操作里。管道阶段的含义见[执行管道](/startup/pipeline)。
 
 ### 请求如何变成调用上下文
 
@@ -17709,8 +17714,8 @@ public sealed class AdjustAmount(IRepository<Order, Guid> orders) : IOperation<A
 
 标识重复通常在 `AddAsync` 时就按项返回，只有并发新增同一标识的后到者在内存实现上于提交时得到它，见[仓储读写](/persistence/repositories#并发新增同一标识)。
 
-::: warning HTTP 响应在派发与提交之前写出
-经 `MapXiHanOperations()` 映射的操作端点在 Handle 阶段、处理器成功返回后就写出成功响应（`create` 为 201，其余 200），Transaction 阶段的派发与提交在其后执行。响应一旦开始写出，状态码与正文不能再改：派发或提交在这之后失败时，写入已回滚，调用方收到的却是成功响应。最常见的情形是聚合记了领域事件却没有登记派发器，所以记事件的聚合一定要登记 `AddDomainEvent<TEvent>(...)`；会在提交时才暴露的冲突（内存实现上的并发新增同一标识），调用方要以随后的读取为准。
+::: tip HTTP 响应在提交之后写出
+经 `MapXiHanOperations()` 映射的操作端点在 Handle 阶段执行操作、编码响应，`UseXiHan()` 等 Transaction 阶段的派发与提交都结束、调用仍是成功时才写出成功响应（`create` 为 201，其余 200）。派发或提交失败时写入已回滚，调用方收到的是上表对应错误码的 Problem Details。自己映射的 ASP.NET Core 端点在 Handle 阶段内自己写响应，写出之后的提交失败改不了它，要随事务提交的写入放进操作里。
 :::
 
 ### 是否已开数据库事务
@@ -18310,7 +18315,7 @@ Tenant 阶段按下面的顺序处理，任一步失败即以结果结束调用�
 | 1 | `ClaimTenantResolver` | 已认证主体的租户声明（类型由 `TenantClaim` 决定，缺省 `tenant`），同类声明有多个时值都相同按一个算，值不同返回 `MULTITENANCY_VALIDATION_004`（签发方给了矛盾的身份，不取其中任何一个，ADR-0218）；未认证主体直接跳过 |
 | 2 | `BaggageTenantResolver` | 调用上下文的 Baggage `xihan.tenant`，由进程内建上下文的地方放进去 |
 
-应用登记自己的 `ITenantResolver` 会排在这两个之后。解析器只负责给出候选 ID，校验都在中间件里。
+应用自己的 `ITenantResolver` 排在哪里取决于登记的先后。在清单 `Requires` 了 `multitenancy.context` 的特性的 `Configure` 里登记（依赖先装配，多租户 Provider 先登记它的两个解析器），或在 `AddXiHan` 之后直接登记到 `builder.Services`，就排在这两个之后。在 `AddXiHan` 之前登记，或在没有声明这个依赖、又排在 Provider 前面的特性里登记，会排在它们之前，压过已认证主体的租户声明。解析器只负责给出候选 ID，校验都在中间件里。
 
 ### 网络入站不接受自报租户
 
@@ -18358,7 +18363,7 @@ public sealed class SubdomainTenantResolver(IHttpContextAccessor http) : ITenant
 }
 ```
 
-在特性的 `Configure` 里按单例登记：`context.Services.AddSingleton<ITenantResolver, SubdomainTenantResolver>()`。按主机名选租户时要自己判断「这个调用方能不能进这个租户」，否则任何人都能用子域名进任何租户；一种做法是再配一个要求主体租户声明与解析结果一致的策略，见[授权与权限](/security/authorization)。
+在清单 `Requires` 了 `multitenancy.context` 的特性的 `Configure` 里按单例登记：`context.Services.AddSingleton<ITenantResolver, SubdomainTenantResolver>()`，这样它排在两个内置解析器之后。按主机名选租户时要自己判断「这个调用方能不能进这个租户」，否则任何人都能用子域名进任何租户；一种做法是再配一个要求主体租户声明与解析结果一致的策略，见[授权与权限](/security/authorization)。
 
 ## 配置
 
@@ -18448,7 +18453,7 @@ Transaction 阶段的 `UnitOfWorkMiddleware` 用安全上下文里的租户开�
 
 ## 扩展与二次开发
 
-- **解析器**：实现 `ITenantResolver`（见上文[自定义解析器](#自定义解析器)），在特性的 `Configure` 里按单例登记，排在两个内置解析器之后。
+- **解析器**：实现 `ITenantResolver`（见上文[自定义解析器](#自定义解析器)），在清单 `Requires` 了 `multitenancy.context` 的特性的 `Configure` 里按单例登记，排在两个内置解析器之后；先于多租户 Provider 登记的解析器会排在它们之前。
 - **租户存储**：实现 `ITenantStore`（需要运行时增删时再实现 `ITenantAdministration`），在装配多租户 Provider 之前注册；两个 Provider 都用 `TryAdd` 登记自己的存储，先注册的优先。自己的实现要通过 MultiTenancy.Conformance 的 `TenantStoreConformance` 与 `TenantAdministrationConformance`，见 [MultiTenancy.Abstractions](/packages/multitenancy-abstractions#扩展点)与[一致性套件](/packages/conformance#multitenancy)。
 - **分片解析**：按租户选连接的规则自己定时实现 `ITenantShardResolver`，见[租户分片与分库](/multi-tenancy/sharding#扩展与二次开发)。
 
@@ -23836,6 +23841,8 @@ builder.Services.AddHttpClient(CloudEventsWebhookPublisher.HttpClientName, clien
 | 主题没有配置 Webhook | `PROTOCOLS_NOTFOUND_004` | — |
 | Webhook 返回非 2xx | `PROTOCOLS_UNAVAILABLE_001` | `details.status` 是状态码；只读响应头，响应体不读 |
 | 连接失败，或地址被出站地址策略拒绝 | `PROTOCOLS_UNAVAILABLE_002` | `reason` 只写异常类型的全名（被策略拒绝时是 `OutboundAddressDeniedException`，不发起连接），完整异常记 Warning 日志 |
+| 超时：命名客户端的 `HttpClient.Timeout` 到期，或处理器在调用方没有取消时放弃了请求 | `PROTOCOLS_UNAVAILABLE_002` | `reason` 是 `System.TimeoutException`（处理器自己取消时是取消异常的类型全名），完整异常记 Warning 日志 |
+| 调用方的 `CancellationToken` 取消 | — | 照常抛出 `OperationCanceledException`，不记日志 |
 
 发布者自己不重试，重试由调用方决定：像上例那样放在消息处理器里，或经发件箱投递，得到至少一次语义。
 
@@ -23878,7 +23885,7 @@ CloudEvents 适配器不新造概念，它只是消息子系统在 HTTP 上的�
 
 ### 出站的治理
 
-- 超时与重试在命名客户端上配。注意发布者只把 `HttpRequestException` 转成 `PROTOCOLS_UNAVAILABLE_002`；`HttpClient.Timeout` 到期抛出的 `TaskCanceledException` 不被转换，会从处理器抛出，由消息子系统按处理器异常处理。想让超时也走 `Result`，在处理器里捕获它。
+- 超时与重试在命名客户端上配。`HttpClient.Timeout` 到期与连不上一样返回 `PROTOCOLS_UNAVAILABLE_002`，由处理器按失败结果决定是否重试；只有调用方自己的取消（如应用停止）照常抛出。弹性策略的超时抛出的是策略库自己的异常，不经这条转换。
 - 接收方要求签名时，在命名客户端上挂一个 `DelegatingHandler` 计算签名头；签名密钥放在配置或密钥管理里，按接收方的轮换规则更新。
 - 不要把 `PropagateTraceContext` 对外部第三方打开；它适合组织内部、共享同一套追踪后端的服务之间。
 
@@ -25901,7 +25908,7 @@ public async ValueTask<IReadOnlyList<JobRunView>> FailuresAsync(JobName job, Can
 | --- | --- | --- | --- |
 | `InMemoryLeaderElection` | 每次获取新生成的随机值 | 进程内字典，只在本进程内互斥 | — |
 | `DatabaseLeaderElection` | 节点 ID（`XiHan:Scheduling:NodeId`），每次获取另带随机令牌 | 与作业同库的一行，并发戳裁决 | `SCHEDULING_UNAVAILABLE_002`，持有状态不变 |
-| `KubernetesLeaderElection` | Pod 名 | `coordination.k8s.io/v1` Lease，`resourceVersion` 裁决并发 | `SCHEDULING_UNAVAILABLE_002`，下个周期重试 |
+| `KubernetesLeaderElection` | Pod 名 | `coordination.k8s.io/v1` Lease，`resourceVersion` 裁决并发 | `SCHEDULING_UNAVAILABLE_002`，下个周期重试；按 Lease 名与原因记日志，同一原因只在第一次记 Warning |
 
 应用自己的单例工作也可以用它竞争领导权：
 
@@ -31448,7 +31455,7 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 | `Configure` 与 `Start` 各自 | 30 秒 | `StartTimeoutSeconds` |
 | 健康 | 先订阅 `WatchHealth` 推送，断开后每 10 秒一次 `Health`；连续 3 次失败视为失效 | `HealthIntervalSeconds`、`HealthFailures` |
 | 崩溃后重启 | 1 秒起翻倍、上限 60 秒的退避 | — |
-| 重启上限 | 10 分钟窗口内 5 次；用完后后台停止重试，插件停在 `Failed`，之后的调用会按需再试一次启动 | `RestartLimit`、`RestartWindowSeconds` |
+| 重启上限 | 10 分钟窗口内 5 次；用完后插件停在 `Failed`，后台不再重试，调用也不再拉起进程，直到卸载再加载 | `RestartLimit`、`RestartWindowSeconds` |
 | 停止宽限 | 取 `XiHan:Kernel:StopTimeoutSeconds`（缺省 30 秒） | `StopGraceSeconds` |
 
 停止时宿主发 `Stop`（带宽限秒数与原因 `shutdown` / `unload` / `restart`），在宽限内等进程退出；超时先发终止信号（关闭 stdin，Unix 上同时发 SIGTERM），5 秒内仍未退出才终止整个进程树，两种结局都记为 `Failed`（`PLUGINS_TIMEOUT_001`）。宿主停止时按与登记相反的顺序停止插件。重启后是新进程、新会话令牌、重新握手，声明必须与首次一致，否则 `PLUGINS_VALIDATION_004`。插件失败只让应用进入 `Degraded`，宿主不退出。
@@ -31537,9 +31544,9 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 | 调用超过截止时间 | 不变 | `KERNEL_TIMEOUT_001` |
 | 交回的应答载荷不是合法的 JSON 文本 | 不变，不重启 | 这次调用 `PLUGINS_UNEXPECTED_001` |
 | 健康探测连续失败 | 进程被终止，按崩溃处理 | 重启前 `PLUGINS_UNAVAILABLE_001` |
-| 重启次数在窗口内用完 | 停在 `Failed`，后台停止重试 | 每次调用先按需尝试启动插件，启动失败即返回那次的错误 |
+| 重启次数在窗口内用完 | 停在 `Failed`，后台不再重试，调用也不再拉起进程 | `PLUGINS_UNAVAILABLE_001`（`state` 为 `Failed`），直到卸载再加载 |
 
-`OutOfProcessPluginHost.FindStatus(清单 ID)` 返回诊断快照 `Maybe<OutOfProcessPluginStatus>`（未加载时无值）：状态、进程 ID、协议版本、重启次数、是否懒激活。不想让调用再带起一个反复失败的插件，就 `UnloadAsync` 它，改正之后再 `LoadAsync`。
+`OutOfProcessPluginHost.FindStatus(清单 ID)` 返回诊断快照 `Maybe<OutOfProcessPluginStatus>`（未加载时无值）：状态、进程 ID、协议版本、重启次数、是否懒激活。重启次数用完的插件改正之后不会自己起来：`UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重启次数。
 
 ### 配置节
 
@@ -32242,7 +32249,7 @@ CPU 按 epoch 中断强制截止：操作与事件用调用上下文的剩余时
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002`，实例不变 |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入重启次数；运行期加载的失败照样返回给调用方（ADR-0337） |
 | 退避期间 | 调用与投递 `PLUGINS_UNAVAILABLE_001`，不绕过退避提前重建；改正配置之后在下一次退避结束时恢复 |
-| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台停止重试；之后的调用会按需再试一次启动，失败即返回那次的错误 |
+| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台不再重试；之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`、不再重建实例，直到卸载再加载 |
 | 发现时清单不合法、权限未授予或未映射、模块文件不存在 | 不实例化，插件以 `Failed` 登记，不重试 |
 
 懒激活（只写 `onOperation:` / `onEvent:`）的插件在握手后丢弃实例，首次调用时再实例化，那次失败由下一次调用再试。`WasmPluginHost.FindStatus(清单 ID)` 返回 `Maybe<WasmPluginStatus>`（未加载时无值）：状态、ABI 版本、协议版本、重建次数、是否懒激活。宿主为每次调用插件的操作与每次事件投递记一条 Span `xihan.plugin.invoke`（标签 `xihan.plugin.id`），见[日志与可观测性](/common/observability#内核发出什么)。
@@ -34716,14 +34723,15 @@ patches:
 
 集群里没有装配 `KubernetesSchedulingFeature`，两个 Pod 各用进程内选举、各自都是领导。确认程序在 Pod 里装配了它（示例按 `KUBERNETES_SERVICE_HOST` 判断），Deployment 里有 `XiHan__Scheduling__Kubernetes__Lease`，`kubectl get lease` 能看到持有者。
 
-### 没有 Pod 成为领导，日志里也没有错误
+### 没有 Pod 成为领导
 
-获取 Lease 失败（403、API Server 不可达）时引擎不写日志，只是下一个周期再试；持有者的日志里应当有 `Acquired Kubernetes lease …`。按顺序查：
+获取 Lease 失败（403、API Server 不可达、超时）时引擎下一个周期再试，原因记在日志里：`The API Server request to acquire Kubernetes lease '<名字>' failed with 'SCHEDULING_UNAVAILABLE_002' (<原因>)`，同一原因只在第一次记 Warning，之后每轮记 Debug。持有者的日志里应当有 `Acquired Kubernetes lease …`。按顺序查：
 
-1. `kubectl get lease <名字>` 是否存在；不存在多半是 `create` 被拒或命名空间不对。
-2. ServiceAccount 有没有权限：`kubectl auth can-i update leases.coordination.k8s.io/<名字> --as=system:serviceaccount:<命名空间>:<服务账号> -n <命名空间>`。
-3. 改过 `XiHan:Scheduling:LeaseResource` 时，Lease 名是 `<Lease>-<资源>`，Role 的 `resourceNames` 要补上。
-4. Pod 有没有 `worker` 角色；没有的节点从不参与选举。
+1. 日志里的原因：`HTTP 403: …` 是权限不够，`HTTP 401` 是令牌没挂上，连接或 `HttpClient.Timeout` 的消息是网络或 API Server 地址的问题。
+2. `kubectl get lease <名字>` 是否存在；不存在多半是 `create` 被拒或命名空间不对。
+3. ServiceAccount 有没有权限：`kubectl auth can-i update leases.coordination.k8s.io/<名字> --as=system:serviceaccount:<命名空间>:<服务账号> -n <命名空间>`。
+4. 改过 `XiHan:Scheduling:LeaseResource` 时，Lease 名是 `<Lease>-<资源>`，Role 的 `resourceNames` 要补上。
+5. Pod 有没有 `worker` 角色；没有的节点从不参与选举，也不会有上面的失败日志。
 
 ### 持有者 Pod 被强杀后多久接管
 
@@ -34875,8 +34883,8 @@ kubectl apply -k deploy/kustomize
 
 - 清单可以带注释与尾逗号，属性名不区分大小写。
 - Schema（`https://spec.xihanfun.com/packaging/app.v1.json`）不允许未知属性，编辑器据此提示拼写错误；`xihan pack` 读取时会忽略不认识的属性，`$schema` 就是这样被忽略的。所以拼错的字段（如 `replica`）在工具里不报错，只是不生效，写清单时开着 Schema 校验。
-- Schema 表达不了、由 `pack` 读取时核对的约束：项目文件与构建上下文存在、`ports.grpc` 不等于 `ports.http`（没写 `http` 时与 `8080` 比）、`probes.startupSeconds` 不小于 `periodSeconds`（没写的一边取缺省值）、`scaling.max` 不小于 `scaling.min`、`config.files` 里没有带值的凭据。
-- 不合法时以 `CLI_VALIDATION_001` 失败（退出码 2），`detail` 一次列出全部问题；清单不存在为 `CLI_NOTFOUND_001`（退出码 3）。
+- Schema 表达不了、由 `pack` 读取时核对的约束：项目文件与构建上下文存在、`ports.grpc` 不等于 `ports.http`（没写 `http` 时与 `8080` 比）、`probes.startupSeconds` 不小于 `periodSeconds`（没写的一边取缺省值）、`scaling.max` 不小于 `scaling.min`。
+- 不合法时以 `CLI_VALIDATION_001` 失败（退出码 2），`detail` 一次列出全部问题；清单不存在为 `CLI_NOTFOUND_001`（退出码 3）。`config.files` 里带值的凭据不在读清单时核对，只在选了 Kustomize 产物时扫描，以 `CLI_VALIDATION_007` 失败，见[凭据不进 ConfigMap](#凭据不进-configmap)。
 
 ### Dockerfile
 
@@ -36712,7 +36720,7 @@ AI 编程工具写完代码，最怕「看起来对」：特性忘了装配、Pr
 | --- | --- | --- |
 | 装配了哪些特性、每个能力由谁提供 | `graph` | 能力图谱：每个特性一段，清单 ID 与版本（默认实现标 `(default)`、被顶替的标 `(shadowed)`），`provides` 行（没被选中的标 `(not selected)`），`requires … -> <提供者>` 行 |
 | 中间件是否在预期阶段、先后顺序对不对 | `pipeline` | 各管道阶段与中间件的最终顺序 |
-| 操作是否登记、暴露到了哪些协议、要什么权限 | `operations` | 每行 `ID<TAB>稳定性<TAB>暴露的协议<TAB>permission=…`、`policy=…` 或 `-` |
+| 操作是否登记、暴露到了哪些协议、要什么权限 | `operations` | 每行 `ID<TAB>稳定性<TAB>暴露的协议<TAB>授权`；授权列是 `permission=…` 或 `policy=…`，声明了 `StepUpMaxAge` 时再加 `,stepUpMaxAge=<秒>`，都没有是 `-` |
 | 操作的真实行为 | `invoke <操作 ID>` 或 `<资源> <动词>` | 经完整内核管道调用一次，看响应与错误码 |
 
 运行这些命令有两条路：直接 `dotnet run --project <项目> -- <命令>`，或用 `xihan <命令>` 让工具替你找项目、拼命令行。`xihan` 只是转发，命令始终由应用执行：
@@ -37157,7 +37165,7 @@ xihan setup --client <claude|cursor|vscode|codex> [--mode mcp|skill|both] [--pin
 | `codex` | 不写文件，打印要加进 `~/.codex/config.toml` 的片段 | `.agents/skills/xihan-framework/SKILL.md` |
 
 - **合并而不覆盖**：JSON 配置只替换 `xihan-framework` 这一项，别的服务与顶层键原样保留，重复执行结果相同；写出时缩进、LF 换行、UTF-8 无 BOM、末尾一个换行。
-- **读不了就不写**：要合并的配置文件带注释（JSONC）、顶层不是对象、或不是合法 UTF-8 时以 `CLI_VALIDATION_006` 失败，一个文件都不写。这个检查在 `--dry-run` 之前，所以这时 `--dry-run` 也会失败，照下面的片段手工合并即可。
+- **读不了就不写**：要合并的配置文件带注释（JSONC）、顶层不是对象、或不是合法 UTF-8 时以 `CLI_VALIDATION_006` 失败，一个文件都不写。加上 `--dry-run` 不会失败：stderr 写一行与失败时 `detail` 相同的说明，stdout 以「把下面这段加进 `<文件>`：」给出这一项要合并的片段，其余各项照常列出，退出码 0，照这段手工合并即可。
 - **技能整份覆盖**：`SKILL.md` 是工具内置的使用说明，每次整份写入；`--mode both` 时 Codex 也会写它。
 - **核对**：`--check` 逐项比较配置项与技能文件内容是否与当前工具版本期望的一致，全部一致输出「`<client>` 的 XiHan.Framework.Cli@`<版本>` 配置已就绪。」，否则以 `CLI_CONFLICT_001`（退出码 5）列出缺少或不一致的项。Codex 的家目录配置无法核对，只核对技能文件。
 
@@ -37348,7 +37356,7 @@ env = { XIHAN_AUTHORIZATION = "ApiKey dev-alice-key" }
 
 ### setup 报 CLI_VALIDATION_006
 
-目标配置文件带注释、顶层不是对象或不是 UTF-8。工具不改它，`--dry-run` 也会同样失败；按[手写配置](#手写配置)里对应客户端的片段手工合并。
+目标配置文件带注释、顶层不是对象或不是 UTF-8，工具不改它，也不写别的文件。同样的参数加上 `--dry-run` 再运行一次，stdout 给出这个文件要合并的片段（也可以照[手写配置](#手写配置)里对应客户端的写法），手工合并进去。合并后文件仍带注释时 `setup` 依旧读不了它，技能文件用 `--mode skill` 单独写入。
 
 ### 提示「当前项目引用的是 …，这份工具的数据对应 …」
 

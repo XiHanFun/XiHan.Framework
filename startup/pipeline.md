@@ -198,7 +198,7 @@ builder.AddXiHan(xihan => xihan
 内核的内置中间件都登记在各自阶段的开头。注意第 2 条：同样登记在开头、归属字典序更小的中间件（例如归属 `app`）会排在内置中间件之前；要排在它们之后，用 `End` 或写约束。
 
 ::: warning 跨包依赖必须写约束
-归属字典序只保证结果可复现，不表达依赖：`xihan.basicapp.identity` 会排在 `xihan.security.jwt` 之前。一个中间件要用到另一个包中间件的产出（认证后的主体、解析后的租户、开启的工作单元）时，必须用 `After` / `Before` 声明，例如 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`。内核不按清单的 `Requires` 推导中间件次序。
+归属字典序只保证结果可复现，不表达依赖：`xihan.basicapp.identity` 会排在 `xihan.security.jwt` 之前。同一阶段里一个中间件要用到另一个包中间件的产出时，必须用 `After` / `Before` 声明。例如应用在 Authenticate 阶段登记了自己的 `SessionGateMiddleware`（应用侧的示例类型，框架没有它），要读 `AuthenticationMiddleware` 认证出的主体，就写 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`。内核不按清单的 `Requires` 推导中间件次序。约束只在同一阶段内有效，引用别的阶段的中间件报 `KERNEL_PIPELINE_003`。
 :::
 
 同一类型默认只能登记一次；需要多个实例时用 `UseNamedInstance`，此时不能再用按类型的 `Before` / `After` 约束它，改用按名字的 `Before(名字, 目标)` / `After(名字, 目标)`。Wasm 插件清单里的 `before` / `after` 就是这样落到管道上的，见 [Wasm 插件](/plugins/wasm)。
@@ -269,7 +269,7 @@ ASP.NET Core 宿主里，`app.UseXiHan()` 之后映射的最小 API 端点在 Ha
 | `AppBuilder.ConfigurePipeline` | 应用自己的中间件与约束，归属缺省 `app` |
 | `Placement`、`Before` / `After` | 控制阶段内位置 |
 | `UseOwned` / `RemoveOwnedBy` | 运行期成组接入、撤出（插件宿主用） |
-| `UseBuiltInMiddleware=false` | 换掉内置的 Observe、Resilience、Validate 中间件 |
+| `UseBuiltInMiddleware=false` | 换掉内置的 Observe、截止时间、Resilience、Validate 四个中间件 |
 
 写成能力包发布的完整流程见[能力包与中间件](/extending/feature)。
 

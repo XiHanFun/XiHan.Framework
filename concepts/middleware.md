@@ -112,7 +112,7 @@ context.AddMiddleware<ReportsFreezeMiddleware>(PipelineStage.Validate, Placement
 4. 最后按 `Before` / `After` 约束做稳定的拓扑排序。约束成环报 `KERNEL_PIPELINE_001`；约束引用了没有登记或不在同一阶段的中间件报 `KERNEL_PIPELINE_003`。
 
 ::: warning 字典序不表达依赖
-归属的字典序只为了结果可复现。一个中间件要用到另一个包中间件的产出（认证后的主体、解析后的租户、开启的工作单元）时，必须用 `After` / `Before` 写明，例如 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`；内核不会按清单的 `Requires` 推导中间件的先后。
+归属的字典序只为了结果可复现。同一阶段里一个中间件要用到另一个包中间件的产出时，必须用 `After` / `Before` 写明。例如应用在 Authenticate 阶段登记了自己的 `SessionGateMiddleware`（应用侧的示例类型，框架没有它），要读 `AuthenticationMiddleware` 认证出的主体，就写 `pipeline.After<SessionGateMiddleware, AuthenticationMiddleware>()`；内核不会按清单的 `Requires` 推导中间件的先后。不同阶段之间按阶段次序执行，不用也不能写约束。
 :::
 
 最终顺序可以打印：启动日志里 `Pipeline:` 之后一行一个中间件，命令行宿主的 `pipeline` 命令与 `App.DescribePipeline()` 输出同样的内容。登记方法的全集、运行期按归属成组改动管道的规则见[执行管道](/startup/pipeline#排序规则)。

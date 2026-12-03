@@ -256,7 +256,7 @@ builder.Services.AddSingleton(StartupBannerOptions.FromConfiguration(
 builder.AddXiHan(xihan => xihan.UseStandardProfile());
 ```
 
-命令行宿主不同：一条命令启动一次宿主，stdout 只承载命令的 JSON 输出与 `mcp` 的 stdio 消息流，所以 `AddXiHanCommandLine()` 移除已有的登记，换成缺省关闭、写 stderr 的选项，先于或晚于 `AddXiHan` 调用都一样。配置 `XiHan:Kernel:Banner:Enabled=true` 后 Banner 写到 stderr，stdout 仍然只有命令输出，见[命令行宿主](/protocols/command-line)。
+命令行宿主不同：一条命令启动一次宿主，stdout 只承载命令的 JSON 输出与 `mcp` 的 stdio 消息流，所以 `AddXiHanCommandLine()` 移除已有的登记，换成缺省关闭、写 stderr 的选项，先于或晚于 `AddXiHan` 调用都一样。配置 `XiHan:Kernel:Banner:Enabled=true` 后 Banner 写到 stderr，stdout 仍然只有命令输出，见[命令行宿主](/protocols/command-line)。`xihan mcp` 内嵌的知识库应用不读配置，Banner 始终不打印，见 [Cli 包](/packages/cli#mcp)。
 
 ### 启动日志怎么读
 

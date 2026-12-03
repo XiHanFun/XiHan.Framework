@@ -261,7 +261,7 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 | `IOperationResponseFilter` | 成功响应写进上下文前的过滤 |
 | `IPlugin` / `IPluginHost` | 插件与插件宿主 |
 | `TryAdd*` 先注册 | 在 `AddXiHan` 之前注册 `TimeProvider`、`ILoggerFactory`、`IAuditSink`、`StartupBannerOptions`，内核不覆盖 |
-| `UseBuiltInMiddleware = false` | 换掉内置的 Observe、Resilience、Validate 中间件 |
+| `UseBuiltInMiddleware = false` | 换掉内置的 Observe、截止时间、Resilience、Validate 四个中间件 |
 
 ## 常见问题
 

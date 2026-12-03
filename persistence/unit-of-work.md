@@ -127,8 +127,8 @@ public sealed class AdjustAmount(IRepository<Order, Guid> orders) : IOperation<A
 
 标识重复通常在 `AddAsync` 时就按项返回，只有并发新增同一标识的后到者在内存实现上于提交时得到它，见[仓储读写](/persistence/repositories#并发新增同一标识)。
 
-::: warning HTTP 响应在派发与提交之前写出
-经 `MapXiHanOperations()` 映射的操作端点在 Handle 阶段、处理器成功返回后就写出成功响应（`create` 为 201，其余 200），Transaction 阶段的派发与提交在其后执行。响应一旦开始写出，状态码与正文不能再改：派发或提交在这之后失败时，写入已回滚，调用方收到的却是成功响应。最常见的情形是聚合记了领域事件却没有登记派发器，所以记事件的聚合一定要登记 `AddDomainEvent<TEvent>(...)`；会在提交时才暴露的冲突（内存实现上的并发新增同一标识），调用方要以随后的读取为准。
+::: tip HTTP 响应在提交之后写出
+经 `MapXiHanOperations()` 映射的操作端点在 Handle 阶段执行操作、编码响应，`UseXiHan()` 等 Transaction 阶段的派发与提交都结束、调用仍是成功时才写出成功响应（`create` 为 201，其余 200）。派发或提交失败时写入已回滚，调用方收到的是上表对应错误码的 Problem Details。自己映射的 ASP.NET Core 端点在 Handle 阶段内自己写响应，写出之后的提交失败改不了它，要随事务提交的写入放进操作里。
 :::
 
 ### 是否已开数据库事务

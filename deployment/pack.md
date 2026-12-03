@@ -123,8 +123,8 @@ kubectl apply -k deploy/kustomize
 
 - 清单可以带注释与尾逗号，属性名不区分大小写。
 - Schema（`https://spec.xihanfun.com/packaging/app.v1.json`）不允许未知属性，编辑器据此提示拼写错误；`xihan pack` 读取时会忽略不认识的属性，`$schema` 就是这样被忽略的。所以拼错的字段（如 `replica`）在工具里不报错，只是不生效，写清单时开着 Schema 校验。
-- Schema 表达不了、由 `pack` 读取时核对的约束：项目文件与构建上下文存在、`ports.grpc` 不等于 `ports.http`（没写 `http` 时与 `8080` 比）、`probes.startupSeconds` 不小于 `periodSeconds`（没写的一边取缺省值）、`scaling.max` 不小于 `scaling.min`、`config.files` 里没有带值的凭据。
-- 不合法时以 `CLI_VALIDATION_001` 失败（退出码 2），`detail` 一次列出全部问题；清单不存在为 `CLI_NOTFOUND_001`（退出码 3）。
+- Schema 表达不了、由 `pack` 读取时核对的约束：项目文件与构建上下文存在、`ports.grpc` 不等于 `ports.http`（没写 `http` 时与 `8080` 比）、`probes.startupSeconds` 不小于 `periodSeconds`（没写的一边取缺省值）、`scaling.max` 不小于 `scaling.min`。
+- 不合法时以 `CLI_VALIDATION_001` 失败（退出码 2），`detail` 一次列出全部问题；清单不存在为 `CLI_NOTFOUND_001`（退出码 3）。`config.files` 里带值的凭据不在读清单时核对，只在选了 Kustomize 产物时扫描，以 `CLI_VALIDATION_007` 失败，见[凭据不进 ConfigMap](#凭据不进-configmap)。
 
 ### Dockerfile
 

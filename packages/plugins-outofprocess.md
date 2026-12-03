@@ -86,7 +86,7 @@ app.MapXiHanOperations();
 | `StopGraceSeconds` | 正数 | 取 `XiHan:Kernel:StopTimeoutSeconds`（缺省 30） | 停止宽限；超时先发终止信号，5 秒后仍未退出再终止进程树 |
 | `HealthIntervalSeconds` | 正数 | 10 | 健康推送断开后的轮询间隔 |
 | `HealthFailures` | 正整数 | 3 | 连续多少次健康轮询失败视为进程失效 |
-| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重启多少次；用完后后台停止重试，之后的调用按需再试一次启动 |
+| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重启多少次；用完后插件停在 `Failed`，后台不再重试，调用也不再拉起进程，直到卸载再加载 |
 | `RestartWindowSeconds` | 正数 | 600 | 统计重启次数的时间窗 |
 | `WorkDirectory` | 字符串 | 临时目录下的 `xihan-plugins-<用户名>` | 插件工作目录的根，每个插件一个子目录（Unix 上 0700），宿主停止时不删除；缺省的根在 Unix 上必须是本用户私有的真实目录（0700、不是链接），否则启动插件失败（ADR-0207） |
 
@@ -187,7 +187,7 @@ static IEnumerable<string> UnapprovedTopics(IPluginHost plugins, IReadOnlySet<st
 - **发现失败**不阻止应用启动，也不会静默消失：清单不合法（含写了 `contributes.pipeline`，消息键 `plugins.process.pipeline_unsupported`）、权限未授予、可执行文件不存在的插件不启动进程，以 `Failed` 登记（出现在 `Plugins` 里、可 `FindStatus`、健康条目 `plugins.<清单 ID>`，清单读不出来时只有健康条目 `plugins.<目录名>`），宿主启动时记错误日志，不重试；握手失败的插件同样以 `Failed` 留在宿主里。运行期 `LoadAsync` 的同类失败直接返回给调用方、不登记。
 - **启动阶段**的握手、`Configure`、`Start` 失败按重启策略重试（`spec/plugin/lifecycle.md` §6），计入 `RestartLimit`；运行期 `LoadAsync` 的这类失败返回给调用方，插件保持 `Failed` 并同样重试，直到 `UnloadAsync`。首次握手就失败的插件重试成功后，消息目录与代理操作按运行期加载补登记（HTTP 路由、OpenAPI 文档与 MCP tool 随之出现，gRPC 方法不补，ADR-0251、ADR-0252）。声明登记不进去（消息目录冲突 `LOCALIZATION_CONFLICT_001`、权限码重复 `KERNEL_SECURITY_001`、操作重名或 `permission` 无从解析 `KERNEL_VALIDATION_005`、`policy` 不存在 `SECURITY_VALIDATION_004`）则按发现时被拒处理、不重试，一个插件的目录、权限码与操作全进或全不进（ADR-0071、ADR-0080）。
 - **懒激活**插件首次调用时启动失败，该次调用失败，下一次调用再试。宿主附着后改用容器里的 `TimeProvider` 计时退避、健康轮询与停止等待。
-- **崩溃**（进程非 `Stop` 引起的退出，或健康轮询连续失败后被终止）进入 `Failed`（`PLUGINS_UNEXPECTED_002`），按 1 秒起翻倍、上限 60 秒退避重启，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`；窗口内用完 `RestartLimit` 次后后台停止重试，插件停在 `Failed`，之后的调用会按需再试一次启动，失败即返回那次的错误。重启后的握手声明必须与首次一致。插件 `Failed` 或 `Degraded` 只让应用进入 `Degraded`。
+- **崩溃**（进程非 `Stop` 引起的退出，或健康轮询连续失败后被终止）进入 `Failed`（`PLUGINS_UNEXPECTED_002`），按 1 秒起翻倍、上限 60 秒退避重启，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`；窗口内用完 `RestartLimit` 次后插件停在 `Failed`，后台不再重试，之后的调用与投递同样是 `PLUGINS_UNAVAILABLE_001`、不再拉起进程，直到 `UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重启次数。重启后的握手声明必须与首次一致。插件 `Failed` 或 `Degraded` 只让应用进入 `Degraded`。
 - **停止**：发 `Stop`（宽限秒数与原因 `shutdown` / `unload` / `restart`）→ 在宽限内等待退出 → 超时先发终止信号：关闭插件的 stdin，Unix 上同时发 SIGTERM（Windows 关闭 stdin 就是等价的信号）→ 5 秒内仍未退出才终止进程树；两种结局都记为 `Failed`（`PLUGINS_TIMEOUT_001`）。
 - **运行期加载与卸载**：`LoadAsync` 先以清单 ID 为归属登记消息目录，再登记代理操作（ADR-0252），操作登记之后立即有 HTTP 路由、进 OpenAPI 文档、是 MCP tool（ADR-0251）；路由或 tool 名冲突时整个插件登记失败；gRPC 方法与 AI 工具目录不随之增加。`UnloadAsync` 先按归属撤回代理操作与权限码、再撤回消息目录、最后停止进程（ADR-0085），之后经调用器按 ID 调用返回 `KERNEL_NOTFOUND_001`，在途调用照常完成或以 `PLUGINS_UNAVAILABLE_001` 结束；同一插件可以直接再加载。卸载之后才完成的重试握手不登记。订阅不随卸载撤回。
 - **不负责**：流式操作在 .NET 侧的发布（协议已定义 `InvokeStream` 帧）、操作系统沙箱（`net.outbound:` / `fs.*:` 只核对授予）、Wasm。

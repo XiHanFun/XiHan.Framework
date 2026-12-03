@@ -2781,6 +2781,7 @@ dnx XiHan.Framework.Cli@<版本> --yes -- mcp
 三个 tool 的输入输出字段、查不到时的候选、数据来源与版本钉住的完整说明见 [MCP Server](/agents/mcp#三个-tool)。进程行为：
 
 - stdin 每行一条 JSON-RPC 消息，按字节严格解码成 UTF-8，非法字节答复解析错误（-32700）后继续读下一行；stdout 只写协议消息。
+- 内嵌应用不打印[启动 Banner](/startup/bootstrap#启动-banner)，stdout 与 stderr 都不写，也没有开关能打开：MCP 客户端把 stderr 当日志收集，每次启动都刷一段 Logo 只是噪声。
 - 项目引用的框架版本与工具不同时，向 stderr 写一行提示，并把同一句话追加进服务端说明（`initialize` 结果的 `instructions`），提示改用 `dnx XiHan.Framework.Cli@<项目版本> --yes -- mcp`。
 - stdin 关闭后内嵌应用按顺序停止，退出码 0。
 
@@ -2796,7 +2797,7 @@ xihan setup --client <claude|cursor|vscode|codex> [--mode <mcp|skill|both>] [--p
 | `--mode` | `mcp` / `skill` / `both` | `both` | 否 | `mcp` 只写服务配置，`skill` 只写使用技能 |
 | `--pin` | 版本号 | 项目引用的框架版本，找不到时为工具版本 | 否 | 写进 `dnx XiHan.Framework.Cli@<版本>` 的版本 |
 | `--path` | 目录 | 当前目录 | 否 | 从这里向上找项目根 |
-| `--dry-run` | 开关 | 关 | 否 | 只打印将要写的内容，不写文件 |
+| `--dry-run` | 开关 | 关 | 否 | 只打印将要写的内容，不写文件；要合并的配置读不了时照样打印它的片段，并在 stderr 说明原因，退出码 0 |
 | `--check` | 开关 | 关 | 否 | 只核对是否就绪，不写文件；与 `--dry-run` 同给时以 `--check` 为准 |
 
 每个客户端写哪些文件、合并规则与输出格式见 [MCP Server](/agents/mcp#用-setup-一步配好)。要点：JSON 配置只替换 `xihan-framework` 这一项，其余服务与顶层键原样保留，重复执行结果相同；技能文件整份覆盖；Codex 的服务配置在家目录，工具只打印片段，不改用户级文件。
@@ -2859,7 +2860,7 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 | `CLI_VALIDATION_003` | `migrate` | `--fixers` 里有不认识的规则编号 | 64 |
 | `CLI_VALIDATION_005` | `setup` | `--client` 或 `--mode` 取值不合法 | 64 |
 | `CLI_NOTFOUND_004` | `setup` | `--path` 及其上级都没有项目 | 3 |
-| `CLI_VALIDATION_006` | `setup` | 要合并的配置文件读不了（带注释的 JSONC、顶层不是对象、不是合法 UTF-8），不改动任何文件 | 2 |
+| `CLI_VALIDATION_006` | `setup` | 要合并的配置文件读不了（带注释的 JSONC、顶层不是对象、不是合法 UTF-8），不改动任何文件；带 `--dry-run` 时不报 | 2 |
 | `CLI_CONFLICT_001` | `setup --check` | 配置或技能未就绪，`detail` 逐项列出 | 5 |
 | `CLI_NOTFOUND_003` | `mcp` 的 tool | 查不到，文案带最接近的候选 | 以 `isError` 结果返回，不退出 |
 | `CLI_VALIDATION_004` | `mcp` 的 tool | 检索既没给 `query` 也没给 `page` | 以 `isError` 结果返回，不退出 |
@@ -4127,7 +4128,7 @@ ASP.NET Core 宿主适配：把 HTTP 请求翻译成调用上下文并经内核�
 
 ## 概念
 
-宿主不认证、不解析租户、不判定授权，只做协议到内核的翻译。`UseXiHan()` 是一个 ASP.NET Core 中间件：对每个请求，它从 `traceparent`、`baggage`、`xihan-deadline`（或 `grpc-timeout`）、`Accept-Language`、`Authorization` 建调用上下文，记下调用来源，把端点元数据上的授权要求与操作描述放进上下文，然后让其余的 ASP.NET Core 管道作为内核管道的 Handle 阶段执行；调用失败且响应尚未开始时写 Problem Details。请求的完整流程与上下文的映射规则见 [ASP.NET Core 宿主](/web/hosting)。
+宿主不认证、不解析租户、不判定授权，只做协议到内核的翻译。`UseXiHan()` 是一个 ASP.NET Core 中间件：对每个请求，它从 `traceparent`、`baggage`、`xihan-deadline`（或 `grpc-timeout`）、`Accept-Language`、`Authorization` 建调用上下文，记下调用来源，把端点元数据上的授权要求与操作描述放进上下文，然后让其余的 ASP.NET Core 管道作为内核管道的 Handle 阶段执行；操作端点的成功响应在管道结束（Transaction 阶段提交）之后由它写出，调用失败且响应尚未开始时写 Problem Details。请求的完整流程与上下文的映射规则见 [ASP.NET Core 宿主](/web/hosting)。
 
 > 图：Hosting.AspNetCore 的组成：协议适配器建在它的桥接与端点约定之上，它自己只依赖内核与三个抽象包
 
@@ -4205,7 +4206,7 @@ app.Run();
 | `Endpoints.EndpointConventionBuilderExtensions` | `RequireXiHanAuthentication()`、`RequireXiHanPermission(code, resource)`、`RequireXiHanPolicy(name, resource)`；引用的权限码与策略在宿主建请求管道时核对，不存在即启动失败 |
 | `Endpoints.PipelineBypassMetadata` | 端点元数据：带它的端点不经内核管道；`BypassXiHanPipeline(builder)` 标注；`SelfInvoking` 给自己走管道的端点（gRPC 方法）用 |
 | `Endpoints.OperationPayloadBinder` | 协议适配器挂在端点上的载荷绑定委托；`UseXiHan()` 只把它作为载荷来源放进上下文，Validate 阶段才调用 |
-| `Endpoints.OperationResponseWriter` | 协议适配器挂在端点上的成功响应写出委托（状态码、内容类型与正文）；幂等回放时端点不执行，`UseXiHan()` 在管道成功结束、响应未开始而上下文里有响应对象时用它写出 |
+| `Endpoints.OperationResponseWriter` | 协议适配器挂在端点上的成功响应写出委托（状态码、内容类型与正文）；`UseXiHan()` 在管道成功结束、响应未开始时用它写出：端点执行过时写端点编码好的响应，幂等回放（端点不执行）时写上下文里的响应对象 |
 | `ProblemResponse` | Problem Details 响应体；`FromError`、`StatusCodeFor`、`IsAuthenticationFailure`、`IsStepUpRequired`、`FieldErrorsOf`、`ScalarDetailsOf`、`WriteTo` |
 | `Health.HealthResponse`、`Health.FeatureHealth` | 探针与健康详情的响应体；探针不写 `features` 与 `contributions` |
 | `Authentication.InvocationAuthenticationBuilderExtensions` | `AddXiHan(configure)`：登记 ASP.NET Core 认证方案 `XiHan` |
@@ -5535,7 +5536,7 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 | `IOperationResponseFilter` | 成功响应写进上下文前的过滤 |
 | `IPlugin` / `IPluginHost` | 插件与插件宿主 |
 | `TryAdd*` 先注册 | 在 `AddXiHan` 之前注册 `TimeProvider`、`ILoggerFactory`、`IAuditSink`、`StartupBannerOptions`，内核不覆盖 |
-| `UseBuiltInMiddleware = false` | 换掉内置的 Observe、Resilience、Validate 中间件 |
+| `UseBuiltInMiddleware = false` | 换掉内置的 Observe、截止时间、Resilience、Validate 四个中间件 |
 
 ## 常见问题
 
@@ -10893,7 +10894,7 @@ app.MapXiHanOperations();
 | `StopGraceSeconds` | 正数 | 取 `XiHan:Kernel:StopTimeoutSeconds`（缺省 30） | 停止宽限；超时先发终止信号，5 秒后仍未退出再终止进程树 |
 | `HealthIntervalSeconds` | 正数 | 10 | 健康推送断开后的轮询间隔 |
 | `HealthFailures` | 正整数 | 3 | 连续多少次健康轮询失败视为进程失效 |
-| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重启多少次；用完后后台停止重试，之后的调用按需再试一次启动 |
+| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重启多少次；用完后插件停在 `Failed`，后台不再重试，调用也不再拉起进程，直到卸载再加载 |
 | `RestartWindowSeconds` | 正数 | 600 | 统计重启次数的时间窗 |
 | `WorkDirectory` | 字符串 | 临时目录下的 `xihan-plugins-<用户名>` | 插件工作目录的根，每个插件一个子目录（Unix 上 0700），宿主停止时不删除；缺省的根在 Unix 上必须是本用户私有的真实目录（0700、不是链接），否则启动插件失败（ADR-0207） |
 
@@ -10994,7 +10995,7 @@ static IEnumerable<string> UnapprovedTopics(IPluginHost plugins, IReadOnlySet<st
 - **发现失败**不阻止应用启动，也不会静默消失：清单不合法（含写了 `contributes.pipeline`，消息键 `plugins.process.pipeline_unsupported`）、权限未授予、可执行文件不存在的插件不启动进程，以 `Failed` 登记（出现在 `Plugins` 里、可 `FindStatus`、健康条目 `plugins.<清单 ID>`，清单读不出来时只有健康条目 `plugins.<目录名>`），宿主启动时记错误日志，不重试；握手失败的插件同样以 `Failed` 留在宿主里。运行期 `LoadAsync` 的同类失败直接返回给调用方、不登记。
 - **启动阶段**的握手、`Configure`、`Start` 失败按重启策略重试（`spec/plugin/lifecycle.md` §6），计入 `RestartLimit`；运行期 `LoadAsync` 的这类失败返回给调用方，插件保持 `Failed` 并同样重试，直到 `UnloadAsync`。首次握手就失败的插件重试成功后，消息目录与代理操作按运行期加载补登记（HTTP 路由、OpenAPI 文档与 MCP tool 随之出现，gRPC 方法不补，ADR-0251、ADR-0252）。声明登记不进去（消息目录冲突 `LOCALIZATION_CONFLICT_001`、权限码重复 `KERNEL_SECURITY_001`、操作重名或 `permission` 无从解析 `KERNEL_VALIDATION_005`、`policy` 不存在 `SECURITY_VALIDATION_004`）则按发现时被拒处理、不重试，一个插件的目录、权限码与操作全进或全不进（ADR-0071、ADR-0080）。
 - **懒激活**插件首次调用时启动失败，该次调用失败，下一次调用再试。宿主附着后改用容器里的 `TimeProvider` 计时退避、健康轮询与停止等待。
-- **崩溃**（进程非 `Stop` 引起的退出，或健康轮询连续失败后被终止）进入 `Failed`（`PLUGINS_UNEXPECTED_002`），按 1 秒起翻倍、上限 60 秒退避重启，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`；窗口内用完 `RestartLimit` 次后后台停止重试，插件停在 `Failed`，之后的调用会按需再试一次启动，失败即返回那次的错误。重启后的握手声明必须与首次一致。插件 `Failed` 或 `Degraded` 只让应用进入 `Degraded`。
+- **崩溃**（进程非 `Stop` 引起的退出，或健康轮询连续失败后被终止）进入 `Failed`（`PLUGINS_UNEXPECTED_002`），按 1 秒起翻倍、上限 60 秒退避重启，退避期间的调用是 `PLUGINS_UNAVAILABLE_001`；窗口内用完 `RestartLimit` 次后插件停在 `Failed`，后台不再重试，之后的调用与投递同样是 `PLUGINS_UNAVAILABLE_001`、不再拉起进程，直到 `UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重启次数。重启后的握手声明必须与首次一致。插件 `Failed` 或 `Degraded` 只让应用进入 `Degraded`。
 - **停止**：发 `Stop`（宽限秒数与原因 `shutdown` / `unload` / `restart`）→ 在宽限内等待退出 → 超时先发终止信号：关闭插件的 stdin，Unix 上同时发 SIGTERM（Windows 关闭 stdin 就是等价的信号）→ 5 秒内仍未退出才终止进程树；两种结局都记为 `Failed`（`PLUGINS_TIMEOUT_001`）。
 - **运行期加载与卸载**：`LoadAsync` 先以清单 ID 为归属登记消息目录，再登记代理操作（ADR-0252），操作登记之后立即有 HTTP 路由、进 OpenAPI 文档、是 MCP tool（ADR-0251）；路由或 tool 名冲突时整个插件登记失败；gRPC 方法与 AI 工具目录不随之增加。`UnloadAsync` 先按归属撤回代理操作与权限码、再撤回消息目录、最后停止进程（ADR-0085），之后经调用器按 ID 调用返回 `KERNEL_NOTFOUND_001`，在途调用照常完成或以 `PLUGINS_UNAVAILABLE_001` 结束；同一插件可以直接再加载。卸载之后才完成的重试握手不登记。订阅不随卸载撤回。
 - **不负责**：流式操作在 .NET 侧的发布（协议已定义 `InvokeStream` 帧）、操作系统沙箱（`net.outbound:` / `fs.*:` 只核对授予）、Wasm。
@@ -11296,7 +11297,7 @@ Windows 上宿主可执行项目要关闭 CET 兼容，原因见 [Wasm 插件](/
 | `MiddlewareTimeoutMilliseconds` | 正数 | 100 | 中间件钩子每次调用的时限 |
 | `HealthIntervalSeconds` | 正数 | 10 | 健康轮询间隔 |
 | `HealthFailures` | 正整数 | 3 | 连续多少次健康探测失败视为实例失效 |
-| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重建多少次；用完后后台停止重试，之后的调用按需再试一次启动 |
+| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重建多少次；用完后插件停在 `Failed`，后台不再重试，调用也不再重建实例，直到卸载再加载 |
 | `RestartWindowSeconds` | 正数 | 600 | 统计重建次数的时间窗 |
 | `WorkDirectory` | 字符串 | 临时目录下的 `xihan-plugins-wasm-<用户名>` | 插件工作目录的根，每个插件一个子目录（Unix 上 0700），经 `Configure` 交给插件；缺省的根在 Unix 上必须是本用户私有的真实目录，否则启动插件失败（ADR-0207） |
 
@@ -11387,7 +11388,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 | 陷阱、导出返回 `0` | 插件 `Failed`（`PLUGINS_UNEXPECTED_002`，细节 `trap` 只写陷阱种类或异常类型，陷阱原文进日志），按 1 秒起翻倍、上限 60 秒退避重建实例 |
 | 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入 `RestartLimit`，运行期加载的失败照样返回给调用方；退避期间的调用与投递是 `PLUGINS_UNAVAILABLE_001`（ADR-0337） |
-| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台停止重试；之后的调用会按需再试一次启动，失败即返回那次的错误 |
+| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台不再重试；之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`、不再重建实例，直到卸载再加载 |
 | 导出的响应不是合法的 JSON 消息（严格的 UTF-8，非法字节序列也算），或整条没过 JSON 文本的共同检查（孤立代理项的转义、任何一层的重复成员、超过 64 层，未知字段里的也算，ADR-0345） | 调用以 `PLUGINS_UNEXPECTED_001` 失败（`reason` 为 `the response is not a valid JSON message`），实例按崩溃重建；中间件钩子的响应同此，失败即关闭 |
 | 成功应答的 `payload` 不为空却过不了 JSON 文本的共同检查 | 调用以 `PLUGINS_UNEXPECTED_001` 失败（`reason` 为 `the response payload is not valid JSON text at '<路径>'`），载荷不交给调用方；实例不重建、仍是 `Ready`（ADR-0315）。`payload` 为空表示没有响应体，不做这道检查（ADR-0318） |
 | 导入 `invoke`、`publish` 的请求不是合法的 JSON 消息 | 以 `PLUGINS_VALIDATION_005`（`plugins.module.invalid`）应答，回调不陷阱，实例不变 |
@@ -11436,7 +11437,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 
 ### 健康详情里插件一直是 `Failed`，`Restarts` 停着不动
 
-窗口内的重建次数用完了，后台停止重试。看日志里最后一次失败的原因，改正后下一次调用会按需再试一次启动；也可以 `UnloadAsync` 再 `LoadAsync`。
+窗口内的重建次数用完了：后台不再重试，调用得到 `PLUGINS_UNAVAILABLE_001`，也不再重建实例。看日志里最后一次失败的原因，改正后 `UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重建次数。
 
 ## 延伸阅读
 
@@ -12495,7 +12496,7 @@ public sealed class OrderWebhookForwarder(CloudEventsWebhookPublisher webhooks) 
 - **出站不补扩展**：信封按原样发出，不像 `DirectPublisher`、`OutboxPublisher` 那样从当前调用补齐 `traceparent`、租户、主体、关联与区域扩展，内部标识不会外推给第三方；要让接收方拿到的扩展由调用方显式写进信封。
 - **HTTP 追踪头缺省不传播**：命名客户端的主处理器是关掉传播器的 `SocketsHttpHandler`（`ActivityHeadersPropagator = null`）。`PropagateTraceContext = true` 时按 .NET 的全局传播器写，只影响这个客户端，出站请求的客户端跨度照常记录。调连接参数用 `UseSocketsHttpHandler` 配置同一个处理器（设置保留），用 `ConfigurePrimaryHttpMessageHandler` 整个替换主处理器时由替换后的处理器决定是否传播。
 - **出站地址策略**：命名客户端的连接与重定向都过出站地址策略，接收方在内网时写进 `XiHan:Security:Outbound:AllowedHosts`；被拒绝按连接失败报告 `PROTOCOLS_UNAVAILABLE_002`，`reason` 是 `OutboundAddressDeniedException` 的类型全名。
-- **出站失败**：发布者只读响应头（`ResponseHeadersRead`），响应体不读；只把 `HttpRequestException` 转成结果，`HttpClient.Timeout` 到期的 `TaskCanceledException` 照常抛出。发布者自己不重试，超时与重试经命名 HttpClient 配置，或放在消息处理器 / 发件箱里获得至少一次语义。
+- **出站失败**：发布者只读响应头（`ResponseHeadersRead`），响应体不读；连接失败（`HttpRequestException`）与超时（`HttpClient.Timeout` 到期，或处理器在调用方没有取消时放弃了请求）都返回 `PROTOCOLS_UNAVAILABLE_002`，超时的 `reason` 是 `System.TimeoutException`；调用方的 `CancellationToken` 取消时照常抛出 `OperationCanceledException`。发布者自己不重试，超时与重试经命名 HttpClient 配置，或放在消息处理器 / 发件箱里获得至少一次语义。
 
 | 错误码 | 情形 |
 | --- | --- |
@@ -12507,7 +12508,7 @@ public sealed class OrderWebhookForwarder(CloudEventsWebhookPublisher webhooks) 
 | `PROTOCOLS_NOTFOUND_003` | 派发模式下主题在本实例两种订阅方式都没有处理器（404） |
 | `PROTOCOLS_NOTFOUND_004` | 主题没有配置出站 Webhook |
 | `PROTOCOLS_UNAVAILABLE_001` | Webhook 返回非 2xx，`status` 在错误细节里 |
-| `PROTOCOLS_UNAVAILABLE_002` | Webhook 无法连接，或地址被出站地址策略拒绝；完整异常记 Warning 日志 |
+| `PROTOCOLS_UNAVAILABLE_002` | Webhook 无法连接、地址被出站地址策略拒绝，或超时；完整异常记 Warning 日志 |
 
 ## 扩展点
 
@@ -12518,9 +12519,9 @@ public sealed class OrderWebhookForwarder(CloudEventsWebhookPublisher webhooks) 
 
 ## 常见问题
 
-### 发送方的超时没有变成 `PROTOCOLS_UNAVAILABLE_002`
+### 出站超时时得到什么
 
-发布者只把 `HttpRequestException` 转成结果；`HttpClient.Timeout` 到期抛的是 `TaskCanceledException`，会从处理器抛出，由消息子系统按处理器异常处理。想让超时也走 `Result`，在处理器里捕获它。
+命名客户端的 `HttpClient.Timeout` 到期时，`PublishAsync` 返回 `PROTOCOLS_UNAVAILABLE_002`，`reason` 是 `System.TimeoutException`，完整异常记 Warning 日志，与连不上走同一条路，由处理器或发件箱按失败结果重试。抛出 `OperationCanceledException` 只说明调用方自己的 `CancellationToken` 取消了（比如应用正在停止）。弹性策略（如 `AddStandardResilienceHandler`）的超时以策略库自己的异常抛出，不在这条转换之内。
 
 ### 入站 404 `PROTOCOLS_NOTFOUND_003`
 
@@ -12735,7 +12736,7 @@ HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（�
 
 > 图：Protocols.Http 从操作登记表与配置算出一张路由表，操作端点与 OpenAPI 文档都用它；请求进来后在 UseXiHan 的管道里按阶段绑定、校验、执行
 
-端点元数据带着操作描述、载荷绑定委托（`OperationPayloadBinder`）与响应写出委托（`OperationResponseWriter`）。`UseXiHan()` 把描述放进上下文，Authorize 阶段按契约判定；载荷到 Validate 阶段才读请求体并绑定，再按 Schema 校验，匿名或无权限的调用不会让宿主缓冲请求体。成功时 `create` 返回 201、其余 200；失败由宿主写成 Problem Details。带幂等键的请求重放时端点不执行，`UseXiHan()` 用同一个写出委托写出首次的状态码与正文（[幂等键](/caching/locks#幂等键)）。
+端点元数据带着操作描述、载荷绑定委托（`OperationPayloadBinder`）与响应写出委托（`OperationResponseWriter`）。`UseXiHan()` 把描述放进上下文，Authorize 阶段按契约判定；载荷到 Validate 阶段才读请求体并绑定，再按 Schema 校验，匿名或无权限的调用不会让宿主缓冲请求体。成功时 `create` 返回 201、其余 200：端点只编码响应，由 `UseXiHan()` 在管道结束（Transaction 阶段的派发与提交完成）之后写出，提交失败的调用拿到的是失败；失败由宿主写成 Problem Details。带幂等键的请求重放时端点不执行，`UseXiHan()` 用同一个写出委托写出首次的状态码与正文（[幂等键](/caching/locks#幂等键)）。
 
 端点跟随操作登记表：`MapXiHanOperations()` 映射的是一个随登记表变化的端点集合，插件运行期加载的操作登记之后立即有路由，撤回之后随即没有，返回值上的约定作用于此后出现的端点。映射时已登记的两个操作推导出同一条路由，启动失败；此后登记的一组与已有的或组内的冲突，整组不登记，登记返回 `PROTOCOLS_CONFLICT_002`。
 
@@ -12826,7 +12827,7 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 - OpenAPI 文档端点绕过内核管道、不鉴权；文档按 `(分组, 区域)` 各缓存一份，装配了本地化时按 `Accept-Language` 协商区域。
 - 普通端点的 JSON 类型只引用已登记操作的 Schema，不做第二套推导。
 - 路由推导与载荷绑定的规则（实例级与集合级、嵌套对象改用 POST、只读的自定义动词走 GET、路由值与查询串按属性类型写成 JSON）见 [HTTP 路由与载荷](/web/routing)。是否含 `id`、是否有嵌套对象看请求的序列化元数据，没有类型化元数据的插件代理看请求 Schema 的 `properties`。
-- 响应：幂等回放时端点不执行，由 `UseXiHan()` 用挂在端点元数据上的 `OperationResponseWriter` 写出首次的状态码与正文；失败写成 RFC 9457 Problem Details，见 [ASP.NET Core 宿主](/web/hosting#problem-details)。授权在 Authorize 阶段按契约的权限或策略判定（描述经端点元数据进入上下文）。
+- 响应：端点在 Handle 阶段编码响应，`UseXiHan()` 在管道成功结束之后用挂在端点元数据上的 `OperationResponseWriter` 写出；幂等回放时端点不执行，同样由它写出首次的状态码与正文；失败写成 RFC 9457 Problem Details，见 [ASP.NET Core 宿主](/web/hosting#problem-details)。授权在 Authorize 阶段按契约的权限或策略判定（描述经端点元数据进入上下文）。
 - OpenAPI：文档的输入、认证方案、权限扩展、按区域的文案与分组、普通端点的收录规则与不经宿主的导出入口，都在[规范化接口文档](/web/openapi)里。
 
 | 情形 | 何时 | 错误码 |
@@ -14063,7 +14064,8 @@ public sealed class HeartbeatJob(ILogger<HeartbeatJob> logger) : IJob
 - 获取：Lease 不存在就创建；持有者为空，或 `renewTime + leaseDurationSeconds` 已过，就接管并把 `leaseTransitions` 加一；否则返回 `SCHEDULING_CONFLICT_002`。并发竞争由 `resourceVersion` 裁决，409 也视为被占用。
 - 续约写 `renewTime`，释放清空 `holderIdentity`。引擎每个轮询周期续约一次。
 - 存活时间按秒向上取整写进 Lease（Kubernetes 只有整数秒），本地判断是否持有仍用精确值。
-- API Server 不可达、超时（客户端超时 10 秒）或返回别的失败状态（如权限不够的 403；GET 的 404 转为创建、409 视为被占用）→ `SCHEDULING_UNAVAILABLE_002`。引擎把获取失败与被别人持有一样当作这个周期没抢到，不写日志，下个周期重试；判断办法见[常见问题](#所有-pod-都不是领导-集群唯一的作业不跑)。
+- API Server 不可达、超时（客户端超时 10 秒）或返回别的失败状态（如权限不够的 403；GET 的 404 转为创建、409 视为被占用）→ `SCHEDULING_UNAVAILABLE_002`。引擎把获取失败与被别人持有一样当作这个周期没抢到，下个周期重试。
+- 获取、续约与释放的这类失败由本包记日志，带 Lease 名、错误码与原因（状态码与 API Server 的 Status 消息，或连接、超时异常的消息），不带令牌：同一个 Lease 同一原因第一次记 Warning，之后每轮记 Debug，原因变了再记 Warning；API Server 重新作答（成功，或答复 Lease 被别人持有）时记一条 Information。被别人持有是正常竞争，不记。排查办法见[常见问题](#所有-pod-都不是领导-集群唯一的作业不跑)。
 
 ### 与数据库选举的取舍
 
@@ -14204,10 +14206,11 @@ public sealed record LeaderView(string Holder, bool IsLeader);
 
 ### 所有 Pod 都不是领导，集群唯一的作业不跑
 
-没抢到 Lease 时引擎不写日志：API Server 不可达、权限不够（403）与 Lease 被别人持有一样，只是这个周期没拿到，下个周期再试；健康项也照常是就绪。从外部这样判断：
+API Server 不可达、权限不够（403）时，引擎与 Lease 被别人持有一样当作这个周期没拿到，下个周期再试；健康项也照常是就绪。原因在本包的日志里，按下面的顺序查：
 
+- 找 Warning `The API Server request to acquire Kubernetes lease '<Lease 名>' failed with 'SCHEDULING_UNAVAILABLE_002' (<原因>)`：原因是 `HTTP 403: …` 时看 Status 消息里缺的动词与资源名，是 `HTTP 401` 时查令牌挂载，是连接或 `HttpClient.Timeout` 的消息时查网络与 API Server 地址。同一原因持续时之后每轮只记 Debug，要看每一轮就把类别 `XiHan.Framework.Scheduling.Kubernetes.KubernetesLeaderElection` 的级别调到 Debug；续约与释放失败时操作写作 `renew`、`release`。
 - 用快速开始里的 `/leader` 端点（`JobSchedulerEngine.IsLeader`）逐个 Pod 看，全为假即没有领导。
-- 日志里找不到引擎的 `Acquired the leader lease for 'scheduling.jobs'` 与本包的 `Acquired Kubernetes lease '<Lease 名>' as '<持有者>'`；持有过又续约失败时有一条警告 `Lost the leader lease for 'scheduling.jobs'`。
+- 日志里找不到引擎的 `Acquired the leader lease for 'scheduling.jobs'` 与本包的 `Acquired Kubernetes lease '<Lease 名>' as '<持有者>'`；持有过又续约失败时有一条警告 `Lost the leader lease for 'scheduling.jobs'`。没有失败日志又一直拿不到，说明 Lease 被别的持有者占着。
 - `kubectl get lease <Lease 名> -n <命名空间> -o yaml`：Lease 不存在说明连 `create` 都没成功；存在但 `holderIdentity` 是已经不在的 Pod、`renewTime` 停在很久以前，说明新 Pod 接管不了。
 - `kubectl auth can-i get leases --as=system:serviceaccount:<命名空间>:<ServiceAccount> -n <命名空间>`（`create`、`update` 同样）核对权限：ServiceAccount 是否绑定了上面的 Role、Role 的 `resourceNames` 是否就是配置的 Lease 名、命名空间是否一致。
 

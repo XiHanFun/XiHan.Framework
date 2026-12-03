@@ -7,6 +7,12 @@
 ## 未发布
 
 - **新增** `Configuration.Nacos` 支持 Nacos 3.x：缺省按地址自动选 v1 或 v3 接口，也可用 `ApiVersion` 写死；连 3.x 时配置变化按 `PollInterval` 轮询感知
+- **修复** HTTP 操作端点的成功响应改在 Transaction 阶段提交之后写出：领域事件派发或事务提交失败时，调用方收到对应错误码的 Problem Details，不再收到 201 / 200；`XiHan.Framework.Protocols.Http` 对 `XiHan.Framework.Hosting.AspNetCore` 的依赖改为精确版本
+- **修复** 进程外与 Wasm 插件在时间窗内用完重启次数之后停在 `Failed`：之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`，不再按需拉起进程或重建实例；改正配置后要 `UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重启次数
+- **修复** `xihan mcp` 启动时把启动 Banner 写进 stdout、排在 JSON-RPC 消息之前；现在 stdout 只有协议消息，Banner 不再打印
+- **修复** 要合并的客户端配置读不了（JSONC、顶层不是对象、不是合法 UTF-8）时 `xihan setup --dry-run` 也报 `CLI_VALIDATION_006`、打印不出失败文案让手工合并的片段；现在试运行照样打印这一项的片段并在 stderr 说明原因，退出码 0、不写文件，不带 `--dry-run` 时照旧失败
+- **修复** `Scheduling.Kubernetes` 获取、续约或释放 Lease 时 API Server 返回失败状态（如权限不够的 403）、不可达或超时，按 Lease 名与原因写日志：同一原因第一次记 Warning、持续时记 Debug，恢复时记 Information
+- **修复** `Protocols.CloudEvents` 出站 Webhook 的 `HttpClient.Timeout` 到期时返回 `PROTOCOLS_UNAVAILABLE_002`（`reason` 为 `System.TimeoutException`）并记 Warning，不再抛出 `TaskCanceledException`；调用方取消时照常抛出 `OperationCanceledException`
 - **调整** `xihan pack` 生成的依赖服务镜像升到最新：PostgreSQL `19-alpine`（数据卷改挂 `/var/lib/postgresql`）、Redis `8-alpine`、RustFS `1.0.7`、Kafka `4.4.0`、Nacos `v3.3.1`（鉴权全关）；PostgreSQL 数据卷里已有数据的，先用旧编排 `pg_dumpall` 导出，删卷后用新编排起库再导入
 
 ## v5.0.0（2026-12-01）

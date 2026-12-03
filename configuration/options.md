@@ -278,7 +278,7 @@ builder.AddXiHan(xihan => xihan
 | `StartTimeoutSeconds` | 秒 > 0 | `30` | 单个特性的启动超时（秒） |
 | `StopTimeoutSeconds` | 秒 > 0 | `30` | 单个特性的停止超时（秒） |
 | `FailurePolicy` | `TerminateStartup` / `IsolateFeature` | `TerminateStartup` | 特性启动失败时终止启动还是隔离该特性（不区分大小写） |
-| `UseBuiltInMiddleware` | 布尔 | `true` | 是否自动加入内核的内置中间件（Observe、Resilience 阶段） |
+| `UseBuiltInMiddleware` | 布尔 | `true` | 是否自动加入内核的四个内置中间件（Observe、截止时间、Resilience、Validate） |
 
 #### XiHan:Kernel:Banner
 
@@ -1045,7 +1045,7 @@ builder.AddXiHan(xihan => xihan
 | `HealthIntervalSeconds` | 秒 > 0 | `10` | 健康推送不可用时的轮询间隔（秒） |
 | `RestartWindowSeconds` | 秒 > 0 | `600` | 统计自动重启次数的时间窗（秒） |
 | `HealthFailures` | 整数 ≥ 1 | `3` | 连续多少次健康探测失败视为进程失效 |
-| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重启次数，之后保持 Failed |
+| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重启次数，之后保持 Failed，直到卸载再加载 |
 
 #### XiHan:Plugins:Wasm
 
@@ -1066,7 +1066,7 @@ builder.AddXiHan(xihan => xihan
 | `HealthIntervalSeconds` | 秒 > 0 | `10` | 健康轮询间隔（秒） |
 | `RestartWindowSeconds` | 秒 > 0 | `600` | 统计自动重建次数的时间窗（秒） |
 | `HealthFailures` | 整数 ≥ 1 | `3` | 连续多少次健康探测失败视为实例失效 |
-| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重建次数，之后保持 Failed |
+| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重建次数，之后保持 Failed，直到卸载再加载 |
 
 ## 进阶与大型项目
 

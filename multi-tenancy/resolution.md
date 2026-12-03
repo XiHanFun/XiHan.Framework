@@ -124,7 +124,7 @@ Tenant 阶段按下面的顺序处理，任一步失败即以结果结束调用�
 | 1 | `ClaimTenantResolver` | 已认证主体的租户声明（类型由 `TenantClaim` 决定，缺省 `tenant`），同类声明有多个时值都相同按一个算，值不同返回 `MULTITENANCY_VALIDATION_004`（签发方给了矛盾的身份，不取其中任何一个，ADR-0218）；未认证主体直接跳过 |
 | 2 | `BaggageTenantResolver` | 调用上下文的 Baggage `xihan.tenant`，由进程内建上下文的地方放进去 |
 
-应用登记自己的 `ITenantResolver` 会排在这两个之后。解析器只负责给出候选 ID，校验都在中间件里。
+应用自己的 `ITenantResolver` 排在哪里取决于登记的先后。在清单 `Requires` 了 `multitenancy.context` 的特性的 `Configure` 里登记（依赖先装配，多租户 Provider 先登记它的两个解析器），或在 `AddXiHan` 之后直接登记到 `builder.Services`，就排在这两个之后。在 `AddXiHan` 之前登记，或在没有声明这个依赖、又排在 Provider 前面的特性里登记，会排在它们之前，压过已认证主体的租户声明。解析器只负责给出候选 ID，校验都在中间件里。
 
 ### 网络入站不接受自报租户
 
@@ -172,7 +172,7 @@ public sealed class SubdomainTenantResolver(IHttpContextAccessor http) : ITenant
 }
 ```
 
-在特性的 `Configure` 里按单例登记：`context.Services.AddSingleton<ITenantResolver, SubdomainTenantResolver>()`。按主机名选租户时要自己判断「这个调用方能不能进这个租户」，否则任何人都能用子域名进任何租户；一种做法是再配一个要求主体租户声明与解析结果一致的策略，见[授权与权限](/security/authorization)。
+在清单 `Requires` 了 `multitenancy.context` 的特性的 `Configure` 里按单例登记：`context.Services.AddSingleton<ITenantResolver, SubdomainTenantResolver>()`，这样它排在两个内置解析器之后。按主机名选租户时要自己判断「这个调用方能不能进这个租户」，否则任何人都能用子域名进任何租户；一种做法是再配一个要求主体租户声明与解析结果一致的策略，见[授权与权限](/security/authorization)。
 
 ## 配置
 
@@ -262,7 +262,7 @@ Transaction 阶段的 `UnitOfWorkMiddleware` 用安全上下文里的租户开�
 
 ## 扩展与二次开发
 
-- **解析器**：实现 `ITenantResolver`（见上文[自定义解析器](#自定义解析器)），在特性的 `Configure` 里按单例登记，排在两个内置解析器之后。
+- **解析器**：实现 `ITenantResolver`（见上文[自定义解析器](#自定义解析器)），在清单 `Requires` 了 `multitenancy.context` 的特性的 `Configure` 里按单例登记，排在两个内置解析器之后；先于多租户 Provider 登记的解析器会排在它们之前。
 - **租户存储**：实现 `ITenantStore`（需要运行时增删时再实现 `ITenantAdministration`），在装配多租户 Provider 之前注册；两个 Provider 都用 `TryAdd` 登记自己的存储，先注册的优先。自己的实现要通过 MultiTenancy.Conformance 的 `TenantStoreConformance` 与 `TenantAdministrationConformance`，见 [MultiTenancy.Abstractions](/packages/multitenancy-abstractions#扩展点)与[一致性套件](/packages/conformance#multitenancy)。
 - **分片解析**：按租户选连接的规则自己定时实现 `ITenantShardResolver`，见[租户分片与分库](/multi-tenancy/sharding#扩展与二次开发)。
 

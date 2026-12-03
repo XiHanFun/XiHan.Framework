@@ -170,6 +170,7 @@ dnx XiHan.Framework.Cli@<版本> --yes -- mcp
 三个 tool 的输入输出字段、查不到时的候选、数据来源与版本钉住的完整说明见 [MCP Server](/agents/mcp#三个-tool)。进程行为：
 
 - stdin 每行一条 JSON-RPC 消息，按字节严格解码成 UTF-8，非法字节答复解析错误（-32700）后继续读下一行；stdout 只写协议消息。
+- 内嵌应用不打印[启动 Banner](/startup/bootstrap#启动-banner)，stdout 与 stderr 都不写，也没有开关能打开：MCP 客户端把 stderr 当日志收集，每次启动都刷一段 Logo 只是噪声。
 - 项目引用的框架版本与工具不同时，向 stderr 写一行提示，并把同一句话追加进服务端说明（`initialize` 结果的 `instructions`），提示改用 `dnx XiHan.Framework.Cli@<项目版本> --yes -- mcp`。
 - stdin 关闭后内嵌应用按顺序停止，退出码 0。
 
@@ -185,7 +186,7 @@ xihan setup --client <claude|cursor|vscode|codex> [--mode <mcp|skill|both>] [--p
 | `--mode` | `mcp` / `skill` / `both` | `both` | 否 | `mcp` 只写服务配置，`skill` 只写使用技能 |
 | `--pin` | 版本号 | 项目引用的框架版本，找不到时为工具版本 | 否 | 写进 `dnx XiHan.Framework.Cli@<版本>` 的版本 |
 | `--path` | 目录 | 当前目录 | 否 | 从这里向上找项目根 |
-| `--dry-run` | 开关 | 关 | 否 | 只打印将要写的内容，不写文件 |
+| `--dry-run` | 开关 | 关 | 否 | 只打印将要写的内容，不写文件；要合并的配置读不了时照样打印它的片段，并在 stderr 说明原因，退出码 0 |
 | `--check` | 开关 | 关 | 否 | 只核对是否就绪，不写文件；与 `--dry-run` 同给时以 `--check` 为准 |
 
 每个客户端写哪些文件、合并规则与输出格式见 [MCP Server](/agents/mcp#用-setup-一步配好)。要点：JSON 配置只替换 `xihan-framework` 这一项，其余服务与顶层键原样保留，重复执行结果相同；技能文件整份覆盖；Codex 的服务配置在家目录，工具只打印片段，不改用户级文件。
@@ -248,7 +249,7 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 | `CLI_VALIDATION_003` | `migrate` | `--fixers` 里有不认识的规则编号 | 64 |
 | `CLI_VALIDATION_005` | `setup` | `--client` 或 `--mode` 取值不合法 | 64 |
 | `CLI_NOTFOUND_004` | `setup` | `--path` 及其上级都没有项目 | 3 |
-| `CLI_VALIDATION_006` | `setup` | 要合并的配置文件读不了（带注释的 JSONC、顶层不是对象、不是合法 UTF-8），不改动任何文件 | 2 |
+| `CLI_VALIDATION_006` | `setup` | 要合并的配置文件读不了（带注释的 JSONC、顶层不是对象、不是合法 UTF-8），不改动任何文件；带 `--dry-run` 时不报 | 2 |
 | `CLI_CONFLICT_001` | `setup --check` | 配置或技能未就绪，`detail` 逐项列出 | 5 |
 | `CLI_NOTFOUND_003` | `mcp` 的 tool | 查不到，文案带最接近的候选 | 以 `isError` 结果返回，不退出 |
 | `CLI_VALIDATION_004` | `mcp` 的 tool | 检索既没给 `query` 也没给 `page` | 以 `isError` 结果返回，不退出 |
