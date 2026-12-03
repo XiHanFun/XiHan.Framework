@@ -4,9 +4,19 @@
 
 这一页讲框架怎样在一次调用里确定租户、租户信息存在哪里、怎样启用多租户，以及租户确定之后持久化层怎样把数据隔开。读完你能让 SimpleApp 这样的应用按调用方身份识别出租户，知道解析在管道的哪一步发生、失败时拿到什么错误码，并让自己的实体只对本租户可见。阅读前先了解[执行管道](/startup/pipeline)与[调用上下文](/startup/invocation-context)；租户来自主体的声明，[认证](/security/authentication)一章可以之后再读。
 
-## 为什么需要
+## 概念
+
+多租户（Multi-tenancy）是一套应用实例同时服务多家客户（租户），每家客户的数据彼此隔离、互不可见。隔离可以做在行级（同一张表按租户列区分）、库级（每个租户一个库）或两者混用；几种模型的利弊见[多租户](/concepts/multi-tenancy)，框架怎样分库见[租户分片与分库](/multi-tenancy/sharding)。套餐、租户开通与管理界面这些 SaaS 业务能力不在框架里，由基础应用提供，见[基础应用文档](https://basicapp.docs.xihanfun.com/concepts/)。
 
 一个 SaaS 应用要同时服务多家客户，每家客户的数据不能被别家看见。如果把「当前租户」交给业务代码自己传，就会在每个仓储方法、每条查询上重复一遍，漏掉一处就是越权；如果用环境态的全局访问器，后台任务、消息处理与并发调用又容易拿到错的值。框架把租户当成调用上下文的一部分：管道的 Tenant 阶段在每次调用里解析一次、核对一次、写进安全上下文，之后的阶段只读它。持久化 Provider 据此自动过滤多租户实体，业务代码不需要再写一次 `WHERE TenantId = ...`。
+
+这样做的代价是：租户必须能从调用方的身份（或进程内的上下文）推出来，网络调用方不能自报租户；不经管道的代码（自己建的服务作用域、后台循环）没有安全上下文，租户要显式给出。
+
+选择建议：
+
+- 租户数量多、每家数据量不大：只用本页的行级隔离（实体实现 `IMultiTenant`），一套库、一套表结构。
+- 个别大客户要物理分开、独立备份：在行级隔离之上给这些租户配分片库，见[租户分片与分库](/multi-tenancy/sharding)。
+- 租户随配置发布、只有一个实例：内存目录 `MultiTenancy.InMemory` 就够；要在后台开通、停用租户，或多实例部署：用[数据库租户目录](/multi-tenancy/database)。
 
 ## 租户在调用里的位置
 
@@ -96,6 +106,8 @@ curl http://localhost:5000/tenant                                            # -
 
 ## 解析流程
 
+> 图：Tenant 阶段在认证之后、授权之前把租户解析一次、核对一次，任一步失败即以结果结束调用；平台调用跳过解析、保持无租户
+
 Tenant 阶段按下面的顺序处理，任一步失败即以结果结束调用，后面的阶段不再执行：
 
 1. 按注册顺序调用 `ITenantResolver`，第一个给出值的生效；某个解析器返回失败时以它的错误结束调用，后面的解析器不再调用，默认租户也不顶替。
@@ -116,7 +128,7 @@ Tenant 阶段按下面的顺序处理，任一步失败即以结果结束调用�
 
 ### 网络入站不接受自报租户
 
-Baggage 里的租户只来自进程内：消息派发时取信封的扩展属性 `xihantenant`，作业与工作流带上发起时的租户，命令行宿主用 `--tenant`。
+Baggage 里的租户只来自进程内：消息派发时取信封的扩展属性 `xihantenant`，工作流引擎带上实例的租户，命令行宿主用 `--tenant`；作业的调用只带关联 ID（运行 ID），不带租户。
 
 HTTP、gRPC、MCP 的网络入站不收 `xihan.tenant` 与 `xihan.principal`：`baggage` 头是调用方自己写的，解析器只核对租户存在且启用，不核对调用方属不属于它。所以这些调用方的租户只来自认证（令牌或 ApiKey 的租户声明）。
 
@@ -201,6 +213,8 @@ HTTP 调用方的租户只来自声明。以 SimpleApp 为例（`alice` 的记�
 
 实体实现 `IMultiTenant`（`XiHan.Framework.Domain.Entities`）就成为租户数据：
 
+> 图：实现 IMultiTenant 的实体按工作单元的租户自动过滤：acme 的调用只看得到、改得到 acme 的行，新增时 TenantId 由 Provider 写入
+
 ```csharp
 using XiHan.Framework.Domain.Entities;
 
@@ -224,6 +238,34 @@ Transaction 阶段的 `UnitOfWorkMiddleware` 用安全上下文里的租户开�
 
 租户目录（`TenantRecord`）、权限授予（`PermissionGrantRecord`）、审计记录这类平台数据不实现 `IMultiTenant`，不受当前租户过滤，租户在它们自己的列里。仓储与工作单元的完整用法见[仓储读写](/persistence/repositories)与[工作单元与事务](/persistence/unit-of-work)。
 
+## 错误码
+
+| 错误码 | HTTP | 什么时候出现 |
+| --- | --- | --- |
+| `MULTITENANCY_VALIDATION_001` | 400 | 解析出的租户 ID 不合文法（含大写、超长、非法字符） |
+| `MULTITENANCY_VALIDATION_002` | 400 | `RequireTenant` 为真而调用没有租户 |
+| `MULTITENANCY_VALIDATION_004` | 400 | 主体带了多个值不同的租户声明 |
+| `MULTITENANCY_NOTFOUND_001` | 404 | 租户在目录里不存在 |
+| `MULTITENANCY_DENIED_001` | 403 | 租户已禁用 |
+| `MULTITENANCY_UNAVAILABLE_003` | 503 | 租户目录不可达 |
+| `MULTITENANCY_UNAVAILABLE_002` | 503 | 解析租户的分片失败，见[租户分片与分库](/multi-tenancy/sharding) |
+
+错误码的完整列表见 [MultiTenancy.Abstractions](/packages/multitenancy-abstractions#错误码)。
+
+## 进阶与大型项目
+
+- **租户数量增长**：内存目录有容量上限（`XiHan:MultiTenancy:InMemory:MaxTenants`，缺省 1000，删除留下的墓碑也算），适合租户随配置发布的应用。租户在后台开通、数量持续增长时用[数据库租户目录](/multi-tenancy/database)：Tenant 阶段每次调用都核对目录，数据库目录把查找结果经 `ICache` 缓存，不让每次调用都读库。
+- **多实例部署**：内存目录每个实例各一份，运行时增删只改本实例；多实例用数据库目录，并装两级缓存（Caching.Redis + Caching.Hybrid），租户的停用与修改才会立即传到每个实例。
+- **外部身份提供方**：令牌里租户声明的类型不是 `tenant` 时，把 `XiHan:MultiTenancy:TenantClaim` 设成它；签发方给的租户 ID 要合文法（小写），框架不替它转换。
+- **平台账号与 `RequireTenant`**：`RequireTenant` 对所有经管道的调用生效，平台管理员这类无租户账号也会被拒。应用有平台级接口时保持缺省 `false`，由要求租户的操作自己检查 `context.GetSecurity().Tenant`。
+- **安全边界**：网络调用方的租户只来自认证；按主机名、请求头选租户的解析器要同时核对调用方属于这个租户。不要用 `DefaultTenant` 或关闭 `ValidateAgainstStore` 来让平台账号进入租户。
+
+## 扩展与二次开发
+
+- **解析器**：实现 `ITenantResolver`（见上文[自定义解析器](#自定义解析器)），在特性的 `Configure` 里按单例登记，排在两个内置解析器之后。
+- **租户存储**：实现 `ITenantStore`（需要运行时增删时再实现 `ITenantAdministration`），在装配多租户 Provider 之前注册；两个 Provider 都用 `TryAdd` 登记自己的存储，先注册的优先。自己的实现要通过 MultiTenancy.Conformance 的 `TenantStoreConformance` 与 `TenantAdministrationConformance`，见 [MultiTenancy.Abstractions](/packages/multitenancy-abstractions#扩展点)与[一致性套件](/packages/conformance#multitenancy)。
+- **分片解析**：按租户选连接的规则自己定时实现 `ITenantShardResolver`，见[租户分片与分库](/multi-tenancy/sharding#扩展与二次开发)。
+
 ## 常见问题
 
 ### 禁用一个租户后它的调用会怎样
@@ -236,10 +278,15 @@ Tenant 阶段核对存储时发现 `IsEnabled` 为假，调用以 `MULTITENANCY_
 
 ### 后台作业里怎样拿到租户
 
-作业没有网络调用方，租户随作业在发起时记下并放进 Baggage，`BaggageTenantResolver` 在作业的调用里读出来；见[作业与计划](/scheduling/jobs)。自己建服务作用域、不经管道的代码没有安全上下文，租户与分片都要显式给出，见[租户分片与分库](/multi-tenancy/sharding)的「管道外绑定分片」。
+作业的调用里没有租户：调度器只把运行 ID 作为关联 ID 放进 Baggage，作业以无租户身份运行。要按租户处理数据，作业逐个租户开作用域，用 `TenantShardScope` 绑定分片、用 `UnitOfWorkOptions.TenantId` 给出租户，写法见[租户分片与分库](/multi-tenancy/sharding#管道外绑定分片)。工作流不同：引擎以实例的租户开调用，租户写进 Baggage，`BaggageTenantResolver` 读出来，见[实例与用户任务](/workflow/instances)。自己建服务作用域、不经管道的代码没有安全上下文，租户与分片都要显式给出，见[租户分片与分库](/multi-tenancy/sharding)的「管道外绑定分片」。
 
-## 相关包与下一步
+### 一个用户属于多个租户怎么办
 
+一次调用只有一个租户。主体带多个值不同的租户声明时，`ClaimTenantResolver` 不取其中任何一个，调用以 `MULTITENANCY_VALIDATION_004` 结束。用户能进入多个租户时，由应用的登录服务按用户选的租户换发只带这一个租户声明的令牌，换发时核对成员关系；切换租户就是再换发一次。
+
+## 延伸阅读
+
+- 多租户的隔离模型与取舍：[多租户](/concepts/multi-tenancy)
 - 包参考：[MultiTenancy.Abstractions](/packages/multitenancy-abstractions)、[MultiTenancy.InMemory](/packages/multitenancy-inmemory)、[MultiTenancy.Database](/packages/multitenancy-database)
 - 错误码与 HTTP 状态：[MultiTenancy.Abstractions](/packages/multitenancy-abstractions#错误码)
 - 规范：RFC-0007《多租户》

@@ -28,8 +28,11 @@
 
 ## 何时使用
 
+> 图：两个租户目录的解析、校验与分片语义完全相同，只差租户存在哪里、能不能多实例共享
+
 - 租户在运行时创建、停用、改连接，或多实例部署要共享目录：用本包。多实例部署同时装 `Caching.Redis` 与 `Caching.Hybrid`，写入才会立即传到每个实例。
 - 租户随配置发布、数量少：用 [MultiTenancy.InMemory](./multitenancy-inmemory)，不需要数据库。
+- 开通流程、套餐与租户管理界面这些 SaaS 业务能力不在本包，由基础应用提供，见[基础应用文档](https://basicapp.docs.xihanfun.com/concepts/)。
 
 ## 安装与启用
 
@@ -71,13 +74,22 @@ dotnet add package XiHan.Framework.MultiTenancy.Database
 - 缓存后端故障：`FindAsync` 直接查库、不写缓存，结果仍然正确，警告日志每 10 秒最多一条。写入时的失效遇到故障就抛出（`CACHING_UNAVAILABLE_001`），调用失败（内核转成 `KERNEL_UNEXPECTED_001`，HTTP 500）、事务回滚：停用、迁库传不到其他实例时不报成功。作用域释放时的失效遇到故障只记错误日志，已提交的写入在存活时间内对所有实例生效。`TenantRecordStore` 的同步释放会阻塞到失效写完，宿主应异步释放作用域。
 - 跨进程缓存里的值类型（`GenerationCacheEntry<TenantCacheValue>`、`string`）由本包经 `AddTypeInfo` 登记；应用自己登记 `ICacheSerializer` 时要并进 `CacheTypeInfoSource`，见[缓存读写 · 序列化器](/caching/basics#序列化器)。共用一个 Redis 的多个应用要用不同的 `XiHan:Caching:Redis:KeyPrefix`，否则区名 `multitenancy:tenants` 下的键会互相覆盖。
 - 不合法的租户 ID 在 `FindAsync` 里直接返回无值，不查库，也不占缓存。
+- 健康：本包没有自己的健康项，目录的可用性看持久化 Provider 与缓存 Provider 的健康项。
+- 与 `Persistence.EntityFrameworkCore` 和分片一起用时，带分片的调用里整个 `DbContext` 连在分片库上，`TenantRecordStore` 的写入会落到那里；租户管理操作要由无租户的平台账号调用。`Persistence.SqlSugar` 下 `TenantRecord` 不是多租户实体，始终落默认库。`DatabaseTenantStore` 的读取在新作用域里进行，没有分片，总是读默认库。
 - 枚举分页：`ListAsync` 按 ID 排序、以偏移为续页令牌一页一页读，每页至多 1000 条，读到令牌为空为止，不截断。
 - 表结构由应用管理，`InitTables` / `EnsureCreated` 只用于开发与测试。`PropertiesJson` 用长文本类型（`text` / `nvarchar(max)` / `longtext`）；租户 ID 列长度 128，显示名列长度 256。分片库的表结构同样由应用管理。
 - 测试里可以与 `Persistence.InMemory` 一起装配；本包通过 `MultiTenancy.Conformance` 的 `TenantStoreConformance`、`TenantShardResolverConformance` 与 `TenantAdministrationConformance`（含另一个实例的用例，两个宿主共用一个 SQLite 文件与一个 `ICache`），并在 SQLite（`Persistence.SqlSugar`）上验证了实体映射。缓存故障用 [Testing](./testing) 的 `FaultyCache` 复现。
 
+## 扩展点
+
+- 换一种目录存储（配置中心、身份服务）时不必用本包：实现 `ITenantStore` 与 `ITenantAdministration`，见 [MultiTenancy.Abstractions](./multitenancy-abstractions#扩展点)。
+- 本包的 `ITenantStore`、`ITenantAdministration`、`TenantRecordStore` 与 `ITenantShardResolver` 都用 `TryAdd` 登记，在 `AddXiHan` 之前注册自己的实现即可顶替其中一个，例如保留数据库目录、换掉分片规则，见[租户分片与分库](/multi-tenancy/sharding#扩展与二次开发)。
+- 租户级的设置（配额、等级）写进 `TenantInfo.Properties`，随 `PropertiesJson` 存取，不改 `TenantRecord` 的表结构。
+
 ## 相关
 
-- [多租户](/multi-tenancy/resolution)
+- [多租户](/concepts/multi-tenancy)：隔离模型与取舍
+- [租户解析与隔离](/multi-tenancy/resolution)、[租户分片与分库](/multi-tenancy/sharding)、[数据库租户目录](/multi-tenancy/database)
 - [MultiTenancy.Abstractions](./multitenancy-abstractions)
 - [MultiTenancy.InMemory](./multitenancy-inmemory)
 - [Persistence.SqlSugar](./persistence-sqlsugar)

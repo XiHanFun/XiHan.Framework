@@ -13,13 +13,17 @@
 | 配置节 | `XiHan:MultiTenancy`（`MultiTenancyOptions`，由 Provider 读取） |
 | 依赖 | `XiHan.Framework.Kernel`、`XiHan.Framework.Localization.Abstractions`、`Microsoft.Extensions.DependencyInjection.Abstractions` |
 | AOT | 兼容 |
-| 稳定性 | Stable；分片相关类型（`Sharding` 命名空间）为 Preview |
+| 稳定性 | Stable；分片相关类型（`Sharding` 命名空间）与 `ITenantAdministration` 为 Preview |
 
 ## 概述
 
 租户是调用上下文的一部分。`TenantResolutionMiddleware` 在 Tenant 阶段按注册顺序调用 `ITenantResolver`，取第一个结果（没有时用默认租户），校验文法，按选项核对 `ITenantStore`（存在且启用），然后写进安全上下文 `SecurityContext.Tenant`；容器里有 `ITenantShardResolver` 时再解析分片写进调用上下文。失败以结果返回，不抛异常。没有环境态的租户访问器，读租户用 `context.GetSecurity().Tenant`。
 
 本包还带两个解析器（主体声明、Baggage）与从租户属性推出分片的缺省解析器 `TenantStoreShardResolver`，多租户 Provider 直接注册它们，只实现存储。持久化 Provider 经 `TenantShardBinding.Resolve` 读分片选连接，管道外的作用域经 `TenantShardScope` 显式绑定分片（ADR-0057）。
+
+> 图：抽象包放契约、中间件与两个缺省解析器；Provider 只实现存储与管理，持久化 Provider 经 TenantShardBinding 读分片，一致性套件守住替换
+
+隔离模型的取舍见[多租户](/concepts/multi-tenancy)，怎样启用与使用见[租户解析与隔离](/multi-tenancy/resolution)。
 
 ## 何时使用
 
@@ -41,7 +45,7 @@ dotnet add package XiHan.Framework.MultiTenancy.Abstractions
 
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| `DefaultTenant` | `string` | 无 | 解析器都没给出值时使用，同样经过文法与存储校验；空字符串表示清除 |
+| `DefaultTenant` | `string` | 无 | 解析器都没给出值时使用，同样经过存储校验；空字符串表示清除，不合文法时启动抛出 `ArgumentException`。它让匿名与平台账号的调用也落进这个租户，只用于开发与单租户部署 |
 | `RequireTenant` | `bool` | `false` | 没有租户的调用返回 `MULTITENANCY_VALIDATION_002` |
 | `ValidateAgainstStore` | `bool` | `true` | 租户必须在存储中存在且启用；关闭后只校验文法 |
 | `TenantClaim` | `string` | `tenant` | `ClaimTenantResolver` 读取的声明类型，不能为空 |
@@ -69,7 +73,7 @@ dotnet add package XiHan.Framework.MultiTenancy.Abstractions
 | `Tenants.TenantIdentifier` | 租户 ID 文法 `^[a-z0-9][a-z0-9._-]{0,63}$`（只用小写、整串匹配，ADR-0196）：`IsValid`、`Validate`、`MaxLength`（64） |
 | `Tenants.ITenantStore`、`TenantQuery`、`TenantPage` | 租户存储：`FindAsync` → `Result<Maybe<TenantInfo>>`、`ListAsync(TenantQuery)` → `Result<TenantPage>`（`PageSize` 1～1000、续页令牌、`EnabledOnly`）；ID 区分大小写，存储不可达返回 `MULTITENANCY_UNAVAILABLE_003` |
 | `Resolution.ITenantResolver` | 从调用上下文解析租户 ID 候选：`ResolveAsync(context)` 返回 `Result<Maybe<string>>`，无值交给下一个解析器，失败即拒绝调用；取消看 `context.CancellationToken`，不另收令牌；格式、存在与启用由中间件核对 |
-| `Resolution.ClaimTenantResolver` | 读已认证主体的租户声明（第一个值）；未认证主体跳过 |
+| `Resolution.ClaimTenantResolver` | 读已认证主体类型为 `TenantClaim` 的声明：多个值相同按一个算，值不同返回 `MULTITENANCY_VALIDATION_004`、不取其中任何一个；未认证主体跳过 |
 | `Resolution.BaggageTenantResolver` | 读 Baggage `xihan.tenant`，由进程内建上下文的地方放进去；HTTP、gRPC、MCP 入站不收这个键（ADR-0121） |
 | `Resolution.TenantResolutionMiddleware` | Tenant 阶段的中间件 |
 | `MultiTenancyOptions` | 选项，见上表 |
@@ -130,7 +134,7 @@ public static class ShardInfo
 }
 ```
 
-管道外的作用域绑定分片的完整示例见[多租户 · 管道外绑定分片](/multi-tenancy/sharding)。
+管道外的作用域绑定分片的完整示例见[租户分片与分库](/multi-tenancy/sharding#管道外绑定分片)。
 
 ## 行为与限制
 
@@ -141,6 +145,17 @@ public static class ShardInfo
 - Baggage 里的租户只来自进程内建上下文的地方（消息派发、作业、工作流、命令行宿主）；HTTP、gRPC、MCP 的网络入站不收这个键（ADR-0121），这些调用方的租户只来自认证。CloudEvents 入站的 `xihantenant` 经消息派发进来，由宿主给端点加的权限把关。当前租户经 `context.GetSecurity().Tenant` 读取，没有环境态访问器。
 - 分库的表结构由应用管理；租户属性 `ConnectionString` 有值即分库，`Shard.<key>` 透传。
 - `TenantShardScope` 必须在作用域首次创建持久化客户端之前绑定；之后再绑定或改绑另一分片抛出 `InvalidOperationException`，同一分片重复绑定无副作用。`BindTenantAsync` 不看租户是否启用、不受应用状态影响；没有分片解析器时成功且不绑定。
+
+## 扩展点
+
+| 扩展点 | 怎样接入 | 验证 |
+| --- | --- | --- |
+| `ITenantStore` | 实现查找与分页列出，存储故障返回 `MULTITENANCY_UNAVAILABLE_003`；在装配多租户 Provider 之前按单例注册，Provider 的 `TryAdd` 随之跳过自己的存储 | `TenantStoreConformance` |
+| `ITenantAdministration` | 需要运行时增删时实现：批量、逐项结果与入参同序，写入后让目录缓存与分片解析器失效；作用域或单例注册，同样在装配之前 | `TenantAdministrationConformance` |
+| `ITenantResolver` | 在自己特性的 `Configure` 里 `AddSingleton<ITenantResolver, 你的解析器>()`，排在两个内置解析器之后；网络入站的租户要与认证主体核对 | 应用自己的测试 |
+| `ITenantShardResolver` | 实现解析与失效；存储不可达返回失败，不返回无值；在装配之前按单例注册 | `TenantShardResolverConformance` |
+
+一致性套件在 `XiHan.Framework.MultiTenancy.Conformance` 包里，继承套件类、实现它的抽象方法（`CreateStoreAsync`、`CreateResolverAsync`，租户管理套件是 `StartAsync` 与 `AdministerAsync`）即可执行全部用例，见[一致性套件](./conformance#multitenancy)与[写一个 Provider](/extending/provider)。写法示例见[租户解析与隔离](/multi-tenancy/resolution#自定义解析器)与[租户分片与分库](/multi-tenancy/sharding#扩展与二次开发)。
 
 ## 错误码
 
@@ -165,7 +180,8 @@ HTTP 一列是该码成为调用结果时的状态，按错误码的种类段映
 
 ## 相关
 
-- [多租户](/multi-tenancy/resolution)
+- [多租户](/concepts/multi-tenancy)：隔离模型与取舍
+- [租户解析与隔离](/multi-tenancy/resolution)、[租户分片与分库](/multi-tenancy/sharding)、[数据库租户目录](/multi-tenancy/database)
 - [MultiTenancy.InMemory](./multitenancy-inmemory)
 - [MultiTenancy.Database](./multitenancy-database)
 - [Conformance](./conformance)

@@ -4,6 +4,8 @@
 
 这一页写给想为 XiHan Framework 贡献代码、文档、示例或一致性向量的读者：从哪里开始、改动要走什么流程、代码要符合哪些规范、提交前要过哪些门禁。组织层面共用的贡献约定见[如何为项目贡献代码](https://docs.xihanfun.com/cosmos/contributing)与[贡献者公约](https://docs.xihanfun.com/cosmos/code-of-conduct)，本页只讲框架仓库特有的部分。
 
+> 图：一份改动的路径：动公开契约的先过规范仓库的 RFC 与框架仓库的 ADR，其余直接写实现；都向 dev 发 PR，CI 的各个作业全部通过才进入评审，preview 与 main 只接收发版
+
 ## 从哪里开始
 
 | 想做的事 | 入口 |
@@ -30,9 +32,9 @@ dotnet test --solution framework/XiHan.Framework.slnx --configuration Release --
 | .NET SDK | 仓库 `global.json` 锁定的功能带；版本不对时 `dotnet` 会提示 |
 | 测试运行器 | Microsoft.Testing.Platform，由 `global.json` 启用；`dotnet test` 用 `--solution` 或 `--project`，不要改回 VSTest 形式 |
 | 文档站 | `pnpm --dir docs install --frozen-lockfile`，`pnpm --dir docs build` |
-| 可选 | Go 工具链（Go 插件示例与测试）、Rust 工具链（重新编译 Wasm 示例）、Docker（Redis、RabbitMQ、Kafka、PostgreSQL、MinIO 等 Provider 的实测） |
+| 可选 | Go 工具链（Go 插件示例与测试）、Rust 工具链（重新编译 Wasm 示例）、Docker（Provider 实测要的 Redis、RabbitMQ、Kafka、PostgreSQL、MySQL、SQL Server、Oracle、Qdrant、Nacos 与 S3 兼容存储） |
 
-Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_TEST_REDIS`、`XIHAN_TEST_RABBITMQ`、`XIHAN_TEST_S3`、`XIHAN_TEST_POSTGRES` 等，各测试项目的 README 或夹具里写了具体变量名。
+Provider 的实测用例靠环境变量门控，没有设置时跳过，所以不装 Docker 也能跑通全部测试。变量按设施命名：`XIHAN_TEST_REDIS`、`XIHAN_TEST_RABBITMQ`、`XIHAN_TEST_KAFKA`、`XIHAN_TEST_POSTGRES`、`XIHAN_TEST_MYSQL`、`XIHAN_TEST_SQLSERVER`、`XIHAN_TEST_ORACLE`、`XIHAN_TEST_QDRANT`、`XIHAN_TEST_NACOS`、`XIHAN_TEST_S3` 等，值是连接串或地址，各测试项目的夹具里写了要哪些变量与格式。CI 按 `framework/test/shards.json` 把测试分成几片，每片只起自己要的服务容器。
 
 ## 仓库布局
 
@@ -69,18 +71,19 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_T
 
 ## 架构约束
 
-这些规则由 `framework/test/XiHan.Framework.Architecture.Tests` 执行，违反即 CI 失败：
+这些规则由架构测试（`framework/test/XiHan.Framework.Architecture.Tests`）、`Kernel.Analyzers` 分析器与编译器执行，违反即 CI 失败：
 
 | 规则 | 内容 |
 | --- | --- |
 | 依赖方向 | 环层只能向下依赖；同环之间只经契约包（`.Abstractions` 与纯契约的 `Domain`） |
-| 零第三方依赖 | 原语层、内核与抽象包只允许 `Microsoft.Extensions.*` 抽象包 |
-| 零反射 | 原语层与内核不用反射；反射只允许在 `Plugins.InProcess` 并标注 `RequiresDynamicCode` |
+| 零第三方依赖 | 原语层不引用任何包；内核、`Domain` 与 `.Abstractions` 包只允许 `Microsoft.Extensions.*.Abstractions` 包，以及白名单里的 `Microsoft.Extensions.Options`、`Microsoft.Extensions.Primitives`、`System.Threading.RateLimiting`；只在编译期用的引用（`PrivateAssets="all"`）不受此限。公开签名不得露出第三方类型 |
+| 零反射 | 原语层与内核不用反射（架构测试与分析器 `XH0005` 双重检查）；其余包需要反射时标注 `RequiresDynamicCode` 或 `RequiresUnreferencedCode`，由 AOT 分析器检查调用方 |
 | 包 ID 文法 | 包名由术语表与文法推出；命名空间等于包 ID，子命名空间最多一层；类型名不带 `XiHan` 前缀；`Default`、`Core`、`Common`、`Manager`、`Helper` 不进包名 |
 | 批量优先 | 对集合的操作提供批量方法，框架内部不在循环里调单条方法 |
 | 本地化 | 消息键常量与 `en-US.json` 一一对应，十种区域文件齐全、占位符一致，调用点只用常量 |
-| 公开 API | 公开类型有 `[ApiLevel]` 与 XML 文档；`PublicAPI.Unshipped.txt` 同步更新；`Stable` 的已发布行不改，`Preview` / `Experimental` 的破坏登记包验证豁免并写进更新日志（ADR-0131） |
-| XML 文档 | 所有类型与成员（含私有）写中文 `<summary>`，三行、只写一句，细节进 `<remarks>` |
+| 公开 API | 公开类型有 `[ApiLevel]`（分析器 `XH0001`）与 XML 文档；`Stable` 的 API 不引用 `Preview` 或 `Experimental` 的类型、不声明可选参数；`PublicAPI.Unshipped.txt` 同步更新；`Stable` 的已发布行不改，`Preview` / `Experimental` 的破坏登记包验证豁免并写进更新日志（ADR-0131） |
+| XML 文档 | 所有类型与成员（含私有）写中文 `<summary>`，三行、只写一句，细节进 `<remarks>`；公开成员缺文档由编译器拦下，三行一句由架构测试检查 |
+| 源码卫生 | 每个源文件带版权文件头；一个文件只声明一个顶层类型、文件名与类型名一致；每个正式包都有 README 与两份 PublicAPI 文件；错误码登记在规范里且只登记一次 |
 | 测试工具 | 测试里定位工作区、收 Span 与指标只用 `FrameworkWorkspace`、`SpanCapture` 与 `MetricCapture`，不手写解决方案文件的查找与 `ActivityListener` / `MeterListener`（`TestToolingTests`）；回放规范向量用 `SpecVectors`，见[回放规范向量](/testing/conformance#回放规范向量) |
 | 测试项目命名 | `framework/test` 下含测试的项目名字以 `.Tests` 结尾、以它结尾的都含测试，放在 `test/<名>/<名>.csproj`，不自己设 `IsTestProject` 或引用测试包；给测试项目引用的类库不以 `.Tests` 结尾，要加进门禁的名单（`TestProjectNamingTests`） |
 
@@ -138,7 +141,9 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_T
 1. Fork 仓库，从 `dev` 切出分支。
 2. 完成改动，本地跑通构建、测试与架构测试；改了公开 API 时同步 `PublicAPI.Unshipped.txt`。
 3. 同步 `dev` 最新代码，向 `dev` 发起 Pull Request，按模板写清改了什么、为什么改、怎么验证。
-4. CI 会跑 Release 构建、全部测试、分析器、架构测试、包验证、SBOM 核对、Native AOT 冒烟与性能门禁；全部通过后进入评审。性能门禁在同一台机器上与目标分支比较，耗时、分配、冷启动或常驻内存回退超过 5% 即阻断；回退是有意的（比如新增能力本来就要多分配），在 PR 上打 `perf-accepted` 标签，直接推送时在提交说明里写 `[perf-accepted]`，并在说明里写清原因。
+4. CI 的几个作业并行：带全部分析器的 Release 构建、打包与包门禁（包验证、README、SBOM）；按分片跑的全部测试，含 Provider 的实测；Native AOT 发布冒烟与依赖漏洞清单；性能门禁。全部通过后进入评审。
+
+性能门禁单独占一台运行器，分两部分。绝对预算写在 `framework/benchmarks/budgets.json`，超线复测一次仍超线即失败；相对回退在同一台运行器上与对照提交（PR 取目标分支的提交）比较，耗时慢 5% 以上且统计显著、复测仍回退，或每次操作的分配多 5% 以上，或冷启动、常驻内存增加 5% 以上且复测仍超过，即阻断。回退是有意的（比如新加的能力本来就要多分配），在 PR 上打 `perf-accepted` 标签，直接推送时在提交说明里写 `[perf-accepted]`，并写清原因；它只放行相对回退，绝对预算照常。性能目标见[路线图](/appendix/roadmap#性能目标)。
 
 ## 常见问题
 
@@ -148,7 +153,7 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_T
 
 ### 分析器报 XH 开头的诊断
 
-`Kernel.Analyzers` 在正式包上执行稳定性标记、禁用词、`Internal` 引用与反射的规则。按诊断信息改代码，不要用 `NoWarn` 压掉。
+`Kernel.Analyzers` 在正式包上执行 `XH0001` 到 `XH0008` 八条规则：公开类型带 `[ApiLevel]`、类型名不带 `XiHan` 前缀与禁用词、`Internal` 稳定性的 API 不在本程序集外使用、原语层与内核不用反射、`Stable` 的 API 不引用不稳定的类型也不声明可选参数、成员的稳定性不高于所在类型。按诊断信息改代码，不要用 `NoWarn` 压掉。`XHG` 开头的是源生成器的诊断，见[操作契约](/web/operations)。
 
 ### 架构测试报本地化相关的失败
 
@@ -160,5 +165,5 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过：`XIHAN_T
 
 ## 下一步
 
-- [支持曦寒](/appendix/support)：除了代码还能怎样支持项目
+- [支持曦寒](/appendix/support)：除了代码还能怎样支持项目，以及怎样报告安全问题
 - [规范与多语言](/appendix/spec)：RFC 流程与各语言 SDK

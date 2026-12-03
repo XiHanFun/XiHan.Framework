@@ -29,9 +29,9 @@ hero:
 
 features:
   - title: 按能力 ID 装配
-    details: 特性在清单里声明提供与依赖的能力，内核在启动前求解能力图谱、拓扑排序并打印结果。同一能力有多个 Provider 时按配置或清单角色选出一个，缺失与冲突在启动期报错。
+    details: 特性在清单里声明提供与依赖的能力，内核在启动前求解能力图谱、拓扑排序并打印结果。默认实现自动让位给显式加入的 Provider，有多个显式 Provider 时按配置选出一个；缺失与冲突在启动期报错。
     link: /startup/features
-    linkText: 能力包与清单
+    linkText: 特性与清单
 
   - title: 固定阶段的管道
     details: 每次调用依次经过 Ingress 到 Egress 十一个阶段。认证、租户、授权、校验、幂等、事务都是阶段里的中间件，顺序确定、可打印、可单独测试。
@@ -54,7 +54,7 @@ features:
     linkText: 序列化与 Native AOT
 
   - title: 规范先于实现
-    details: 原语、清单、调用上下文、管道阶段、协议映射与插件协议写在 XiHan Spec。Go SDK 与 .NET 参考实现通过同一套一致性向量，插件可用任意语言编写。
-    link: /plugins/overview
-    linkText: 插件
+    details: 原语、清单、调用上下文、管道阶段、协议映射与插件协议写在 XiHan Spec。.NET 参考实现与 Go、TypeScript、Rust、Java、Python、PHP 六种语言的 SDK 回放同一套一致性向量，进程外插件可以用这些语言编写。
+    link: /appendix/spec
+    linkText: 规范与多语言
 ```
