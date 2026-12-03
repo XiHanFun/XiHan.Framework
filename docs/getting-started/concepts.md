@@ -1,47 +1,86 @@
 # 核心概念
 
-这一页把框架的核心概念一次讲清：特性与清单、能力图谱、执行管道、操作契约、默认实现与 Provider、结果与错误、环层与命名。它是后面所有章节的词汇表。读完[第一个应用](/getting-started/first-app)再读这一页效果最好，因为每个概念你都已经在代码里碰过。
+这一页是 XiHan Framework 特有概念的词汇表：特性与清单、能力图谱、执行管道、调用上下文、操作契约、默认实现与 Provider、结果与错误、环层、命名与稳定性分级。后面每一章都用这些词，读完[第一个应用](/getting-started/first-app)再读这一页效果最好，因为每个概念你都已经在代码里碰过。
 
-## 一张图
+::: tip 与「基础概念」一章的分工
+依赖注入、微内核、管道与中间件、模块化、渐进式框架这些通用概念，在[基础概念](/concepts/)一章里从零讲起：
 
-```text
-HTTP 请求 / gRPC 调用 / MCP tools/call / 命令行 / 消息投递 / 作业触发 / 插件回调
-   │  协议适配器或派发器构造 InvocationContext，把线上消息翻译成操作请求
-   ▼
-Ingress → Observe → Resilience → Authenticate → Tenant → Authorize
-        → Validate → Idempotency → Transaction → Handle → Egress
-   │  Handle 阶段执行操作，操作经子系统抽象访问 Provider
-   ▼
-Egress：Result 与 Error 翻译回协议（HTTP 为 RFC 9457 Problem Details，gRPC 为状态码与尾部元数据）
-```
+- [依赖注入与控制反转](/concepts/dependency-injection)
+- [模块化](/concepts/modularity)
+- [微内核](/concepts/microkernel)
+- [管道与中间件](/concepts/middleware)
+- [渐进式框架](/concepts/progressive)
 
-应用由若干特性组成，特性在启动前被内核装配成一张能力图谱；运行时每次调用都走同一条管道；业务在 Handle 阶段以操作的形式执行；横切能力由子系统提供，子系统的实现可以替换。
+本页只讲这些思想在曦寒里落成了什么具体的类型、规则与约束。
+:::
+
+## 概念地图
+
+<IntroConceptMapDiagram />
+
+一句话串起来：应用由若干**特性**组成，每个特性带一份**清单**；内核在启动前按清单里的**能力 ID** 求解出一张**能力图谱**，决定装配谁、按什么顺序装配；运行时每次调用都由**协议适配器**翻译成同一种调用，带着**调用上下文**穿过固定阶段的**执行管道**；业务以**操作**的形式在 Handle 阶段执行，经子系统的**抽象**访问**默认实现**或 **Provider**；结果用 `Result` 与 `Error` 表达，再由协议适配器翻译回去。
 
 ## 特性与清单
 
-特性是实现 `IFeature` 的类，是内核装配的最小单元。它只有两个成员：一份清单 `Manifest`，一个 `Configure(FeatureContext)` 方法。清单写明这个特性是谁、提供哪些能力、依赖哪些能力、贡献了什么；`Configure` 在构建期被调用一次，用来显式注册服务、中间件、权限与操作。
+**特性**是实现 `IFeature` 的类，是内核装配的最小单元。它只有两个成员：
 
-特性没有基类、没有生命周期钩子，内核也不扫描程序集。应用用 `UseFeature<T>()` 显式加入每一个特性。需要在启动与停止时做事的特性实现 `IHostedFeature`。
+| 成员 | 作用 |
+| --- | --- |
+| `Manifest Manifest` | 清单：这个特性是谁（清单 ID、包、版本、稳定性）、提供哪些能力、依赖哪些能力、贡献了哪些权限码与操作 |
+| `void Configure(FeatureContext context)` | 构建期调用一次，显式登记服务、中间件、权限码与操作 |
 
-能力包是包含一个或多个特性的 NuGet 包。框架里每个子系统的默认实现与 Provider 都是能力包；应用自己的业务模块也写成能力包。详见[特性与清单](/startup/features)。
+特性没有基类、没有生命周期钩子，内核也不扫描程序集：应用用 `UseFeature<T>()` 显式加入每一个特性。需要在启动与停止时做事（建连接、起后台循环）的特性实现 `IHostedFeature`，多出 `StartAsync` 与 `StopAsync` 两个方法，内核按图谱顺序启动、按逆序停止。
+
+**能力包**是包含一个或多个特性的项目或 NuGet 包。框架里每个子系统的默认实现与 Provider 都是能力包；应用自己的业务模块也写成能力包。它是组织代码的方式之一，不是强制的模块系统。详见[特性与清单](/startup/features)。
 
 ## 能力 ID 与能力图谱
 
-依赖按能力声明，不按包名或类型。能力 ID 的形式是 `<领域>.<能力>`，引用时带接口版本，如 `persistence.relational@1`、`caching.distributed@1`。同一能力可以由多个 Provider 提供：`persistence.relational` 可以来自 `Persistence.InMemory`、`Persistence.EntityFrameworkCore` 或 `Persistence.SqlSugar`。
+依赖按**能力**声明，不按包名或类型。能力 ID 的形式是 `<领域>.<能力>`，引用时带接口版本：`persistence.relational@1`、`caching.distributed@1`。同一能力可以由多个特性提供，`persistence.relational` 可以来自 `Persistence.InMemory`、`Persistence.EntityFrameworkCore` 或 `Persistence.SqlSugar`。
 
-内核在构建期收集全部清单，按能力 ID 与接口版本求解（版本必须相等，不做范围匹配），拓扑排序，生成已解析图。缺失依赖、循环、版本冲突、同一能力有多个候选都会带着双方信息报错；启动日志与 `graph` 命令打印同一份图。同一能力有多个 Provider 时，默认实现（清单 `role: default`）自动让位；两个以上显式 Provider 时，在配置里指定。详见[能力图谱与 Provider](/startup/capabilities)。
+内核在构建期收集全部清单，求解出**能力图谱**：
+
+1. 为每条 `Requires` 找提供者。接口版本必须相等，不做范围匹配。
+2. 同一能力有多个候选时按规则选一个：配置 `XiHan:Providers:<能力 ID>` 或代码里 `UseProvider` 指定的优先；否则只有一个显式 Provider 就选它，清单角色是 `default` 的默认实现自动让位；还剩多个就报错，要求应用指定。
+3. 拓扑排序，被依赖者在前，结果确定、可打印。
+
+求解失败都在启动期报错，错误信息带着双方：
+
+| 错误码 | 含义 |
+| --- | --- |
+| `KERNEL_CAPABILITY_001` | 必需的能力没有提供者 |
+| `KERNEL_CAPABILITY_002` | 循环依赖 |
+| `KERNEL_CAPABILITY_003` | 有提供者，但接口版本不符 |
+| `KERNEL_CAPABILITY_004` | 同一能力有多个候选且没有指定 |
+| `KERNEL_CAPABILITY_005` | 清单 ID 重复 |
+
+启动日志、`App.DescribeGraph()` 与命令行的 `graph` 命令打印同一份图。详见[能力图谱与 Provider](/startup/capabilities)。
 
 ## 执行管道
 
-每次调用都经过上图那条固定十一个阶段的管道，阶段的名字与顺序由规范规定，不能增删。特性按阶段插入中间件，不需要知道其他中间件；同一阶段内的次序按 `Placement`、归属清单 ID 与 `Before` / `After` 约束排定，结果确定且可打印。管道不绑定 HTTP：Web、命令行、消息消费、作业与插件回调走同一条管道。各阶段的职责与提供中间件的包见[执行管道](/startup/pipeline#十一个阶段)。
+每次调用都经过一条固定十一个阶段的管道，阶段的名字与顺序由规范规定，不能增删：
+
+<StartupPipelineStagesDiagram />
+
+特性按阶段插入中间件，不需要知道其他中间件的存在。同一阶段内的次序先按 `Placement`（`Beginning` 或 `End`），再按归属清单 ID 排出可复现的基准次序；中间件之间有真正的依赖时用 `Before` / `After` 显式声明，基准次序不表达依赖。管道不绑定 HTTP：Web 请求、命令行命令、消息消费、作业触发与插件回调走同一条管道，认证、租户、授权、校验、幂等、事务只写一次。
+
+管道与中间件的一般原理见[管道与中间件](/concepts/middleware)；各阶段的职责与提供中间件的包见[执行管道](/startup/pipeline)。
 
 ## 调用上下文
 
-管道上下文是 `InvocationContext`，携带取消令牌、截止时间、W3C Trace、已登记的 Baggage 键（租户、主体、关联 ID、幂等键、区域）、作用域对象袋与作用域服务。安全上下文（主体、租户）由 Authenticate 与 Tenant 阶段写入，之后不可变。详见[调用上下文](/startup/invocation-context)。
+`InvocationContext` 是一次调用的全部上下文，沿管道传给每个中间件与操作：
+
+| 内容 | 说明 |
+| --- | --- |
+| `CancellationToken`、`Deadline` | 取消令牌与绝对截止时间，下游调用照此取消 |
+| `TraceId` 等 | W3C Trace 上下文，日志、追踪与错误响应共用 |
+| Baggage | 已登记的键：`xihan.tenant`、`xihan.principal`、`xihan.correlation`、`xihan.idempotency-key`、`xihan.locale` |
+| 作用域对象与服务 | 中间件之间传递的数据，以及本次调用的 `IServiceProvider` |
+
+主体与租户组成的安全上下文由 Authenticate 与 Tenant 阶段写入，之后的阶段只读不改。网络入站不接受客户端自报的租户与主体，它们只能由凭据与租户解析规则推出。详见[调用上下文](/startup/invocation-context)。
 
 ## 操作契约
 
-业务以操作为单位声明：一个类实现 `IOperation<TRequest, TResponse>` 并标注 `[Operation]`。操作 ID 的形式是 `<资源复数>.<动词>`，如 `orders.create`。源生成器从契约产出登记代码与请求、响应的 JSON Schema；协议适配器把 HTTP 请求、gRPC 调用、MCP 的 `tools/call` 与命令行参数翻译成同一种调用。
+业务以**操作**为单位声明：一个类实现 `IOperation<TRequest, TResponse>` 并标注 `[Operation]`。操作 ID 的形式是 `<资源复数>.<动词>`，如 `orders.create`。源生成器从契约产出登记代码与请求、响应的 JSON Schema；**协议适配器**把 HTTP 请求、gRPC 调用、MCP 的 `tools/call` 与命令行参数翻译成同一种调用，名字按操作 ID 推导，也可以逐个覆盖：
 
 | 操作 ID | HTTP | gRPC | MCP tool | 命令行 |
 | --- | --- | --- | --- | --- |
@@ -49,53 +88,73 @@ Egress：Result 与 Error 翻译回协议（HTTP 为 RFC 9457 Problem Details，
 | `orders.get` | `GET /orders/{id}` | `Orders/Get` | `orders_get` | `orders get` |
 | `orders.list` | `GET /orders` | `Orders/List` | `orders_list` | `orders list` |
 
-授权要求与错误码在各协议上一致。详见[操作契约](/web/operations)。
+`[Operation]` 上的 `Expose` 决定暴露给哪些协议（`Http`、`Grpc`、`Mcp`、`CommandLine`、`Ai`），`Permission` 或 `Policy` 声明授权要求，`Stability` 声明稳定性。授权要求、Schema 与错误码在各协议上一致。详见[操作契约](/web/operations)。
 
 ## 默认实现与 Provider
 
-每个子系统有一个抽象包 `<领域>.Abstractions`，配一个零外部依赖、容量有界的默认实现（`InMemory`、`FileSystem`），再由 Provider 包接入 EF Core、SqlSugar、Redis、RabbitMQ、Kafka、S3 等外部设施。
+每个子系统有一个抽象包，配一个零外部依赖、容量有界的**默认实现**，再由 **Provider** 包接入外部设施：
 
 | 角色 | 包名形式 | 示例 |
 | --- | --- | --- |
 | 抽象 | `<领域>.Abstractions` | `Caching.Abstractions` |
 | 默认实现 | 按机制命名 | `Caching.InMemory`、`ObjectStorage.FileSystem` |
-| 经持久化子系统的 Provider | `<领域>.Database` | `Security.Database` |
+| 经持久化子系统的 Provider | `<领域>.Database` | `Security.Database`、`Scheduling.Database` |
 | 接外部设施的 Provider | 按技术命名 | `Caching.Redis`、`Persistence.EntityFrameworkCore` |
 | 一致性套件 | `<领域>.Conformance` | `Caching.Conformance` |
 
-「默认」是清单里的角色，不是包名。换 Provider 只加包、加一行 `UseFeature`，业务代码不变；默认实现与 Provider 通过同一套一致性套件。
+「默认」是清单里的角色（`role: default`），不进包名。换 Provider 只加包、加一行 `UseFeature`，业务代码不变；默认实现与 Provider 跑同一套一致性套件，行为差异在套件里可见。
 
 ## 结果与错误
 
-可恢复的失败用 `Result` 与 `Error` 表达，不抛异常。错误码的形式是 `<领域大写>_<KIND>_<三位序号>`，如 `PERSISTENCE_CONFLICT_001`、`SECURITY_DENIED_004`；KIND 决定 HTTP 状态码、gRPC 状态与命令行退出码。`Error` 只携带消息键与参数，宿主在 Egress 阶段按调用方的区域翻译成文案。配置与编程错误才抛异常。详见[结果与错误处理](/web/errors)。
+可恢复的失败用 `Result` 与 `Error` 表达，不抛异常；配置与编程错误才抛 `FrameworkException`。错误码的形式是 `<领域>_<KIND>_<三位序号>`，如 `PERSISTENCE_CONFLICT_001`、`SECURITY_DENIED_004`。KIND 决定各协议上的状态：
+
+| KIND | HTTP | gRPC | 命令行退出码 |
+| --- | --- | --- | --- |
+| `VALIDATION` | 400 | `InvalidArgument` | 2 |
+| `NOTFOUND` | 404 | `NotFound` | 3 |
+| `DENIED` | 403；未认证、凭据无效、需要二次验证为 401 | `PermissionDenied`；同上为 `Unauthenticated` | 4 |
+| `CONFLICT` | 409 | `Aborted` | 5 |
+| `UNAVAILABLE` | 503；限流为 429 | `Unavailable` | 6 |
+| `TIMEOUT` | 504 | `DeadlineExceeded` | 7 |
+| `CANCELLED` | 408 | `Cancelled` | 8 |
+| 其他 | 500 | `Internal` | 1 |
+
+`Error` 只携带消息键与参数，不携带文案；宿主在 Egress 按调用方的区域翻译，HTTP 上写成 RFC 9457 Problem Details。详见[结果与错误处理](/web/errors)。
 
 ## 本地化
 
-面向人的文案不写在代码里。代码只引用消息键常量，每种语言一个文件 `Localization/<区域>.json`，内置十种区域，默认 `en-US`。取文案用 `key.L()`，按当前调用的区域渲染。详见[全球化和本地化](/common/localization)。
+面向人的文案不写在代码里。代码只引用消息键常量（`<领域>Messages`），每种语言一个文件 `Localization/<区域>.json`，内置十种区域，默认 `en-US`。取文案用 `key.L()`，按当前调用的区域渲染。详见[全球化和本地化](/common/localization)。
 
-
-<KernelRingLayersDiagram />
 ## 环层与依赖规则
 
-包按环层组织，依赖只能指向更低的环，同环之间只经抽象包往来，规则由架构测试执行：
+包按环层组织，依赖只能指向更低的环，同环之间只经抽象包往来：
 
-```text
-Ring 6  组合包          Profiles.Minimal / Standard / Full
-Ring 5  协议与插件      Protocols.* / Plugins.InProcess / OutOfProcess / Wasm
-Ring 4  宿主            Hosting.AspNetCore / Hosting.CommandLine
-Ring 3  实现            <领域>.InMemory、<领域>.Database、Redis、EntityFrameworkCore 等
-Ring 2  抽象            Domain、<领域>.Abstractions
-Ring 1  内核            Kernel
-Ring 0  原语层          Primitives
-工具链                  Kernel.Analyzers、Kernel.Generators、Persistence.Generators、
-                        <领域>.Conformance、Testing、Cli
-```
+<KernelRingLayersDiagram />
 
-原语层不引用任何包；内核与全部抽象包只允许 `Microsoft.Extensions.*` 抽象包；原语层与内核零反射，反射只允许出现在 `Plugins.InProcess`。
+| 规则 | 内容 |
+| --- | --- |
+| 依赖方向 | 只能向下依赖；同环之间只经 `.Abstractions` 与纯契约的 `Domain` |
+| 第三方依赖 | 原语层不引用任何包；内核、`Domain` 与全部 `.Abstractions` 包只允许引用 `Microsoft.Extensions.*.Abstractions` 包，以及白名单里的 `Microsoft.Extensions.Options`、`Microsoft.Extensions.Primitives`、`System.Threading.RateLimiting` 三个包。只在编译期使用的引用（`PrivateAssets="all"` 的分析器与构建工具）不受此限 |
+| 反射 | 原语层与内核零反射；反射只允许出现在 `Plugins.InProcess` |
+| 工具链 | 分析器、生成器、一致性套件、测试与命令行工具在环层之外，可以引用任何一环 |
+
+这些规则由架构测试与分析器执行，违反即 CI 失败。微内核的一般思想见[微内核](/concepts/microkernel)。
 
 ## 命名约定
 
-命名由术语表推出，架构测试校验：包 ID 是 `XiHan.Framework.<领域>[.<角色>]`（`XiHan.Framework.Caching.Redis`），命名空间等于包 ID，配置节是 `XiHan:<领域>`，消息键是 `<领域>.<资源>.<键>`；能力 ID、清单 ID、操作 ID 与错误码的形式已在上文各节给出。类型名不带 `XiHan` 前缀；`Default`、`Core`、`Common`、`Manager`、`Helper` 等词不进包名与领域名。每类名字的完整文法与示例见[能力包与中间件](/extending/feature#命名规则)。
+名字由术语表推出，架构测试校验：
+
+| 名字 | 形式 | 示例 |
+| --- | --- | --- |
+| 包 ID 与命名空间 | `XiHan.Framework.<领域>[.<角色>]` | `XiHan.Framework.Caching.Redis` |
+| 清单 ID | `xihan.<领域>.<名称>` | `xihan.caching.redis` |
+| 能力 ID | `<领域>.<能力>@<版本>` | `caching.distributed@1` |
+| 操作 ID | `<资源复数>.<动词>` | `orders.create` |
+| 配置节 | `XiHan:<领域>` | `XiHan:Caching:Redis` |
+| 错误码 | `<领域>_<KIND>_<序号>` | `CACHING_UNAVAILABLE_001` |
+| 消息键 | `<领域>.<资源>.<键>` | `security.token.subject_missing` |
+
+类型名不带 `XiHan` 前缀；`Default`、`Core`、`Common`、`Manager`、`Helper` 等词不进包名与领域名。完整文法见[能力包与中间件](/extending/feature#命名规则)。
 
 ## 稳定性分级
 
@@ -104,14 +163,31 @@ Ring 0  原语层          Primitives
 | 级别 | 含义 |
 | --- | --- |
 | `Stable` | 大版本内不破坏 |
-| `Preview` | 小版本可能变更，补丁版本不变；每次变更都在更新日志写明迁移方式 |
+| `Preview` | 小版本可能变更，补丁版本不变；每次变更都在更新日志写明怎么改 |
 | `Experimental` | 小版本可能变更或移除，用于收集反馈 |
 | `Internal` | 不对外承诺，分析器阻止外部引用 |
 | `Deprecated` | 将在下一个大版本移除 |
 
-级别在同一大版本内只升不降，`Stable` 的成员不依赖 `Preview` 或 `Experimental` 的类型，也不声明可选参数（重载或选项记录代替）；这两条由分析器 XH0006 与 XH0008 在编译期检查。要求升级时不改代码，就只用 `Stable` 的 API。
+级别在同一大版本内只升不降。`Stable` 的成员不引用 `Preview` 或 `Experimental` 的类型，也不声明可选参数（用重载或选项记录代替），分别由分析器 `XH0006` 与 `XH0008` 在编译期检查。要求升级时不改代码，就只用 `Stable` 的 API。
+
+## 一页速查
+
+| 词 | 一句话 | 详见 |
+| --- | --- | --- |
+| 特性 | 实现 `IFeature` 的类，内核装配的最小单元 | [特性与清单](/startup/features) |
+| 清单 | 特性的身份证：提供与依赖的能力、贡献的权限码与操作 | [特性与清单](/startup/features) |
+| 能力 ID | 依赖的单位，`<领域>.<能力>@<版本>` | [能力图谱与 Provider](/startup/capabilities) |
+| 能力图谱 | 内核从全部清单求解出的装配顺序与 Provider 选择 | [能力图谱与 Provider](/startup/capabilities) |
+| 执行管道 | 每次调用必经的十一个固定阶段 | [执行管道](/startup/pipeline) |
+| 调用上下文 | `InvocationContext`：取消、截止、Trace、Baggage、作用域服务 | [调用上下文](/startup/invocation-context) |
+| 操作 | `IOperation<TRequest, TResponse>` + `[Operation]`，业务的最小单位 | [操作契约](/web/operations) |
+| 协议适配器 | 把 HTTP、gRPC、MCP、命令行翻译成同一种调用 | [多协议暴露](/protocols/grpc) |
+| 默认实现 | 零外部依赖、容量有界、`role: default` 的实现 | [持久化与 Provider](/persistence/overview) |
+| Provider | 接外部设施的实现，有它时默认实现让位 | [写一个 Provider](/extending/provider) |
+| 一致性套件 | 默认实现与 Provider 共同要通过的行为测试 | [一致性套件与门禁](/testing/conformance) |
+| 组合包 | 预先写好的一串 `UseFeature`：Minimal、Standard、Full | [组合包与选包](/getting-started/profiles) |
 
 ## 下一步
 
-- [组合包与选包](/getting-started/profiles)：Minimal、Standard、Full 各含什么
-- [装配入口](/startup/bootstrap)：从 `AddXiHan` 开始系统学习
+- [组合包与选包](/getting-started/profiles)：Minimal、Standard、Full 各含什么，生产环境加哪些 Provider
+- [装配入口](/startup/bootstrap)：从 `AddXiHan` 开始系统学习应用启动

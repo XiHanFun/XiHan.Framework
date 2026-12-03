@@ -42,20 +42,24 @@
 | Python SDK | [XiHanFun/framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) |
 | PHP SDK | [XiHanFun/framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) |
 
+## 框架全貌
+
+<IntroOverviewDiagram />
+
 ## 框架包
 
 框架由一组可以独立引用的 NuGet 包组成，全部共享一条版本线。包名由术语表与文法推出：`XiHan.Framework.<领域>[.<角色>]`。多数应用只需要记住三个组合包（`Profiles.Minimal`、`Profiles.Standard`、`Profiles.Full`），再按需加协议适配器与 Provider：三个组合包各含什么、怎样选包见[组合包与选包](/getting-started/profiles)，全部包按领域列在[包参考](/packages/)。
 
 ## 框架特点
 
-- 微内核：内核只定义宿主、能力图谱、管道、诊断、安全原语、操作契约与插件抽象，公开类型有预算，第三方依赖为零。
-- 按能力装配：特性在清单里按能力 ID 声明提供与依赖，内核在启动前求解整张图并打印；缺失、循环、冲突在启动期报错，不在第一次请求时报错。
+- 微内核：内核只定义宿主、能力图谱、管道、诊断、安全原语、操作契约与插件抽象，只引用 `Microsoft.Extensions` 抽象包与少数白名单包，原语层与内核的程序集体积有上限。
+- 按能力装配：特性在清单里按能力 ID 声明提供与依赖，内核在构建应用时求解整张图并打印；缺失、循环、冲突在启动前报错，不在第一次请求时报错。
 - 固定阶段的管道：每次调用依次经过 Ingress 到 Egress 十一个阶段，认证、租户、授权、校验、幂等、事务都是阶段里的中间件，顺序确定、可打印、可单独测试。
 - 一份契约多协议：操作用 `[Operation]` 声明一次，源生成器产出 JSON Schema；HTTP、gRPC、MCP 与命令行共用同一份 Schema、授权要求与错误码。
 - 默认实现零外部依赖：每个子系统的抽象都配一个内存或文件系统实现，容量有界，通过一致性套件；换 Redis、EF Core、SqlSugar、RabbitMQ 只加包与配置，业务代码不变。
 - 零反射与 Native AOT：原语层与内核不使用运行时反射，注册与 Schema 在编译期生成；示例应用以 Native AOT 发布作为 CI 冒烟项。
-- 规范先于实现：原语、清单、上下文、管道阶段、协议映射与插件协议写在 XiHan Spec，Go SDK 与 .NET 参考实现通过同一套一致性向量。
-- 边界由机器执行：依赖方向、包 ID 文法、命名空间、零反射、第三方类型泄漏、本地化文件齐全都由架构测试与分析器守护。
+- 规范先于实现：原语、清单、上下文、管道阶段、协议映射与插件协议写在 XiHan Spec，Go、TypeScript、Rust、Java、Python、PHP 六种语言的 SDK 与 .NET 参考实现通过同一套一致性向量。
+- 边界由机器执行：依赖方向、包 ID 文法、命名空间、零反射、公开签名不泄漏第三方类型、本地化文件齐全都由架构测试与分析器守护。
 
 ## 功能模块
 
@@ -70,7 +74,7 @@
 | 安全 | 认证、授权、RBAC 授予、条件引擎、IP 归属地、出站地址策略 | [安全鉴权](/security/authentication) |
 | 缓存 | 缓存读写、分布式锁、幂等、两级缓存、键管理 | [分布式缓存](/caching/basics) |
 | 消息 | 发布订阅、领域事件、发件箱、队列与流 | [消息与事件](/messaging/pubsub) |
-| 协议 | gRPC、MCP、CloudEvents、命令行宿主 | [多协议暴露](/protocols/grpc) |
+| 协议 | gRPC、MCP、CloudEvents、入站 Webhook、命令行宿主 | [多协议暴露](/protocols/grpc) |
 | 本地化 | 消息键、十种内置区域、回退链、数据库翻译 | [全球化和本地化](/common/localization) |
 | 调度 | 作业、cron、集群分发、领导选举 | [定时任务](/scheduling/jobs) |
 | 工作流 | 定义、实例、用户任务、活动、补偿 | [工作流](/workflow/definitions) |
@@ -78,24 +82,27 @@
 | 审计与可观测性 | 审计事件与查询、追踪、指标、日志、运行信息 | [审计](/common/auditing)与[日志与可观测性](/common/observability) |
 | AI | 模型与对话、护栏、操作即工具、知识库 | [AI](/ai/chat) |
 | 弹性 | 截止时间、熔断、限流、并发上限 | [弹性与限流](/common/resilience) |
-| 插件 | 进程内、进程外、Wasm 三级隔离，Go SDK | [插件](/plugins/overview) |
+| 插件 | 进程内、进程外、Wasm 三级隔离 | [插件](/plugins/overview) |
+| 多语言 SDK | Go、TypeScript、Rust、Java、Python、PHP，写进程外插件与远程 Provider | [规范与多语言 SDK](/appendix/spec) |
 | 部署 | 应用清单、`xihan pack`、Kubernetes | [托管、部署、发布](/deployment/pack) |
 | 测试 | 测试宿主、一致性套件、架构门禁 | [测试指南](/testing/basics) |
 
 ## 框架依赖
 
-原语层、内核与全部抽象包不引用任何第三方库，只允许 `Microsoft.Extensions.*` 抽象包，内核另加 `System.Threading.RateLimiting`。第三方库只出现在按技术命名的 Provider 包里：
+原语层不引用任何包；内核、`Domain` 与全部抽象包只引用 `Microsoft.Extensions.*.Abstractions` 包，以及 `Microsoft.Extensions.Options`、`Microsoft.Extensions.Primitives`、`System.Threading.RateLimiting` 三个白名单包。第三方库只出现在按技术命名的实现包里：
 
 | 类别 | 技术 |
 | --- | --- |
 | 序列化 | System.Text.Json 源生成 |
-| ORM Provider | EF Core、SqlSugar |
+| ORM Provider | EF Core（Microsoft.EntityFrameworkCore）、SqlSugarCore |
 | 缓存 Provider | StackExchange.Redis |
 | 消息 Provider | RabbitMQ.Client、Confluent.Kafka |
 | 对象存储 Provider | AWSSDK.S3 |
 | 认证 Provider | Microsoft.IdentityModel.JsonWebTokens |
-| AI | Microsoft.Extensions.AI、Microsoft.Extensions.VectorData |
-| gRPC | Grpc.AspNetCore.Server |
+| 通行密钥 | System.Formats.Cbor |
+| IP 归属地 | IP2Region.Net |
+| AI | Microsoft.Extensions.AI、Microsoft.Extensions.AI.OpenAI、Microsoft.Extensions.VectorData |
+| gRPC 与插件协议 | Grpc.AspNetCore.Server、Grpc.Net.Client、Google.Protobuf |
 | 可观测性 | OpenTelemetry |
 | Wasm 插件 | Wasmtime |
 
@@ -115,19 +122,19 @@
 | 类别 | 支持 |
 | --- | --- |
 | 运行环境 | Windows、Linux、macOS；容器与 Kubernetes；Native AOT 发布 |
-| 数据库 | 由持久化 Provider 决定：EF Core 支持的数据库，SqlSugar 支持的数据库；一致性套件在 SQLite 上运行，PostgreSQL、MySQL 与 Oracle 在 CI 里实测 |
+| 数据库 | 由持久化 Provider 决定：EF Core 支持的数据库，SqlSugar 支持的数据库；持久化一致性套件在 SQLite 上运行，SqlSugar 与工作流数据库 Provider 另在 CI 里对 PostgreSQL、SQL Server、MySQL 与 Oracle 实测 |
 | 缓存 | 内存、Redis、两级缓存、远程插件 |
-| 消息 | 内存、RabbitMQ、Kafka、CloudEvents Webhook |
+| 消息 | 内存、RabbitMQ、Kafka、Redis；CloudEvents 收发 |
 | 对象存储 | 文件系统、Amazon S3 与兼容服务（MinIO、OSS、COS、R2） |
 | 远程配置 | Nacos |
-| 协议 | HTTP、gRPC、MCP、CloudEvents、命令行 |
-| 插件语言 | .NET、Go，以及任何能编译到 Wasm 或实现 gRPC 的语言 |
+| 协议 | HTTP、gRPC、MCP、CloudEvents、入站 Webhook、命令行 |
+| 插件语言 | .NET；有 SDK 的 Go、TypeScript、Rust、Java、Python、PHP；以及任何能编译到 Wasm 或实现插件 gRPC 协议的语言 |
 
-Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=false`。
+Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=false`，见 [Wasm 插件](/plugins/wasm)。
 
 ## 关于性能
 
-内核的预算是：冷启动在 ASP.NET Core 基线之上，JIT 下不超过 100 毫秒、Native AOT 下少于 50 毫秒，单个中间件的管道执行少于 0.1 毫秒，空应用里框架额外占的常驻内存不超过 15 MB，原语层加内核的包少于 500 KB，基准回归超过 5% 阻断。基准项目在仓库的 `framework/benchmarks` 下，可以本地运行；我不贴测试图，因为它们只在特定机器上成立。
+内核的性能预算写在 `framework/benchmarks/budgets.json`：单个中间件的管道执行不超过 0.1 毫秒、五个不超过 0.5 毫秒；原语层加内核的程序集合计不超过 500 KiB；冷启动在 ASP.NET Core 基线之上，JIT 下不超过 100 毫秒，Native AOT 的目标是 50 毫秒以内；空应用里框架额外占的常驻内存不超过 15 MiB；与基线相比回归超过 5% 时 CI 的基准门禁失败。基准项目在仓库的 `framework/benchmarks` 下，可以本地运行；这里不贴测试图，因为它们只在特定机器上成立。
 
 ## 贡献代码
 
@@ -135,4 +142,5 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 
 ## 下一步
 
-- [环境与安装](/getting-started/installation)：开始使用
+- [框架定位](/appendix/positioning)：它是什么、适合谁、不做什么
+- [环境与安装](/getting-started/installation)：直接开始动手

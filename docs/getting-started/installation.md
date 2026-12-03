@@ -1,31 +1,44 @@
 # 环境与安装
 
-这一页说明使用 XiHan Framework 需要什么环境，以及三种取得框架包的方式。读完它，你的机器就准备好了，可以进入[第一个应用](/getting-started/first-app)。
+这一页说明使用 XiHan Framework 需要什么环境，以及三种取得框架包的方式各适合什么场景。读完它，你的机器就准备好了，可以进入[第一个应用](/getting-started/first-app)。
 
 ## 环境要求
 
 | 项 | 要求 |
 | --- | --- |
-| .NET SDK | .NET 10 SDK。从源码构建框架时，用仓库 `global.json` 锁定的功能带 |
+| .NET SDK | .NET 10 SDK 或更高版本。从源码构建框架时，用仓库 `global.json` 锁定的功能带 |
 | 编辑器 | Visual Studio、JetBrains Rider 或 VS Code（C# Dev Kit）任选 |
-| Git | 从源码引用或验证未发布改动时需要 |
+| 操作系统 | Windows、Linux、macOS |
+| Git | 从源码引用或验证未发布的改动时需要 |
 | 外部设施 | 不需要。默认实现零外部依赖，数据库、Redis、消息代理在换 Provider 时才需要 |
 
 检查 SDK：
 
 ```bash
-dotnet --version
+dotnet --list-sdks
 ```
 
-输出以 `10.` 开头即可。
+列表里有一行以 `10.` 开头即可。还没有安装时，从 [.NET 下载页](https://dotnet.microsoft.com/zh-cn/download) 安装 .NET 10 SDK。
 
-## 版本与稳定性
+::: tip 装了更新的 SDK
+框架包以 `net10.0` 为目标。机器上同时装了更新的 SDK 时，`dotnet new` 默认用更新的目标框架，项目照样能引用框架包；想与本文档的示例完全一致，新建项目时加 `-f net10.0`。
+:::
 
-5.0.0 起是正式版，安装不用带 `--prerelease`。公开类型都带稳定性标记：`Stable` 在 5.x 内不破坏；多数公开面仍标为 `Preview` 或 `Experimental`，可能在小版本里调整，每次变更都在[更新日志](/changelog)给出迁移方式。
+## 选择取得框架包的方式
 
-## 方式一：从 NuGet 安装
+<IntroInstallPathsDiagram />
 
-适合只使用框架、不改框架源码的场景，也是推荐方式。一个最小的 Web 应用需要三个包：
+| 方式 | 适合 | 代价 |
+| --- | --- | --- |
+| 从 NuGet 安装 | 只使用框架，不改框架源码。绝大多数项目 | 无 |
+| 从源码引用 | 一边写应用一边调试、修改框架源码 | 首次构建要编译整个框架；要初始化规范子模块 |
+| 本地包源 | 验证还没发布到 nuget.org 的改动，又想保持应用里是包引用 | 每次改动要重新打包 |
+
+拿不准就选第一种。
+
+## 从 NuGet 安装
+
+一个最小的 Web 应用需要三个包：
 
 ```bash
 dotnet add package XiHan.Framework.Profiles.Minimal
@@ -39,13 +52,36 @@ dotnet add package XiHan.Framework.Kernel.Generators
 | `Protocols.Http` | HTTP 协议适配器：把操作契约映射为路由并发布 OpenAPI |
 | `Kernel.Generators` | 源生成器：从 `[Operation]` 生成登记代码与 JSON Schema，只在编译期运行 |
 
-`Kernel.Generators` 是开发期依赖：包里只有分析器资产，引用后在编译期运行，不进入应用的运行时依赖。手写项目文件时建议加 `PrivateAssets="all"`，避免它随你的包传递给下游：
+要用哪些组合包、协议适配器与 Provider，见[组合包与选包](/getting-started/profiles)；全部包按领域列在[包参考](/packages/)。
+
+`Kernel.Generators` 是开发期依赖：包里只有分析器资产，不进应用的运行时依赖。`dotnet add package` 会自动给它加上 `PrivateAssets`；手写项目文件时也要加，避免它随你的包传递给下游：
 
 ```xml
 <PackageReference Include="XiHan.Framework.Kernel.Generators" Version="<版本>" PrivateAssets="all" />
 ```
 
-## 方式二：源码引用
+### 多个项目统一版本
+
+框架的全部包共享一条版本线，同一个应用里的框架包版本应当一致。解决方案有多个项目时，用 .NET 的[中央包管理](https://learn.microsoft.com/zh-cn/nuget/consume-packages/central-package-management)把版本写在一处：
+
+```xml
+<!-- Directory.Packages.props，放在解决方案根目录 -->
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <XiHanVersion><版本></XiHanVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="XiHan.Framework.Profiles.Standard" Version="$(XiHanVersion)" />
+    <PackageVersion Include="XiHan.Framework.Protocols.Http" Version="$(XiHanVersion)" />
+    <PackageVersion Include="XiHan.Framework.Kernel.Generators" Version="$(XiHanVersion)" />
+  </ItemGroup>
+</Project>
+```
+
+各项目里的 `PackageReference` 只写 `Include`、不写 `Version`，换版本时只改 `XiHanVersion` 一处。
+
+## 从源码引用
 
 适合同时调试框架源码的场景。
 
@@ -73,11 +109,13 @@ dotnet add package XiHan.Framework.Kernel.Generators
    </ItemGroup>
    ```
 
-## 方式三：本地包源
+框架源码打开了警告即错误与代码样式检查，构建时用仓库 `global.json` 锁定的 SDK 功能带；`dotnet` 找不到对应的 SDK 时会提示需要安装哪个版本。
 
-适合验证还没发布的改动：把仓库打成包，放到本地目录作为包源。
+## 用本地包源验证未发布的改动
 
-1. 在仓库根还原、构建并打包（先按方式二的第 2 步初始化子模块）：
+把仓库打成包，放到本地目录作为包源，应用里仍是包引用。
+
+1. 在仓库根还原、构建并打包（先按上一节初始化子模块）：
 
    ```bash
    dotnet restore framework/XiHan.Framework.slnx
@@ -98,27 +136,46 @@ dotnet add package XiHan.Framework.Kernel.Generators
    </configuration>
    ```
 
-3. 在应用项目里按方式一的命令添加引用。
+3. 在应用项目里按「从 NuGet 安装」的命令添加引用，版本写本地包的版本号。
 
-## 命令行工具
+::: warning 本地包会进 NuGet 全局缓存
+同一个版本号的包第一次还原后会缓存在 NuGet 全局缓存里，之后改了源码再打同版本的包，还原拿到的仍是旧的那份。反复验证时先清掉缓存里对应的包（`dotnet nuget locals global-packages --list` 查看缓存位置），或者每次打包用不同的版本号。
+:::
 
-`xihan` 是一个 .NET 工具，用来转发应用的自省命令、生成部署产物、以 stdio 提供框架知识库给 AI 编码助手。按需安装：
+## 安装命令行工具
+
+`xihan` 是一个 .NET 工具：把 `graph`、`invoke` 等命令转发给应用的命令行宿主，从应用清单生成部署产物，并以 stdio 把框架的离线知识库提供给 AI 编码助手。按需安装：
 
 ```bash
 dotnet tool install --global XiHan.Framework.Cli
+xihan version
 ```
 
 用法见 [xihan 工具](/agents/cli)。
+
+## 版本与稳定性
+
+正式版直接用 `dotnet add package` 安装；预览版与候选版（版本号带 `-preview.N`、`-rc.N`）要带 `--prerelease` 才能取到。
+
+公开类型都带稳定性标记：`Stable` 在大版本内不破坏；`Preview` 与 `Experimental` 可能在小版本里调整，每次调整都在[更新日志](/changelog)写明怎么改。要求升级小版本时不改代码，就只用 `Stable` 的 API。分级的完整说明见[核心概念](/getting-started/concepts#稳定性分级)。
 
 ## 常见问题
 
 ### 还原时报找不到包
 
-确认包源里有 nuget.org。候选版与预览版（`-rc.N`、`-preview.N`）只在带 `--prerelease` 时可见；手写 `PackageReference` 时版本号写完整，不能只写大版本。
+确认包源里有 nuget.org（`dotnet nuget list source`）。预览版与候选版只在带 `--prerelease` 时可见；手写 `PackageReference` 时版本号写完整，不能只写大版本。
 
-### `dotnet test` 报不认识 `--solution`
+### 构建框架源码时报 `plugin.proto` 不存在
+
+规范子模块没有初始化。在仓库根运行 `git submodule update --init framework/spec`。
+
+### 框架仓库里 `dotnet test` 报不认识 `--solution`
 
 仓库用 Microsoft.Testing.Platform 作为测试运行器，由 `global.json` 启用，命令是 `dotnet test --solution framework/XiHan.Framework.slnx`。不要改回 VSTest 形式。
+
+### 引用了框架包，`UseXiHan` 之类的方法找不到
+
+这些是扩展方法，要 `using` 对应的命名空间：`AddXiHan` 与 `UseXiHan` 在 `XiHan.Framework.Hosting.AspNetCore`，`MapXiHanOperations` 在 `XiHan.Framework.Protocols.Http.Routing`。命名空间等于包 ID 加目录，从包名就能推出来。
 
 ## 下一步
 
