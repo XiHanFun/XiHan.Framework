@@ -10,7 +10,7 @@ AI 编程工具写完代码，最怕「看起来对」：特性忘了装配、Pr
 | --- | --- | --- |
 | 装配了哪些特性、每个能力由谁提供 | `graph` | 能力图谱：每个特性一段，清单 ID 与版本（默认实现标 `(default)`、被顶替的标 `(shadowed)`），`provides` 行（没被选中的标 `(not selected)`），`requires … -> <提供者>` 行 |
 | 中间件是否在预期阶段、先后顺序对不对 | `pipeline` | 各管道阶段与中间件的最终顺序 |
-| 操作是否登记、暴露到了哪些协议、要什么权限 | `operations` | 每行 `ID<TAB>稳定性<TAB>暴露的协议<TAB>permission=…`、`policy=…` 或 `-` |
+| 操作是否登记、暴露到了哪些协议、要什么权限 | `operations` | 每行 `ID<TAB>稳定性<TAB>暴露的协议<TAB>授权`；授权列是 `permission=…` 或 `policy=…`，声明了 `StepUpMaxAge` 时再加 `,stepUpMaxAge=<秒>`，都没有是 `-` |
 | 操作的真实行为 | `invoke <操作 ID>` 或 `<资源> <动词>` | 经完整内核管道调用一次，看响应与错误码 |
 
 运行这些命令有两条路：直接 `dotnet run --project <项目> -- <命令>`，或用 `xihan <命令>` 让工具替你找项目、拼命令行。`xihan` 只是转发，命令始终由应用执行：

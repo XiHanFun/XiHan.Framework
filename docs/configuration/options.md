@@ -276,7 +276,7 @@ builder.AddXiHan(xihan => xihan
 | `StartTimeoutSeconds` | 秒 > 0 | `30` | 单个特性的启动超时（秒） |
 | `StopTimeoutSeconds` | 秒 > 0 | `30` | 单个特性的停止超时（秒） |
 | `FailurePolicy` | `TerminateStartup` / `IsolateFeature` | `TerminateStartup` | 特性启动失败时终止启动还是隔离该特性（不区分大小写） |
-| `UseBuiltInMiddleware` | 布尔 | `true` | 是否自动加入内核的内置中间件（Observe、Resilience 阶段） |
+| `UseBuiltInMiddleware` | 布尔 | `true` | 是否自动加入内核的四个内置中间件（Observe、截止时间、Resilience、Validate） |
 
 #### XiHan:Kernel:Banner
 

@@ -259,6 +259,8 @@ builder.Configuration.AddXiHanSecrets(
 | `TenantShard` | `ConnectionString` |
 | `BindingValue` | `Value`（绑定的主值） |
 
+不走 `PrintMembers` 的另有三处：`SecretValue.ToString()` 固定打印 `***`；数据源定义 `DataSourceDefinition.ToString()` 只打印名字与数据库类型，不含连接串；驱动异常的消息进错误与健康详情之前，经 Persistence.Abstractions 的 `ConnectionStrings.Redact` / `Describe` 把整串连接串与口令类键（键名含 `password`、`pwd`、`secret`、`token`、`key`）的值换成 `***`，主机名、端口、库名与用户名保留，见 [Persistence.Abstractions](/packages/persistence-abstractions#连接、运行时数据源与库结构)。
+
 应用自己的选项若是记录且带凭据，同样手写 `PrintMembers` 并用 `Redaction.Redact`：
 
 ```csharp

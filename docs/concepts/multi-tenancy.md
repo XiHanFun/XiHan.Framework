@@ -88,7 +88,7 @@
 
 执行管道的 Tenant 阶段在 Authenticate 之后、Authorize 之前，每次调用解析一次租户：
 
-1. 按顺序调用租户解析器：先 `ClaimTenantResolver` 读已认证主体的租户声明（类型由 `TenantClaim` 决定，缺省 `tenant`），再 `BaggageTenantResolver` 读 Baggage `xihan.tenant`；应用自己的 `ITenantResolver` 排在它们之后。
+1. 按顺序调用租户解析器：先 `ClaimTenantResolver` 读已认证主体的租户声明（类型由 `TenantClaim` 决定，缺省 `tenant`），再 `BaggageTenantResolver` 读 Baggage `xihan.tenant`；应用自己的 `ITenantResolver` 按登记先后排，在依赖 `multitenancy.context` 的特性里登记时排在它们之后，见[租户解析](/multi-tenancy/resolution#解析流程)。
 2. 都没有时用 `DefaultTenant`；仍没有而 `RequireTenant` 为真时拒绝调用。
 3. 校验租户 ID 文法（小写字母、数字与 `.`、`_`、`-`，最长 64 个字符），再按 `ValidateAgainstStore`（缺省开启）查租户目录：不存在、已停用、目录不可达各有错误码。
 4. 写进安全上下文，读取只有一个入口：`context.GetSecurity().Tenant`。框架没有全局的「当前租户」访问器。
