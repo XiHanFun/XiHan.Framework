@@ -86,7 +86,7 @@ internal sealed class McpCommand : ICommand
     /// 内嵌应用：服务端名、tool 名、说明与区域都由配置给出
     /// </summary>
     /// <remarks>
-    /// 用空的宿主构建器：不读当前目录的 appsettings 与环境变量里的 <c>XiHan</c> 配置，不注册控制台日志（stdout 只留给协议消息）
+    /// 用空的宿主构建器：不读当前目录的 appsettings 与环境变量里的 <c>XiHan</c> 配置，不注册控制台日志，不打印启动 Banner（stdout 只留给协议消息）
     /// </remarks>
     internal static IHost CreateHost(FrameworkKnowledge knowledge, string locale, string instructions)
     {
@@ -105,6 +105,9 @@ internal sealed class McpCommand : ICommand
 
         builder.Configuration.AddInMemoryCollection(settings);
         builder.Services.AddSingleton(knowledge);
+        // 内核缺省把 Banner 写到 stdout，会排在 JSON-RPC 消息前面；也不改写 stderr，MCP 客户端把 stderr 当日志收，与命令行宿主缺省关闭同理
+        // 内核以 TryAddSingleton 登记缺省选项，在 AddXiHan 之前登记的这一份不被覆盖
+        builder.Services.AddSingleton(new StartupBannerOptions { Enabled = false });
         builder.AddXiHan(static xihan => xihan
             .UseFeature<InMemoryLocalizationFeature>()
             .UseFeature<McpProtocolFeature>()

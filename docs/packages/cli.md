@@ -168,6 +168,7 @@ dnx XiHan.Framework.Cli@<版本> --yes -- mcp
 三个 tool 的输入输出字段、查不到时的候选、数据来源与版本钉住的完整说明见 [MCP Server](/agents/mcp#三个-tool)。进程行为：
 
 - stdin 每行一条 JSON-RPC 消息，按字节严格解码成 UTF-8，非法字节答复解析错误（-32700）后继续读下一行；stdout 只写协议消息。
+- 内嵌应用不打印[启动 Banner](/startup/bootstrap#启动-banner)，stdout 与 stderr 都不写，也没有开关能打开：MCP 客户端把 stderr 当日志收集，每次启动都刷一段 Logo 只是噪声。
 - 项目引用的框架版本与工具不同时，向 stderr 写一行提示，并把同一句话追加进服务端说明（`initialize` 结果的 `instructions`），提示改用 `dnx XiHan.Framework.Cli@<项目版本> --yes -- mcp`。
 - stdin 关闭后内嵌应用按顺序停止，退出码 0。
 
