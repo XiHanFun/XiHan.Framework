@@ -84,6 +84,13 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
             fetched = Unavailable(exception.Message);
         }
 
+        // 客户端按契约收到取消时返回无值而不抛出；首次加载不带已知版本，LoadTimeout 到了还没有文档与抛出取消一样是加载超时，
+        // 否则 Optional 为假时也会带着空的源静默启动
+        if (timeout.IsCancellationRequested && fetched.TryGetValue(out var answered) && !answered.HasValue)
+        {
+            fetched = Unavailable("load timeout");
+        }
+
         if (!fetched.TryGetValue(out var maybe))
         {
             var error = fetched.Error!;

@@ -61,7 +61,7 @@ public sealed record RemoteConfigurationOptions
     /// 构建配置时首次加载的超时
     /// </summary>
     /// <remarks>
-    /// 默认 10 秒
+    /// 默认 10 秒。到期时客户端抛出取消或按契约返回无值，都按 <see cref="ConfigurationErrors.RemoteUnavailable"/>（<c>reason</c> 为 <c>load timeout</c>）处理；客户端自己有多个地址时，各地址的尝试共用这一个时限
     /// </remarks>
     public TimeSpan LoadTimeout
     {

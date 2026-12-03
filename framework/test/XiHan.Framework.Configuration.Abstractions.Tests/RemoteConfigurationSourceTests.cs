@@ -100,6 +100,21 @@ public sealed class RemoteConfigurationSourceTests
     }
 
     [Fact]
+    public void Load_ClientAnsweringTheLoadTimeoutWithNoDocument_IsALoadTimeout_ThatHonoursOptional()
+    {
+        var errors = new List<Error>();
+        var required = new ConfigurationBuilder().AddXiHanRemoteConfiguration(new PatientClient(), new RemoteConfigurationOptions("patient") { LoadTimeout = TimeSpan.FromMilliseconds(50), PollInterval = null, OnError = errors.Add });
+        var thrown = Assert.Throws<FrameworkException>(() => required.Build());
+        Assert.Equal(ConfigurationErrors.RemoteUnavailable, thrown.Code);
+        Assert.Equal("load timeout", Assert.Single(errors).Details?["reason"]);
+
+        errors.Clear();
+        var optional = new ConfigurationBuilder().AddXiHanRemoteConfiguration(new PatientClient(), new RemoteConfigurationOptions("patient") { LoadTimeout = TimeSpan.FromMilliseconds(50), PollInterval = null, Optional = true, OnError = errors.Add }).Build();
+        Assert.Empty(optional.AsEnumerable());
+        Assert.Equal("load timeout", Assert.Single(errors).Details?["reason"]);
+    }
+
+    [Fact]
     public async Task Load_ClientThrows_IsAFailure_ThatHonoursOptional_AndPollingStillStarts()
     {
         var remote = new InMemoryRemoteConfiguration { Throw = true };
@@ -236,6 +251,19 @@ public sealed class RemoteConfigurationSourceTests
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return default(Maybe<ConfigurationDocument>);
+        }
+    }
+
+    /// <summary>
+    /// 一直等到取消、再按契约返回无值的客户端
+    /// </summary>
+    private sealed class PatientClient : IRemoteConfigurationClient
+    {
+        /// <inheritdoc />
+        public async ValueTask<Result<Maybe<ConfigurationDocument>>> FetchAsync(string namespaceName, string? knownVersion, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            return Result.Success(Maybe.None<ConfigurationDocument>());
         }
     }
 

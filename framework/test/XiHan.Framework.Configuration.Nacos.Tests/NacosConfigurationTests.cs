@@ -327,6 +327,22 @@ public sealed class NacosConfigurationTests
     }
 
     [Fact]
+    public void Load_ServerThatDoesNotAnswerWithinTheLoadTimeout_FailsTheRequiredSource()
+    {
+        // 请求超时不短于加载超时：取消先到客户端，客户端按契约返回无值，仍须按加载超时失败
+        var errors = new List<Error>();
+        var builder = new ConfigurationBuilder().AddXiHanNacosCore(
+            new NacosOptions { ServerAddresses = ["https://nacos.test:8848"], ApiVersion = NacosApiVersion.V1, RequestTimeout = TimeSpan.FromMilliseconds(200) },
+            new RemoteConfigurationOptions("orders") { PollInterval = null, LoadTimeout = TimeSpan.FromMilliseconds(200), OnError = errors.Add },
+            static () => new SilentHandler());
+
+        var thrown = Assert.Throws<FrameworkException>(() => builder.Build());
+
+        Assert.Equal(ConfigurationErrors.RemoteUnavailable, thrown.Code);
+        Assert.Equal("load timeout", Assert.Single(errors).Details?["reason"]);
+    }
+
+    [Fact]
     public async Task Fetch_UnreachableServer_IsUnavailable()
     {
         using var client = NacosConfigurationClient.Create(new NacosOptions { ServerAddresses = ["http://127.0.0.1:1"], RequestTimeout = TimeSpan.FromSeconds(2) });
@@ -334,5 +350,18 @@ public sealed class NacosConfigurationTests
         var result = await client.FetchAsync("anything", null, CancellationToken.None);
 
         Assert.Equal(ConfigurationErrors.RemoteUnavailable, result.Error?.Code);
+    }
+
+    /// <summary>
+    /// 一直不作答、直到请求被取消的处理器
+    /// </summary>
+    private sealed class SilentHandler : HttpMessageHandler
+    {
+        /// <inheritdoc />
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage();
+        }
     }
 }
