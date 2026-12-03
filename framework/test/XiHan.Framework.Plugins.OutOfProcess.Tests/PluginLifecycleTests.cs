@@ -38,8 +38,9 @@ public sealed class PluginLifecycleTests
         {
             var scheduled = await carrier.NextScheduledAsync();
             Assert.Equal((TimeSpan.FromSeconds(delay), attempt), scheduled);
-            // 退避期间的调用被挡住
+            // 退避期间的调用被挡住，次数还没用完
             Assert.True(lifecycle.IsRestartPending);
+            Assert.False(lifecycle.IsRestartLimitReached);
             await clock.TimerCreatedAsync();
             clock.Advance(scheduled.Delay);
         }
@@ -49,9 +50,41 @@ public sealed class PluginLifecycleTests
         Assert.Equal(3, lifecycle.Restarts);
         Assert.Equal([(3, _window)], carrier.Exhausted);
         Assert.Empty(carrier.Restarted);
-        // 次数用完后放开标志，后台不再重试
+        // 次数用完：后台不再重试，调用也要挡住，直到卸载再加载（lifecycle.md §6，ADR-0382）
         Assert.False(lifecycle.IsRestartPending);
+        Assert.True(lifecycle.IsRestartLimitReached);
         Assert.False(carrier.HasScheduled);
+    }
+
+    [Fact]
+    public async Task RestartLimitReached_StaysReached_AndScheduleRestartDoesNothing()
+    {
+        var clock = new TimerSignalingClock();
+        var carrier = new RecordingCarrier();
+        using var lifetime = new CancellationTokenSource();
+        var lifecycle = Create(carrier, clock, 1, lifetime.Token);
+
+        lifecycle.MarkRestartPending();
+        var restarting = lifecycle.RestartAsync();
+        var scheduled = await carrier.NextScheduledAsync();
+        await clock.TimerCreatedAsync();
+        clock.Advance(scheduled.Delay);
+        await restarting.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.Equal([(1, _window)], carrier.Exhausted);
+        Assert.True(lifecycle.IsRestartLimitReached);
+
+        // 时间窗过去也不解除：只有卸载再加载（新的生命周期）才重新计数
+        clock.Advance(_window + TimeSpan.FromSeconds(1));
+        lifecycle.ScheduleRestart();
+        Assert.False(lifecycle.IsRestartPending);
+        Assert.True(lifecycle.IsRestartLimitReached);
+        Assert.False(carrier.HasScheduled);
+        Assert.Equal(1, carrier.Recoveries);
+
+        // 新的生命周期从零起
+        var reloaded = Create(carrier, clock, 1, lifetime.Token);
+        Assert.False(reloaded.IsRestartLimitReached);
+        Assert.Equal(0, reloaded.Restarts);
     }
 
     [Fact]

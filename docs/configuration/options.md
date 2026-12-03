@@ -1043,7 +1043,7 @@ builder.AddXiHan(xihan => xihan
 | `HealthIntervalSeconds` | 秒 > 0 | `10` | 健康推送不可用时的轮询间隔（秒） |
 | `RestartWindowSeconds` | 秒 > 0 | `600` | 统计自动重启次数的时间窗（秒） |
 | `HealthFailures` | 整数 ≥ 1 | `3` | 连续多少次健康探测失败视为进程失效 |
-| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重启次数，之后保持 Failed |
+| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重启次数，之后保持 Failed，直到卸载再加载 |
 
 #### XiHan:Plugins:Wasm
 
@@ -1064,7 +1064,7 @@ builder.AddXiHan(xihan => xihan
 | `HealthIntervalSeconds` | 秒 > 0 | `10` | 健康轮询间隔（秒） |
 | `RestartWindowSeconds` | 秒 > 0 | `600` | 统计自动重建次数的时间窗（秒） |
 | `HealthFailures` | 整数 ≥ 1 | `3` | 连续多少次健康探测失败视为实例失效 |
-| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重建次数，之后保持 Failed |
+| `RestartLimit` | 整数 ≥ 0 | `5` | RestartWindowSeconds 时间窗内最多自动重建次数，之后保持 Failed，直到卸载再加载 |
 
 ## 进阶与大型项目
 

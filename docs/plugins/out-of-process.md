@@ -173,7 +173,7 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 | `Configure` 与 `Start` 各自 | 30 秒 | `StartTimeoutSeconds` |
 | 健康 | 先订阅 `WatchHealth` 推送，断开后每 10 秒一次 `Health`；连续 3 次失败视为失效 | `HealthIntervalSeconds`、`HealthFailures` |
 | 崩溃后重启 | 1 秒起翻倍、上限 60 秒的退避 | — |
-| 重启上限 | 10 分钟窗口内 5 次；用完后后台停止重试，插件停在 `Failed`，之后的调用会按需再试一次启动 | `RestartLimit`、`RestartWindowSeconds` |
+| 重启上限 | 10 分钟窗口内 5 次；用完后插件停在 `Failed`，后台不再重试，调用也不再拉起进程，直到卸载再加载 | `RestartLimit`、`RestartWindowSeconds` |
 | 停止宽限 | 取 `XiHan:Kernel:StopTimeoutSeconds`（缺省 30 秒） | `StopGraceSeconds` |
 
 停止时宿主发 `Stop`（带宽限秒数与原因 `shutdown` / `unload` / `restart`），在宽限内等进程退出；超时先发终止信号（关闭 stdin，Unix 上同时发 SIGTERM），5 秒内仍未退出才终止整个进程树，两种结局都记为 `Failed`（`PLUGINS_TIMEOUT_001`）。宿主停止时按与登记相反的顺序停止插件。重启后是新进程、新会话令牌、重新握手，声明必须与首次一致，否则 `PLUGINS_VALIDATION_004`。插件失败只让应用进入 `Degraded`，宿主不退出。
@@ -262,9 +262,9 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 | 调用超过截止时间 | 不变 | `KERNEL_TIMEOUT_001` |
 | 交回的应答载荷不是合法的 JSON 文本 | 不变，不重启 | 这次调用 `PLUGINS_UNEXPECTED_001` |
 | 健康探测连续失败 | 进程被终止，按崩溃处理 | 重启前 `PLUGINS_UNAVAILABLE_001` |
-| 重启次数在窗口内用完 | 停在 `Failed`，后台停止重试 | 每次调用先按需尝试启动插件，启动失败即返回那次的错误 |
+| 重启次数在窗口内用完 | 停在 `Failed`，后台不再重试，调用也不再拉起进程 | `PLUGINS_UNAVAILABLE_001`（`state` 为 `Failed`），直到卸载再加载 |
 
-`OutOfProcessPluginHost.FindStatus(清单 ID)` 返回诊断快照 `Maybe<OutOfProcessPluginStatus>`（未加载时无值）：状态、进程 ID、协议版本、重启次数、是否懒激活。不想让调用再带起一个反复失败的插件，就 `UnloadAsync` 它，改正之后再 `LoadAsync`。
+`OutOfProcessPluginHost.FindStatus(清单 ID)` 返回诊断快照 `Maybe<OutOfProcessPluginStatus>`（未加载时无值）：状态、进程 ID、协议版本、重启次数、是否懒激活。重启次数用完的插件改正之后不会自己起来：`UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重启次数。
 
 ### 配置节
 

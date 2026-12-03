@@ -589,6 +589,79 @@ public sealed class OutOfProcessPluginHostTests
         Assert.True(response.Outcome.IsSuccess, response.Outcome.ToString());
     }
 
+    /// <summary>
+    /// 重启次数用完之后插件停在 Failed，调用不再拉起进程，直到卸载再加载
+    /// </summary>
+    /// <remarks>
+    /// <c>lifecycle.md</c> §6，ADR-0382。修之前次数用完只停掉后台重试，之后每次调用都按需再启动一次进程：配置还错着时调用拿到配置这一步的错误，改正之后调用就把插件带了起来
+    /// </remarks>
+    [Fact]
+    public async Task RestartLimitReached_KeepsThePluginFailed_AndCallsAreUnavailable_UntilItIsReloaded()
+    {
+        var root = Directory.CreateTempSubdirectory("xihan-plugin-bindings-");
+        try
+        {
+            // 清单声明必需的绑定 db，根目录里没有：每次配置都失败；时间窗内只许重启一次
+            using var bound = new PluginCopy(EchoPluginHost.Directory);
+            bound.EditManifest(static manifest => manifest.Replace("\"entry\": \"EchoPlugin\"", "\"bindings\": [ { \"name\": \"db\", \"type\": \"connection:relational\" } ],\n  \"entry\": \"EchoPlugin\"", StringComparison.Ordinal));
+            (string Key, string Value)[] extra = [("XiHan:Plugins:OutOfProcess:Grants:xihan.samples.echo:2", "binding:db"), ("XiHan:Plugins:OutOfProcess:RestartLimit", "1")];
+            var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            using var logs = new LogCapture();
+            await using var host = await EchoPluginHost.StartAsync(
+                b => b.UseServiceBindingRoot(root.FullName),
+                directory: bound.Directory,
+                services: s => s.AddSingleton<TimeProvider>(clock).AddSingleton<ILoggerFactory>(new LoggerFactory([logs])),
+                extra: extra);
+            var plugins = EchoPluginHost.PluginHost(host);
+            Assert.Equal(0, plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Restarts);
+
+            // 推过退避：唯一的一次重启同样配置失败，次数用完
+            Assert.True(await RetriesAfterBackoffAsync(plugins, clock, TimeSpan.FromSeconds(30)), "The restart must start after the backoff.");
+            Assert.True(await EchoPluginHost.WaitUntilAsync(() => logs.Entries.Any(static e => e.Message.Contains("reached the restart limit", StringComparison.Ordinal)), TimeSpan.FromSeconds(30)), "The failed restart must use up the restarts.");
+            var exhausted = plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow();
+            Assert.Equal(LifecycleState.Failed, exhausted.Status.State);
+            Assert.Equal("binding 'db' is required but not provided", exhausted.Status.Error?.Details?["reason"]);
+            Assert.Equal(1, exhausted.Restarts);
+            Assert.Null(exhausted.ProcessId);
+
+            // 之后的调用不拉起进程，按插件不可用失败、带着 Failed 状态
+            var refused = await EchoPluginHost.InvokeAsync(host, "echoes.create", """{"text":"x"}""");
+            Assert.Equal(PluginErrors.Unavailable, refused.Outcome.Error?.Code);
+            Assert.Equal(PluginMessages.ProcessUnavailable, refused.Outcome.Error?.MessageKey);
+            Assert.Equal("Failed", refused.Outcome.Error?.Details?["state"]);
+
+            // 改正绑定也一样：调用不把插件带起来，仍没有进程、次数不变，应用保持 Degraded
+            Directory.CreateDirectory(Path.Combine(root.FullName, "db"));
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "db", "uri"), "postgres://mounted/app");
+            Assert.Equal(PluginErrors.Unavailable, (await EchoPluginHost.InvokeAsync(host, "echoes.create", """{"text":"x"}""")).Outcome.Error?.Code);
+            var still = plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow();
+            Assert.Equal(LifecycleState.Failed, still.Status.State);
+            Assert.Null(still.ProcessId);
+            Assert.Equal(1, still.Restarts);
+            Assert.Equal(LifecycleState.Degraded, host.App.State);
+
+            // 卸载再加载：新的运行时，重启计数从零起，插件照常服务
+            Assert.True((await plugins.UnloadAsync(EchoPluginHost.PluginId, CancellationToken.None)).IsSuccess);
+            var reloaded = await plugins.LoadAsync(new PluginSource(bound.Directory, new PluginPermissions(["capability:kernel.pipeline", "config:XiHan:Echo", "binding:db"])), CancellationToken.None);
+            Assert.Equal(LifecycleState.Ready, reloaded.ValueOrThrow().State);
+            Assert.Equal(0, plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Restarts);
+            var served = await EchoPluginHost.InvokeAsync(host, "echoes.create", """{"text":"back"}""");
+            Assert.True(served.Outcome.IsSuccess, served.Outcome.ToString());
+            Assert.Equal(LifecycleState.Ready, host.App.State);
+
+            // 计数确实重置：再崩溃一次，重新加载后的这一次重启照常进行
+            Assert.True((await EchoPluginHost.InvokeAsync(host, "echoes.crash", "{}")).Outcome.IsFailure);
+            Assert.True(await EchoPluginHost.WaitUntilAsync(() => plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Status.State == LifecycleState.Failed, TimeSpan.FromSeconds(10)));
+            Assert.True(await RecoversAfterBackoffAsync(plugins, clock, TimeSpan.FromSeconds(60)));
+            Assert.Equal(1, plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Restarts);
+            Assert.True((await EchoPluginHost.InvokeAsync(host, "echoes.create", """{"text":"again"}""")).Outcome.IsSuccess);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Stop_TerminatesThePluginProcess()
     {
@@ -811,10 +884,24 @@ public sealed class OutOfProcessPluginHostTests
     /// </remarks>
     private static async Task<bool> RecoversAfterBackoffAsync(OutOfProcessPluginHost plugins, FakeTimeProvider clock, TimeSpan timeout)
     {
+        var retried = await RetriesAfterBackoffAsync(plugins, clock, timeout);
+
+        // 重试已经开始：时钟停住，握手时限不会被推过，按真实时间等这次重试的结果
+        return retried && await EchoPluginHost.WaitUntilAsync(() => plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Status.State == LifecycleState.Ready, timeout);
+    }
+
+    /// <summary>
+    /// 把宿主时钟按秒推进，直到退避结束、开始一次重启
+    /// </summary>
+    /// <remarks>
+    /// 只推进到重试开始为止，理由见 <see cref="RecoversAfterBackoffAsync"/>。返回是否在 <paramref name="timeout"/> 内开始了重启
+    /// </remarks>
+    private static Task<bool> RetriesAfterBackoffAsync(OutOfProcessPluginHost plugins, FakeTimeProvider clock, TimeSpan timeout)
+    {
         var restarts = plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Restarts;
 
         // 重启计数在退避结束后、拉起进程前递增：计数没变就还在退避里，只在这时推进时钟
-        var retried = await EchoPluginHost.WaitUntilAsync(() =>
+        return EchoPluginHost.WaitUntilAsync(() =>
         {
             if (plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Restarts == restarts)
             {
@@ -823,9 +910,6 @@ public sealed class OutOfProcessPluginHostTests
 
             return plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Restarts != restarts;
         }, timeout);
-
-        // 重试已经开始：时钟停住，握手时限不会被推过，按真实时间等这次重试的结果
-        return retried && await EchoPluginHost.WaitUntilAsync(() => plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Status.State == LifecycleState.Ready, timeout);
     }
 
     /// <summary>

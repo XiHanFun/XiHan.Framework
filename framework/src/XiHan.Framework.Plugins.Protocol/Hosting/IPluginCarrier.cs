@@ -47,7 +47,7 @@ internal interface IPluginCarrier
     void OnRestarted(int restarts);
 
     /// <summary>
-    /// 时间窗内的重试次数用完，插件保持 Failed
+    /// 时间窗内的重试次数用完，插件保持 Failed 直到卸载再加载
     /// </summary>
     /// <param name="limit">次数上限</param>
     /// <param name="window">时间窗</param>

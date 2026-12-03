@@ -513,7 +513,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// 取可服务的实例
     /// </summary>
     /// <remarks>
-    /// 没有在运行就按需启动（懒激活、停止后的首次调用）；退避中的重建不被绕过
+    /// 没有在运行就按需启动（懒激活、停止后的首次调用）；退避中的重建不被绕过，重建次数用完之后不再重建，直到卸载再加载（<c>lifecycle.md</c> §6）
     /// </remarks>
     private async Task<Result<WasmInstance>> AcquireAsync(CancellationToken cancellationToken)
     {
@@ -524,7 +524,8 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             return serving;
         }
 
-        if (_stopping || _lifecycle.IsRestartPending)
+        // 先读退避标志再读用完标志，与生命周期组件置标志的次序相反，不会两个都读成假
+        if (_stopping || _lifecycle.IsRestartPending || _lifecycle.IsRestartLimitReached)
         {
             return _lifecycle.Unavailable();
         }
@@ -567,6 +568,12 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             if (IsServing)
             {
                 return Result.Success();
+            }
+
+            // 拿到锁后再判一次用完：排在锁上的调用可能在次数用完之前就过了 AcquireAsync 的判断，这时不能再重建实例
+            if (_lifecycle.IsRestartLimitReached)
+            {
+                return _lifecycle.Unavailable();
             }
 
             if (_instance is null)

@@ -11,7 +11,7 @@ namespace XiHan.Framework.Plugins.Protocol.Hosting;
 /// 一个插件在宿主一侧的生命周期：当前状态与错误，以及失败之后的退避重启
 /// </summary>
 /// <remarks>
-/// 进程外与 Wasm 运行时各持有一个（<c>spec/plugin/lifecycle.md</c> §1、§6，ADR-0260）。状态转移由运行时裁决后经 <see cref="Enter"/> 记下；重启的节奏在这里：1 秒起翻倍、上限 60 秒，时间窗内超过次数上限后保持 Failed。「重新起来」做什么由载体经 <see cref="IPluginCarrier"/> 给出，载体自己的串行化（生命周期锁、调用锁）不在这里
+/// 进程外与 Wasm 运行时各持有一个（<c>spec/plugin/lifecycle.md</c> §1、§6，ADR-0260）。状态转移由运行时裁决后经 <see cref="Enter"/> 记下；重启的节奏在这里：1 秒起翻倍、上限 60 秒，时间窗内超过次数上限后保持 Failed，调用也不再把插件带起来，直到卸载再加载。「重新起来」做什么由载体经 <see cref="IPluginCarrier"/> 给出，载体自己的串行化（生命周期锁、调用锁）不在这里
 /// </remarks>
 internal sealed class PluginLifecycle
 {
@@ -82,6 +82,14 @@ internal sealed class PluginLifecycle
     /// 有重启在退避中
     /// </summary>
     private volatile bool _restartPending;
+
+    /// <summary>
+    /// 时间窗内的重启次数已用完
+    /// </summary>
+    /// <remarks>
+    /// 一经置上不再清除：插件保持 Failed，直到被卸载再加载（新的运行时带着新的生命周期）
+    /// </remarks>
+    private volatile bool _restartLimitReached;
 
     /// <summary>
     /// 创建生命周期，初始状态为 Declared
@@ -161,6 +169,14 @@ internal sealed class PluginLifecycle
     public bool IsRestartPending => _restartPending;
 
     /// <summary>
+    /// 时间窗内的重启次数已用完
+    /// </summary>
+    /// <remarks>
+    /// 之后的调用直接按不可用失败，不按需启动插件，直到卸载再加载（<c>lifecycle.md</c> §6）。载体先读 <see cref="IsRestartPending"/> 再读它：用完时先置上它再放开退避标志，按这个次序读不会两个都读成假
+    /// </remarks>
+    public bool IsRestartLimitReached => _restartLimitReached;
+
+    /// <summary>
     /// 进入某状态
     /// </summary>
     /// <param name="state">进入的状态</param>
@@ -201,11 +217,11 @@ internal sealed class PluginLifecycle
     /// 启动阶段失败后在后台按退避重试
     /// </summary>
     /// <remarks>
-    /// 载体已停止或已有重启在退避中时什么都不做
+    /// 载体已停止、已有重启在退避中或次数已用完时什么都不做
     /// </remarks>
     public void ScheduleRestart()
     {
-        if (_carrier.IsStopped || _restartPending)
+        if (_carrier.IsStopped || _restartPending || _restartLimitReached)
         {
             return;
         }
@@ -239,7 +255,9 @@ internal sealed class PluginLifecycle
 
             if (attempt >= _restartLimit)
             {
-                // 次数用完：放开退避标志，之后的调用可以按需再试一次启动，后台不再重试
+                // 次数用完：插件保持 Failed，后台不再重试，之后的调用也不按需启动，直到卸载再加载（lifecycle.md §6）
+                // 先置上用完标志再放开退避标志：调用路径先读退避标志、再读用完标志，中间不会出现两个都是假的空档
+                _restartLimitReached = true;
                 _restartPending = false;
                 _carrier.OnRestartLimitReached(_restartLimit, _restartWindow);
                 return;

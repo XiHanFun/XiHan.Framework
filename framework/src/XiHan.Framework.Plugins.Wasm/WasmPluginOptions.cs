@@ -139,7 +139,7 @@ public sealed record WasmPluginOptions
     } = 3;
 
     /// <summary>
-    /// <see cref="RestartWindow"/> 内最多自动重建多少次，之后保持 Failed
+    /// <see cref="RestartWindow"/> 内最多自动重建多少次，之后保持 Failed 直到卸载再加载
     /// </summary>
     /// <remarks>
     /// 默认 5

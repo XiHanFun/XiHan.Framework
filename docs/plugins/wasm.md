@@ -286,7 +286,7 @@ CPU 按 epoch 中断强制截止：操作与事件用调用上下文的剩余时
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002`，实例不变 |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入重启次数；运行期加载的失败照样返回给调用方（ADR-0337） |
 | 退避期间 | 调用与投递 `PLUGINS_UNAVAILABLE_001`，不绕过退避提前重建；改正配置之后在下一次退避结束时恢复 |
-| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台停止重试；之后的调用会按需再试一次启动，失败即返回那次的错误 |
+| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台不再重试；之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`、不再重建实例，直到卸载再加载 |
 | 发现时清单不合法、权限未授予或未映射、模块文件不存在 | 不实例化，插件以 `Failed` 登记，不重试 |
 
 懒激活（只写 `onOperation:` / `onEvent:`）的插件在握手后丢弃实例，首次调用时再实例化，那次失败由下一次调用再试。`WasmPluginHost.FindStatus(清单 ID)` 返回 `Maybe<WasmPluginStatus>`（未加载时无值）：状态、ABI 版本、协议版本、重建次数、是否懒激活。宿主为每次调用插件的操作与每次事件投递记一条 Span `xihan.plugin.invoke`（标签 `xihan.plugin.id`），见[日志与可观测性](/common/observability#内核发出什么)。

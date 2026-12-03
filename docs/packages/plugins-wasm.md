@@ -83,7 +83,7 @@ Windows 上宿主可执行项目要关闭 CET 兼容，原因见 [Wasm 插件](/
 | `MiddlewareTimeoutMilliseconds` | 正数 | 100 | 中间件钩子每次调用的时限 |
 | `HealthIntervalSeconds` | 正数 | 10 | 健康轮询间隔 |
 | `HealthFailures` | 正整数 | 3 | 连续多少次健康探测失败视为实例失效 |
-| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重建多少次；用完后后台停止重试，之后的调用按需再试一次启动 |
+| `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重建多少次；用完后插件停在 `Failed`，后台不再重试，调用也不再重建实例，直到卸载再加载 |
 | `RestartWindowSeconds` | 正数 | 600 | 统计重建次数的时间窗 |
 | `WorkDirectory` | 字符串 | 临时目录下的 `xihan-plugins-wasm-<用户名>` | 插件工作目录的根，每个插件一个子目录（Unix 上 0700），经 `Configure` 交给插件；缺省的根在 Unix 上必须是本用户私有的真实目录，否则启动插件失败（ADR-0207） |
 
@@ -174,7 +174,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 | 陷阱、导出返回 `0` | 插件 `Failed`（`PLUGINS_UNEXPECTED_002`，细节 `trap` 只写陷阱种类或异常类型，陷阱原文进日志），按 1 秒起翻倍、上限 60 秒退避重建实例 |
 | 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入 `RestartLimit`，运行期加载的失败照样返回给调用方；退避期间的调用与投递是 `PLUGINS_UNAVAILABLE_001`（ADR-0337） |
-| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台停止重试；之后的调用会按需再试一次启动，失败即返回那次的错误 |
+| 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台不再重试；之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`、不再重建实例，直到卸载再加载 |
 | 导出的响应不是合法的 JSON 消息（严格的 UTF-8，非法字节序列也算），或整条没过 JSON 文本的共同检查（孤立代理项的转义、任何一层的重复成员、超过 64 层，未知字段里的也算，ADR-0345） | 调用以 `PLUGINS_UNEXPECTED_001` 失败（`reason` 为 `the response is not a valid JSON message`），实例按崩溃重建；中间件钩子的响应同此，失败即关闭 |
 | 成功应答的 `payload` 不为空却过不了 JSON 文本的共同检查 | 调用以 `PLUGINS_UNEXPECTED_001` 失败（`reason` 为 `the response payload is not valid JSON text at '<路径>'`），载荷不交给调用方；实例不重建、仍是 `Ready`（ADR-0315）。`payload` 为空表示没有响应体，不做这道检查（ADR-0318） |
 | 导入 `invoke`、`publish` 的请求不是合法的 JSON 消息 | 以 `PLUGINS_VALIDATION_005`（`plugins.module.invalid`）应答，回调不陷阱，实例不变 |
@@ -223,7 +223,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 
 ### 健康详情里插件一直是 `Failed`，`Restarts` 停着不动
 
-窗口内的重建次数用完了，后台停止重试。看日志里最后一次失败的原因，改正后下一次调用会按需再试一次启动；也可以 `UnloadAsync` 再 `LoadAsync`。
+窗口内的重建次数用完了：后台不再重试，调用得到 `PLUGINS_UNAVAILABLE_001`，也不再重建实例。看日志里最后一次失败的原因，改正后 `UnloadAsync` 再 `LoadAsync`，重新加载的插件从零开始计重建次数。
 
 ## 延伸阅读
 

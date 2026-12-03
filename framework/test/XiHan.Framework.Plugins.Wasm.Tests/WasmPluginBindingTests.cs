@@ -241,6 +241,45 @@ public sealed class WasmPluginBindingTests : IDisposable
         Assert.Equal(2, plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow().Restarts);
     }
 
+    [Fact]
+    public async Task Binding_FixedAfterTheRestartLimitIsReached_IsNotPickedUpByACall_UntilThePluginIsReloaded()
+    {
+        // 重建次数用完之后插件停在 Failed，直到卸载再加载（lifecycle.md §6、wasm.md §5，ADR-0382）：之后的调用是不可用、不按需重建，改正绑定也一样；
+        // 修之前次数用完只停掉后台重试，之后每次调用都按需重建一次
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var logs = new LogCapture();
+        using var plugin = WatPlugin.ExpectingBinding("db", "connection:relational", "fixed-db-2b7d");
+        await using var host = await StartAsync(plugin, ["binding:db"], clock, logs, ("XiHan:Plugins:Wasm:RestartLimit", "1"), ("XiHan:Bindings:db:value", WithLoneSurrogates("s3<high>cret")));
+        var plugins = EchoWasmPluginHost.PluginHost(host);
+
+        // 推过退避：唯一的一次重建同样配置失败，次数用完
+        Assert.True(await RetriesAfterBackoffAsync(plugins, clock, TimeSpan.FromSeconds(10)), "The rebuild must start after the backoff.");
+        Assert.True(await EchoWasmPluginHost.WaitUntilAsync(() => logs.Entries.Any(static e => e.Message.Contains("reached the restart limit", StringComparison.Ordinal)), TimeSpan.FromSeconds(10)), "The failed rebuild must use up the restarts.");
+        var exhausted = plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow();
+        AssertLoneSurrogateRejected(exhausted.Status.Error, exhausted.Status.State);
+        Assert.Equal(1, exhausted.Restarts);
+
+        // 之后的调用不重建实例，按插件不可用失败、带着 Failed 状态
+        var refused = await EchoWasmPluginHost.InvokeAsync(host, WatPlugin.Operation, "{}");
+        Assert.Equal(PluginErrors.Unavailable, refused.Outcome.Error?.Code);
+        Assert.Equal("Failed", refused.Outcome.Error?.Details?["state"]);
+
+        // 改正绑定也一样：调用不把插件带起来，次数不变
+        host.Configuration["XiHan:Bindings:db:value"] = "fixed-db-2b7d";
+        Assert.Equal(PluginErrors.Unavailable, (await EchoWasmPluginHost.InvokeAsync(host, WatPlugin.Operation, "{}")).Outcome.Error?.Code);
+        var still = plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow();
+        Assert.Equal(LifecycleState.Failed, still.Status.State);
+        Assert.Equal(1, still.Restarts);
+
+        // 卸载再加载：新的运行时，重建计数从零起，调用又到得了插件
+        var pluginHost = host.Services.GetRequiredService<IPluginHost>();
+        Assert.True((await pluginHost.UnloadAsync(WatPlugin.PluginId, CancellationToken.None)).IsSuccess);
+        var reloaded = await pluginHost.LoadAsync(new PluginSource(plugin.Directory, new PluginPermissions(["binding:db"])), CancellationToken.None);
+        Assert.Equal(LifecycleState.Ready, reloaded.ValueOrThrow().State);
+        Assert.Equal(0, plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow().Restarts);
+        Assert.NotEqual(PluginErrors.Unavailable, (await EchoWasmPluginHost.InvokeAsync(host, WatPlugin.Operation, "{}")).Outcome.Error?.Code);
+    }
+
     /// <summary>
     /// 配置来源的绑定：给的是属性时另配一个主值
     /// </summary>
