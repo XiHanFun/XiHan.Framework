@@ -10,7 +10,7 @@ namespace XiHan.Framework.Configuration.Nacos.Tests;
 /// 回放 <c>remote-documents.json</c>：远程配置文档的展平与 Nacos 的内容版本
 /// </summary>
 /// <remarks>
-/// <c>configuration/remote-documents.json</c>（RFC-0014「远程配置」与「Nacos Provider」的「文档格式」，ADR-0277、ADR-0286）。展平经内部的 <see cref="NacosDocumentParser"/> 回放；版本的算法在客户端里是私有的，经 <see cref="NacosConfigurationClient"/> 取一份不带 <c>Content-MD5</c> 头的响应走到它（HTTP 桩，不连真实的 Nacos），再拿这个版本去监听，桩按 Nacos 的约定逐字比较
+/// <c>configuration/remote-documents.json</c>（RFC-0014「远程配置」与「Nacos Provider」的「文档格式」，ADR-0277、ADR-0286）。展平经内部的 <see cref="NacosDocumentParser"/> 回放；版本的算法在客户端里是私有的，经 <see cref="NacosConfigurationClient"/> 取一份不给 MD5 的应答走到它（v1 不带 <c>Content-MD5</c> 头、v3 的 <c>md5</c> 为空；HTTP 桩，不连真实的 Nacos），再拿这个版本取值：v1 去监听，桩按 Nacos 的约定逐字比较，v3 再取一次比较
 /// </remarks>
 public sealed class RemoteDocumentVectorTests
 {
@@ -57,43 +57,44 @@ public sealed class RemoteDocumentVectorTests
     public async Task Client_FetchesEveryDocument_WithTheMd5OfItsContentAsTheVersion()
     {
         var failures = new List<string>();
-        foreach (var vector in _vectors.Cases)
+        foreach (var (vector, api) in _vectors.Cases.SelectMany(static vector => new[] { (vector, NacosApiVersion.V1), (vector, NacosApiVersion.V3) }))
         {
-            // 响应不带 Content-MD5 头：版本由客户端按内容自己算。桩存的 MD5 取向量的版本，监听时逐字比较
-            using var handler = new NacosStubHandler { Content = vector.Content, ContentMd5 = vector.Version, SendContentMd5Header = false };
+            // 应答不给 MD5（v1 不带 Content-MD5 头，v3 的 md5 为空）：版本由客户端按内容自己算。桩存的 MD5 取向量的版本，v1 监听时逐字比较
+            using var handler = new NacosStubHandler { Api = api, Content = vector.Content, ContentMd5 = vector.Version, SendContentMd5Header = false };
             using var http = new HttpClient(handler, disposeHandler: false);
             using var client = new NacosConfigurationClient(Options(vector.Format), http, TimeProvider.System);
 
             var fetched = await client.FetchAsync(Namespace, null, CancellationToken.None);
             if (!fetched.TryGetValue(out var found) || !found.TryGetValue(out var document))
             {
-                failures.Add($"{vector.Name}: the fetch returned '{fetched}' instead of a document");
+                failures.Add($"{vector.Name} ({api}): the fetch returned '{fetched}' instead of a document");
                 continue;
             }
 
             if (document.Version != vector.Version)
             {
-                failures.Add($"{vector.Name}: the version is '{document.Version}', the vector has '{vector.Version}'");
+                failures.Add($"{vector.Name} ({api}): the version is '{document.Version}', the vector has '{vector.Version}'");
             }
 
             var actual = Describe(document.Values);
             var expected = Describe(vector.Values);
             if (actual != expected)
             {
-                failures.Add($"{vector.Name}: the document has [{actual}], the vector has [{expected}]");
+                failures.Add($"{vector.Name} ({api}): the document has [{actual}], the vector has [{expected}]");
             }
 
             // 键不区分大小写
             if (vector.Values.Keys.Any(key => !document.Values.ContainsKey(key.ToUpperInvariant()) || !document.Values.ContainsKey(key.ToLowerInvariant())))
             {
-                failures.Add($"{vector.Name}: the keys of the document are case-sensitive");
+                failures.Add($"{vector.Name} ({api}): the keys of the document are case-sensitive");
             }
 
-            // 以这个版本监听：服务端认出没有变化，客户端不再取整份文档
+            // 以这个版本取值：v1 监听时服务端认出没有变化，客户端不再取整份文档；v3 取一次，自己算的版本与上次相同
             var unchanged = await client.FetchAsync(Namespace, document.Version, CancellationToken.None);
-            if (!unchanged.TryGetValue(out var again) || again.HasValue || handler.Fetches != 1 || !handler.ListenedMd5.SequenceEqual([vector.Version]))
+            var listened = api == NacosApiVersion.V1 ? new[] { vector.Version } : [];
+            if (!unchanged.TryGetValue(out var again) || again.HasValue || handler.Fetches != (api == NacosApiVersion.V1 ? 1 : 2) || !handler.ListenedMd5.SequenceEqual(listened))
             {
-                failures.Add($"{vector.Name}: listening with the version returned '{unchanged}' after {handler.Fetches} fetch(es), having reported [{string.Join(", ", handler.ListenedMd5)}]");
+                failures.Add($"{vector.Name} ({api}): fetching with the version returned '{unchanged}' after {handler.Fetches} fetch(es), having reported [{string.Join(", ", handler.ListenedMd5)}]");
             }
         }
 
@@ -105,17 +106,17 @@ public sealed class RemoteDocumentVectorTests
     {
         Assert.NotEmpty(_vectors.Invalid);
         var failures = new List<string>();
-        foreach (var vector in _vectors.Invalid)
+        foreach (var (vector, api) in _vectors.Invalid.SelectMany(static vector => new[] { (vector, NacosApiVersion.V1), (vector, NacosApiVersion.V3) }))
         {
             Assert.Throws<FormatException>(() => NacosDocumentParser.Parse(vector.Content, Enum.Parse<NacosConfigFormat>(vector.Format)));
 
-            using var handler = new NacosStubHandler { Content = vector.Content };
+            using var handler = new NacosStubHandler { Api = api, Content = vector.Content };
             using var http = new HttpClient(handler, disposeHandler: false);
             using var client = new NacosConfigurationClient(Options(vector.Format), http, TimeProvider.System);
             var fetched = await client.FetchAsync(Namespace, null, CancellationToken.None);
             if (fetched.Error?.Code != _vectors.Code)
             {
-                failures.Add($"{vector.Name}: the fetch returned '{fetched}', the vector has '{_vectors.Code}'");
+                failures.Add($"{vector.Name} ({api}): the fetch returned '{fetched}', the vector has '{_vectors.Code}'");
             }
         }
 

@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **新增** `Configuration.Nacos` 支持 Nacos 3.x：缺省按地址自动选 v1 或 v3 接口，也可用 `ApiVersion` 写死；连 3.x 时配置变化按 `PollInterval` 轮询感知
 - **调整** `xihan pack` 生成的依赖服务镜像升到最新：PostgreSQL `19-alpine`（数据卷改挂 `/var/lib/postgresql`）、Redis `8-alpine`、RustFS `1.0.7`、Kafka `4.4.0`、Nacos `v2.5.5`；PostgreSQL 数据卷里已有数据的，先用旧编排 `pg_dumpall` 导出，删卷后用新编排起库再导入
 
 ## v5.0.0（2026-12-01）

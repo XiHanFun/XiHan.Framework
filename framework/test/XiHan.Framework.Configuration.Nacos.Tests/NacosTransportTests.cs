@@ -14,17 +14,19 @@ namespace XiHan.Framework.Configuration.Nacos.Tests;
 /// </remarks>
 public sealed class NacosTransportTests
 {
-    [Fact]
-    public async Task Token_TravelsInTheAuthorizationHeader_NotTheQueryString()
+    [Theory]
+    [InlineData(NacosApiVersion.V1)]
+    [InlineData(NacosApiVersion.V3)]
+    public async Task Token_TravelsInTheAuthorizationHeader_NotTheQueryString(NacosApiVersion api)
     {
-        using var handler = new NacosStubHandler { Content = """{"Greeting":"hello"}""", ContentMd5 = "c2d231ffe3913f930fc713f76c0bfbf1", SendContentMd5Header = true };
+        using var handler = new NacosStubHandler { Api = api, Content = """{"Greeting":"hello"}""", ContentMd5 = "c2d231ffe3913f930fc713f76c0bfbf1", SendContentMd5Header = true };
         using var http = new HttpClient(handler, disposeHandler: false);
         using var client = new NacosConfigurationClient(new NacosOptions { ServerAddresses = ["https://nacos.test:8848"], UserName = "nacos", Password = "secret" }, http, TimeProvider.System);
 
         var document = (await client.FetchAsync("orders", null, CancellationToken.None)).ValueOrThrow().ValueOrThrow();
         Assert.False((await client.FetchAsync("orders", document.Version, CancellationToken.None)).ValueOrThrow().HasValue);
 
-        // 取配置与监听都带 Bearer 头，查询串里没有令牌
+        // 取配置与监听（v3 是第二次取配置）都带 Bearer 头，查询串里没有令牌
         Assert.Equal(2, handler.Credentials.Count);
         Assert.All(handler.Credentials, static sent =>
         {
@@ -58,10 +60,12 @@ public sealed class NacosTransportTests
         using var anonymous = new NacosConfigurationClient(new NacosOptions { ServerAddresses = [address] }, http, TimeProvider.System);
     }
 
-    [Fact]
-    public async Task FailureReason_CarriesTheStatus_ButNotTheResponseBody()
+    [Theory]
+    [InlineData(NacosApiVersion.V1)]
+    [InlineData(NacosApiVersion.V3)]
+    public async Task FailureReason_CarriesTheStatus_ButNotTheResponseBody(NacosApiVersion api)
     {
-        using var handler = new NacosStubHandler { FailFetch = (HttpStatusCode.Forbidden, "user nacos has no permission on dataId orders, token=leaked") };
+        using var handler = new NacosStubHandler { Api = api, FailFetch = (HttpStatusCode.Forbidden, "user nacos has no permission on dataId orders, token=leaked") };
         using var http = new HttpClient(handler, disposeHandler: false);
         using var client = new NacosConfigurationClient(new NacosOptions { ServerAddresses = ["https://nacos.test:8848"] }, http, TimeProvider.System);
 

@@ -12,7 +12,7 @@ namespace XiHan.Framework.Configuration.Nacos;
 /// Nacos Provider 的选项
 /// </summary>
 /// <remarks>
-/// 配置节 <c>XiHan:Configuration:Nacos</c>：<c>ServerAddresses</c>（逗号或分号分隔；绑定 <c>nacos</c> 的主值优先）、<c>Group</c>、<c>Tenant</c>（Nacos 命名空间 ID）、<c>UserName</c> / <c>Password</c>（绑定的属性 <c>username</c> / <c>password</c> 优先）、<c>Format</c>、<c>LongPollTimeoutSeconds</c>、<c>RequestTimeoutSeconds</c>
+/// 配置节 <c>XiHan:Configuration:Nacos</c>：<c>ServerAddresses</c>（逗号或分号分隔；绑定 <c>nacos</c> 的主值优先）、<c>Group</c>、<c>Tenant</c>（Nacos 命名空间 ID）、<c>UserName</c> / <c>Password</c>（绑定的属性 <c>username</c> / <c>password</c> 优先）、<c>Format</c>、<c>ApiVersion</c>、<c>LongPollTimeoutSeconds</c>、<c>RequestTimeoutSeconds</c>
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed record NacosOptions
@@ -107,10 +107,22 @@ public sealed record NacosOptions
     public NacosConfigFormat Format { get; init; } = NacosConfigFormat.Json;
 
     /// <summary>
+    /// 调用的 Nacos HTTP 接口版本
+    /// </summary>
+    /// <remarks>
+    /// 默认 <see cref="NacosApiVersion.Auto"/>：逐个地址探测，Nacos 2.x 走 v1、3.x 走 v3（ADR-0374）
+    /// </remarks>
+    public NacosApiVersion ApiVersion
+    {
+        get => field;
+        init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "The Nacos API version is not defined.");
+    }
+
+    /// <summary>
     /// 长轮询窗口
     /// </summary>
     /// <remarks>
-    /// 默认 30 秒
+    /// 默认 30 秒。只用于 v1 的监听接口；v3 没有 HTTP 的监听接口，带已知版本取值不阻塞
     /// </remarks>
     public TimeSpan LongPollTimeout
     {
@@ -134,7 +146,7 @@ public sealed record NacosOptions
     /// 从配置与绑定读取（RFC-0016「资源绑定与配置节」）
     /// </summary>
     /// <remarks>
-    /// 地址：绑定 <c>nacos</c> 的主值优先于 <c>ServerAddresses</c>；用户名与密码：绑定的属性 <c>username</c> / <c>password</c> 各自优先于 <c>UserName</c> / <c>Password</c>。空白的主值与属性不算给出。<c>Format</c>、<c>LongPollTimeoutSeconds</c>、<c>RequestTimeoutSeconds</c> 与 <c>AllowInsecureHttp</c> 写了值（含空串）就必须合法，不合法抛出 <see cref="ArgumentException"/>
+    /// 地址：绑定 <c>nacos</c> 的主值优先于 <c>ServerAddresses</c>；用户名与密码：绑定的属性 <c>username</c> / <c>password</c> 各自优先于 <c>UserName</c> / <c>Password</c>。空白的主值与属性不算给出。<c>Format</c>、<c>ApiVersion</c>、<c>LongPollTimeoutSeconds</c>、<c>RequestTimeoutSeconds</c> 与 <c>AllowInsecureHttp</c> 写了值（含空串）就必须合法，不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
     public static NacosOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding = default)
     {
@@ -161,6 +173,11 @@ public sealed record NacosOptions
         if (ConfigurationValues.ReadEnum<NacosConfigFormat>(section, "Format") is { } format)
         {
             options = options with { Format = format };
+        }
+
+        if (ConfigurationValues.ReadEnum<NacosApiVersion>(section, "ApiVersion") is { } apiVersion)
+        {
+            options = options with { ApiVersion = apiVersion };
         }
 
         if (ConfigurationValues.ReadSeconds(section, "LongPollTimeoutSeconds") is { } longPoll)
@@ -214,6 +231,7 @@ public sealed record NacosOptions
             .Append(", UserName = ").Append(Redaction.Redact(UserName))
             .Append(", Password = ").Append(Redaction.Redact(Password))
             .Append(", Format = ").Append(Format)
+            .Append(", ApiVersion = ").Append(ApiVersion)
             .Append(", LongPollTimeout = ").Append(LongPollTimeout)
             .Append(", RequestTimeout = ").Append(RequestTimeout)
             .Append(", AllowInsecureHttp = ").Append(AllowInsecureHttp);

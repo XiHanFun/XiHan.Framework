@@ -55,6 +55,7 @@ public sealed class NacosConfigurationTests
             ("XiHan:Configuration:Nacos:UserName", "nacos"),
             ("XiHan:Configuration:Nacos:Password", "secret"),
             ("XiHan:Configuration:Nacos:Format", "properties"),
+            ("XiHan:Configuration:Nacos:ApiVersion", "v3"),
             ("XiHan:Configuration:Nacos:LongPollTimeoutSeconds", "5"),
             ("XiHan:Configuration:Nacos:RequestTimeoutSeconds", "2.5")), binding);
         // 两者都给时取绑定的地址；绑定没给凭据属性，用户名、密码等其余键照读配置节
@@ -62,6 +63,8 @@ public sealed class NacosConfigurationTests
         Assert.Equal(["http://a:8848", "http://b:8848", "http://c:8848"], NacosOptions.FromConfiguration(Build(("XiHan:Configuration:Nacos:ServerAddresses", "http://a:8848, http://b:8848;http://c:8848"))).ServerAddresses);
         Assert.Equal(("orders", "dev", "nacos", "secret"), (configured.Group, configured.Tenant, configured.UserName, configured.Password));
         Assert.Equal(NacosConfigFormat.Properties, configured.Format);
+        Assert.Equal(NacosApiVersion.V3, configured.ApiVersion);
+        Assert.Equal(NacosApiVersion.Auto, bound.ApiVersion);
         Assert.Equal(TimeSpan.FromSeconds(5), configured.LongPollTimeout);
         Assert.Equal(TimeSpan.FromSeconds(2.5), configured.RequestTimeout);
 
@@ -69,13 +72,14 @@ public sealed class NacosConfigurationTests
         Assert.Throws<ArgumentException>(static () => NacosOptions.FromConfiguration(Build(("XiHan:Configuration:Nacos:ServerAddresses", "nacos:8848"))));
         Assert.Throws<ArgumentException>(static () => NacosOptions.FromConfiguration(Build(("XiHan:Configuration:Nacos:ServerAddresses", "http://a:8848"), ("XiHan:Configuration:Nacos:Format", "yaml"))));
         // 数字枚举、装不进 TimeSpan 的秒数与空串都带着配置键拒绝（ADR-0255）：空串原先当作没写
-        foreach (var (key, value) in new[] { ("Format", "1"), ("Format", ""), ("LongPollTimeoutSeconds", "Infinity"), ("RequestTimeoutSeconds", "0"), ("RequestTimeoutSeconds", " "), ("AllowInsecureHttp", "yes"), ("AllowInsecureHttp", "") })
+        foreach (var (key, value) in new[] { ("Format", "1"), ("Format", ""), ("ApiVersion", "3"), ("ApiVersion", "v2"), ("ApiVersion", ""), ("LongPollTimeoutSeconds", "Infinity"), ("RequestTimeoutSeconds", "0"), ("RequestTimeoutSeconds", " "), ("AllowInsecureHttp", "yes"), ("AllowInsecureHttp", "") })
         {
             var thrown = Assert.Throws<ArgumentException>(() => NacosOptions.FromConfiguration(Build(("XiHan:Configuration:Nacos:ServerAddresses", "http://a:8848"), ($"XiHan:Configuration:Nacos:{key}", value))));
             Assert.Contains($"'XiHan:Configuration:Nacos:{key}' must be ", thrown.Message, StringComparison.Ordinal);
         }
 
         Assert.Throws<ArgumentException>(static () => new NacosOptions { ServerAddresses = [] });
+        Assert.Throws<ArgumentOutOfRangeException>(static () => new NacosOptions { ServerAddresses = ["http://a:8848"], ApiVersion = (NacosApiVersion)2 });
     }
 
     [Fact]
@@ -195,15 +199,17 @@ public sealed class NacosConfigurationTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Fetch_VersionIsTheContentMd5_SoListeningRecognisesIt(bool header)
+    [InlineData(true, NacosApiVersion.V1)]
+    [InlineData(false, NacosApiVersion.V1)]
+    [InlineData(true, NacosApiVersion.V3)]
+    [InlineData(false, NacosApiVersion.V3)]
+    public async Task Fetch_VersionIsTheContentMd5_SoListeningRecognisesIt(bool header, NacosApiVersion api)
     {
         // Nacos 按 UTF-8 计算内容 MD5，监听时拿报来的值逐字比较；期望值由独立工具算出，含非 ASCII 字符以覆盖编码
         const string Document = """{"Greeting":"你好"}""";
         const string DocumentMd5 = "f54abb65c17e7fa3db719d8636acdc25";
-        // 有响应头是 Nacos 的常态（HttpClient 把它归入内容头），没有时（如经过去掉它的代理）客户端自己算
-        using var handler = new NacosStubHandler { Content = Document, ContentMd5 = DocumentMd5, SendContentMd5Header = header };
+        // 服务端给出 MD5 是常态（v1 的 Content-MD5 头由 HttpClient 归入内容头，v3 的 data.md5），没有时（如经过去掉头的代理）客户端自己算
+        using var handler = new NacosStubHandler { Api = api, Content = Document, ContentMd5 = DocumentMd5, SendContentMd5Header = header };
         using var http = new HttpClient(handler, disposeHandler: false);
         using var client = new NacosConfigurationClient(new NacosOptions { ServerAddresses = ["http://nacos.test:8848"] }, http, TimeProvider.System);
 
@@ -211,11 +217,11 @@ public sealed class NacosConfigurationTests
         Assert.Equal(DocumentMd5, document.Version);
         Assert.Equal("你好", document.Values["Greeting"]);
 
-        // 以这个版本监听：服务端认出未变化，返回无值，不再取整份文档
+        // 以这个版本取值：v1 监听时服务端认出未变化、不再取整份文档；v3 没有监听接口，取一次比较 MD5
         var unchanged = await client.FetchAsync("orders", document.Version, CancellationToken.None);
         Assert.False(unchanged.ValueOrThrow().HasValue);
-        Assert.Equal(DocumentMd5, Assert.Single(handler.ListenedMd5));
-        Assert.Equal(1, handler.Fetches);
+        Assert.Equal(api == NacosApiVersion.V1 ? new[] { DocumentMd5 } : [], handler.ListenedMd5);
+        Assert.Equal(api == NacosApiVersion.V1 ? 1 : 2, handler.Fetches);
     }
 
     [Fact]
@@ -232,15 +238,18 @@ public sealed class NacosConfigurationTests
     }
 
     [Theory]
-    [InlineData("http://nacos.test:8848", "/nacos")]
-    [InlineData("http://nacos.test:8848/", "/nacos")]
-    [InlineData("http://nacos.test:8848/nacos", "/nacos")]
-    [InlineData("http://nacos.test:8848/config", "/config")]
-    [InlineData("http://gateway.test/config-center/nacos/", "/config-center/nacos")]
-    public async Task Requests_GoUnderTheContextPathOfTheAddress(string address, string contextPath)
+    [InlineData("http://nacos.test:8848", "/nacos", NacosApiVersion.V1)]
+    [InlineData("http://nacos.test:8848/", "/nacos", NacosApiVersion.V1)]
+    [InlineData("http://nacos.test:8848/nacos", "/nacos", NacosApiVersion.V1)]
+    [InlineData("http://nacos.test:8848/config", "/config", NacosApiVersion.V1)]
+    [InlineData("http://gateway.test/config-center/nacos/", "/config-center/nacos", NacosApiVersion.V1)]
+    [InlineData("http://nacos.test:8848", "/nacos", NacosApiVersion.V3)]
+    [InlineData("http://nacos.test:8848/config", "/config", NacosApiVersion.V3)]
+    [InlineData("http://gateway.test/config-center/nacos/", "/config-center/nacos", NacosApiVersion.V3)]
+    public async Task Requests_GoUnderTheContextPathOfTheAddress(string address, string contextPath, NacosApiVersion api)
     {
-        // 地址的路径是上下文路径（Nacos 改过 contextPath，或经网关挂在前缀下），没有路径时用缺省的 /nacos；登录、取配置、监听都接在它后面
-        using var handler = new NacosStubHandler { ContextPath = contextPath, Content = """{"Greeting":"hello"}""", ContentMd5 = "c2d231ffe3913f930fc713f76c0bfbf1", SendContentMd5Header = true };
+        // 地址的路径是上下文路径（Nacos 改过 contextPath，或经网关挂在前缀下），没有路径时用缺省的 /nacos；探测、登录、取配置、监听都接在它后面
+        using var handler = new NacosStubHandler { Api = api, ContextPath = contextPath, Content = """{"Greeting":"hello"}""", ContentMd5 = "c2d231ffe3913f930fc713f76c0bfbf1", SendContentMd5Header = true };
         using var http = new HttpClient(handler, disposeHandler: false);
         // 替身地址是 http：带凭据时要显式允许（ADR-0220）
         using var client = new NacosConfigurationClient(new NacosOptions { ServerAddresses = [address], UserName = "nacos", Password = "secret", AllowInsecureHttp = true }, http, TimeProvider.System);
@@ -249,8 +258,12 @@ public sealed class NacosConfigurationTests
         Assert.Equal("hello", document.Values["Greeting"]);
         Assert.False((await client.FetchAsync("orders", document.Version, CancellationToken.None)).ValueOrThrow().HasValue);
 
+        // 先不带凭据探测版本（只一次），再按探出的版本登录与取值：2.x 是 v1 的取配置与长轮询监听，3.x 是两次 v3 的取配置
+        var probe = (HttpMethod.Get, contextPath + "/v3/admin/core/state/liveness");
         Assert.Equal(
-            new (HttpMethod Method, string Path)[] { (HttpMethod.Post, contextPath + "/v1/auth/login"), (HttpMethod.Get, contextPath + "/v1/cs/configs"), (HttpMethod.Post, contextPath + "/v1/cs/configs/listener") },
+            api == NacosApiVersion.V1
+                ? new (HttpMethod Method, string Path)[] { probe, (HttpMethod.Post, contextPath + "/v1/auth/login"), (HttpMethod.Get, contextPath + "/v1/cs/configs"), (HttpMethod.Post, contextPath + "/v1/cs/configs/listener") }
+                : [probe, (HttpMethod.Post, contextPath + "/v3/auth/user/login"), (HttpMethod.Get, contextPath + "/v3/client/cs/config"), (HttpMethod.Get, contextPath + "/v3/client/cs/config")],
             handler.Requests.ToArray());
     }
 
@@ -301,7 +314,12 @@ public sealed class NacosConfigurationTests
     public async Task Feature_RegistersClient_AsRemoteConfiguration()
     {
         var url = NacosTestServer.RequireServiceUrl();
-        await using var host = await TestHost.StartAsync(static b => b.UseFeature<NacosConfigurationFeature>(), [new("XiHan:Configuration:Nacos:ServerAddresses", url)]);
+        // 开了鉴权的服务（3.x 缺省开启）要带凭据，测试容器只开了 http（ADR-0220）
+        await using var host = await TestHost.StartAsync(static b => b.UseFeature<NacosConfigurationFeature>(), [
+            new("XiHan:Configuration:Nacos:ServerAddresses", url),
+            new("XiHan:Configuration:Nacos:UserName", NacosTestServer.UserName),
+            new("XiHan:Configuration:Nacos:Password", NacosTestServer.Password),
+            new("XiHan:Configuration:Nacos:AllowInsecureHttp", "true")]);
 
         Assert.Contains("xihan.configuration.nacos", host.App.DescribeGraph(), StringComparison.Ordinal);
         var client = Assert.IsType<NacosConfigurationClient>(host.Services.GetRequiredService<IRemoteConfigurationClient>());

@@ -76,7 +76,7 @@ public sealed class OrderLimits
 }
 ```
 
-在 Nacos 里发布 `dataId=orders`、内容为 `{ "MaxItems": 500 }` 的配置后启动应用，`curl localhost:5000/limits` 返回 `500`。在 Nacos 控制台把值改成 `800`，长轮询感知到变化，整份文档替换并触发重载，几秒内端点返回 `800`。停掉 Nacos 再启动应用，首次加载超时，`OnError` 收到 `CONFIGURATION_UNAVAILABLE_001`，随后 `FrameworkException` 让启动失败：`Optional` 缺省为 `false`，缺了配置中心不会带着默认值运行。
+在 Nacos 里发布 `dataId=orders`、内容为 `{ "MaxItems": 500 }` 的配置后启动应用，`curl localhost:5000/limits` 返回 `500`。在 Nacos 控制台把值改成 `800`，客户端感知到变化，整份文档替换并触发重载，端点随后返回 `800`：Nacos 2.x 由长轮询几秒内感知，3.x 没有 HTTP 的监听接口，最晚等一个 `PollInterval`。停掉 Nacos 再启动应用，首次加载超时，`OnError` 收到 `CONFIGURATION_UNAVAILABLE_001`，随后 `FrameworkException` 让启动失败：`Optional` 缺省为 `false`，缺了配置中心不会带着默认值运行。
 
 ## 远程配置的加载与轮询
 
@@ -93,13 +93,13 @@ public sealed class OrderLimits
 
 ## Nacos Provider
 
-`Configuration.Nacos` 直接调用 Nacos 的 HTTP 配置接口（v1，与 Nacos 2.x 兼容），不依赖 SDK：命名空间参数就是 `dataId`，版本是服务端给出的内容 MD5，`knownVersion` 非空时先长轮询监听，服务端报告变化才取整份文档。支持 `Json` 与 `Properties` 两种格式、用户名密码登录、多个服务地址按序尝试。两种格式展平成的配置键都不区分大小写：同一个键在文档里出现两次（含只差大小写的）或展平出空的键时，整份文档不合法（`CONFIGURATION_VALIDATION_001`），不取其中任何一个，发布前在 Nacos 里把重复的键删到只剩一个；两种格式逐条的读法见 [Configuration.Nacos](/packages/configuration-nacos#行为与限制)。
+`Configuration.Nacos` 直接调用 Nacos 的 HTTP 接口，不依赖 SDK，2.x 用 v1 的配置接口、3.x 用 v3 的客户端接口，缺省第一次连某个地址时自动探测（`ApiVersion`，ADR-0374）：命名空间参数就是 `dataId`，版本是服务端给出的内容 MD5；`knownVersion` 非空时，2.x 先长轮询监听、服务端报告变化才取整份文档，3.x 取一次比较 MD5。支持 `Json` 与 `Properties` 两种格式、用户名密码登录、多个服务地址按序尝试。两种格式展平成的配置键都不区分大小写：同一个键在文档里出现两次（含只差大小写的）或展平出空的键时，整份文档不合法（`CONFIGURATION_VALIDATION_001`），不取其中任何一个，发布前在 Nacos 里把重复的键删到只剩一个；两种格式逐条的读法见 [Configuration.Nacos](/packages/configuration-nacos#行为与限制)。
 
 | 成员 | 说明 |
 | --- | --- |
 | `AddXiHanNacos(options, remote)` | 经工厂重载自建客户端（自带 HTTP 客户端），随配置根释放 |
 | `NacosOptions.FromConfiguration(configuration, binding)` | 从 `XiHan:Configuration:Nacos` 读取；传入绑定 `nacos` 时主值覆盖 `ServerAddresses`，属性 `username`、`password` 覆盖 `UserName`、`Password` |
-| `NacosOptions` | `ServerAddresses`、`Group`、`Tenant`（Nacos 命名空间）、`Format`、`UserName`、`Password`、`RequestTimeout`、`LongPollTimeout` |
+| `NacosOptions` | `ServerAddresses`、`Group`、`Tenant`（Nacos 命名空间）、`Format`、`ApiVersion`、`UserName`、`Password`、`RequestTimeout`、`LongPollTimeout` |
 | `NacosConfigurationFeature` | 装配后运行期容器里登记 `IRemoteConfigurationClient`，供其他组件按需取文档；配置源本身不需要它 |
 
 ## 密钥

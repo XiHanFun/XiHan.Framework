@@ -2,11 +2,12 @@
 
 ## 关于
 
-`XiHan.Framework.Configuration.Nacos` 是远程配置的 Nacos 提供程序，直接使用 Nacos 的 HTTP 配置接口（v1，Nacos 2.x 兼容），不依赖 SDK。把 Nacos 的 `dataId` 挂到配置树上，变化时自动重载。
+`XiHan.Framework.Configuration.Nacos` 是远程配置的 Nacos 提供程序，直接使用 Nacos 的 HTTP 接口，不依赖 SDK：2.x 用 v1 的配置接口，3.x 用 v3 的客户端接口，缺省按地址自动探测。把 Nacos 的 `dataId` 挂到配置树上，变化时自动重载。
 
 ## 主要特性
 
-* 长轮询感知变化，整份配置替换并触发重载
+* 感知变化后整份配置替换并触发重载：2.x 长轮询，3.x 按轮询间隔比较内容 MD5
+* `ApiVersion`：缺省 `Auto` 逐个地址探测，也可写死 `V1` 或 `V3`
 * 支持 `Json` 与 `Properties` 格式：`Json` 的读法与 `appsettings.json` 相同（照收注释与尾逗号，布尔读成 `True` / `False`），`Properties` 每行 `a.b=c` 或 `a.b:c`、键里的点换成 `:`
 * 配置键不区分大小写：一份文档里同一个键出现两次（含只差大小写的）时整份文档不合法（`CONFIGURATION_VALIDATION_001`），不取其中任何一个
 * 支持用户名密码登录与多个服务地址按序尝试
@@ -45,7 +46,8 @@ builder.AddXiHan(x => x.UseFeature<NacosConfigurationFeature>());
 此库提供的主要类型：
 
 * `AddXiHanNacos`：配置源扩展方法
-* `NacosOptions`：服务地址、分组、命名空间、格式、凭据与超时
+* `NacosOptions`：服务地址、分组、命名空间、格式、接口版本、凭据与超时
+* `NacosApiVersion`：`Auto`、`V1`、`V3`
 * `NacosConfigurationFeature`：登记 `IRemoteConfigurationClient`
 
 ## 更多文档

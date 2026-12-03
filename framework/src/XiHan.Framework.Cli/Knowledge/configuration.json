@@ -491,11 +491,22 @@
           "summary": "配置内容的格式，决定怎样展平成配置键；不区分大小写"
         },
         {
+          "key": "ApiVersion",
+          "type": "enum",
+          "default": "Auto",
+          "values": [
+            "Auto",
+            "V1",
+            "V3"
+          ],
+          "summary": "调用的 Nacos HTTP 接口版本；Auto 第一次连某个地址时探测，2.x 用 v1、3.x 用 v3；不区分大小写，不收数字"
+        },
+        {
           "key": "LongPollTimeoutSeconds",
           "type": "number",
           "default": "30",
           "exclusiveMinimum": 0,
-          "summary": "长轮询窗口（秒）"
+          "summary": "长轮询窗口（秒），只用于 v1；v3 没有监听接口"
         },
         {
           "key": "RequestTimeoutSeconds",
