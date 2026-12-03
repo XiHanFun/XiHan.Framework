@@ -1,12 +1,10 @@
 # 实例与用户任务
 
-这一页讲流程跑起来之后的事：怎样启动实例（含信号启动与定时启动）、怎样处理待办（认领、释放、退回、催办、会签阈值、截止与提醒）、怎样写自定义指派规则、实例在等什么又怎样被唤醒（书签、信号、外部任务）、怎样查询与控制实例。读完后，我们能给上一页的请假审批流做出发起、待办与管理界面。前置知识是[定义与发布](/workflow/definitions)。
-
-## 为什么需要
-
-定义只是图纸，业务真正关心的是一次次执行：谁发起了、停在谁手上、超时没有、能不能撤回。这些操作有大量边界——重复提交、并发审批、会签人数不够、审批人离职要转办、流程改版后旧实例怎么迁。工作流引擎把它们做成带明确错误码的服务：启动有重用策略，待办有认领与会签语义，等待有书签与信号，控制有状态机与批量逐项结果，应用只写业务界面。
+这一页讲流程跑起来之后的事：怎样启动实例（含信号启动与定时启动），怎样处理待办（认领、释放、转办、加签、退回、催办、会签阈值、截止与提醒），怎样写自定义指派规则，实例在等什么又怎样被唤醒（书签、信号、外部任务），怎样查询与控制实例（挂起、重试、跳转、迁移到新版本、清理）。读完后，我们能给[定义与发布](/workflow/definitions)里的请假审批流做出发起、待办与管理界面。
 
 ## 概念
+
+定义只是图纸，业务真正关心的是一次次执行：谁发起了、停在谁手上、超时没有、能不能撤回。这些操作有大量边界——重复提交、并发审批、会签人数不够、审批人离职要转办、流程改版后在跑的实例怎么办。引擎把它们做成带明确错误码的服务：启动有重用策略，待办有认领与会签语义，等待有书签与信号，控制有状态机与批量逐项结果，应用只写业务界面。
 
 | 概念 | 说明 |
 | --- | --- |
@@ -16,9 +14,11 @@
 | 外部任务 `ExternalTask` | 交给外部工作者的工作：`Id`、`Topic`、`Payload`、`Variables`、`Attempt`、`LockedUntil` |
 | 分区 | 启动、查询、任务、信号、控制与清理都只在调用方的分区（当前租户，或平台）里进行；别的分区的定义、实例与书签按不存在处理（按 ID 查找为无值，操作返回 `WORKFLOW_NOTFOUND_001` / `_002` / `_003`），见[分区](/workflow/definitions#分区) |
 
-## 最小示例
+<SchedFlowInstanceStatesDiagram />
 
-发起一次请假申请，并给审批人一个待办列表与通过按钮：
+## 快速开始
+
+接着[定义与发布](/workflow/definitions#快速开始)的 `Program.cs`，加一个发起申请的服务和一个待办服务：
 
 ```csharp
 using System.Text.Json.Nodes;
@@ -26,6 +26,7 @@ using XiHan.Framework.Primitives;
 using XiHan.Framework.Workflow.Abstractions;
 using XiHan.Framework.Workflow.Abstractions.Engine;
 using XiHan.Framework.Workflow.Abstractions.Instances;
+using XiHan.Framework.Workflow.Abstractions.Tasks;
 
 public sealed class LeaveApplications(IWorkflowEngine engine)
 {
@@ -45,12 +46,6 @@ public sealed class LeaveApplications(IWorkflowEngine engine)
             ReusePolicy = WorkflowReusePolicy.RejectActive,
         }, cancellationToken);
 }
-```
-
-```csharp
-using XiHan.Framework.Primitives;
-using XiHan.Framework.Workflow.Abstractions.Instances;
-using XiHan.Framework.Workflow.Abstractions.Tasks;
 
 public sealed class Inbox(IWorkflowTaskService tasks)
 {
@@ -63,9 +58,46 @@ public sealed class Inbox(IWorkflowTaskService tasks)
 }
 ```
 
-两个类都登记为作用域服务。运行后：`ApplyAsync` 返回的实例状态是 `Running`，停在 `manager` 节点；`approvers` 里的每个人在 `ListAsync` 里看到一条标题为「某人 请假 N 天」的任务。任一主管调用 `ApproveAsync`，`days > 3` 的申请流到人事会签，否则实例直接 `Completed`、`Outcome` 为 `approved`；同一单号再调一次 `ApplyAsync` 得到 `WORKFLOW_CONFLICT_005`。
+在 `Program.cs` 里（`builder.Build()` 之前）登记两个作用域服务，再加三个端点：
 
-## 启动实例
+```csharp
+builder.Services.AddScoped<LeaveApplications>();
+builder.Services.AddScoped<Inbox>();
+
+// app.UseXiHan() 之后
+app.MapPost("/leave", async (LeaveApplications applications, CancellationToken cancellationToken) =>
+{
+    var started = await applications.ApplyAsync("alice", 5, ["bob"], "LV-0001", cancellationToken);
+    // 失败时返回错误码；正式接口把失败的 Result 交给宿主写成 Problem Details
+    return started.TryGetValue(out var instance) ? $"{instance.Id} {instance.Status}" : started.Error!.Code;
+});
+app.MapGet("/inbox/{userId}", async (string userId, Inbox inbox, CancellationToken cancellationToken) =>
+{
+    var page = (await inbox.ListAsync(userId, 0, cancellationToken)).ValueOrThrow();
+    return string.Join('\n', page.Items.Select(static task => $"{task.Id} {task.Title}"));
+});
+app.MapPost("/tasks/{taskId}/approve", async (string taskId, string userId, Inbox inbox, CancellationToken cancellationToken) =>
+{
+    var instance = (await inbox.ApproveAsync(taskId, userId, null, cancellationToken)).ValueOrThrow();
+    return $"{instance.Status} {instance.Outcome}";
+});
+```
+
+先发布定义，再走一遍（ID 每次不同）：
+
+```bash
+curl -X POST http://localhost:5000/workflows/leave/publish   # hr.leave v1 Published
+curl -X POST http://localhost:5000/leave                     # <实例 ID> Running
+curl http://localhost:5000/inbox/bob                         # <任务 ID> alice 请假 5 天
+curl -X POST "http://localhost:5000/tasks/<任务 ID>/approve?userId=bob"   # Running：5 天 > 3，流到人事会签
+curl http://localhost:5000/inbox/hr-1                        # <任务 ID> 人事会签
+# hr-1、hr-2 各自批准自己的任务：第一次返回 Running，第二次返回 Completed approved（3 人里 2 人通过即达 60%），hr-3 的任务随之撤下
+curl -X POST http://localhost:5000/leave                     # WORKFLOW_CONFLICT_005：同一单号已有未结束的实例
+```
+
+## 详细用法
+
+### 启动实例
 
 `WorkflowStartRequest` 的字段：
 
@@ -73,9 +105,9 @@ public sealed class Inbox(IWorkflowTaskService tasks)
 | --- | --- |
 | `Name` + `Version` / `DefinitionId` | 找定义；`Version` 为空取最新已发布版本。定义不存在或不是 `Published` → `WORKFLOW_NOTFOUND_001` |
 | `Variables` | 初始变量；声明了的变量缺省时补默认值，缺必填 → `WORKFLOW_VALIDATION_002` |
-| `StarterId` | 发起人，`Starter` 指派规则与 `ExcludeStarter` 用它；有孤立的代理项时启动返回 `WORKFLOW_VALIDATION_002`（消息键 `workflow.instance.starter_invalid`，没有参数），排在关联 ID 之后、找定义之前，不写实例（ADR-0334） |
-| `CorrelationId` | 业务关联 ID，信号按它匹配，重用策略按它查重；有孤立的代理项时启动返回 `WORKFLOW_VALIDATION_002`（消息键 `workflow.instance.correlation_invalid`，没有参数），在找定义、开事务之前返回，`SignalAsync` 的关联 ID 同样（ADR-0321） |
-| `ReusePolicy` | `AllowDuplicate`（缺省）、`RejectActive`（已有未结束实例 → `WORKFLOW_CONFLICT_005`）、`ReturnActive`（返回已有实例）；没有 `CorrelationId` 时忽略。查重只看同一分区的实例；查重与写入在同一把实例锁里，并发的同键启动只建一个实例；等锁超时是 `WORKFLOW_TIMEOUT_001`（文案是「等待工作流的锁 '<锁键>' 超时」，ADR-0336） |
+| `StarterId` | 发起人，`Starter` 指派规则与 `ExcludeStarter` 用它；有孤立的代理项时启动返回 `WORKFLOW_VALIDATION_002`（消息键 `workflow.instance.starter_invalid`，没有参数），排在关联 ID 之后、找定义之前，不写实例 |
+| `CorrelationId` | 业务关联 ID，信号按它匹配，重用策略按它查重；有孤立的代理项时启动返回 `WORKFLOW_VALIDATION_002`（消息键 `workflow.instance.correlation_invalid`，没有参数），在找定义、开事务之前返回，`SignalAsync` 的关联 ID 同样 |
+| `ReusePolicy` | `AllowDuplicate`（缺省）、`RejectActive`（已有未结束实例 → `WORKFLOW_CONFLICT_005`）、`ReturnActive`（返回已有实例）；没有 `CorrelationId` 时忽略。查重只看同一分区的实例；查重与写入在同一把实例锁里，并发的同键启动只建一个实例；等锁超时是 `WORKFLOW_TIMEOUT_001` |
 | `StartAt` | 延迟启动：开始节点以定时书签挂起到该时刻 |
 | `DisplayName` | 实例显示名，空取定义的 |
 
@@ -83,7 +115,7 @@ public sealed class Inbox(IWorkflowTaskService tasks)
 
 返回的是第一个波次结束后的实例：流程一路走到 `End` 时状态已是 `Completed`，停在用户任务上时是 `Running`。定义有实例级超时时，启动时就排好 `InstanceTimeout` 书签，到期按 `TimeoutAction` 让实例故障或终止。
 
-### 信号启动与定时启动
+#### 信号启动与定时启动
 
 `Start` 节点的两个属性让定义自己启动：
 
@@ -91,6 +123,7 @@ public sealed class Inbox(IWorkflowTaskService tasks)
 - `Cron`（可带 `TimeZone`）：发布时建一个定义级 `DefinitionTimer` 书签，到期由轮询启动一个实例并推算下一次；停用、归档、删除定义时删除书签。文法与调度相同，见[作业与计划](/scheduling/jobs)；只复用 cron 文法，到期由工作流自己的轮询器推进，不占用调度器的作业。
 
 ```csharp
+using XiHan.Framework.Workflow.Abstractions;
 using XiHan.Framework.Workflow.Abstractions.Activities;
 using XiHan.Framework.Workflow.Abstractions.Definitions;
 
@@ -111,7 +144,9 @@ var nightly = WorkflowDefinitionBuilder.Create(new WorkflowName("finance.reconci
     .Build();
 ```
 
-## 处理用户任务
+### 处理用户任务
+
+<SchedFlowTaskFlowDiagram />
 
 `UserTask` 节点挂起时为每个指派人建一个用户任务书签，任务 ID 就是书签 ID。指派来源有三个，合并后去重保序：
 
@@ -142,7 +177,7 @@ var nightly = WorkflowDefinitionBuilder.Create(new WorkflowName("finance.reconci
 
 | 方法 | 作用 | 主要错误 |
 | --- | --- | --- |
-| `QueryAsync(UserTaskQuery)` | 读待办的唯一入口：某人的待办给 `AssigneeId`，某实例的给 `InstanceId`，两者必填其一，可按定义名、节点、创建时间与关键字 `Keyword` 过滤，按排序项 `Sorts`（`UserTaskSort`，字段目前只有创建时间 `CreatedAt`，缺省升序，项数上限 `MaxSorts`；与定义、实例查询同一写法）分页；返回 `UserTaskPage`（`Items` 这一页、`Total` 总数） | `WORKFLOW_VALIDATION_002`（缺条件；`Skip` 为负或 `Take` 不在 1 到 1000） |
+| `QueryAsync(UserTaskQuery)` | 读待办的唯一入口：某人的待办给 `AssigneeId`，某实例的给 `InstanceId`，两者必填其一，可按定义名、节点、创建时间与关键字 `Keyword` 过滤，按排序项 `Sorts`（`UserTaskSort`，字段只有创建时间 `CreatedAt`，缺省升序，项数上限 `MaxSorts`；与定义、实例查询同一写法）分页；返回 `UserTaskPage`（`Items` 这一页、`Total` 总数） | `WORKFLOW_VALIDATION_002`（缺条件；`Skip` 为负或 `Take` 不在 1 到 1000） |
 | `CompleteAsync(completions)` | 完成任务，可带结果、意见与变量 | `WORKFLOW_DENIED_001`（不是指派人）、`WORKFLOW_VALIDATION_002`（结果不允许）、`WORKFLOW_NOTFOUND_003` |
 | `TransferAsync(transfers)` | 转办给另一个人 | `WORKFLOW_CONFLICT_004`（目标已是指派人） |
 | `AddAssigneesAsync(additions)` | 加签：`Any` / `All` 立即加任务，`Sequential` 排到队尾 | `WORKFLOW_CONFLICT_004` |
@@ -150,9 +185,7 @@ var nightly = WorkflowDefinitionBuilder.Create(new WorkflowName("finance.reconci
 | `ReturnAsync(returns)` | 退回：目标缺省为本节点之前最近完成的用户任务节点，没有则退回 `Start` 之后的首个节点；以跳转实现 | `WORKFLOW_VALIDATION_002` |
 | `UrgeAsync(urges)` | 催办：发布 `workflow.task.urged`，不改状态 | — |
 
-任务标题是节点 `Title` 模板渲染的结果（缺省节点名），实例标题是启动时给的显示名、没给取定义的显示名、再没有取定义名。查询只返回实例处于运行中的任务：实例挂起或故障时它的任务退出结果（书签仍在，`BookmarksAsync(instanceId)` 看得到），恢复或重试后回来；实例被取消、终止或跳转时任务才真正消失。过滤、排序与分页都由存储执行，`Total` 是同条件的总数；`Take` 缺省 100、最大 1000（`UserTaskQuery.MaxTake`），越界是上表的 `WORKFLOW_VALIDATION_002`（HTTP 400）。关键字规则见[关键字](/workflow/definitions#关键字)。节点实例的 `State` 记录 `assignees`、`approved`、`rejected`、`claimedBy` 与 `history`（每条含 `actorId`、`outcome`、`comment`、`at`），审批记录从这里读。
-
-在最小示例的 `Inbox` 上补搜索、转办与退回：
+在快速开始的 `Inbox` 上补搜索、转办、退回、认领、释放、催办与加签：
 
 ```csharp
 // 待办搜索框：任务标题、流程标题、定义名或单据号（关联 ID）包含关键字即命中
@@ -164,9 +197,29 @@ public ValueTask<Result> HandOverAsync(string taskId, string userId, string coll
 
 public ValueTask<Result<WorkflowInstance>> SendBackAsync(string taskId, string userId, CancellationToken cancellationToken)
     => tasks.ReturnAsync(new UserTaskReturn(taskId, userId) { Comment = "材料不全" }, cancellationToken);
+
+public ValueTask<Result> ClaimAsync(string taskId, string userId, CancellationToken cancellationToken)
+    => tasks.ClaimAsync(new UserTaskClaim(taskId, userId), cancellationToken);
+
+public ValueTask<Result> ReleaseAsync(string taskId, string userId, CancellationToken cancellationToken)
+    => tasks.ReleaseAsync(new UserTaskRelease(taskId, userId), cancellationToken);
+
+public ValueTask<Result> UrgeAsync(string taskId, string userId, CancellationToken cancellationToken)
+    => tasks.UrgeAsync(new UserTaskUrge(taskId, userId) { Comment = "请尽快处理" }, cancellationToken);
+
+public ValueTask<Result> CountersignAsync(string taskId, string userId, string colleague, CancellationToken cancellationToken)
+    => tasks.AddAssigneesAsync(new UserTaskAddition(taskId, userId) { AssigneeIds = [colleague] }, cancellationToken);
 ```
 
-### 自定义指派规则
+任务标题是节点 `Title` 模板渲染的结果（缺省节点名），实例标题是启动时给的显示名、没给取定义的显示名、再没有取定义名。查询只返回实例处于运行中的任务：
+
+- 实例挂起时它的任务退出查询结果（书签仍在，`BookmarksAsync(instanceId)` 看得到），恢复后回来。
+- 实例故障时全部书签被删除（实例级超时书签也一并删掉）。`RetryAsync` 只从故障节点重新执行，并行分支上别的节点的待办不会回来；要整段重走用 `JumpAsync` 跳到合适的节点。
+- 实例被取消、终止或跳转时，未结束节点的任务一并消失。
+
+过滤、排序与分页都由存储执行，`Total` 是同条件的总数；`Take` 缺省 100、最大 1000（`UserTaskQuery.MaxTake`），越界是上表的 `WORKFLOW_VALIDATION_002`（HTTP 400）。关键字规则见[关键字](/workflow/definitions#关键字)。节点实例的 `State` 记录 `assignees`、`approved`、`rejected`、`claimedBy` 与 `history`（每条含 `actorId`、`outcome`、`comment`、`at`），审批记录从这里读。
+
+#### 自定义指派规则
 
 组织架构、角色这类规则由应用实现 `IAssigneeProvider` 并按类型登记，同类型重复登记是编程错误：
 
@@ -192,9 +245,9 @@ public sealed class DepartmentManagerProvider(IOrgChart org) : IAssigneeProvider
 }
 ```
 
-`builder.Services.AddAssigneeProvider<DepartmentManagerProvider>()` 登记后，节点里写 `WithAssigneeRule("DepartmentManager", "finance")`。规则类型未登记时校验与执行都返回 `WORKFLOW_NOTFOUND_004`；Provider 返回失败时节点故障。
+`builder.Services.AddAssigneeProvider<DepartmentManagerProvider>()` 登记后，节点里写 `WithAssigneeRule("DepartmentManager", "finance")`。发布时调用它的 `Validate` 核对规则；规则类型未登记时校验与执行都返回 `WORKFLOW_NOTFOUND_004`；`ResolveAsync` 返回失败时节点故障。
 
-## 等待与恢复
+### 等待与恢复
 
 书签的种类（`BookmarkKinds`）：
 
@@ -211,7 +264,9 @@ public sealed class DepartmentManagerProvider(IOrgChart org) : IAssigneeProvider
 | `InstanceTimeout` | 定义 `Timeout` | 引擎直接处理 |
 | `DefinitionTimer` | `Start.Cron` | 引擎直接处理，`InstanceId` 是定义 ID |
 
-`ResumeAsync(bookmarkId, inputs, expectedKey)` 消费一个书签并恢复节点；实例不在运行中，或 `expectedKey` 与书签的 `Key` 不同时返回 `WORKFLOW_CONFLICT_003`，轮询器遇到这类书签把到期时间后推 `NotResumableBackoff`（缺省 5 分钟）。用户任务与外部任务的书签只能经任务服务与外部任务服务消费（它们校验指派人与持锁的工作者、发布完成事件），`ResumeAsync` 对这两种也返回 `WORKFLOW_CONFLICT_003`。`ResumeAsync` 不校验调用者身份，`inputs` 原样交给活动，是给受信代码的入口，不要把它直接做成面向最终用户的接口。`SignalAsync(name, payload, correlationId)` 消费当前分区里匹配的全部信号书签（书签的 `CorrelationId` 为空时接受任意关联），再按信号启动规则启动实例，返回消费数加启动数。
+`ResumeAsync(bookmarkId, inputs, expectedKey)` 消费一个书签并恢复节点；实例不在运行中，或 `expectedKey` 与书签的 `Key` 不同时返回 `WORKFLOW_CONFLICT_003`，轮询器遇到这类书签把到期时间后推 `NotResumableBackoff`（缺省 5 分钟）。用户任务与外部任务的书签只能经任务服务与外部任务服务消费（它们校验指派人与持锁的工作者、发布完成事件），`ResumeAsync` 对这两种也返回 `WORKFLOW_CONFLICT_003`。`ResumeAsync` 不校验调用者身份，`inputs` 原样交给活动，是给受信代码的入口，不要把它直接做成面向最终用户的接口。
+
+`SignalAsync(name, payload, correlationId)` 消费当前分区里匹配的全部信号书签（书签的 `CorrelationId` 为空时接受任意关联），再按信号启动规则启动实例，返回消费数加启动数：
 
 ```csharp
 using System.Text.Json.Nodes;
@@ -225,9 +280,9 @@ public sealed class PaymentCallbacks(IWorkflowEngine engine)
 }
 ```
 
-### 外部任务
+#### 外部任务
 
-`ExternalTask` 活动把一段工作交给外部工作者（另一个进程、另一种语言写的服务），按 Camunda 外部任务的方式工作：
+`ExternalTask` 活动把一段工作交给外部工作者（另一个进程、另一种语言写的服务）：工作者按主题拉取并加锁，做完回报完成或失败，引擎不主动推送。
 
 ```csharp
 using System.Text.Json.Nodes;
@@ -258,7 +313,7 @@ public sealed class ShippingWorker(IWorkflowExternalTaskService external)
 
 领取只返回当前分区里该主题未锁定（或锁已过期）且已到可领取时刻的任务，按创建时间最多 `maxTasks` 条。`maxTasks` 取 1 到 `IWorkflowExternalTaskService.MaxTasksPerFetch`（100），越界返回 `WORKFLOW_VALIDATION_002`；条数与分区、可领取时刻一起下推到存储查询。候选在实例锁内重读确认，被别的工作者抢先或实例已不在运行中的跳过，所以一次领到的可能少于 `maxTasks`，空手而归不代表主题下没有任务。`ExtendLockAsync(ExternalTaskLockExtension)` 延长锁。没有持有未过期的锁时完成、失败、延长都返回 `WORKFLOW_DENIED_002`。锁到期的任务由轮询自动解锁，别的工作者可以重新领取。
 
-## 查询实例
+### 查询实例
 
 实例与节点实例的查询用引擎的 `FindInstanceAsync`、`ListInstancesAsync`、`CountInstancesAsync`、`NodeInstancesAsync`、`BookmarksAsync`。
 
@@ -299,7 +354,7 @@ public sealed class LeaveReports(IWorkflowEngine engine)
 | 条件 | 说明 |
 | --- | --- |
 | `CorrelationIds` | 一组关联 ID，实例的关联 ID 是其中之一即匹配；重复的只算一个。`null` 不过滤，**空集合不匹配任何实例**（列表为空、计数为 0，不进存储）。最多 1000 个（`WorkflowInstanceQuery.MaxCorrelationIds`），不能有空白或含孤立代理项的 ID，否则列表与计数都返回 `WORKFLOW_VALIDATION_002`（消息键 `workflow.instance.query_correlations_invalid`） |
-| `StarterId` | 发起人；有孤立的代理项时列表与计数都返回 `WORKFLOW_VALIDATION_002`（消息键 `workflow.instance.starter_invalid`），不进存储（ADR-0334） |
+| `StarterId` | 发起人；有孤立的代理项时列表与计数都返回 `WORKFLOW_VALIDATION_002`（消息键 `workflow.instance.starter_invalid`），不进存储 |
 | `TopLevelOnly` | 只取顶层实例（`ParentInstanceId` 为空）。子流程继承父实例的发起人与关联 ID，「我发起的」与按单据查进度都要加它 |
 | `Keyword` | 匹配实例标题或关联 ID，规则见[关键字](/workflow/definitions#关键字) |
 
@@ -325,13 +380,13 @@ var grouped = new WorkflowInstanceQuery
 var progress = (await engine.ListInstancesAsync(new WorkflowInstanceQuery
 {
     DefinitionName = new WorkflowName("permission-request"),
-    CorrelationIds = requests.Select(static r => r.Id.ToString()).ToList(),
+    CorrelationIds = requests.Select(static r => r.ToString()).ToList(),
     TopLevelOnly = true,
     Take = WorkflowInstanceQuery.MaxTake,
 }, cancellationToken)).ValueOrThrow().ToLookup(static instance => instance.CorrelationId);
 ```
 
-## 控制实例
+### 控制实例
 
 | 方法 | 允许的状态 | 作用 |
 | --- | --- | --- |
@@ -341,25 +396,58 @@ var progress = (await engine.ListInstancesAsync(new WorkflowInstanceQuery
 | `TerminateAsync(ids, reason)` | `Running`、`Suspended`、`Faulted` | 终止：同取消，但不补偿 |
 | `RetryAsync(ids)` | `Faulted` 且有故障节点 | 清故障，从故障节点再执行一次（`Attempt + 1`） |
 | `SetVariablesAsync(updates)` | `Running`、`Suspended` | `new WorkflowVariableUpdate(instanceId) { Variables = …, Remove = … }`：合并变量、删除指定键 |
-| `JumpAsync(jumps)` | `Running`、`Suspended`、`Faulted` | `new WorkflowJump(instanceId, targetNodeId) { Reason = …, Variables = …, ActorId = … }`：取消全部未结束节点与书签，从目标节点重新执行 |
+| `JumpAsync(jumps)` | `Running`、`Suspended`、`Faulted` | `new WorkflowJump(instanceId, targetNodeId) { Reason = …, Variables = …, ActorId = … }`：取消全部未结束节点与书签（实例级超时保留），从目标节点重新执行；挂起的实例跳转后仍挂起 |
 | `MigrateAsync(migrations)` | `Running`、`Suspended` | `WorkflowMigration(instanceId, targetDefinitionId)`：迁到同名的另一个已发布版本；未结束节点在目标版本里必须存在且活动类型相同 |
 | `PurgeAsync(request)` | 已结束 | `WorkflowPurgeRequest`：删除早于 `EndedBefore` 结束的实例及其节点实例与书签，可按 `Statuses` 与 `DefinitionName` 过滤，一次最多 `Limit` 条（1～1000，缺省 1000；越界返回 `WORKFLOW_VALIDATION_002`，不开事务） |
 
 ```csharp
 using System.Text.Json.Nodes;
+using XiHan.Framework.Primitives;
 using XiHan.Framework.Workflow.Abstractions.Engine;
+using XiHan.Framework.Workflow.Abstractions.Instances;
 
-// 改一个变量并删掉一个过期的键
-await engine.SetVariablesAsync(new WorkflowVariableUpdate(instanceId) { Variables = new JsonObject { ["days"] = 2 }, Remove = ["draft"] }, cancellationToken);
-// 管理员把卡住的实例跳回主管审批
-await engine.JumpAsync(new WorkflowJump(instanceId, "manager") { Reason = "重新审批", ActorId = adminId }, cancellationToken);
-// 迁到新发布的版本
-await engine.MigrateAsync(new WorkflowMigration(instanceId, newVersion.Id), cancellationToken);
+public sealed class InstanceAdmin(IWorkflowEngine engine)
+{
+    public async ValueTask ControlAsync(string instanceId, string adminId, string newVersionId, CancellationToken cancellationToken)
+    {
+        // 改一个变量并删掉一个过期的键
+        await engine.SetVariablesAsync(new WorkflowVariableUpdate(instanceId) { Variables = new JsonObject { ["days"] = 2 }, Remove = ["draft"] }, cancellationToken);
+        // 管理员把卡住的实例跳回主管审批
+        await engine.JumpAsync(new WorkflowJump(instanceId, "manager") { Reason = "重新审批", ActorId = adminId }, cancellationToken);
+        // 迁到新发布的版本
+        await engine.MigrateAsync(new WorkflowMigration(instanceId, newVersionId), cancellationToken);
+    }
+
+    // 批量迁移：逐项结果与入参同序，不兼容的项返回 WORKFLOW_VALIDATION_002，其余照常迁移
+    public ValueTask<IReadOnlyList<Result<WorkflowInstance>>> MigrateAllAsync(IReadOnlyList<string> instanceIds, string targetDefinitionId, CancellationToken cancellationToken)
+        => engine.MigrateAsync(instanceIds.Select(id => new WorkflowMigration(id, targetDefinitionId)).ToList(), cancellationToken);
+
+    // 清理 90 天前结束的实例，一次最多 1000 条
+    public ValueTask<Result<int>> PurgeAsync(CancellationToken cancellationToken)
+        => engine.PurgeAsync(new WorkflowPurgeRequest { EndedBefore = DateTimeOffset.UtcNow.AddDays(-90), Limit = 1000 }, cancellationToken);
+}
 ```
 
 批量方法（这里的控制、任务与外部任务服务的操作）返回与入参等长、同序的逐项结果，空集合直接返回空结果、不开事务。自己开调用时整批一个事务：某一项失败不回滚其余项，失败的项没有写入；提交失败时每一项都报告提交的错误；在调用方的工作单元里时并入调用方的事务。取消在任何时刻都整批回滚并抛出 `OperationCanceledException`，不留下半批。
 
 状态不允许时返回 `WORKFLOW_CONFLICT_001`；已经结束的实例上取消与终止幂等返回。跳转目标不存在、迁移目标不兼容返回 `WORKFLOW_VALIDATION_002`；死汇合、波次上限这类引擎级故障没有故障节点，不能重试。控制操作的单条写法在 `WorkflowEngineExtensions` 里。`XiHan:Workflow:RetentionDays` 大于 0 时，轮询器每 `HousekeepingIntervalSeconds` 逐个分区自动清理一次。
+
+## 进阶与大型项目
+
+- **幂等发起**：前端重复提交、消息重投都会再调一次启动。业务单号作 `CorrelationId`，配 `RejectActive`（拒绝）或 `ReturnActive`（返回已有实例）；查重与写入在同一把实例锁里，并发也只建一个。
+- **把发起放进业务事务**：用数据库实现时，「写申请单 + 启动流程」放在同一个操作里，业务失败时实例一起回滚；结果回写业务表放在 `IWorkflowOutcomeHandler` 里，与实例结束同一事务，见[写自己的活动](/workflow/activities#写自己的活动)。
+- **轮询放在后台节点**：分角色部署时只有 `worker` 角色的节点轮询到期书签（定时、超时、重试、提醒），接口节点只处理请求；任何节点都能推进任何实例，实例锁保证同一时刻只有一个执行者。
+- **长流程**：几天到几个月的流程给定义配实例级超时（`WithTimeout`，到期故障或终止），给用户任务配 `Timeout`、`ReminderAfterSeconds`，避免永远挂着；批量子单用 `ForEach`，项数受 `MaxForEachItems` 约束，单个实例的变量受 `MaxVariablesBytes` 约束，大数据放业务表、变量里只放 ID。
+- **待办通知**：订阅 `workflow.task.created` / `reminder` / `urged` 发站内信、短信或邮件，不要轮询待办表；事件要与业务一致时装配发件箱，见[事件](/workflow/activities#事件)。
+- **数据清理**：已结束的实例与节点实例会一直累积。配 `XiHan:Workflow:RetentionDays` 自动清理，或在后台作业里定期 `PurgeAsync`；需要长期保留审批记录的，在结果处理器或订阅 `workflow.instance.completed` 时把需要的字段归档到业务表。
+- **监控**：订阅 `workflow.instance.faulted` 与 `workflow.node.faulted`（`WillRetry` 为假的）告警；管理端用 `ListInstancesAsync` 按 `Faulted` 状态列出故障实例，处理后 `RetryAsync` 或 `JumpAsync`。
+
+## 扩展与二次开发
+
+- **指派规则**：实现 `IAssigneeProvider`（见上文），对接组织架构、角色、上级链；返回失败让节点故障，不要用空列表掩盖数据不可用。
+- **外部工作者**：任何语言写的服务都能当外部工作者。把 `FetchAsync`、`CompleteAsync`、`FailAsync`、`ExtendLockAsync` 包成应用自己的[操作](/web/operations)暴露给它们，鉴权与限流照常走管道。
+- **事件**：订阅 `workflow.*` 主题接通知、审计与报表，主题全表见[事件](/workflow/activities#事件)。
+- **自定义活动**：等待外部系统回调的节点实现 `IResumableActivity`，用自己的书签键恢复，见[活动与扩展](/workflow/activities#写自己的活动)。
 
 ## 常见问题
 
@@ -367,9 +455,27 @@ await engine.MigrateAsync(new WorkflowMigration(instanceId, newVersion.Id), canc
 
 管理员用 `TransferAsync` 转办给别人，或 `AddAssigneesAsync` 加签；没人能操作时用 `JumpAsync` 跳到别的节点。这些操作都记在节点实例的 `history` 里。要从源头避免，指派规则写成按部门或角色解析的 `IAssigneeProvider`，不写死人。
 
-## 相关包与下一步
+### 待办列表里少了任务
 
+查询只返回运行中实例的任务。实例挂起时任务暂时退出列表，恢复后回来；实例故障时全部书签被删除，`RetryAsync` 只重建故障节点的任务。用 `BookmarksAsync(instanceId)` 看实例此刻在等什么。
+
+### 流程发了新版本，在跑的实例还是旧流程
+
+实例启动时就固定在当时的版本上。要让它们走新流程，用 `MigrateAsync` 迁到新版本；未结束节点在新版本里必须存在且活动类型相同，否则那一项返回 `WORKFLOW_VALIDATION_002`，其余照常迁移。
+
+### 同一单号点两次提交，建了两个实例
+
+启动请求没带 `CorrelationId` 或用了缺省的 `AllowDuplicate`。带上业务单号并设 `ReusePolicy = WorkflowReusePolicy.RejectActive`，第二次返回 `WORKFLOW_CONFLICT_005`。
+
+### 定时、超时一直不触发
+
+到期书签靠轮询推进。确认装配了工作流 Provider、应用已进入服务状态；分角色部署时确认有节点承担 `worker` 角色。数据库实现只在持有 `workflow.poller` 租约的节点上轮询，查健康项 `workflow.database.poller`。
+
+## 延伸阅读
+
+- 上一步：[定义与发布](/workflow/definitions)；下一步：[活动与扩展](/workflow/activities)——内置活动、表达式、故障与补偿、自定义活动、事件、存储与配置
 - [Workflow.Abstractions](/packages/workflow-abstractions)：引擎、任务服务、外部任务与查询类型
 - [Workflow.InMemory](/packages/workflow-inmemory)、[Workflow.Database](/packages/workflow-database)：两种实现的轮询、锁与容量
-- 相关章节：[发布与订阅](/messaging/pubsub)（订阅 `workflow.task.*` 做待办通知）、[租户解析与隔离](/multi-tenancy/resolution)
-- 下一步：[活动与扩展](/workflow/activities)——内置活动、表达式、故障与补偿、自定义活动、事件、存储与配置
+- [发布与订阅](/messaging/pubsub)（订阅 `workflow.task.*` 做待办通知）、[租户解析与隔离](/multi-tenancy/resolution)
+- [流程设计器](https://flow.docs.xihanfun.com)
+- [工作流](https://zh.wikipedia.org/wiki/%E5%B7%A5%E4%BD%9C%E6%B5%81)
