@@ -15,7 +15,8 @@ namespace XiHan.Framework.Cli.Commands;
 /// </summary>
 /// <remarks>
 /// 用法：<c>setup --client &lt;claude|cursor|vscode|codex&gt; [--mode &lt;mcp|skill|both&gt;] [--pin &lt;版本&gt;] [--path &lt;目录&gt;] [--dry-run] [--check]</c>
-/// 版本取 <c>--pin</c>，否则取项目引用的 <c>XiHan.Framework.*</c> 版本，再否则取本工具的版本；重复执行结果相同，JSON 配置只改本服务一项
+/// 版本取 <c>--pin</c>，否则取项目引用的 <c>XiHan.Framework.*</c> 版本，再否则取本工具的版本；重复执行结果相同，JSON 配置只改本服务一项。
+/// 要合并的配置读不了时以 <see cref="CliErrors.SetupConfigInvalid"/> 失败、一个文件都不写；<c>--dry-run</c> 不失败，在 stderr 写同一句说明，照样打印这一项的片段供手工合并
 /// </remarks>
 internal sealed class SetupCommand : ICommand
 {
@@ -55,17 +56,26 @@ internal sealed class SetupCommand : ICommand
             return await CheckAsync(context, client, version, actions).ConfigureAwait(false);
         }
 
-        // 先把要合并的 JSON 配置都读通再动手：任何一份读不了就一个文件都不写，不留下改了一半的项目
+        // 先把要合并的 JSON 配置都读通再动手：任何一份读不了就一个文件都不写，不留下改了一半的项目；
+        // 试运行本来就不写，读不了的记下来照样给出片段，失败文案让用户手工合并的就是这段
+        var dryRun = context.HasOption("dry-run");
+        var unreadable = new Dictionary<string, Error>(StringComparer.Ordinal);
         foreach (var action in actions.Where(static a => a.Kind == SetupActionKind.Json))
         {
             var read = SetupPlanner.ReadConfig(action.Path);
-            if (!read.IsSuccess)
+            if (read.IsSuccess)
+            {
+                continue;
+            }
+
+            if (!dryRun)
             {
                 return await CommandLineFailure.WriteAsync(context.Error, read.Error!, context.Services, null).ConfigureAwait(false);
             }
+
+            unreadable[action.Path] = read.Error!;
         }
 
-        var dryRun = context.HasOption("dry-run");
         foreach (var action in actions)
         {
             if (!dryRun)
@@ -77,7 +87,16 @@ internal sealed class SetupCommand : ICommand
                 }
             }
 
-            await WriteAsync(context, Describe(action, dryRun)).ConfigureAwait(false);
+            if (unreadable.TryGetValue(action.Path, out var problem))
+            {
+                // 提示不改变结果：stderr 写一行与真正执行时失败的 detail 相同的说明，stdout 改用手工添加的说法，退出码仍为 0
+                await context.Error.WriteLineAsync(problem.Message.AsMemory(), context.CancellationToken).ConfigureAwait(false);
+                await WriteAsync(context, CliMessages.SetupPrint.L(("path", action.Path))).ConfigureAwait(false);
+            }
+            else
+            {
+                await WriteAsync(context, Describe(action, dryRun)).ConfigureAwait(false);
+            }
             if (action.Kind != SetupActionKind.File)
             {
                 await WriteAsync(context, SetupPlanner.Snippet(action)).ConfigureAwait(false);

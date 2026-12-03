@@ -174,7 +174,7 @@ xihan setup --client <claude|cursor|vscode|codex> [--mode mcp|skill|both] [--pin
 | `codex` | 不写文件，打印要加进 `~/.codex/config.toml` 的片段 | `.agents/skills/xihan-framework/SKILL.md` |
 
 - **合并而不覆盖**：JSON 配置只替换 `xihan-framework` 这一项，别的服务与顶层键原样保留，重复执行结果相同；写出时缩进、LF 换行、UTF-8 无 BOM、末尾一个换行。
-- **读不了就不写**：要合并的配置文件带注释（JSONC）、顶层不是对象、或不是合法 UTF-8 时以 `CLI_VALIDATION_006` 失败，一个文件都不写。这个检查在 `--dry-run` 之前，所以这时 `--dry-run` 也会失败，照下面的片段手工合并即可。
+- **读不了就不写**：要合并的配置文件带注释（JSONC）、顶层不是对象、或不是合法 UTF-8 时以 `CLI_VALIDATION_006` 失败，一个文件都不写。加上 `--dry-run` 不会失败：stderr 写一行与失败时 `detail` 相同的说明，stdout 以「把下面这段加进 `<文件>`：」给出这一项要合并的片段，其余各项照常列出，退出码 0，照这段手工合并即可。
 - **技能整份覆盖**：`SKILL.md` 是工具内置的使用说明，每次整份写入；`--mode both` 时 Codex 也会写它。
 - **核对**：`--check` 逐项比较配置项与技能文件内容是否与当前工具版本期望的一致，全部一致输出「`<client>` 的 XiHan.Framework.Cli@`<版本>` 配置已就绪。」，否则以 `CLI_CONFLICT_001`（退出码 5）列出缺少或不一致的项。Codex 的家目录配置无法核对，只核对技能文件。
 
@@ -365,7 +365,7 @@ env = { XIHAN_AUTHORIZATION = "ApiKey dev-alice-key" }
 
 ### setup 报 CLI_VALIDATION_006
 
-目标配置文件带注释、顶层不是对象或不是 UTF-8。工具不改它，`--dry-run` 也会同样失败；按[手写配置](#手写配置)里对应客户端的片段手工合并。
+目标配置文件带注释、顶层不是对象或不是 UTF-8，工具不改它，也不写别的文件。同样的参数加上 `--dry-run` 再运行一次，stdout 给出这个文件要合并的片段（也可以照[手写配置](#手写配置)里对应客户端的写法），手工合并进去。合并后文件仍带注释时 `setup` 依旧读不了它，技能文件用 `--mode skill` 单独写入。
 
 ### 提示「当前项目引用的是 …，这份工具的数据对应 …」
 

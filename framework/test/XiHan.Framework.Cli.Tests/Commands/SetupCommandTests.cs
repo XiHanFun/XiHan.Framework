@@ -86,6 +86,38 @@ public sealed class SetupCommandTests
         Assert.Contains("Add the following to ~/.codex/config.toml:\n[mcp_servers.xihan-framework]\n", codexOutput, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("// mine\n{ \"servers\": {} }", " (")]
+    [InlineData("[]", ": ")]
+    public async Task Setup_DryRun_WithAnUnreadableConfig_PrintsTheSnippetAndTheProblem_WithoutWriting(string content, string separator)
+    {
+        using var project = new ProjectFixture("5.0.0-preview.1");
+        Directory.CreateDirectory(Path.Combine(project.Root, ".vscode"));
+        var config = Path.Combine(project.Root, ".vscode", "mcp.json");
+        var skill = Path.Combine(project.Root, ".agents", "skills", "xihan-framework", "SKILL.md");
+        File.WriteAllText(config, content);
+
+        var (exit, output, error) = await RunAsync("setup", "--client", "vscode", "--dry-run", "--path", project.Root, "--locale", "en-US");
+
+        Assert.Equal(CommandLineExitCodes.Success, exit);
+        // stderr 一行说明，与真正执行时失败的 detail 同一句，不是失败 JSON
+        var (failed, _, failure) = await RunAsync("setup", "--client", "vscode", "--path", project.Root, "--locale", "en-US");
+        Assert.Equal(CommandLineExitCodes.Validation, failed);
+        using (var document = JsonDocument.Parse(failure.Split('\n')[0]))
+        {
+            Assert.Equal(document.RootElement.GetProperty("detail").GetString() + "\n", error);
+        }
+
+        Assert.StartsWith($"Cannot parse '{config}'{separator}", error, StringComparison.Ordinal);
+        // stdout：读不了的配置以手工添加的说法给出片段，其余动作照常列出
+        Assert.Contains($"Add the following to {config}:\n{{\n  \"servers\": {{\n    \"xihan-framework\": {{\n      \"type\": \"stdio\",", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Would write 'xihan-framework'", output, StringComparison.Ordinal);
+        Assert.Contains($"Would write {skill}.", output, StringComparison.Ordinal);
+        // 试运行与失败的执行都不动任何文件
+        Assert.Equal(content, File.ReadAllText(config));
+        Assert.False(Directory.Exists(Path.Combine(project.Root, ".agents")));
+    }
+
     [Fact]
     public async Task Setup_Failures_MapToCodesAndExitCodes_AndLeaveFilesUntouched()
     {
