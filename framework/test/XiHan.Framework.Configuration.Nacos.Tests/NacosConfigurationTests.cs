@@ -329,10 +329,10 @@ public sealed class NacosConfigurationTests
     [Fact]
     public void Load_ServerThatDoesNotAnswerWithinTheLoadTimeout_FailsTheRequiredSource()
     {
-        // 请求超时不短于加载超时：取消先到客户端，客户端按契约返回无值，仍须按加载超时失败
+        // 请求超时远长于加载超时：取消先到客户端，客户端按契约返回无值，仍须按加载超时失败；两者相等时请求超时可能先到
         var errors = new List<Error>();
         var builder = new ConfigurationBuilder().AddXiHanNacosCore(
-            new NacosOptions { ServerAddresses = ["https://nacos.test:8848"], ApiVersion = NacosApiVersion.V1, RequestTimeout = TimeSpan.FromMilliseconds(200) },
+            new NacosOptions { ServerAddresses = ["https://nacos.test:8848"], ApiVersion = NacosApiVersion.V1, RequestTimeout = TimeSpan.FromSeconds(30) },
             new RemoteConfigurationOptions("orders") { PollInterval = null, LoadTimeout = TimeSpan.FromMilliseconds(200), OnError = errors.Add },
             static () => new SilentHandler());
 
