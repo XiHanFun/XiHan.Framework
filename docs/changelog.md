@@ -2,7 +2,14 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
-## 未发布
+## v5.1.0（2026-12-04）
+
+本版钉在规范 XiHan Spec `v1.1.0` 上：`Configuration.Nacos` 支持 Nacos 3.x，`xihan pack` 的依赖服务镜像升到最新，另修复 SqlSugar 分表写入期间别的请求丢失创建人、修改人与删除人等一批问题。
+
+::: tip 升级须知
+- `XiHan.Framework.Protocols.Http` 对 `XiHan.Framework.Hosting.AspNetCore` 的依赖改为精确版本，两个包要同版本一起升级
+- 用 `xihan pack` 生成的编排、PostgreSQL 数据卷里已有数据的，按下面「调整」一条先导出再换镜像
+:::
 
 - **新增** `Configuration.Nacos` 支持 Nacos 3.x：缺省按地址自动选 v1 或 v3 接口，也可用 `ApiVersion` 写死；连 3.x 时配置变化按 `PollInterval` 轮询感知
 - **修复** HTTP 操作端点的成功响应改在 Transaction 阶段提交之后写出：领域事件派发或事务提交失败时，调用方收到对应错误码的 Problem Details，不再收到 201 / 200；`XiHan.Framework.Protocols.Http` 对 `XiHan.Framework.Hosting.AspNetCore` 的依赖改为精确版本

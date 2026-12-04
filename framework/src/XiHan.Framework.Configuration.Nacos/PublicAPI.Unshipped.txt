@@ -1,7 +1,1 @@
 #nullable enable
-XiHan.Framework.Configuration.Nacos.NacosApiVersion
-XiHan.Framework.Configuration.Nacos.NacosApiVersion.Auto = 0 -> XiHan.Framework.Configuration.Nacos.NacosApiVersion
-XiHan.Framework.Configuration.Nacos.NacosApiVersion.V1 = 1 -> XiHan.Framework.Configuration.Nacos.NacosApiVersion
-XiHan.Framework.Configuration.Nacos.NacosApiVersion.V3 = 3 -> XiHan.Framework.Configuration.Nacos.NacosApiVersion
-XiHan.Framework.Configuration.Nacos.NacosOptions.ApiVersion.get -> XiHan.Framework.Configuration.Nacos.NacosApiVersion
-XiHan.Framework.Configuration.Nacos.NacosOptions.ApiVersion.init -> void
