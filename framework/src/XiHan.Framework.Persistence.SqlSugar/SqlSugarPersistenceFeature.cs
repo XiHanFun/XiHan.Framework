@@ -96,7 +96,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// 以应用自己注册的 <see cref="ISqlSugarClient"/>（作用域或 <c>SqlSugarScope</c>）装配
     /// </summary>
     /// <remarks>
-    /// 应用须在创建客户端前对 <c>ConnectionConfig</c> 调用 <see cref="SqlSugarConventions.Apply"/>
+    /// 应用须在创建客户端前对 <c>ConnectionConfig</c> 调用 <see cref="SqlSugarConventions.Apply"/>。SqlSugar 在执行中途会改连接配置上的值，各作用域的客户端要各用一份配置（ADR-0384）
     /// </remarks>
     public SqlSugarPersistenceFeature()
     {
@@ -167,7 +167,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
         if (_configure is { } configure)
         {
             // 绑定可选：缺失时把 Maybe 原样交给回调，由应用决定回退到何种连接
-            // 应用默认连接的配置只建一份供所有作用域共用；带租户分片的调用在作用域内按分片绑定另建一个 shard 连接的配置，约定同样施加
+            // 应用默认连接的配置只按回调建一份，每个作用域用它的副本；带租户分片的调用在作用域内按分片绑定另建一个 shard 连接的配置，约定同样施加
             // 默认连接始终在客户端里：平台目录表落默认连接、租户表落分片连接，由 IEntityConnectionSelector 决定，两者在同一客户端里由 AsTenant() 统一开事务
             var binding = context.FindBinding(ConnectionBinding);
             var defaultHitRate = _options.Replicas.DefaultHitRate;
@@ -176,7 +176,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
             // 命名连接（RFC-0005「命名连接」）同样只建一份配置：回调按 ConfigId 区分，绑定的主值换成该连接串、属性沿用 db 绑定（库类型等）
             // 它们排在默认连接之后，根连接仍是默认连接；工作单元只在触及的连接上开事务，业务调用不碰命名连接时那个库不被业务事务锁住
             var named = _options.Connections.Select(pair => CreateConfig(configure, NamedBinding(binding, pair.Value), pair.Key, defaultHitRate)).ToList();
-            // 配了从库才有下面这些：没配时作用域直接用共享的配置，没有探测、没有健康条目，也不多一次分配（RFC-0005「读写分离」）
+            // 配了从库才有下面这些：没配时没有探测、没有健康条目（RFC-0005「读写分离」）
             var replicated = new[] { shared }.Concat(named).Where(SqlSugarReplicaRules.HasReplicas).ToList();
             var owners = SqlSugarReplicaRules.Owners(replicated);
             if (replicated.Count > 0)
@@ -188,13 +188,13 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
             {
                 var shard = TenantShardBinding.Resolve(sp, ConnectionBinding, ConnectionBindingType, binding);
                 var replicas = replicated.Count > 0 ? sp.GetRequiredService<SqlSugarReplicaMonitor>() : null;
-                var root = replicas?.ForScope(shared) ?? shared;
+                var root = ForScope(shared, replicas);
                 if (!shard.HasValue && named.Count == 0)
                 {
                     return WithCommandTimeout(new SqlSugarClient(root), [], commandTimeout);
                 }
 
-                List<ConnectionConfig> configs = [root, .. named.Select(config => replicas?.ForScope(config) ?? config)];
+                List<ConnectionConfig> configs = [root, .. named.Select(config => ForScope(config, replicas))];
                 if (shard.TryGetValue(out var onShard))
                 {
                     // 记下分片的租户，工作单元开始时核对它的租户与之一致（ADR-0223）
@@ -397,6 +397,21 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
         config.ConfigId = configId;
         SqlSugarReplicaRules.Normalize(config, defaultHitRate);
         return SqlSugarConventions.Apply(config);
+    }
+
+    /// <summary>
+    /// 取这个作用域用的连接配置
+    /// </summary>
+    /// <remarks>
+    /// 总是一份副本（ADR-0384）：SqlSugar 在执行中途改配置上的值、做完再改回来，分表写入临时置空 <c>AopEvents.DataExecuting</c>，读从库临时把 <c>ConnectionString</c> 换成从库的。配置在作用域之间共用时，别的作用域在这段时间里的写入跳过应用的写库回调（审计字段留空），或连到从库、把写入落在从库上；两次置空交错时回调还会被永久清掉。配了从库的连接另换上此刻能读的从库
+    /// </remarks>
+    /// <param name="shared">回调建的那份配置</param>
+    /// <param name="replicas">从库路由，没配从库时为空</param>
+    private static ConnectionConfig ForScope(ConnectionConfig shared, SqlSugarReplicaMonitor? replicas)
+    {
+        var scoped = UtilMethods.CopyConfig(shared);
+        replicas?.Route(shared, scoped);
+        return scoped;
     }
 
     /// <summary>

@@ -12,7 +12,7 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// 从库的状态与读路由
 /// </summary>
 /// <remarks>
-/// 只管本特性自己建的固定连接（默认连接与命名连接）；分片连接每个作用域现建，不探测。只在配了从库时才登记。每个作用域经 <see cref="ForScope"/> 拿一份自己的连接配置，上面只有此刻能读的从库
+/// 只管本特性自己建的固定连接（默认连接与命名连接）；分片连接每个作用域现建，不探测。只在配了从库时才登记。每个作用域的那份连接配置经 <see cref="Route"/> 换上此刻能读的从库
 /// </remarks>
 internal sealed partial class SqlSugarReplicaMonitor
 {
@@ -77,21 +77,19 @@ internal sealed partial class SqlSugarReplicaMonitor
     }
 
     /// <summary>
-    /// 取这个作用域用的连接配置
+    /// 把此刻能读的从库设到作用域的那份连接配置上
     /// </summary>
     /// <remarks>
-    /// 必须是一份副本：SqlSugar 读从库时把配置的 <c>ConnectionString</c> 改成从库的、读完再改回来，配置在作用域之间共用时，这期间别的作用域建的连接就连到了从库，写入落在从库上，它记下的「主库串」也可能变成从库的。副本上的从库是此刻能读的，一个都没有时为空，SqlSugar 不再做读写分离，读全部回到主库。没有从库的连接不在表里，原样返回，不多一次分配。这份列表所有作用域共用：SqlSugar 只读它，状态变化时整体替换
+    /// 一个都不能读时设为空，SqlSugar 不再做读写分离，读全部回到主库。没有从库的连接不在表里，副本保持原样。这份列表所有作用域共用：SqlSugar 只读它，状态变化时整体替换
     /// </remarks>
-    public ConnectionConfig ForScope(ConnectionConfig config)
+    /// <param name="shared">特性建的那份配置</param>
+    /// <param name="scoped">这个作用域的副本</param>
+    public void Route(ConnectionConfig shared, ConnectionConfig scoped)
     {
-        if (!_groups.TryGetValue(config, out var group))
+        if (_groups.TryGetValue(shared, out var group))
         {
-            return config;
+            scoped.SlaveConnectionConfigs = group.Routable;
         }
-
-        var copy = UtilMethods.CopyConfig(config);
-        copy.SlaveConnectionConfigs = group.Routable;
-        return copy;
     }
 
     /// <summary>

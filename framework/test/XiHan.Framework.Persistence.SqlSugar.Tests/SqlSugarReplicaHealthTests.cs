@@ -55,7 +55,7 @@ public sealed class SqlSugarReplicaHealthTests : IDisposable
     }
 
     [Fact]
-    public async Task NoReplicas_HasNoMonitor_NoHealthItem_AndScopesShareOneConfig()
+    public async Task NoReplicas_HasNoMonitor_NoHealthItem_AndEachScopeHasItsOwnConfig()
     {
         using var database = new SqliteDatabase();
         await using var host = await TestHost.StartAsync(static b => b.UseFeature(SqliteDatabase.CreateFeature()), [new("XiHan:Bindings:db", database.ConnectionString)]);
@@ -63,9 +63,13 @@ public sealed class SqlSugarReplicaHealthTests : IDisposable
         Assert.Null(host.Services.GetService<SqlSugarReplicaMonitor>());
         Assert.Null(host.Services.GetKeyedService<PeriodicHealthContributor>(SqlSugarPersistenceFeature.ReplicaHealthName));
         Assert.DoesNotContain(host.App.Health().Contributions, static c => c.Name == SqlSugarPersistenceFeature.ReplicaHealthName);
+
+        // 没配从库也是每个作用域一份副本（ADR-0384）：SqlSugar 分表写入时临时改配置上的回调，不能波及别的作用域
         await using var first = host.Services.CreateAsyncScope();
         await using var second = host.Services.CreateAsyncScope();
-        Assert.Same(ClientOf(first).CurrentConnectionConfig, ClientOf(second).CurrentConnectionConfig);
+        var (one, other) = (ClientOf(first).CurrentConnectionConfig, ClientOf(second).CurrentConnectionConfig);
+        Assert.NotSame(one, other);
+        Assert.Equal(one.ConnectionString, other.ConnectionString);
     }
 
     [Fact]

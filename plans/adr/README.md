@@ -381,3 +381,4 @@
 | [0379](0379-CloudEvents出站超时返回不可达而不抛出.md) | CloudEvents 出站 Webhook 在调用方令牌没有取消时把 `OperationCanceledException`（如 `HttpClient.Timeout` 到期）当作 `PROTOCOLS_UNAVAILABLE_002` 返回，`reason` 写 `System.TimeoutException` 或取消异常的类型全名，完整异常记 Warning；调用方取消照常抛出；复用已登记的错误码 | 已采纳 |
 | [0382](0382-插件重启次数用完后停在Failed直到重新加载.md) | 进程外与 Wasm 插件在时间窗内用完 `RestartLimit` 之后停在 `Failed`：调用与投递是 `PLUGINS_UNAVAILABLE_001`（`state` 为 `Failed`），不再按需启动进程或重建实例，直到 `UnloadAsync` + `LoadAsync`（重启次数从零计）；以前只停掉后台重试，之后每次调用都按需再启动一次 | 已采纳 |
 | [0383](0383-远程配置首次加载超时返回无值也按加载超时失败.md) | 远程配置首次加载时 `LoadTimeout` 已到、客户端按契约返回无值，也按加载超时处理：`CONFIGURATION_UNAVAILABLE_001`（`reason` 为 `load timeout`），回调 `OnError`，`Optional` 为假时启动失败；以前带着空的源静默启动；到期后仍交回的文档照常装入，客户端契约与 Nacos 换地址规则不变 | 已采纳 |
+| [0384](0384-SqlSugar每个作用域一份连接配置.md) | SqlSugar 方式一的作用域客户端不论配没配从库，默认连接与命名连接都用 `UtilMethods.CopyConfig` 的副本，配了从库的再换上此刻能读的从库；以前没配从库时所有作用域共用一份配置，SqlSugar 分表写入临时置空 `AopEvents.DataExecuting` 时别的作用域的写入跳过回调、审计字段留空；RFC-0005 记 MINOR | 已采纳 |

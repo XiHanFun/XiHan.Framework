@@ -12,6 +12,7 @@
 - **修复** `Scheduling.Kubernetes` 获取、续约或释放 Lease 时 API Server 返回失败状态（如权限不够的 403）、不可达或超时，按 Lease 名与原因写日志：同一原因第一次记 Warning、持续时记 Debug，恢复时记 Information
 - **修复** `Protocols.CloudEvents` 出站 Webhook 的 `HttpClient.Timeout` 到期时返回 `PROTOCOLS_UNAVAILABLE_002`（`reason` 为 `System.TimeoutException`）并记 Warning，不再抛出 `TaskCanceledException`；调用方取消时照常抛出 `OperationCanceledException`
 - **修复** 远程配置（如 Nacos）首次加载超过 `LoadTimeout` 时，`Optional` 为假的源带着空配置照常启动、`OnError` 也不回调；现在按 `CONFIGURATION_UNAVAILABLE_001`（`reason` 为 `load timeout`）回调 `OnError` 并让启动失败，可选的源照旧为空
+- **修复** `Persistence.SqlSugar` 方式一在没配从库时让所有作用域共用一份连接配置，一个请求做分表写入（如按月分表的日志）时 SqlSugar 临时置空配置上的 `AopEvents.DataExecuting`，同一时刻别的请求的新增、更新与软删除跳过这个回调，回调里填的创建人、修改人、删除人留空；现在每个作用域都用一份配置副本，与配了从库时相同
 - **调整** `xihan pack` 生成的依赖服务镜像升到最新：PostgreSQL `19-alpine`（数据卷改挂 `/var/lib/postgresql`）、Redis `8-alpine`、RustFS `1.0.7`、Kafka `4.4.0`、Nacos `v3.3.1`（鉴权全关）；PostgreSQL 数据卷里已有数据的，先用旧编排 `pg_dumpall` 导出，删卷后用新编排起库再导入
 
 ## v5.0.0（2026-12-01）
