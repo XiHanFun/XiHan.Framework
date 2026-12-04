@@ -10389,7 +10389,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 
 装配有两种方式，代码见 [SqlSugar Provider](/persistence/sqlsugar#最小示例)：
 
-- 方式一：`new SqlSugarPersistenceFeature((binding, config) => …)`，特性按回调创建客户端。回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与每个命名连接的配置在装配时各建一份、各调用一次回调；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
+- 方式一：`new SqlSugarPersistenceFeature((binding, config) => …)`，特性按回调创建客户端。回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与每个命名连接的配置在装配时各建一份、各调用一次回调，每个作用域用它们的副本：SqlSugar 分表写入时临时置空配置上的 `AopEvents.DataExecuting`、读从库时临时换连接串，共用时别的作用域的写入会跳过回调或落到从库上；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
 - 方式二：应用自己注册 `ISqlSugarClient`，每个 `ConnectionConfig` 先经 `SqlSugarConventions.Apply`、默认连接用 `SqlSugarConnections.Default` 命名，再以无参构造的 `SqlSugarPersistenceFeature` 装配。
 
 ## 配置
@@ -10486,7 +10486,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 ### 实体落点、读写分离与差异日志
 
 - 实体落点（规则见 [SqlSugar Provider](/persistence/sqlsugar#多库落点)）：落点不成立时抛出的是携带 `PERSISTENCE_VALIDATION_004` 的 `FrameworkException`。用缺省落点规则时，带 `[Tenant]` 或登记到命名连接的已登记实体在启动时就校验，不成立即中断启动；`shard` 只在带分片的调用里存在，不在启动时校验。带分片的调用交给回调的分片绑定，主值是租户连接串，属性含 `tenant`、`provider` 与透传属性。
-- 读写分离（读写怎样路由与从库怎样配置见 [SqlSugar Provider](/persistence/sqlsugar#读写分离)）：提交之后同一作用域的读也在主库上。配了从库的连接每个作用域一份配置副本：SqlSugar 读从库时会改配置上的连接串，共用时别的作用域的写入会落到从库上。默认连接与命名连接的从库周期探测，健康项是 `SqlSugarPersistenceFeature.ReplicaHealthName`（`persistence.sqlsugar.replicas`）；分片连接的从库由回调按分片绑定给出，不探测。没配从库时没有任何额外开销。
+- 读写分离（读写怎样路由与从库怎样配置见 [SqlSugar Provider](/persistence/sqlsugar#读写分离)）：提交之后同一作用域的读也在主库上。作用域的配置副本上只有此刻能读的从库。默认连接与命名连接的从库周期探测，健康项是 `SqlSugarPersistenceFeature.ReplicaHealthName`（`persistence.sqlsugar.replicas`）；分片连接的从库由回调按分片绑定给出，不探测。没配从库时没有探测与健康条目。
 - 差异日志（开启方式与注意事项见 [SqlSugar Provider](/persistence/sqlsugar#差异日志)）：开启的实体走 SqlSugar 的泛型构建器。回调里调用方的 AsyncLocal 可读，当前调用经 `SqlSugarDiffLogData.Services` 里的 `IInvocationAccessor` 取；缓冲时在回调里复制值。
 
 ### 写入与事务

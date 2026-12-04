@@ -89,7 +89,9 @@ builder.AddXiHan(x => x
 
 :::
 
-回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与命名连接的配置在装配时各建一份、所有作用域共用，回调对它们各调用一次；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
+回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与命名连接的配置在装配时各建一份，回调对它们各调用一次，每个作用域用它们的副本；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
+
+SqlSugar 在执行中途会改连接配置上的值、做完再改回来：分表写入临时把 `AopEvents.DataExecuting` 置空，读从库临时把连接串换成从库的。配置在作用域之间共用时，别的请求在这段时间里的写入会跳过 `DataExecuting` 回调（回调里填的创建人、修改人等字段留空），或连到从库，所以每个作用域都用一份副本。
 
 ### 运行结果
 
@@ -108,7 +110,7 @@ builder.Services.AddScoped<ISqlSugarClient>(_ => new SqlSugarClient(
 builder.AddXiHan(x => x.UseStandardProfile().UseFeature(new SqlSugarPersistenceFeature()));
 ```
 
-方式二要自己保证每个作用域用一份配置副本（`SqlSugarScope` 自己会复制），`Apply` 之前先设好数据库类型与连接串。
+方式二要自己保证每个作用域用一份配置副本（`UtilMethods.CopyConfig`；`SqlSugarScope` 自己会复制），原因同上；`Apply` 之前先设好数据库类型与连接串。
 
 ## 协议约定
 

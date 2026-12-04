@@ -10,7 +10,14 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
-## 未发布
+## v5.1.0（2026-12-04）
+
+本版钉在规范 XiHan Spec `v1.1.0` 上：`Configuration.Nacos` 支持 Nacos 3.x，`xihan pack` 的依赖服务镜像升到最新，另修复 SqlSugar 分表写入期间别的请求丢失创建人、修改人与删除人等一批问题。
+
+::: tip 升级须知
+- `XiHan.Framework.Protocols.Http` 对 `XiHan.Framework.Hosting.AspNetCore` 的依赖改为精确版本，两个包要同版本一起升级
+- 用 `xihan pack` 生成的编排、PostgreSQL 数据卷里已有数据的，按下面「调整」一条先导出再换镜像
+:::
 
 - **新增** `Configuration.Nacos` 支持 Nacos 3.x：缺省按地址自动选 v1 或 v3 接口，也可用 `ApiVersion` 写死；连 3.x 时配置变化按 `PollInterval` 轮询感知
 - **修复** HTTP 操作端点的成功响应改在 Transaction 阶段提交之后写出：领域事件派发或事务提交失败时，调用方收到对应错误码的 Problem Details，不再收到 201 / 200；`XiHan.Framework.Protocols.Http` 对 `XiHan.Framework.Hosting.AspNetCore` 的依赖改为精确版本
@@ -20,6 +27,7 @@
 - **修复** `Scheduling.Kubernetes` 获取、续约或释放 Lease 时 API Server 返回失败状态（如权限不够的 403）、不可达或超时，按 Lease 名与原因写日志：同一原因第一次记 Warning、持续时记 Debug，恢复时记 Information
 - **修复** `Protocols.CloudEvents` 出站 Webhook 的 `HttpClient.Timeout` 到期时返回 `PROTOCOLS_UNAVAILABLE_002`（`reason` 为 `System.TimeoutException`）并记 Warning，不再抛出 `TaskCanceledException`；调用方取消时照常抛出 `OperationCanceledException`
 - **修复** 远程配置（如 Nacos）首次加载超过 `LoadTimeout` 时，`Optional` 为假的源带着空配置照常启动、`OnError` 也不回调；现在按 `CONFIGURATION_UNAVAILABLE_001`（`reason` 为 `load timeout`）回调 `OnError` 并让启动失败，可选的源照旧为空
+- **修复** `Persistence.SqlSugar` 方式一在没配从库时让所有作用域共用一份连接配置，一个请求做分表写入（如按月分表的日志）时 SqlSugar 临时置空配置上的 `AopEvents.DataExecuting`，同一时刻别的请求的新增、更新与软删除跳过这个回调，回调里填的创建人、修改人、删除人留空；现在每个作用域都用一份配置副本，与配了从库时相同
 - **调整** `xihan pack` 生成的依赖服务镜像升到最新：PostgreSQL `19-alpine`（数据卷改挂 `/var/lib/postgresql`）、Redis `8-alpine`、RustFS `1.0.7`、Kafka `4.4.0`、Nacos `v3.3.1`（鉴权全关）；PostgreSQL 数据卷里已有数据的，先用旧编排 `pg_dumpall` 导出，删卷后用新编排起库再导入
 
 ## v5.0.0（2026-12-01）
@@ -809,6 +817,7 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 | 11 月 12 日 | 5.0.0-preview.3 | 第三个预览版 |
 | 11 月 13 日 | 5.0.0-rc.1 | 第一个候选版；之后到 rc.9 每版都钉在规范的 rc 标签上 |
 | 12 月 1 日 | 5.0.0 | 首个正式版，钉在规范 `v1.0.0` 上；公开面转入 `Shipped`，包验证以它为基线；每个包带 SBOM，CI 有性能门禁 |
+| 12 月 4 日 | 5.1.0 | 钉在规范 `v1.1.0` 上；Nacos 3.x 支持与一批修复 |
 
 ## 现在
 
@@ -17495,7 +17504,9 @@ builder.AddXiHan(x => x
 
 :::
 
-回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与命名连接的配置在装配时各建一份、所有作用域共用，回调对它们各调用一次；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
+回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与命名连接的配置在装配时各建一份，回调对它们各调用一次，每个作用域用它们的副本；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
+
+SqlSugar 在执行中途会改连接配置上的值、做完再改回来：分表写入临时把 `AopEvents.DataExecuting` 置空，读从库临时把连接串换成从库的。配置在作用域之间共用时，别的请求在这段时间里的写入会跳过 `DataExecuting` 回调（回调里填的创建人、修改人等字段留空），或连到从库，所以每个作用域都用一份副本。
 
 ### 运行结果
 
@@ -17514,7 +17525,7 @@ builder.Services.AddScoped<ISqlSugarClient>(_ => new SqlSugarClient(
 builder.AddXiHan(x => x.UseStandardProfile().UseFeature(new SqlSugarPersistenceFeature()));
 ```
 
-方式二要自己保证每个作用域用一份配置副本（`SqlSugarScope` 自己会复制），`Apply` 之前先设好数据库类型与连接串。
+方式二要自己保证每个作用域用一份配置副本（`UtilMethods.CopyConfig`；`SqlSugarScope` 自己会复制），原因同上；`Apply` 之前先设好数据库类型与连接串。
 
 ## 协议约定
 
@@ -47999,7 +48010,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 
 装配有两种方式，代码见 [SqlSugar Provider](/persistence/sqlsugar#最小示例)：
 
-- 方式一：`new SqlSugarPersistenceFeature((binding, config) => …)`，特性按回调创建客户端。回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与每个命名连接的配置在装配时各建一份、各调用一次回调；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
+- 方式一：`new SqlSugarPersistenceFeature((binding, config) => …)`，特性按回调创建客户端。回调设置数据库类型与连接串，之后特性施加协议约定；默认连接的 `ConfigId` 由特性定为 `default`，回调里改了也以特性为准。默认连接与每个命名连接的配置在装配时各建一份、各调用一次回调，每个作用域用它们的副本：SqlSugar 分表写入时临时置空配置上的 `AopEvents.DataExecuting`、读从库时临时换连接串，共用时别的作用域的写入会跳过回调或落到从库上；带分片的调用在作用域里再调用一次，建出 `shard` 连接。
 - 方式二：应用自己注册 `ISqlSugarClient`，每个 `ConnectionConfig` 先经 `SqlSugarConventions.Apply`、默认连接用 `SqlSugarConnections.Default` 命名，再以无参构造的 `SqlSugarPersistenceFeature` 装配。
 
 ## 配置
@@ -48096,7 +48107,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 ### 实体落点、读写分离与差异日志
 
 - 实体落点（规则见 [SqlSugar Provider](/persistence/sqlsugar#多库落点)）：落点不成立时抛出的是携带 `PERSISTENCE_VALIDATION_004` 的 `FrameworkException`。用缺省落点规则时，带 `[Tenant]` 或登记到命名连接的已登记实体在启动时就校验，不成立即中断启动；`shard` 只在带分片的调用里存在，不在启动时校验。带分片的调用交给回调的分片绑定，主值是租户连接串，属性含 `tenant`、`provider` 与透传属性。
-- 读写分离（读写怎样路由与从库怎样配置见 [SqlSugar Provider](/persistence/sqlsugar#读写分离)）：提交之后同一作用域的读也在主库上。配了从库的连接每个作用域一份配置副本：SqlSugar 读从库时会改配置上的连接串，共用时别的作用域的写入会落到从库上。默认连接与命名连接的从库周期探测，健康项是 `SqlSugarPersistenceFeature.ReplicaHealthName`（`persistence.sqlsugar.replicas`）；分片连接的从库由回调按分片绑定给出，不探测。没配从库时没有任何额外开销。
+- 读写分离（读写怎样路由与从库怎样配置见 [SqlSugar Provider](/persistence/sqlsugar#读写分离)）：提交之后同一作用域的读也在主库上。作用域的配置副本上只有此刻能读的从库。默认连接与命名连接的从库周期探测，健康项是 `SqlSugarPersistenceFeature.ReplicaHealthName`（`persistence.sqlsugar.replicas`）；分片连接的从库由回调按分片绑定给出，不探测。没配从库时没有探测与健康条目。
 - 差异日志（开启方式与注意事项见 [SqlSugar Provider](/persistence/sqlsugar#差异日志)）：开启的实体走 SqlSugar 的泛型构建器。回调里调用方的 AsyncLocal 可读，当前调用经 `SqlSugarDiffLogData.Services` 里的 `IInvocationAccessor` 取；缓冲时在回调里复制值。
 
 ### 写入与事务
