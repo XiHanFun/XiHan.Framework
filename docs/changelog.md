@@ -35,7 +35,7 @@ XiHan Framework 是面向 .NET 10 的微内核应用框架，83 个 NuGet 包共
 
 ::: tip 升级须知
 - 安装不再带 `--prerelease`
-- 从 4.x 升级：5.0 是新的一条线，包、命名空间与 API 都重新设计，没有迁移工具与兼容层，按[第一个应用](/getting-started/first-app)重新接入；4.x 单独维护
+- 从 4.x 升级：5.0 是新的一条线，包、命名空间与 API 都重新设计，没有迁移工具与兼容层，按[第一个应用](/getting-started/first-app)重新接入；4.x 继续维护 12 个月
 - 公开面转入 `PublicAPI.Shipped.txt`：`Stable` 在 5.x 内不破坏，`Preview` 与 `Experimental` 在小版本里调整时在这里给出迁移方式
 :::
 
