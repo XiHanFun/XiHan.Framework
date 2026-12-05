@@ -88,7 +88,7 @@ xihan.persistence.inmemory <版本> (default)
 ## 当前限制
 
 - 公开面多数仍标为 `Preview` 或 `Experimental`，可能在小版本里调整，每次调整都在[更新日志](/changelog)写明怎么改。
-- 框架不提供机器人、消息通知渠道、模板引擎、脚本引擎、搜索引擎、HTTP 客户端封装、网关、SignalR 封装、对象映射，替代做法见[常见问题](/appendix/faq)。
+- 框架不提供机器人、消息通知渠道、模板引擎、脚本引擎、搜索引擎、HTTP 客户端封装、网关、SignalR 封装、对象映射，替代做法见[常见问题](/appendix/faq)；其中消息通知、实时推送、系统设置与表结构升级并进了配套应用 [XiHan.BasicApp](https://basicapp.docs.xihanfun.com)，要现成实现可以参考它。
 - Provider 覆盖面以[包参考](/packages/)列出的为准：持久化有 EF Core 与 SqlSugar，没有 MongoDB；远程配置有 Nacos，没有 Apollo 与 Vault；对象存储有文件系统与 S3 兼容服务。
 
 ## 用最小成本验证

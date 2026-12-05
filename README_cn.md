@@ -119,10 +119,12 @@ flowchart TB
 ## 示例
 
 ```bash
-git clone --recurse-submodules --branch dev https://github.com/XiHanFun/XiHan.Framework.git
+git clone https://github.com/XiHanFun/XiHan.Framework.git
 cd XiHan.Framework
 dotnet run --project framework/samples/SimpleApp
 ```
+
+构建整个解决方案或运行插件示例还需要规范子模块：`git submodule update --init framework/spec`。
 
 | 示例 | 内容 |
 | --- | --- |
@@ -142,7 +144,7 @@ dotnet run --project framework/samples/SimpleApp
 
 - **门禁**：警告即错误；架构测试与分析器约束依赖方向、命名、反射与第三方类型泄漏。
 - **公开 API**：`PublicAPI` 基线、包验证与稳定性分级。
-- **一致性**：默认实现与 Provider 共用测试套件，CI 连接 PostgreSQL、SQL Server、MySQL、Oracle、Redis、RabbitMQ 与 Qdrant 运行。
+- **一致性**：默认实现与 Provider 共用测试套件，CI 连接 PostgreSQL、SQL Server、MySQL、Oracle、Redis、RabbitMQ、Qdrant 与 RustFS 运行。
 - **决策**：公开契约先入 RFC，重要决策记入 [ADR](./plans/adr/README.md)。
 
 ## 生态
@@ -185,7 +187,7 @@ AI 问答：[Zread](https://zread.ai/XiHanFun/XiHan.Framework) · [DeepWiki](htt
 
 | 项目 | 借鉴 |
 | --- | --- |
-| [Abp](https://github.com/abpframework/abp) | 启蒙项目，部分架构与逻辑的灵感来源 |
+| [Abp](https://github.com/abpframework/abp) | 启蒙项目：4.x 及更早的版本在它早期 MIT 协议下的源码上改造而来，不少架构与逻辑都来自它 |
 | [Linux](https://www.kernel.org) | 「不破坏用户态」与 netfilter 钩子点：原语层只增不改，管道阶段固定 |
 | [Go](https://go.dev) | 小接口组合与 `context.Context`：实体按接口组合，调用上下文传播取消、截止时间与追踪 |
 | [Rust](https://www.rust-lang.org) | `core` / `std` 分层、默认私有与 `Result`：原语层独立于宿主，失败以值表达 |

@@ -119,10 +119,12 @@ Profiles: `Profiles.Minimal` (kernel and host), `Profiles.Standard` (adds the do
 ## Samples
 
 ```bash
-git clone --recurse-submodules --branch dev https://github.com/XiHanFun/XiHan.Framework.git
+git clone https://github.com/XiHanFun/XiHan.Framework.git
 cd XiHan.Framework
 dotnet run --project framework/samples/SimpleApp
 ```
+
+Building the whole solution or the plugin samples also needs the spec submodule: `git submodule update --init framework/spec`.
 
 | Sample | Contents |
 | --- | --- |
@@ -142,7 +144,7 @@ See [Why XiHan](https://framework.docs.xihanfun.com/appendix/why) for selection 
 
 - **Gates**: warnings as errors; architecture tests and analyzers enforce dependency direction, naming, reflection and third-party type leaks.
 - **Public API**: `PublicAPI` baselines, package validation and stability levels.
-- **Conformance**: defaults and providers share test suites, run in CI against PostgreSQL, SQL Server, MySQL, Oracle, Redis, RabbitMQ and Qdrant.
+- **Conformance**: defaults and providers share test suites, run in CI against PostgreSQL, SQL Server, MySQL, Oracle, Redis, RabbitMQ, Qdrant and RustFS.
 - **Decisions**: public contracts begin as RFCs, and major decisions are recorded as [ADRs](./plans/adr/README.md).
 
 ## Ecosystem
@@ -187,7 +189,7 @@ Ask an AI: [Zread](https://zread.ai/XiHanFun/XiHan.Framework) · [DeepWiki](http
 
 | Project | Influence |
 | --- | --- |
-| [Abp](https://github.com/abpframework/abp) | The project that started it all, and the inspiration for parts of the architecture and design |
+| [Abp](https://github.com/abpframework/abp) | The project that started it all: 4.x and earlier were built on its early MIT-licensed source, and much of the architecture and logic came from it |
 | [Linux](https://www.kernel.org) | "Don't break userspace" and netfilter hook points: grow-only primitives and fixed pipeline stages |
 | [Go](https://go.dev) | Small interfaces and `context.Context`: entities composed from interfaces, and an invocation context carrying cancellation, deadlines and tracing |
 | [Rust](https://www.rust-lang.org) | The `core` / `std` split, private by default and `Result`: host-independent primitives and failures as values |

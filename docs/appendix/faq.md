@@ -126,12 +126,12 @@ wasmtime 与 Windows 的用户态影子栈（CET）冲突。宿主应用、测�
 
 ### 框架不提供哪些能力
 
-下列能力不由框架包装，原因是它们属于应用层需求，或 .NET 与成熟的专门组件已经覆盖。开发指南不为它们设章节。
+下列能力不由框架包装，原因是它们属于应用层需求，或 .NET 与成熟的专门组件已经覆盖。开发指南不为它们设章节。其中一部分并进了配套应用 [XiHan.BasicApp](https://basicapp.docs.xihanfun.com)，表里给出了对应页面，要现成实现可以参考。
 
 | 能力 | 做法 |
 | --- | --- |
-| 机器人与消息通知渠道（邮件、短信、Telegram、钉钉、飞书、企业微信） | 应用直接使用各渠道的 SDK 或 HTTP 接口，封装成应用自己的服务；需要异步发送时经消息子系统投递。`Messaging` 是队列、流与发布订阅子系统，不是通知渠道 |
-| 实时通信（SignalR 封装） | 直接使用 ASP.NET Core SignalR，Hub 的认证经 `XiHan` 认证方案交给内核，见[实时通信](/web/realtime) |
+| 机器人与消息通知渠道（邮件、短信、Telegram、钉钉、飞书、企业微信） | 应用直接使用各渠道的 SDK 或 HTTP 接口，封装成应用自己的服务；需要异步发送时经消息子系统投递。`Messaging` 是队列、流与发布订阅子系统，不是通知渠道。BasicApp 的[消息通知](https://basicapp.docs.xihanfun.com/backend/messaging)提供站内通知、邮件、短信、群机器人与 Telegram 通道 |
+| 实时通信（SignalR 封装） | 直接使用 ASP.NET Core SignalR，Hub 的认证经 `XiHan` 认证方案交给内核，见[实时通信](/web/realtime)。BasicApp 的[实时推送](https://basicapp.docs.xihanfun.com/backend/realtime)是一份现成实现 |
 | 网关与流量治理 | 反向代理与转发用 YARP 等专门组件；按操作的熔断、限流、并发上限由内核的 Resilience 阶段提供，见[弹性与限流](/common/resilience) |
 | 模板引擎 | 直接使用 Scriban、Fluid 等模板库 |
 | 脚本引擎 | 不提供。需要隔离执行第三方逻辑时用插件，见[隔离级别与清单](/plugins/overview) |
@@ -141,9 +141,9 @@ wasmtime 与 Windows 的用户态影子栈（CET）冲突。宿主应用、测�
 | 对象映射 | 显式映射，或编译期生成代码的映射库，见[JSON 序列化与 Native AOT](/common/serialization) |
 | 序列化封装 | 直接使用 System.Text.Json 的源生成上下文 |
 | 虚拟文件系统 | 使用 .NET 的 `IFileProvider` 与嵌入资源 |
-| 设置 | 使用 .NET 配置与 `IOptionsMonitor`，远程配置见[配置模型与选项](/configuration/options) |
+| 设置 | 使用 .NET 配置与 `IOptionsMonitor`，远程配置见[配置模型与选项](/configuration/options)。运行时可调的参数、字典与业务编号见 BasicApp 的[系统设置](https://basicapp.docs.xihanfun.com/backend/settings) |
 | 声明式缓存特性 | 不提供，用 `ICacheStore`、`ICache`、`ISharedCache` 显式读写，见[缓存读写](/caching/basics) |
-| 版本升级编排 | 由应用实现，需要单点执行时用调度子系统的领导选举 |
+| 版本升级编排 | 由应用实现，需要单点执行时用调度子系统的领导选举。BasicApp 的[表结构升级](https://basicapp.docs.xihanfun.com/backend/upgrade)是一份现成实现 |
 | 开发工具 | 命令行宿主的 `graph`、`pipeline`、`operations`、`invoke` 与 `xihan` 工具，见[命令行宿主](/protocols/command-line) |
 
 ## 下一步
