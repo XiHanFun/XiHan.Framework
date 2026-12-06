@@ -2,6 +2,10 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
+## 未发布
+
+- **修复** `Persistence.SqlSugar` 的 `SqlSugarConventions.InitTables`（含开着 `InitTables` 时的启动建表）在 SQLite 上与同一个库的分表首写（如按月分表的日志当月第一次写入）同时发生时，建表等满忙等超时（缺省 30 秒）后以 `database is locked` 失败；现在每个实体的表先开事务再建，与分表写入同一锁序
+
 ## v5.1.0（2026-12-04）
 
 本版钉在规范 XiHan Spec `v1.1.0` 上：`Configuration.Nacos` 支持 Nacos 3.x，`xihan pack` 的依赖服务镜像升到最新，另修复 SqlSugar 分表写入期间别的请求丢失创建人、修改人与删除人等一批问题。

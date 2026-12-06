@@ -145,7 +145,7 @@ public static class SqlSugarConventions
     /// 按约定为实体建表，并补建软删除实体的部分唯一索引
     /// </summary>
     /// <remarks>
-    /// 普通实体与分表实体各走 SqlSugar 的建表入口，之后补建部分唯一索引。在客户端当前的连接上建；特性开着 <c>InitTables</c> 时按实体的落点逐个连接调用它，应用自己建表（租户独立库、迁移工具）也要经它而不是直接调 <c>CodeFirst.InitTables</c>，否则软删除实体的唯一索引建不出来。部分唯一索引只约束未删除的行：PostgreSQL、SQLite、SQL Server 带条件（<c>WHERE IsDeleted = false</c>），MySQL（8.0.13 起）与 Oracle 是函数索引（ADR-0249）；连接的数据库类型不支持而实体声明了它时，在建任何表之前抛出，不建出缺了唯一约束的表。这批实体里两个实体的 <c>[EntityIndex]</c> 同名（不区分大小写，多半是显式给的名字撞了）同样在建表之前抛出：PostgreSQL、SQLite 与 Oracle 的索引名按架构唯一，按名字查到已有的就跳过，后建的那张表会静默少一个索引。已有同名的索引不改、不删（从此前的预览升级、库里已有带 <c>IsDeleted</c> 列的同名唯一索引的，要手动删掉旧索引再建）
+    /// 普通实体与分表实体各走 SqlSugar 的建表入口，之后补建部分唯一索引。在客户端当前的连接上建，每个实体的表先开事务再建（连接上已有事务时在其中建），与分表写入按需建表同一锁序（ADR-0385）；特性开着 <c>InitTables</c> 时按实体的落点逐个连接调用它，应用自己建表（租户独立库、迁移工具）也要经它而不是直接调 <c>CodeFirst.InitTables</c>，否则软删除实体的唯一索引建不出来。部分唯一索引只约束未删除的行：PostgreSQL、SQLite、SQL Server 带条件（<c>WHERE IsDeleted = false</c>），MySQL（8.0.13 起）与 Oracle 是函数索引（ADR-0249）；连接的数据库类型不支持而实体声明了它时，在建任何表之前抛出，不建出缺了唯一约束的表。这批实体里两个实体的 <c>[EntityIndex]</c> 同名（不区分大小写，多半是显式给的名字撞了）同样在建表之前抛出：PostgreSQL、SQLite 与 Oracle 的索引名按架构唯一，按名字查到已有的就跳过，后建的那张表会静默少一个索引。已有同名的索引不改、不删（从此前的预览升级、库里已有带 <c>IsDeleted</c> 列的同名唯一索引的，要手动删掉旧索引再建）
     /// </remarks>
     /// <param name="client">要建表的连接</param>
     /// <param name="entityTypes">实体类型；带 <c>[SplitTable]</c> 的走分表的建表入口</param>
@@ -166,18 +166,50 @@ public static class SqlSugarConventions
         var split = Array.FindAll(entityTypes, static type => type.IsDefined(typeof(SplitTableAttribute), inherit: false));
         var plain = Array.FindAll(entityTypes, static type => !type.IsDefined(typeof(SplitTableAttribute), inherit: false));
         EnsureDistinctIndexNames(client, plain);
-        if (plain.Length > 0)
+        foreach (var type in plain)
         {
-            client.CodeFirst.InitTables(plain);
-            foreach (var type in plain)
-            {
-                PartialUniqueIndexes.Create(client, type);
-            }
+            InTransaction(client, () => client.CodeFirst.InitTables([type]));
         }
 
-        if (split.Length > 0)
+        foreach (var type in plain)
         {
-            client.CodeFirst.SplitTables().InitTables(split);
+            PartialUniqueIndexes.Create(client, type);
+        }
+
+        foreach (var type in split)
+        {
+            InTransaction(client, () => client.CodeFirst.SplitTables().InitTables([type]));
+        }
+    }
+
+    /// <summary>
+    /// 先开事务再建一个实体的表
+    /// </summary>
+    /// <remarks>
+    /// SqlSugar 建表先进进程级的建表锁、再在连接上没有事务时开事务；分表首写在写事务里按需建表，先有库的写锁、再进同一把建表锁。
+    /// SQLite 开事务即拿整库的写锁：同一个库上两边各持一把、等另一把，只有建表一侧有忙等超时，等满后以 <c>database is locked</c> 失败（ADR-0385）。
+    /// 这里先开事务，建表与分表首写同为「库的写锁 → 建表锁」。连接上已有事务时由它的持有者提交，照 SqlSugar 原样在其中建
+    /// </remarks>
+    /// <param name="client">要建表的连接</param>
+    /// <param name="create">建表</param>
+    private static void InTransaction(ISqlSugarClient client, Action create)
+    {
+        if (client.Ado.Transaction is not null)
+        {
+            create();
+            return;
+        }
+
+        client.Ado.BeginTran();
+        try
+        {
+            create();
+            client.Ado.CommitTran();
+        }
+        catch
+        {
+            client.Ado.RollbackTran();
+            throw;
         }
     }
 
