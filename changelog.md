@@ -4,6 +4,12 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
+## v5.1.1（2026-12-09）
+
+本版仍钉在规范 XiHan Spec `v1.1.0` 上，修复 SqlSugar 在 SQLite 上启动建表与分表首写互相锁住的问题。
+
+- **修复** `Persistence.SqlSugar` 的 `SqlSugarConventions.InitTables`（含开着 `InitTables` 时的启动建表）在 SQLite 上与同一个库的分表首写（如按月分表的日志当月第一次写入）同时发生时，建表等满忙等超时（缺省 30 秒）后以 `database is locked` 失败；现在每个实体的表先开事务再建，与分表写入同一锁序
+
 ## v5.1.0（2026-12-04）
 
 本版钉在规范 XiHan Spec `v1.1.0` 上：`Configuration.Nacos` 支持 Nacos 3.x，`xihan pack` 的依赖服务镜像升到最新，另修复 SqlSugar 分表写入期间别的请求丢失创建人、修改人与删除人等一批问题。
@@ -37,7 +43,7 @@ XiHan Framework 是面向 .NET 10 的微内核应用框架，83 个 NuGet 包共
 
 ::: tip 升级须知
 - 安装不再带 `--prerelease`
-- 从 4.x 升级：5.0 是新的一条线，包、命名空间与 API 都重新设计，没有迁移工具与兼容层，按[第一个应用](/getting-started/first-app)重新接入；4.x 单独维护
+- 从 4.x 升级：5.0 是新的一条线，包、命名空间与 API 都重新设计，没有迁移工具与兼容层，按[第一个应用](/getting-started/first-app)重新接入；4.x 继续维护 12 个月
 - 公开面转入 `PublicAPI.Shipped.txt`：`Stable` 在 5.x 内不破坏，`Preview` 与 `Experimental` 在小版本里调整时在这里给出迁移方式
 :::
 

@@ -21,7 +21,7 @@
 - [贡献指南](https://framework.docs.xihanfun.com/appendix/contributing): 这一页写给想为 XiHan Framework 贡献代码、文档、示例或一致性向量的读者：从哪里开始、改动要走什么流程、代码要符合哪些规范、提交前要过哪些门禁。
 - [常见问题](https://framework.docs.xihanfun.com/appendix/faq): 本页收集使用框架时最常遇到的问题与排查方法，按环境、装配、操作与协议、数据与安全、版本与能力范围分组。
 - [介绍](https://framework.docs.xihanfun.com/appendix/introduction): 让 .NET 应用的边界清楚十年。
-- [发展大事记](https://framework.docs.xihanfun.com/appendix/milestones): 这一页按时间讲 XiHan Framework 是怎么走到今天的：从一个给自己项目用的基础库，到四个大版本的全家桶式框架，再到 2026 年秋天推倒重来的 5.0。
+- [发展大事记](https://framework.docs.xihanfun.com/appendix/milestones): 这一页按时间讲 XiHan Framework 是怎么走到今天的：从工作里攒下的公共类库和一个开源过的三层架构框架，到在 ABP 源码上改造出来、从 0.x 走到 4.x 的全家桶式框架，再到 2026 年秋天推倒重来的 5.0。
 - [设计哲学](https://framework.docs.xihanfun.com/appendix/philosophy): 这一页讲 XiHan Framework 背后的想法：为什么把框架分成三层承诺，七条原则怎样推出具体的设计决策，从操作系统、语言、云原生项目和诸子百家里借了什么、又把它们落成了什么规则。
 - [框架定位](https://framework.docs.xihanfun.com/appendix/positioning): 这一页回答一个问题：XiHan Framework 到底是什么，适合谁，又明确不做什么。
 - [路线图](https://framework.docs.xihanfun.com/appendix/roadmap): 路线图按门槛推进，不按日期。

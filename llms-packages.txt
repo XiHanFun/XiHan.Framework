@@ -10482,6 +10482,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 - 索引：`InitTables` 建表后按名字查不到才建，已有的不改不删，再次建表不重复建。表里已有重复数据时唯一索引建不出来，`InitTables` 失败、启动失败，先去重。一起建表的实体之间索引同名（不区分大小写，多半是显式的名字撞了）时，`InitTables` 在建任何表之前抛 `InvalidOperationException`：PostgreSQL、SQLite 与 Oracle 的索引名按架构唯一，按名字查到已有的就跳过，后建的那张表会静默少一个索引。
 - 部分唯一索引：特性开着 `InitTables` 时经 `SqlSugarConventions.InitTables` 补建；应用自己建表（租户独立库、迁移工具）也要调它，直接调 `CodeFirst.InitTables` 建不出。键含可空列时，含 NULL 的键不受约束，各数据库一致。已有同名的不改不删：库里已有同名的带 `IsDeleted` 列的唯一索引时会被跳过，要先手动删掉那个索引。MySQL 的函数索引要求 8.0.13 及以上，更早的版本与 MariaDB 上语句失败、`InitTables` 报错。
 - 不支持部分唯一索引的数据库：MySQL 的兼容库（TiDB、OceanBase、Doris、GoldenDB、TDSQL，以及 `DbType.MySqlConnector`）、Oracle 的兼容库（达梦、OceanBase Oracle 模式）、ClickHouse、QuestDB、TDengine、DuckDB、Access、DB2、HANA，以及源自 PostgreSQL 而没有验证过的人大金仓、openGauss、GaussDB、瀚高、Vastbase、PolarDB。已登记的软删除实体声明了唯一索引（列里没有 `IsDeleted`）而它落的连接是这些数据库时，启动即失败，一次列出全部实体，不论是否开着 `InitTables`；`InitTables(client, …)` 在建任何表之前同样抛出。
+- 事务：`SqlSugarConventions.InitTables` 在连接上没有事务时，每个实体的表先开事务再建、建完提交；连接上已有事务时在其中建，由事务的持有者提交。SqlSugar 自己的建表入口先进进程级的建表锁再开事务，与分表首写（写事务里按需建当月的表）次序相反，SQLite 上同一个库两边会互等到忙等超时，所以应用自己建表也经 `SqlSugarConventions.InitTables`。
 
 ### 实体落点、读写分离与差异日志
 
