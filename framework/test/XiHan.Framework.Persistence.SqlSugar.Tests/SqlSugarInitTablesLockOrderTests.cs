@@ -11,8 +11,10 @@ namespace XiHan.Framework.Persistence.SqlSugar.Tests;
 /// </summary>
 /// <remarks>
 /// SQLite 同一个库上：一个连接开着写事务、首次写分表（按需建表，要进 SqlSugar 进程级的建表锁），另一个连接同时经约定建表。
-/// 建表先开事务、再进建表锁，与分表首写同序：写入不等建表，建表等写事务提交后照常建完（ADR-0385）
+/// 建表先开事务、再进建表锁，与分表首写同序：写入不等建表，建表等写事务提交后照常建完（ADR-0385）。
+/// 建表锁是进程级的，并行用例在别的库上建表会让分表首写排队、建表一侧等满忙等超时，所以不与其他用例并行
 /// </remarks>
+[Collection(nameof(CodeFirstLockGroup))]
 public sealed class SqlSugarInitTablesLockOrderTests : IDisposable
 {
     /// <summary>

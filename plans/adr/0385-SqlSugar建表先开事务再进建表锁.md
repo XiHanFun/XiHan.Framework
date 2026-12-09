@@ -46,7 +46,7 @@ BasicApp 的集成测试在 CI 上偶发失败：初始化一个 SQLite 租户�
 - **事务范围**：以前 SqlSugar 只把建表语句放进事务，现在每个实体的建表前置读（库权限检查、表与列的查询）也在同一个事务里。MySQL 与 Oracle 的 DDL 照旧隐式提交，与原来相同。
 - **BasicApp**：应用侧另有防线，未就绪的独立库不接受租户调用、日志也不往里写，不依赖本改动；本改动在框架发版、BasicApp 升包后生效。
 - **验证**（本机 Windows，Release）：
-  - `SqlSugarInitTablesLockOrderTests`：写事务拿着库的写锁时开始建表，1 秒后写事务里做分表首写；改动前分表写入等满建表一侧 5 秒的忙等、建表以 `database is locked` 失败（与 BasicApp CI 上的报错相同），改动后分表写入立即完成、建表随后建完，连跑三次都过。
+  - `SqlSugarInitTablesLockOrderTests`：写事务拿着库的写锁时开始建表，1 秒后写事务里做分表首写；改动前分表写入等满建表一侧 5 秒的忙等、建表以 `database is locked` 失败（与 BasicApp CI 上的报错相同），改动后分表写入立即完成、建表随后建完，连跑三次都过。后来在 CI 的 Oracle 作业里失败过一次：同一进程里并行的 Oracle 用例在别的库上建表时占着 SqlSugar 进程级的建表锁，分表首写排在后面，建表一侧等满 5 秒的忙等。本机让并行用例在另一个库上拿着建表锁慢建表，失败稳定复现。用例改进不并行的集合 `CodeFirstLockGroup` 后，同样条件下连跑三次都过。
   - `Persistence.SqlSugar.Tests` 在 SQLite、PostgreSQL 上全部通过；MySQL、SQL Server、Oracle 与 PostgreSQL 从库没有环境，照常跳过。`Workflow.Database.Tests`、`Scheduling.Database.Tests` 与架构测试通过。
   - 解决方案零警告构建；全量测试（6739 例，PostgreSQL 开着）两例失败：`ObjectStorage.S3.Tests` 的 `RecordingHttpListenerTests` 与 `SqlSugarConnectivityProbeTests` 里 PostgreSQL 断开后恢复的那一例，都不经过建表，单独各重跑五次通过。
 
