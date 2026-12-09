@@ -383,3 +383,4 @@
 | [0383](0383-远程配置首次加载超时返回无值也按加载超时失败.md) | 远程配置首次加载时 `LoadTimeout` 已到、客户端按契约返回无值，也按加载超时处理：`CONFIGURATION_UNAVAILABLE_001`（`reason` 为 `load timeout`），回调 `OnError`，`Optional` 为假时启动失败；以前带着空的源静默启动；到期后仍交回的文档照常装入，客户端契约与 Nacos 换地址规则不变 | 已采纳 |
 | [0384](0384-SqlSugar每个作用域一份连接配置.md) | SqlSugar 方式一的作用域客户端不论配没配从库，默认连接与命名连接都用 `UtilMethods.CopyConfig` 的副本，配了从库的再换上此刻能读的从库；以前没配从库时所有作用域共用一份配置，SqlSugar 分表写入临时置空 `AopEvents.DataExecuting` 时别的作用域的写入跳过回调、审计字段留空；RFC-0005 记 MINOR | 已采纳 |
 | [0385](0385-SqlSugar建表先开事务再进建表锁.md) | `SqlSugarConventions.InitTables` 在连接上没有事务时按实体先开事务、再调 SqlSugar 的建表入口，建完提交、失败回滚，已有事务时照旧在其中建；以前 SqlSugar 先进进程级的建表锁再开事务，与分表首写「库的写锁 → 建表锁」次序相反，SQLite 上同一个库两边互等，建表等满忙等超时后以 `database is locked` 失败 | 已采纳 |
+| [0386](0386-Oracle夹具删用户的等待放宽并带上剩下的会话.md) | Oracle 测试夹具删用户前等会话消失的上限从 10 秒放到 30 秒（锁账户之后不再有新会话登录，等待有上界），`DROP USER` 仍报 `ORA-01940` 时另查 `v$session`，把剩下会话的状态、登录时刻、等待事件与最后的语句写进异常；只改测试夹具 | 已采纳 |

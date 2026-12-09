@@ -47,7 +47,7 @@ internal sealed class OracleSchema(string admin, string user, string connectionS
     /// 锁住账户、结束它的会话并删用户
     /// </summary>
     /// <remarks>
-    /// 先锁账户再清池：清池之后 ODP.NET 会给这个用户补建连接，锁住之后就建不进来（ADR-0352）。清池关掉闲着的连接，剩下的再以管理账号结束并等它们消失（<see cref="OracleTestServer.EndSessions"/>），DROP USER 才不会因 ORA-01940 失败
+    /// 先锁账户再清池：清池之后 ODP.NET 会给这个用户补建连接，锁住之后就建不进来（ADR-0352）。清池关掉闲着的连接，剩下的再以管理账号结束并等它们消失（<see cref="OracleTestServer.EndSessions"/>），DROP USER 才不会因 ORA-01940 失败；等满之后仍连着时，报错带上剩下的会话（<see cref="OracleTestServer.DropUser"/>，ADR-0386）
     /// </remarks>
     public void Dispose()
     {
@@ -56,6 +56,6 @@ internal sealed class OracleSchema(string admin, string user, string connectionS
         maintenance.Ado.ExecuteCommand($"ALTER USER {User} ACCOUNT LOCK");
         OracleTestServer.ClearPools();
         OracleTestServer.EndSessions(maintenance, User);
-        maintenance.Ado.ExecuteCommand($"DROP USER {User} CASCADE");
+        OracleTestServer.DropUser(maintenance, User);
     }
 }

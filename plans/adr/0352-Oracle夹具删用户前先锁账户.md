@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳（只改测试夹具：`Persistence.SqlSugar.Tests` 的 `OracleSchema`（`OracleTestServer` 只改注释）、`Workflow.Database.Tests` 的 `OracleSchema`；框架的包、公开面、错误码、消息键、配置键与规范都不变）。更正 ADR-0350 修订的判断：`ORA-00031` 不是偶然碰上 Oracle 一时结束不了会话，是清池之后驱动补建的连接正在登录时被杀。
+已采纳（只改测试夹具：`Persistence.SqlSugar.Tests` 的 `OracleSchema`（`OracleTestServer` 只改注释）、`Workflow.Database.Tests` 的 `OracleSchema`；框架的包、公开面、错误码、消息键、配置键与规范都不变）。更正 ADR-0350 修订的判断：`ORA-00031` 不是偶然碰上 Oracle 一时结束不了会话，是清池之后驱动补建的连接正在登录时被杀。ADR-0386 修订备选 2：锁住账户之后要等的时间有上界，等待上限放到 30 秒，等满仍连着时报错带上剩下的会话。
 
 ## 日期
 

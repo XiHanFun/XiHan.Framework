@@ -40,6 +40,11 @@ internal sealed class OracleSchema : IGatedDatabase
     private const int SessionMarkedForKill = 31;
 
     /// <summary>
+    /// 用户还有会话连着，删不掉（ORA-01940）
+    /// </summary>
+    private const int UserConnected = 1940;
+
+    /// <summary>
     /// 管理连接失败之后等多久再试
     /// </summary>
     /// <remarks>
@@ -50,7 +55,10 @@ internal sealed class OracleSchema : IGatedDatabase
     /// <summary>
     /// 删用户前最多等它的会话结束多久
     /// </summary>
-    private static readonly TimeSpan _sessionWait = TimeSpan.FromSeconds(10);
+    /// <remarks>
+    /// 账户已经锁住，不再有新会话登录：剩下的是一批固定的会话，等的是 Oracle 清掉它们的时间，有上界。CI 上 Oracle 与两个测试进程抢 4 个 vCPU，10 秒等满过（ADR-0386）
+    /// </remarks>
+    private static readonly TimeSpan _sessionWait = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// 等会话结束时查询的间隔
@@ -188,7 +196,7 @@ internal sealed class OracleSchema : IGatedDatabase
 
     /// <inheritdoc />
     /// <remarks>
-    /// 停止宿主之后先锁账户再清池：清池之后 ODP.NET 会给这个用户补建连接，锁住之后就建不进来（ADR-0352）。清池关掉闲着的连接，剩下的再以管理账号结束并等它们消失，DROP USER 才不会因 ORA-01940 失败
+    /// 停止宿主之后先锁账户再清池：清池之后 ODP.NET 会给这个用户补建连接，锁住之后就建不进来（ADR-0352）。清池关掉闲着的连接，剩下的再以管理账号结束并等它们消失，DROP USER 才不会因 ORA-01940 失败；等满之后仍连着时，报错带上剩下的会话（<see cref="DropUser"/>，ADR-0386）
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
@@ -203,14 +211,14 @@ internal sealed class OracleSchema : IGatedDatabase
         maintenance.Ado.ExecuteCommand($"ALTER USER {User} ACCOUNT LOCK");
         OracleConnection.ClearAllPools();
         await EndSessionsAsync(maintenance);
-        maintenance.Ado.ExecuteCommand($"DROP USER {User} CASCADE");
+        DropUser(maintenance);
     }
 
     /// <summary>
     /// 结束临时用户的全部会话，等它们从 <c>v$session</c> 里消失
     /// </summary>
     /// <remarks>
-    /// 清池断开的连接与 <c>KILL SESSION … IMMEDIATE</c> 都不等会话真正结束；在那之前 DROP USER 报 ORA-01940（ADR-0350）。最多等 <see cref="_sessionWait"/>，到时仍有会话就交给 DROP USER 报错；结束时回 ORA-00030（已经没了）或 ORA-00031（只标成了 KILLED）不算失败
+    /// 清池断开的连接与 <c>KILL SESSION … IMMEDIATE</c> 都不等会话真正结束；在那之前 DROP USER 报 ORA-01940（ADR-0350）。最多等 <see cref="_sessionWait"/>，到时仍有会话就交给 <see cref="DropUser"/> 带上这些会话报错；结束时回 ORA-00030（已经没了）或 ORA-00031（只标成了 KILLED）不算失败
     /// </remarks>
     private async Task EndSessionsAsync(SqlSugarClient maintenance)
     {
@@ -238,6 +246,44 @@ internal sealed class OracleSchema : IGatedDatabase
 
             await Task.Delay(_sessionPoll);
         }
+    }
+
+    /// <summary>
+    /// 删临时用户连同它的表，还有会话连着时带上这些会话报错
+    /// </summary>
+    /// <remarks>
+    /// 与 <c>Persistence.SqlSugar.Tests</c> 的 <c>OracleTestServer.DropUser</c> 同一处理（那边有用例覆盖）：等满之后仍连着，DROP USER 报 ORA-01940，另查一次 <c>v$session</c>，把剩下会话的状态、登录时间、等待事件与最后执行的语句写进异常（ADR-0386）
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">用户还有会话连着；内部异常是 ORA-01940</exception>
+    private void DropUser(SqlSugarClient maintenance)
+    {
+        try
+        {
+            maintenance.Ado.ExecuteCommand($"DROP USER {User} CASCADE");
+        }
+        catch (OracleException e) when (e.Number == UserConnected)
+        {
+            throw new InvalidOperationException($"Dropping the Oracle test user '{User}' failed because sessions were still connected after waiting up to {_sessionWait.TotalSeconds:F0} seconds: {DescribeSessions(maintenance)}.", e);
+        }
+    }
+
+    /// <summary>
+    /// 描述临时用户在 <c>v$session</c> 里剩下的会话
+    /// </summary>
+    /// <remarks>
+    /// 每个会话一段：<c>sid,serial#</c>、状态、服务器类型、登录时刻、等待事件、客户端程序与最后执行的语句（前 60 个字符）
+    /// </remarks>
+    private string DescribeSessions(SqlSugarClient maintenance)
+    {
+        var sessions = maintenance.Ado.SqlQuery<string>(
+            """
+            SELECT s.sid || ',' || s.serial# || ' ' || s.status || ' ' || s.server || ' logon ' || TO_CHAR(s.logon_time, 'HH24:MI:SS')
+                || ' event ''' || s.event || ''' program ''' || s.program || ''' last ''' || SUBSTR(q.sql_text, 1, 60) || ''''
+            FROM v$session s LEFT JOIN v$sql q ON q.sql_id = s.prev_sql_id AND q.child_number = s.prev_child_number
+            WHERE s.username = :u
+            """,
+            new SugarParameter(":u", User));
+        return sessions.Count == 0 ? "none were left when queried again" : string.Join("; ", sessions);
     }
 
     /// <summary>
