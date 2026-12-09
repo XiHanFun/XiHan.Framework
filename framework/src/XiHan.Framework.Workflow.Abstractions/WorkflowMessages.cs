@@ -296,6 +296,70 @@ public static class WorkflowMessages
     /// </remarks>
     public const string TaskNoReturnTarget = "workflow.task.no_return_target";
 
+    /// <summary>
+    /// 指派人不能减掉
+    /// </summary>
+    /// <remarks>
+    /// 只能减掉除自己以外还没办理的指派人。参数：<c>task</c>、<c>assignee</c>
+    /// </remarks>
+    public const string TaskNotRemovable = "workflow.task.not_removable";
+
+    /// <summary>
+    /// 减签后节点会立即得出结论
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>task</c>
+    /// </remarks>
+    public const string TaskRemovalDecides = "workflow.task.removal_decides";
+
+    /// <summary>
+    /// 操作者在节点实例上没有可撤销的一票
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>id</c>（节点实例 ID）、<c>actor</c>
+    /// </remarks>
+    public const string TaskNothingToRevoke = "workflow.task.nothing_to_revoke";
+
+    /// <summary>
+    /// 已不能撤销
+    /// </summary>
+    /// <remarks>
+    /// 下一步已经办理，或节点已被退回、跳过。参数：<c>id</c>（节点实例 ID）
+    /// </remarks>
+    public const string TaskRevokeBlocked = "workflow.task.revoke_blocked";
+
+    /// <summary>
+    /// 退回发起人的任务只能重新提交
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>task</c>
+    /// </remarks>
+    public const string TaskResubmitOnly = "workflow.task.resubmit_only";
+
+    /// <summary>
+    /// 任务不是重新提交任务
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>task</c>
+    /// </remarks>
+    public const string TaskNotResubmittable = "workflow.task.not_resubmittable";
+
+    /// <summary>
+    /// 实例没有发起人，不能退回发起人
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>task</c>
+    /// </remarks>
+    public const string TaskNoStarter = "workflow.task.no_starter";
+
+    /// <summary>
+    /// 退回同时给了目标节点与发起人
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>task</c>
+    /// </remarks>
+    public const string TaskReturnTargetConflict = "workflow.task.return_target_conflict";
+
 
     /// <summary>
     /// 待办查询的分页越界

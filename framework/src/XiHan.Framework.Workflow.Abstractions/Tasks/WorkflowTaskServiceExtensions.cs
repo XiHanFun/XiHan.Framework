@@ -74,4 +74,31 @@ public static class WorkflowTaskServiceExtensions
         ArgumentNullException.ThrowIfNull(service);
         return (await service.UrgeAsync([urge], cancellationToken).ConfigureAwait(false))[0];
     }
+
+    /// <summary>
+    /// 给一个任务减签
+    /// </summary>
+    public static async ValueTask<Result> RemoveAssigneesAsync(this IWorkflowTaskService service, UserTaskRemoval removal, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        return (await service.RemoveAssigneesAsync([removal], cancellationToken).ConfigureAwait(false))[0];
+    }
+
+    /// <summary>
+    /// 撤销一票
+    /// </summary>
+    public static async ValueTask<Result<WorkflowInstance>> RevokeAsync(this IWorkflowTaskService service, UserTaskRevocation revocation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        return (await service.RevokeAsync([revocation], cancellationToken).ConfigureAwait(false))[0];
+    }
+
+    /// <summary>
+    /// 重新提交一个任务
+    /// </summary>
+    public static async ValueTask<Result<WorkflowInstance>> ResubmitAsync(this IWorkflowTaskService service, UserTaskResubmission resubmission, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        return (await service.ResubmitAsync([resubmission], cancellationToken).ConfigureAwait(false))[0];
+    }
 }

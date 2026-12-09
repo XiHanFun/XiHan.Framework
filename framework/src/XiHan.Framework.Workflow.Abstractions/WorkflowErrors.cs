@@ -78,6 +78,11 @@ public static class WorkflowErrors
     public const string ActiveInstanceExists = "WORKFLOW_CONFLICT_005";
 
     /// <summary>
+    /// 不能撤销：下一步已经办理，或节点已被退回、跳过
+    /// </summary>
+    public const string RevokeBlocked = "WORKFLOW_CONFLICT_006";
+
+    /// <summary>
     /// 操作者不是任务的指派人
     /// </summary>
     public const string TaskDenied = "WORKFLOW_DENIED_001";

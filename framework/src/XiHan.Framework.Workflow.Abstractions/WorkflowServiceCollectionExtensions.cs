@@ -12,6 +12,7 @@ using XiHan.Framework.Workflow.Abstractions.Definitions;
 using XiHan.Framework.Workflow.Abstractions.Engine;
 using XiHan.Framework.Workflow.Abstractions.Expressions;
 using XiHan.Framework.Workflow.Abstractions.ExternalTasks;
+using XiHan.Framework.Workflow.Abstractions.Simulation;
 using XiHan.Framework.Workflow.Abstractions.Tasks;
 
 namespace XiHan.Framework.Workflow.Abstractions;
@@ -135,6 +136,7 @@ public static class WorkflowServiceCollectionExtensions
         services.TryAddScoped<IWorkflowDefinitionCatalog, WorkflowDefinitionCatalog>();
         services.TryAddScoped<IWorkflowTaskService, WorkflowTaskService>();
         services.TryAddScoped<IWorkflowExternalTaskService, WorkflowExternalTaskService>();
+        services.TryAddScoped<IWorkflowSimulator, WorkflowSimulator>();
         services.TryAddSingleton<DueBookmarkPoller>();
         return services;
     }

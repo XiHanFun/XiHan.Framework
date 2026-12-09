@@ -15,6 +15,7 @@ using XiHan.Framework.Workflow.Abstractions.Engine;
 using XiHan.Framework.Workflow.Abstractions.Events;
 using XiHan.Framework.Workflow.Abstractions.ExternalTasks;
 using XiHan.Framework.Workflow.Abstractions.Instances;
+using XiHan.Framework.Workflow.Abstractions.Simulation;
 using XiHan.Framework.Workflow.Abstractions.Tasks;
 using Xunit;
 
@@ -24,7 +25,7 @@ namespace XiHan.Framework.Workflow.Conformance.Engine;
 /// 用户任务增强与外部任务的一致性套件（RFC-0021）
 /// </summary>
 /// <remarks>
-/// 会签阈值、认领与释放、退回、催办、条件查询、任务元数据与周期提醒、外部任务的领取 / 完成 / 失败 / 锁、两种书签不能绕过服务经引擎消费。Provider 继承并实现 <see cref="StartAsync"/>：装配被测特性，并把套件的记录器、活动与处理器登记进容器
+/// 会签阈值、认领与释放、退回、催办、条件查询、任务元数据与周期提醒、外部任务的领取 / 完成 / 失败 / 锁、两种书签不能绕过服务经引擎消费、减签、撤销、退回发起人与重新提交、推演。Provider 继承并实现 <see cref="StartAsync"/>：装配被测特性，并把套件的记录器、活动与处理器登记进容器
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public abstract class WorkflowTaskConformance
@@ -571,6 +572,268 @@ public abstract class WorkflowTaskConformance
     }
 
     /// <summary>
+    /// 用例 10：减签
+    /// </summary>
+    /// <remarks>
+    /// <c>All</c> 删掉被减的人的任务、发 <c>workflow.task.removed</c>，阈值按剩下的人数重算、会立即得出结论的拒绝；已办理的、自己、不是指派人的不能减；<c>Sequential</c> 只能减还没轮到的（事件不带任务 ID）
+    /// </remarks>
+    [Fact]
+    public async Task RemoveAssignees_DropsPendingAssignees_AndGuards()
+    {
+        var log = new ConformanceLog();
+        await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
+        await host.PublishAsync(Approval("conf-remove-all", UserTaskCompletionPolicy.All, ["alice", "bob", "carol", "dave"])).ConfigureAwait(false);
+        await host.PublishAsync(Approval("conf-remove-half", UserTaskCompletionPolicy.All, ["alice", "bob", "carol", "dave"], node => node.WithProperty(UserTaskActivity.ApprovalThresholdProperty, "50%"))).ConfigureAwait(false);
+        await host.PublishAsync(Approval("conf-remove-seq", UserTaskCompletionPolicy.Sequential, ["alice", "bob", "carol"])).ConfigureAwait(false);
+
+        var all = (await host.StartAsync(new WorkflowName("conf-remove-all")).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync((await TaskOfAsync(host, "alice", all.Id).ConfigureAwait(false)).Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        var bob = await TaskOfAsync(host, "bob", all.Id).ConfigureAwait(false);
+        var carol = await TaskOfAsync(host, "carol", all.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowErrors.TaskDenied, (await RemoveAsync(host, bob.Id, "carol", "dave").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await RemoveAsync(host, bob.Id, "bob", "alice").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await RemoveAsync(host, bob.Id, "bob", "bob").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await RemoveAsync(host, bob.Id, "bob", "erin").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(3, (await host.BookmarksAsync(all.Id).ConfigureAwait(false)).Count);
+
+        Assert.Null((await RemoveAsync(host, bob.Id, "bob", "carol").ConfigureAwait(false)).Error);
+        Assert.Empty((await host.PendingAsync("carol").ConfigureAwait(false)).Where(task => task.InstanceId == all.Id));
+        var removed = Assert.Single(log.EventsOf(WorkflowTopics.TaskRemoved));
+        Assert.Equal(("carol", carol.Id, "bob", "approve"), (removed.AssigneeId, removed.TaskId, removed.ActorId, removed.NodeId));
+
+        // 剩 alice、bob、dave，阈值全部：bob 与 dave 都通过才完成
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync(bob.Id, "bob", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        var done = (await host.CompleteAsync((await TaskOfAsync(host, "dave", all.Id).ConfigureAwait(false)).Id, "dave", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal((WorkflowInstanceStatus.Completed, "approved"), (done.Status, done.Outcome));
+
+        // 50% 的四人要 2 票：alice 通过后减到两人只要 1 票，会立即得出结论；减到三人仍要 2 票
+        var half = (await host.StartAsync(new WorkflowName("conf-remove-half")).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync((await TaskOfAsync(host, "alice", half.Id).ConfigureAwait(false)).Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        var bobHalf = await TaskOfAsync(host, "bob", half.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await RemoveAsync(host, bobHalf.Id, "bob", "carol", "dave").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(3, (await host.BookmarksAsync(half.Id).ConfigureAwait(false)).Count);
+        Assert.Null((await RemoveAsync(host, bobHalf.Id, "bob", "carol").ConfigureAwait(false)).Error);
+        Assert.Equal(2, (await host.BookmarksAsync(half.Id).ConfigureAwait(false)).Count);
+
+        // Sequential：只能减还没轮到的，减掉的人没有任务
+        var sequential = (await host.StartAsync(new WorkflowName("conf-remove-seq")).ConfigureAwait(false)).ValueOrThrow();
+        var first = await TaskOfAsync(host, "alice", sequential.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await RemoveAsync(host, first.Id, "alice", "alice").ConfigureAwait(false)).Error?.Code);
+        Assert.Null((await RemoveAsync(host, first.Id, "alice", "bob").ConfigureAwait(false)).Error);
+        var queued = Assert.Single(log.EventsOf(WorkflowTopics.TaskRemoved), data => data.InstanceId == sequential.Id);
+        Assert.Equal(("bob", (string?)null), (queued.AssigneeId, queued.TaskId));
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync(first.Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Empty((await host.PendingAsync("bob").ConfigureAwait(false)).Where(task => task.InstanceId == sequential.Id));
+        var last = (await host.CompleteAsync((await TaskOfAsync(host, "carol", sequential.Id).ConfigureAwait(false)).Id, "carol", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal((WorkflowInstanceStatus.Completed, "approved"), (last.Status, last.Outcome));
+    }
+
+    /// <summary>
+    /// 用例 11：撤销本人的一票
+    /// </summary>
+    /// <remarks>
+    /// 节点还在等待时收回这一票、本人重新拿到任务，别人的任务不动；节点已完成时只有最后一票的人能撤销，节点重新打开（同一个节点实例）、下一步的任务作废并发 <c>workflow.task.removed</c>，别人的票保留；下一步已办理即 <see cref="WorkflowErrors.RevokeBlocked"/>；没投过票的按不存在；<c>Sequential</c> 收回最后一个通过的人，正轮到的人的任务作废
+    /// </remarks>
+    [Fact]
+    public async Task Revoke_TakesBackOwnVote_AndReopensUntouchedNode()
+    {
+        var log = new ConformanceLog();
+        await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
+        await host.PublishAsync(WorkflowDefinitionBuilder.Create(new WorkflowName("conf-revoke"))
+            .AddStart()
+            .AddUserTask("first", "First", node => node.WithAssigneeRule(AssigneeRuleTypes.User, ["alice", "bob"]).WithProperty(UserTaskActivity.CompletionPolicyProperty, nameof(UserTaskCompletionPolicy.All)))
+            .AddDecision("check")
+            .AddUserTask("second", "Second", node => node.WithAssigneeRule(AssigneeRuleTypes.User, "carol"))
+            .AddUserTask("third", "Third", node => node.WithAssigneeRule(AssigneeRuleTypes.User, "dave"))
+            .AddEnd()
+            .AddTransition("start", "first").AddTransition("first", "check").AddDefaultTransition("check", "second").AddTransition("second", "third").AddTransition("third", "end")
+            .Build()).ConfigureAwait(false);
+        await host.PublishAsync(Approval("conf-revoke-seq", UserTaskCompletionPolicy.Sequential, ["alice", "bob"])).ConfigureAwait(false);
+
+        var instance = (await host.StartAsync(new WorkflowName("conf-revoke")).ConfigureAwait(false)).ValueOrThrow();
+        var alice = await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync(alice.Id, "alice", UserTaskOutcomes.Approved, comment: "ok").ConfigureAwait(false)).ValueOrThrow().Status);
+        var bob = await TaskOfAsync(host, "bob", instance.Id).ConfigureAwait(false);
+        var first = Assert.Single(await host.NodeInstancesAsync(instance.Id).ConfigureAwait(false), node => node.NodeId == "first");
+
+        // 节点还在等待：没投过票的按不存在；alice 收回，重新拿到任务，bob 的任务不动
+        Assert.Equal(WorkflowErrors.BookmarkNotFound, (await RevokeAsync(host, first.Id, "bob").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowErrors.BookmarkNotFound, (await RevokeAsync(host, "missing", "alice").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await RevokeAsync(host, first.Id, "alice", "wrong one").ConfigureAwait(false)).ValueOrThrow().Status);
+        var aliceAgain = await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false);
+        Assert.NotEqual(alice.Id, aliceAgain.Id);
+        Assert.Equal(bob.Id, (await TaskOfAsync(host, "bob", instance.Id).ConfigureAwait(false)).Id);
+        var revoked = Assert.Single(log.EventsOf(WorkflowTopics.TaskRevoked));
+        Assert.Equal(("alice", aliceAgain.Id, "wrong one", first.Id), (revoked.ActorId, revoked.TaskId, revoked.Reason, revoked.NodeInstanceId));
+        Assert.Equal(WorkflowErrors.BookmarkNotFound, (await RevokeAsync(host, first.Id, "alice").ConfigureAwait(false)).Error?.Code);
+
+        // 节点完成、下一步没人办理：只有最后一票的 bob 能撤销，节点重新打开，carol 的任务作废，alice 的票保留
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync(aliceAgain.Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync(bob.Id, "bob", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        var carol = await TaskOfAsync(host, "carol", instance.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowErrors.RevokeBlocked, (await RevokeAsync(host, first.Id, "alice").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await RevokeAsync(host, first.Id, "bob").ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Empty((await host.PendingAsync("carol").ConfigureAwait(false)).Where(task => task.InstanceId == instance.Id));
+        Assert.Empty((await host.PendingAsync("alice").ConfigureAwait(false)).Where(task => task.InstanceId == instance.Id));
+        var bobAgain = await TaskOfAsync(host, "bob", instance.Id).ConfigureAwait(false);
+        var withdrawn = Assert.Single(log.EventsOf(WorkflowTopics.TaskRemoved));
+        Assert.Equal(("carol", carol.Id, "bob", "second"), (withdrawn.AssigneeId, withdrawn.TaskId, withdrawn.ActorId, withdrawn.NodeId));
+        var nodes = await host.NodeInstancesAsync(instance.Id).ConfigureAwait(false);
+        var reopened = Assert.Single(nodes, node => node.NodeId == "first");
+        Assert.Equal((first.Id, WorkflowNodeInstanceStatus.Suspended), (reopened.Id, reopened.Status));
+        var history = Assert.IsType<JsonArray>(reopened.State[UserTaskPayloadKeys.History]);
+        Assert.Equal(("bob", UserTaskOutcomes.Revoked), (history[^1]?[UserTaskPayloadKeys.ActorId]?.GetValue<string>(), history[^1]?[UserTaskPayloadKeys.Outcome]?.GetValue<string>()));
+        Assert.Equal(WorkflowNodeInstanceStatus.Canceled, Assert.Single(nodes, node => node.NodeId == "second").Status);
+
+        // 再走下去，下一步办理之后不能撤销
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync(bobAgain.Id, "bob", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync((await TaskOfAsync(host, "carol", instance.Id).ConfigureAwait(false)).Id, "carol", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Equal(WorkflowErrors.RevokeBlocked, (await RevokeAsync(host, first.Id, "bob").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowInstanceStatus.Completed, (await host.CompleteAsync((await TaskOfAsync(host, "dave", instance.Id).ConfigureAwait(false)).Id, "dave", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Equal(WorkflowErrors.InstanceStatus, (await RevokeAsync(host, first.Id, "bob").ConfigureAwait(false)).Error?.Code);
+
+        // Sequential：alice 通过后轮到 bob；alice 撤销，bob 的任务作废、轮回到 alice
+        var sequential = (await host.StartAsync(new WorkflowName("conf-revoke-seq")).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync((await TaskOfAsync(host, "alice", sequential.Id).ConfigureAwait(false)).Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        var next = await TaskOfAsync(host, "bob", sequential.Id).ConfigureAwait(false);
+        var approve = Assert.Single(await host.NodeInstancesAsync(sequential.Id).ConfigureAwait(false), node => node.NodeId == "approve");
+        Assert.Equal(WorkflowErrors.BookmarkNotFound, (await RevokeAsync(host, approve.Id, "bob").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await RevokeAsync(host, approve.Id, "alice").ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Empty((await host.PendingAsync("bob").ConfigureAwait(false)).Where(task => task.InstanceId == sequential.Id));
+        Assert.Equal(next.Id, Assert.Single(log.EventsOf(WorkflowTopics.TaskRemoved), data => data.InstanceId == sequential.Id).TaskId);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync((await TaskOfAsync(host, "alice", sequential.Id).ConfigureAwait(false)).Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Equal(WorkflowInstanceStatus.Completed, (await host.CompleteAsync((await TaskOfAsync(host, "bob", sequential.Id).ConfigureAwait(false)).Id, "bob", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+    }
+
+    /// <summary>
+    /// 用例 12：退回发起人与重新提交
+    /// </summary>
+    /// <remarks>
+    /// 退回发起人：未结束的节点作废，开始节点上给发起人一个重新提交的任务，实例仍在运行；这个任务只能重新提交，别的操作被拒；重新提交合并变量、从开始节点再走，发任务完成事件（结果 <c>resubmitted</c>）；与目标节点同时给、实例没有发起人都是校验错误
+    /// </remarks>
+    [Fact]
+    public async Task ReturnToStarter_WaitsForResubmission()
+    {
+        var log = new ConformanceLog();
+        await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
+        await host.PublishAsync(WorkflowDefinitionBuilder.Create(new WorkflowName("conf-resubmit"))
+            .AddVariable("amount", defaultValue: 7)
+            .AddStart()
+            .AddUserTask("first", "First", node => node.WithAssigneeRule(AssigneeRuleTypes.User, "alice"))
+            .AddUserTask("second", "Second", node => node.WithAssigneeRule(AssigneeRuleTypes.User, "bob"))
+            .AddEnd()
+            .AddTransition("start", "first").AddTransition("first", "second").AddTransition("second", "end")
+            .Build()).ConfigureAwait(false);
+
+        var instance = (await host.StartAsync(new WorkflowName("conf-resubmit"), starterId: "starter").ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync((await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false)).Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        var second = await TaskOfAsync(host, "bob", instance.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await ReturnAsync(host, second.Id, "bob", "first", toStarter: true).ConfigureAwait(false)).Error?.Code);
+
+        var returned = (await ReturnAsync(host, second.Id, "bob", comment: "missing invoice", toStarter: true).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(WorkflowInstanceStatus.Running, returned.Status);
+        Assert.Empty((await host.PendingAsync("bob").ConfigureAwait(false)).Where(task => task.InstanceId == instance.Id));
+        var resubmit = await TaskOfAsync(host, "starter", instance.Id).ConfigureAwait(false);
+        Assert.True(resubmit.Resubmit);
+        Assert.Equal("start", resubmit.NodeId);
+        var returnedEvent = Assert.Single(log.EventsOf(WorkflowTopics.TaskReturned));
+        Assert.Equal(("bob", "start", "missing invoice"), (returnedEvent.ActorId, returnedEvent.NodeId, returnedEvent.Reason));
+        Assert.Contains(log.EventsOf(WorkflowTopics.TaskCreated), data => data.TaskId == resubmit.Id && data.AssigneeId == "starter");
+
+        // 重新提交任务只能重新提交；只有发起人能重新提交
+        Assert.Equal(WorkflowErrors.InputInvalid, (await host.CompleteAsync(resubmit.Id, "starter", UserTaskOutcomes.Approved).ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await host.TransferAsync(resubmit.Id, "starter", "erin").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await ReturnAsync(host, resubmit.Id, "starter").ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(WorkflowErrors.TaskDenied, (await ResubmitAsync(host, resubmit.Id, "alice").ConfigureAwait(false)).Error?.Code);
+
+        var resubmitted = (await ResubmitAsync(host, resubmit.Id, "starter", new JsonObject { ["amount"] = 9 }, "invoice attached").ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(WorkflowInstanceStatus.Running, resubmitted.Status);
+        Assert.Equal(9, resubmitted.Variables["amount"]?.GetValue<int>());
+        Assert.Empty((await host.PendingAsync("starter").ConfigureAwait(false)).Where(task => task.InstanceId == instance.Id));
+        var firstAgain = await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await ResubmitAsync(host, firstAgain.Id, "alice").ConfigureAwait(false)).Error?.Code);
+        var completed = Assert.Single(log.EventsOf(WorkflowTopics.TaskCompleted), data => data.TaskId == resubmit.Id);
+        Assert.Equal(("starter", UserTaskOutcomes.Resubmitted, "invoice attached"), (completed.ActorId, completed.Outcome, completed.Reason));
+        var starts = (await host.NodeInstancesAsync(instance.Id).ConfigureAwait(false)).Where(node => node.NodeId == "start").ToList();
+        Assert.Equal([WorkflowNodeInstanceStatus.Completed, WorkflowNodeInstanceStatus.Completed], starts.Select(static node => node.Status));
+
+        // 再走完
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.CompleteAsync(firstAgain.Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        Assert.Equal(WorkflowInstanceStatus.Completed, (await host.CompleteAsync((await TaskOfAsync(host, "bob", instance.Id).ConfigureAwait(false)).Id, "bob", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+
+        // 没有发起人的实例不能退回发起人
+        var anonymous = (await host.StartAsync(new WorkflowName("conf-resubmit")).ConfigureAwait(false)).ValueOrThrow();
+        var task = await TaskOfAsync(host, "alice", anonymous.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await ReturnAsync(host, task.Id, "alice", toStarter: true).ConfigureAwait(false)).Error?.Code);
+        Assert.Equal(task.Id, (await TaskOfAsync(host, "alice", anonymous.Id).ConfigureAwait(false)).Id);
+    }
+
+    /// <summary>
+    /// 用例 13：推演
+    /// </summary>
+    /// <remarks>
+    /// 按变量与假定的结果走出路径、解析每个用户任务的指派人，不建实例；假定的结果不在允许范围是校验错误；解析不出指派人记在那一步上并以故障结束；按假定的结果会循环时停在再次到达的节点
+    /// </remarks>
+    [Fact]
+    public async Task Simulate_WalksThePath_WithoutStartingAnInstance()
+    {
+        var log = new ConformanceLog();
+        await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
+        var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-simulate"))
+            .AddVariable("amount", defaultValue: 7)
+            .AddStart()
+            .AddUserTask("manager", "Manager", node => node.WithAssigneeRule(AssigneeRuleTypes.User, ["alice", "bob"]))
+            .AddDecision("check")
+            .AddUserTask("director", "Director", node => node.WithAssigneeRule(AssigneeRuleTypes.User, "carol"))
+            .AddEnd("approved", outcome: UserTaskOutcomes.Approved).AddEnd("rejected", outcome: UserTaskOutcomes.Rejected)
+            .AddTransition("start", "manager").AddTransition("manager", "check")
+            .AddTransition("check", "rejected", "outcome == 'rejected'").AddTransition("check", "director", "amount > 100").AddDefaultTransition("check", "approved")
+            .AddTransition("director", "approved")
+            .Build();
+
+        var small = (await SimulateAsync(host, new WorkflowSimulationRequest(definition)).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal((WorkflowSimulationEnd.Completed, "approved"), (small.End, small.Outcome));
+        Assert.Equal(["start", "manager", "check", "approved"], small.Steps.Select(static step => step.NodeId));
+        var manager = small.Steps[1];
+        Assert.Equal(["alice", "bob"], manager.Assignees);
+        Assert.Equal(("approved", true), (manager.Outcome, manager.Simulated));
+
+        var large = (await SimulateAsync(host, new WorkflowSimulationRequest(definition) { Variables = new JsonObject { ["amount"] = 500 } }).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal(["start", "manager", "check", "director", "approved"], large.Steps.Select(static step => step.NodeId));
+        Assert.Equal(["carol"], large.Steps[3].Assignees);
+
+        var rejected = (await SimulateAsync(host, new WorkflowSimulationRequest(definition) { Outcomes = new Dictionary<string, string> { ["manager"] = "Rejected" } }).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal((WorkflowSimulationEnd.Completed, "rejected"), (rejected.End, rejected.Outcome));
+        Assert.Equal("rejected", rejected.Steps[1].Outcome);
+        Assert.Equal(WorkflowErrors.InputInvalid, (await SimulateAsync(host, new WorkflowSimulationRequest(definition) { Outcomes = new Dictionary<string, string> { ["manager"] = "maybe" } }).ConfigureAwait(false)).Error?.Code);
+        Assert.Empty(await host.PendingAsync("alice").ConfigureAwait(false));
+        Assert.Empty(log.EventsOf(WorkflowTopics.TaskCreated));
+
+        // 解析不出指派人：记在那一步上，以故障结束
+        var empty = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-simulate-empty"))
+            .AddStart()
+            .AddUserTask("nobody", "Nobody", node => node.WithProperty(UserTaskActivity.AssigneesExpressionProperty, "approvers"))
+            .AddEnd()
+            .AddTransition("start", "nobody").AddTransition("nobody", "end")
+            .Build();
+        var faulted = (await SimulateAsync(host, new WorkflowSimulationRequest(empty) { Variables = new JsonObject { ["approvers"] = new JsonArray() } }).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal((WorkflowSimulationEnd.Faulted, "nobody"), (faulted.End, faulted.StoppedAtNodeId));
+        Assert.Equal(WorkflowErrors.InputInvalid, faulted.Steps[^1].Fault?.Code);
+
+        // 驳回回到经理：按假定的结果会循环，停在再次到达的节点
+        var loop = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-simulate-loop"))
+            .AddStart()
+            .AddUserTask("manager", "Manager", node => node.WithAssigneeRule(AssigneeRuleTypes.User, "alice"))
+            .AddDecision("check")
+            .AddEnd()
+            .AddTransition("start", "manager").AddTransition("manager", "check")
+            .AddTransition("check", "manager", "outcome == 'rejected'").AddDefaultTransition("check", "end")
+            .Build();
+        var looped = (await SimulateAsync(host, new WorkflowSimulationRequest(loop) { Outcomes = new Dictionary<string, string> { ["manager"] = UserTaskOutcomes.Rejected } }).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal((WorkflowSimulationEnd.Looped, "manager"), (looped.End, looped.StoppedAtNodeId));
+    }
+
+    /// <summary>
     /// 登记套件的记录器、活动与处理器
     /// </summary>
     protected static void Register(IServiceCollection services, ConformanceLog log)
@@ -644,12 +907,37 @@ public abstract class WorkflowTaskConformance
     /// <summary>
     /// 退回
     /// </summary>
-    private static ValueTask<Result<WorkflowInstance>> ReturnAsync(WorkflowEngineHost host, string taskId, string actorId, string? targetNodeId = null, string? comment = null)
+    private static ValueTask<Result<WorkflowInstance>> ReturnAsync(WorkflowEngineHost host, string taskId, string actorId, string? targetNodeId = null, string? comment = null, bool toStarter = false)
         => TasksAsync(host, service => service.ReturnAsync(new UserTaskReturn(taskId, actorId)
         {
             TargetNodeId = targetNodeId,
             Comment = comment,
+            ToStarter = toStarter,
         }, CancellationToken.None));
+
+    /// <summary>
+    /// 减签
+    /// </summary>
+    private static ValueTask<Result> RemoveAsync(WorkflowEngineHost host, string taskId, string actorId, params IReadOnlyList<string> assigneeIds)
+        => TasksAsync(host, service => service.RemoveAssigneesAsync(new UserTaskRemoval(taskId, actorId) { AssigneeIds = assigneeIds }, CancellationToken.None));
+
+    /// <summary>
+    /// 撤销
+    /// </summary>
+    private static ValueTask<Result<WorkflowInstance>> RevokeAsync(WorkflowEngineHost host, string nodeInstanceId, string actorId, string? comment = null)
+        => TasksAsync(host, service => service.RevokeAsync(new UserTaskRevocation(nodeInstanceId, actorId) { Comment = comment }, CancellationToken.None));
+
+    /// <summary>
+    /// 重新提交
+    /// </summary>
+    private static ValueTask<Result<WorkflowInstance>> ResubmitAsync(WorkflowEngineHost host, string taskId, string actorId, JsonObject? variables = null, string? comment = null)
+        => TasksAsync(host, service => service.ResubmitAsync(new UserTaskResubmission(taskId, actorId) { Variables = variables, Comment = comment }, CancellationToken.None));
+
+    /// <summary>
+    /// 推演
+    /// </summary>
+    private static ValueTask<Result<WorkflowSimulation>> SimulateAsync(WorkflowEngineHost host, WorkflowSimulationRequest request)
+        => host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowSimulator>().SimulateAsync(request, CancellationToken.None));
 
     /// <summary>
     /// 催办

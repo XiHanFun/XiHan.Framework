@@ -87,6 +87,14 @@ public static class UserTaskPayloadKeys
     public const string FormKey = "formKey";
 
     /// <summary>
+    /// 载荷：重新提交任务的标记
+    /// </summary>
+    /// <remarks>
+    /// 退回发起人时建在开始节点上的任务带 <see langword="true"/>
+    /// </remarks>
+    public const string Resubmit = "resubmit";
+
+    /// <summary>
     /// 提醒书签载荷：提醒间隔秒数
     /// </summary>
     public const string ReminderIntervalSeconds = "intervalSeconds";

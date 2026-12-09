@@ -103,6 +103,14 @@ public sealed record UserTask
     public string? TenantId { get; init; }
 
     /// <summary>
+    /// 是不是退回发起人的重新提交任务
+    /// </summary>
+    /// <remarks>
+    /// 只能经 <see cref="IWorkflowTaskService.ResubmitAsync"/> 办理，别的任务操作一律拒绝
+    /// </remarks>
+    public bool Resubmit { get; init; }
+
+    /// <summary>
     /// 载荷里的字符串值
     /// </summary>
     /// <remarks>
@@ -110,6 +118,12 @@ public sealed record UserTask
     /// </remarks>
     private static string? Text(JsonObject payload, string key)
         => payload.TryGetPropertyValue(key, out var value) && value is JsonValue scalar ? WorkflowValues.AsString(scalar) : null;
+
+    /// <summary>
+    /// 书签是不是重新提交任务
+    /// </summary>
+    internal static bool IsResubmit(WorkflowBookmark bookmark)
+        => bookmark.Payload.TryGetPropertyValue(UserTaskPayloadKeys.Resubmit, out var value) && value is JsonValue scalar && scalar.TryGetValue<bool>(out var flag) && flag;
 
     /// <summary>
     /// 从书签与实例构造
@@ -137,6 +151,7 @@ public sealed record UserTask
             FormData = bookmark.Payload.TryGetPropertyValue(UserTaskPayloadKeys.FormData, out var form) ? form as JsonObject : null,
             CreatedAt = bookmark.CreatedAt,
             TenantId = bookmark.TenantId,
+            Resubmit = IsResubmit(bookmark),
         };
     }
 }

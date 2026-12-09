@@ -2,6 +2,13 @@
 
 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 **新增 / 修复 / 优化 / 调整 / 移除** 类别；仓库自身的 CI、测试工程与构建脚本不列入。
 
+## 未发布
+
+- **新增** `Workflow.Abstractions` 的用户任务支持减签 `RemoveAssigneesAsync`：`Any` / `All` 删掉被减的人的任务，`Sequential` 只能减还没轮到的人，`All` 按剩下的人数重算阈值，发布 `workflow.task.removed`
+- **新增** 撤销本人的一票 `RevokeAsync`：节点等待中收回这一票；节点已完成、下一步还没人办理时重新打开节点、作废下一步的任务，别人的票保留；发布 `workflow.task.revoked`，不能撤销时返回 `WORKFLOW_CONFLICT_006`
+- **新增** 退回发起人 `UserTaskReturn.ToStarter` 与重新提交 `ResubmitAsync`：发起人在开始节点上拿到一个只能重新提交的任务（`UserTask.Resubmit`），重新提交合并变量后从开始节点再走，实例不结束
+- **新增** 推演 `IWorkflowSimulator`：按变量与假定的用户任务结果走出路径与每个用户任务的指派人，不建实例、不写存储
+
 ## v5.1.1（2026-12-09）
 
 本版仍钉在规范 XiHan Spec `v1.1.0` 上，修复 SqlSugar 在 SQLite 上启动建表与分表首写互相锁住的问题。

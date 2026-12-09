@@ -537,6 +537,377 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
         return results;
     }
 
+    /// <summary>
+    /// 退回发起人
+    /// </summary>
+    /// <remarks>
+    /// 任务服务在校验操作者、写下退回历史之后调用。未结束的节点与它们的书签全部作废、汇合计数清零，在开始节点建一个挂起的节点实例，给发起人一个重新提交的任务；实例级超时书签保留
+    /// </remarks>
+    internal ValueTask<Result<WorkflowInstance>> ReturnToStarterAsync(string instanceId, string actorId, string? comment, CancellationToken cancellationToken)
+        => _scope.RunAsync<WorkflowEngine, WorkflowInstance>(true, "workflow.return-to-starter", () => RunLockedAsync(instanceId, session => ValueTask.FromResult(ReturnToStarter(session, actorId, comment)), cancellationToken), engine => engine.ReturnToStarterAsync(instanceId, actorId, comment, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// 退回发起人（在实例锁内）
+    /// </summary>
+    private static Result ReturnToStarter(WorkflowSession session, string actorId, string? comment)
+    {
+        var instance = session.Instance;
+        if (instance.Status != WorkflowInstanceStatus.Running)
+        {
+            return StatusConflict(instance);
+        }
+
+        if (session.Graph.StartNode is not { } start)
+        {
+            return Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionStartMissing);
+        }
+
+        if (string.IsNullOrEmpty(instance.StarterId))
+        {
+            return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskNoStarter, MessageArguments.Of(("task", instance.Id)));
+        }
+
+        session.CancelOpenNodeInstances();
+        session.RemoveAllBookmarks(keepInstanceTimeout: true);
+        instance.JoinStates.Clear();
+        var nodeInstance = session.AddNodeInstance(start);
+        nodeInstance.Status = WorkflowNodeInstanceStatus.Suspended;
+        nodeInstance.State[UserTaskPayloadKeys.Title] = instance.Title;
+        nodeInstance.State[UserTaskPayloadKeys.History] = new JsonArray();
+        session.Touch(nodeInstance);
+        var bookmark = session.AddBookmark(nodeInstance, new BookmarkRequest
+        {
+            Kind = BookmarkKinds.UserTask,
+            Key = instance.StarterId,
+            Payload = new JsonObject
+            {
+                [UserTaskPayloadKeys.Title] = instance.Title,
+                [UserTaskPayloadKeys.Resubmit] = true,
+            },
+            CorrelationId = instance.CorrelationId,
+        });
+        session.Publish(WorkflowTopics.InstanceJumped, session.EventData() with { NodeId = start.Id, Reason = comment, ActorId = actorId });
+        PublishTaskCreated(session, nodeInstance, bookmark);
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// 重新提交
+    /// </summary>
+    /// <remarks>
+    /// 任务服务在校验发起人之后调用。变量合并进实例、开始节点实例记 <c>resubmitted</c> 并完成，沿开始节点的出边再走
+    /// </remarks>
+    internal ValueTask<Result<WorkflowInstance>> ResubmitAsync(string instanceId, string bookmarkId, string actorId, JsonObject? variables, string? comment, CancellationToken cancellationToken)
+        => _scope.RunAsync<WorkflowEngine, WorkflowInstance>(true, "workflow.resubmit", () => RunLockedAsync(instanceId, session => ResubmitCoreAsync(session, bookmarkId, actorId, variables, comment), cancellationToken), engine => engine.ResubmitAsync(instanceId, bookmarkId, actorId, variables, comment, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// 重新提交（在实例锁内）
+    /// </summary>
+    private async ValueTask<Result> ResubmitCoreAsync(WorkflowSession session, string bookmarkId, string actorId, JsonObject? variables, string? comment)
+    {
+        var instance = session.Instance;
+        if (instance.Status != WorkflowInstanceStatus.Running)
+        {
+            return StatusConflict(instance);
+        }
+
+        // 锁内重读：任务可能已被重新提交，或实例已被跳转、退回
+        if (session.Bookmark(bookmarkId) is not { } bookmark || !string.Equals(bookmark.Key, actorId, StringComparison.Ordinal) || !UserTask.IsResubmit(bookmark)
+            || session.NodeInstance(bookmark.NodeInstanceId) is not { } nodeInstance || session.Graph.Node(nodeInstance.NodeId) is not { } node)
+        {
+            return BookmarkNotFound(bookmarkId);
+        }
+
+        session.Variables.Merge(variables);
+        if (WorkflowVariableLimit.Check(instance.Variables, _options, input: true) is { } tooLarge)
+        {
+            // 操作失败不写回：合并过的变量留在会话里，随之丢弃
+            return tooLarge;
+        }
+
+        AppendHistory(nodeInstance, actorId, UserTaskOutcomes.Resubmitted, comment, session.Now);
+        nodeInstance.Status = WorkflowNodeInstanceStatus.Completed;
+        nodeInstance.EndedAt = session.Now;
+        session.RemoveBookmarksOf(nodeInstance.Id);
+        session.Touch(nodeInstance);
+        session.Publish(WorkflowTopics.NodeExecuted, session.EventData(nodeInstance));
+        FlowOutgoing(session, node, null);
+        await RunBurstAsync(session).ConfigureAwait(false);
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// 撤销一票
+    /// </summary>
+    /// <remarks>
+    /// 任务服务在核对节点实例属于调用方分区之后调用；规则见 <see cref="IWorkflowTaskService.RevokeAsync"/>
+    /// </remarks>
+    internal ValueTask<Result<WorkflowInstance>> RevokeAsync(string instanceId, string nodeInstanceId, string actorId, string? comment, CancellationToken cancellationToken)
+        => _scope.RunAsync<WorkflowEngine, WorkflowInstance>(true, "workflow.revoke", () => RunLockedAsync(instanceId, session => ValueTask.FromResult(Revoke(session, nodeInstanceId, actorId, comment)), cancellationToken), engine => engine.RevokeAsync(instanceId, nodeInstanceId, actorId, comment, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// 撤销一票（在实例锁内）
+    /// </summary>
+    /// <remarks>
+    /// 节点还在等待时只收回这一票；节点已经完成时要求之后的路径还没人办理，作废之后到达的任务、把节点重新打开。别人的票都保留
+    /// </remarks>
+    private static Result Revoke(WorkflowSession session, string nodeInstanceId, string actorId, string? comment)
+    {
+        var instance = session.Instance;
+        if (instance.Status != WorkflowInstanceStatus.Running)
+        {
+            return StatusConflict(instance);
+        }
+
+        // 没有这个节点实例、不是用户任务、操作者在上面没有一票都按没有可撤销的处理：不区分是否存在
+        var nothing = Error.NotFound(WorkflowErrors.BookmarkNotFound, WorkflowMessages.TaskNothingToRevoke, MessageArguments.Of(("id", nodeInstanceId), ("actor", actorId)));
+        if (session.NodeInstance(nodeInstanceId) is not { } nodeInstance
+            || !string.Equals(nodeInstance.ActivityType.Value, ActivityTypes.UserTask, StringComparison.Ordinal)
+            || session.Graph.Node(nodeInstance.NodeId) is not { } node)
+        {
+            return nothing;
+        }
+
+        var state = nodeInstance.State;
+        var history = state[UserTaskPayloadKeys.History] as JsonArray ?? [];
+        if (LastVote(history, actorId) is null)
+        {
+            return nothing;
+        }
+
+        var blocked = Error.Conflict(WorkflowErrors.RevokeBlocked, WorkflowMessages.TaskRevokeBlocked, MessageArguments.Of(("id", nodeInstanceId)));
+        var policy = WorkflowValues.ConvertOr(state[UserTaskPayloadKeys.Policy], UserTaskCompletionPolicy.Any);
+        var assignees = WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Assignees]);
+        var approved = WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Approved]).ToList();
+        var rejected = WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Rejected]).ToList();
+        var reopened = nodeInstance.Status == WorkflowNodeInstanceStatus.Completed;
+        List<string> owners;
+        switch (nodeInstance.Status)
+        {
+            case WorkflowNodeInstanceStatus.Suspended when policy == UserTaskCompletionPolicy.All:
+                owners = [actorId];
+                break;
+            case WorkflowNodeInstanceStatus.Suspended when policy == UserTaskCompletionPolicy.Sequential:
+                // 顺序会签只能收回最后一个通过的人：正轮到的下一位的任务作废，轮回到他
+                if (approved.Count == 0 || !string.Equals(approved[^1], actorId, StringComparison.Ordinal))
+                {
+                    return blocked;
+                }
+
+                foreach (var next in session.BookmarksOf(nodeInstance.Id).Where(static bookmark => string.Equals(bookmark.Kind, BookmarkKinds.UserTask, StringComparison.Ordinal)).ToList())
+                {
+                    PublishTaskRemoved(session, nodeInstance, next, actorId, comment);
+                    session.RemoveBookmark(next.Id);
+                }
+
+                owners = [actorId];
+                break;
+            case WorkflowNodeInstanceStatus.Completed:
+                // 节点由最后一票定下：只有投这一票的人能撤销，之后的路径还没人办理才能重新打开
+                if (LastVote(history, null) is not { } decisive || !string.Equals(decisive, actorId, StringComparison.Ordinal)
+                    || (policy == UserTaskCompletionPolicy.Sequential && (approved.Count == 0 || !string.Equals(approved[^1], actorId, StringComparison.Ordinal)))
+                    || Downstream(session, nodeInstance) is not { } downstream)
+                {
+                    return blocked;
+                }
+
+                foreach (var later in downstream)
+                {
+                    foreach (var bookmark in session.BookmarksOf(later.Id))
+                    {
+                        if (string.Equals(bookmark.Kind, BookmarkKinds.UserTask, StringComparison.Ordinal))
+                        {
+                            PublishTaskRemoved(session, later, bookmark, actorId, comment);
+                        }
+
+                        session.RemoveBookmark(bookmark.Id);
+                    }
+
+                    later.Status = WorkflowNodeInstanceStatus.Canceled;
+                    later.EndedAt = session.Now;
+                    session.Touch(later);
+                }
+
+                owners = policy switch
+                {
+                    UserTaskCompletionPolicy.Sequential => [actorId],
+                    UserTaskCompletionPolicy.All => [.. assignees.Where(assignee => string.Equals(assignee, actorId, StringComparison.Ordinal) || (!approved.Contains(assignee, StringComparer.Ordinal) && !rejected.Contains(assignee, StringComparer.Ordinal)))],
+                    _ => string.Equals(ClaimedByOf(state), actorId, StringComparison.Ordinal) ? [actorId] : [.. assignees],
+                };
+                break;
+            default:
+                // 已被退回、跳过（取消）或故障的节点，以及其他策略下还在等待的节点
+                return blocked;
+        }
+
+        approved.RemoveAll(assignee => string.Equals(assignee, actorId, StringComparison.Ordinal));
+        rejected.RemoveAll(assignee => string.Equals(assignee, actorId, StringComparison.Ordinal));
+        if (policy == UserTaskCompletionPolicy.All)
+        {
+            // 收回之后节点仍然是定局（加签、转办改过人数时可能）就不必撤销
+            var threshold = UserTaskActivity.RequiredApprovals(node.Properties.TryGetPropertyValue(UserTaskActivity.ApprovalThresholdProperty, out var property) ? property : null, assignees.Count);
+            if (!threshold.TryGetValue(out var required) || approved.Count >= required || assignees.Count - rejected.Count < required)
+            {
+                return blocked;
+            }
+        }
+
+        state[UserTaskPayloadKeys.Approved] = new JsonArray(approved.Select(static assignee => (JsonNode?)JsonValue.Create(assignee)).ToArray());
+        state[UserTaskPayloadKeys.Rejected] = new JsonArray(rejected.Select(static assignee => (JsonNode?)JsonValue.Create(assignee)).ToArray());
+        AppendHistory(nodeInstance, actorId, UserTaskOutcomes.Revoked, comment, session.Now);
+        if (reopened)
+        {
+            nodeInstance.Status = WorkflowNodeInstanceStatus.Suspended;
+            nodeInstance.EndedAt = null;
+            nodeInstance.Outputs = [];
+            if (node.Properties.TryGetPropertyValue(UserTaskActivity.ReminderAfterSecondsProperty, out var reminder) && UserTaskActivity.TryParseSeconds(reminder, out var seconds))
+            {
+                session.AddBookmark(nodeInstance, UserTaskActivity.ReminderBookmark(seconds, session.Now));
+            }
+
+            if (node.Timeout is { } timeout)
+            {
+                session.AddBookmark(nodeInstance, new BookmarkRequest { Kind = BookmarkKinds.NodeTimeout, DueAt = session.Now + timeout });
+            }
+        }
+
+        session.Touch(nodeInstance);
+        WorkflowBookmark? own = null;
+        foreach (var owner in owners)
+        {
+            var bookmark = session.AddBookmark(nodeInstance, UserTaskActivity.Bookmark(state, owner, instance.CorrelationId));
+            if (string.Equals(owner, actorId, StringComparison.Ordinal))
+            {
+                own = bookmark;
+                if (string.Equals(ClaimedByOf(state), actorId, StringComparison.Ordinal))
+                {
+                    bookmark.Payload[UserTaskPayloadKeys.ClaimedBy] = actorId;
+                }
+            }
+
+            PublishTaskCreated(session, nodeInstance, bookmark);
+        }
+
+        session.Publish(WorkflowTopics.TaskRevoked, session.EventData(nodeInstance) with { TaskId = own?.Id, AssigneeId = actorId, ActorId = actorId, Reason = comment });
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// 已完成节点之后的路径
+    /// </summary>
+    /// <remarks>
+    /// 节点完成之后建的节点实例只能是走过的判断，或还没人办理的用户任务；没结束的节点都得是这样建出来的（没有别的分支在走），汇合不能有计数。不满足返回空，满足返回要作废的节点实例
+    /// </remarks>
+    private static List<WorkflowNodeInstance>? Downstream(WorkflowSession session, WorkflowNodeInstance completed)
+    {
+        if (session.Instance.JoinStates.Count > 0)
+        {
+            return null;
+        }
+
+        // 后继与节点的完成在同一个波次里建出，开始时刻不早于节点的结束时刻；再早结束的节点实例（以前的轮次）与此无关
+        var completedAt = completed.EndedAt ?? DateTimeOffset.MinValue;
+        var open = new List<WorkflowNodeInstance>();
+        foreach (var candidate in session.NodeInstances)
+        {
+            if (ReferenceEquals(candidate, completed))
+            {
+                continue;
+            }
+
+            var later = candidate.StartedAt >= completedAt;
+            if (candidate.Status is WorkflowNodeInstanceStatus.Running or WorkflowNodeInstanceStatus.Suspended)
+            {
+                if (!later || !string.Equals(candidate.ActivityType.Value, ActivityTypes.UserTask, StringComparison.Ordinal) || !Untouched(candidate.State))
+                {
+                    return null;
+                }
+
+                open.Add(candidate);
+                continue;
+            }
+
+            if (later && !(candidate.Status == WorkflowNodeInstanceStatus.Completed && string.Equals(candidate.ActivityType.Value, ActivityTypes.Decision, StringComparison.Ordinal)))
+            {
+                return null;
+            }
+        }
+
+        return open;
+    }
+
+    /// <summary>
+    /// 用户任务节点还没有任何办理、认领与表态
+    /// </summary>
+    private static bool Untouched(JsonObject state)
+        => (state[UserTaskPayloadKeys.History] as JsonArray ?? []).Count == 0
+            && WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Approved]).Count == 0
+            && WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Rejected]).Count == 0
+            && string.IsNullOrEmpty(ClaimedByOf(state));
+
+    /// <summary>
+    /// 节点历史里的最后一票
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="actorId"/> 给了只看这个人的条目；最后一条是退回、撤销、超时或重新提交时没有一票，返回空，否则返回投票人
+    /// </remarks>
+    private static string? LastVote(JsonArray history, string? actorId)
+    {
+        for (var index = history.Count - 1; index >= 0; index--)
+        {
+            if (history[index] is not JsonObject entry)
+            {
+                continue;
+            }
+
+            var actor = entry[UserTaskPayloadKeys.ActorId] is JsonValue actorValue ? WorkflowValues.AsString(actorValue) : null;
+            if (actorId is not null && !string.Equals(actor, actorId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var outcome = entry[UserTaskPayloadKeys.Outcome] is JsonValue outcomeValue ? WorkflowValues.AsString(outcomeValue) : null;
+            return string.IsNullOrEmpty(actor) || outcome is null or UserTaskOutcomes.Returned or UserTaskOutcomes.Revoked or UserTaskOutcomes.Timeout or UserTaskOutcomes.Resubmitted ? null : actor;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 往节点历史追加一条
+    /// </summary>
+    private static void AppendHistory(WorkflowNodeInstance nodeInstance, string actorId, string outcome, string? comment, DateTimeOffset at)
+    {
+        var history = (nodeInstance.State[UserTaskPayloadKeys.History] as JsonArray)?.DeepClone() as JsonArray ?? [];
+        history.Add((JsonNode?)new JsonObject
+        {
+            [UserTaskPayloadKeys.ActorId] = actorId,
+            [UserTaskPayloadKeys.Outcome] = outcome,
+            [UserTaskPayloadKeys.Comment] = comment,
+            ["at"] = at,
+        });
+        nodeInstance.State[UserTaskPayloadKeys.History] = history;
+    }
+
+    /// <summary>
+    /// 节点状态里的认领人
+    /// </summary>
+    private static string? ClaimedByOf(JsonObject state)
+        => state[UserTaskPayloadKeys.ClaimedBy] is JsonValue value ? WorkflowValues.AsString(value) : null;
+
+    /// <summary>
+    /// 发任务撤下事件
+    /// </summary>
+    private static void PublishTaskRemoved(WorkflowSession session, WorkflowNodeInstance nodeInstance, WorkflowBookmark bookmark, string actorId, string? comment)
+        => session.Publish(WorkflowTopics.TaskRemoved, session.EventData(nodeInstance) with
+        {
+            TaskId = bookmark.Id,
+            AssigneeId = bookmark.Key,
+            ActorId = actorId,
+            Reason = comment,
+            CcUserIds = WorkflowValues.ToStringList(bookmark.Payload.TryGetPropertyValue(UserTaskPayloadKeys.CcUserIds, out var cc) ? cc : null),
+        });
+
     /// <inheritdoc />
     public ValueTask<IReadOnlyList<Result<WorkflowInstance>>> MigrateAsync(IReadOnlyList<WorkflowMigration> migrations, CancellationToken cancellationToken)
     {
@@ -1391,61 +1762,14 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
             return;
         }
 
-        var scope = new ExpressionScope(session.Instance.Variables, _clock);
-        var selected = new List<WorkflowTransition>();
-        WorkflowTransition? fallback = null;
-        foreach (var transition in transitions)
+        var selected = WorkflowTransitionSelector.Select(node, transitions, outgoing, _evaluator, new ExpressionScope(session.Instance.Variables, _clock));
+        if (!selected.TryGetValue(out var chosen))
         {
-            if (outgoing == ActivityOutgoing.All)
-            {
-                selected.Add(transition);
-                continue;
-            }
-
-            if (transition.IsDefault)
-            {
-                fallback ??= transition;
-                continue;
-            }
-
-            if (string.IsNullOrWhiteSpace(transition.Condition))
-            {
-                selected.Add(transition);
-            }
-            else
-            {
-                var evaluated = _evaluator.EvaluateCondition(transition.Condition, scope);
-                if (!evaluated.TryGetValue(out var holds))
-                {
-                    FaultInstance(session, evaluated.Error!, node.Id, null);
-                    return;
-                }
-
-                if (holds)
-                {
-                    selected.Add(transition);
-                }
-            }
-
-            if (outgoing == ActivityOutgoing.Exclusive && selected.Count > 0)
-            {
-                break;
-            }
-        }
-
-        // 默认出边只作兜底：条件边一条都没选中时才走
-        if (selected.Count == 0 && fallback is not null)
-        {
-            selected.Add(fallback);
-        }
-
-        if (selected.Count == 0)
-        {
-            FaultInstance(session, Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.InstanceNoTransition, MessageArguments.Of(("node", node.Id))), node.Id, null);
+            FaultInstance(session, selected.Error!, node.Id, null);
             return;
         }
 
-        foreach (var transition in selected)
+        foreach (var transition in chosen)
         {
             if (!EnqueueTarget(session, transition))
             {

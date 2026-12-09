@@ -117,6 +117,19 @@ public static class WorkflowTopics
     public const string TaskUrged = "workflow.task.urged";
 
     /// <summary>
+    /// 用户任务撤下
+    /// </summary>
+    /// <remarks>
+    /// 减签撤下的指派人每人一条；撤销作废的下一步任务每个一条。没有任务的（<c>Sequential</c> 队列里还没轮到的）<c>taskId</c> 为空
+    /// </remarks>
+    public const string TaskRemoved = "workflow.task.removed";
+
+    /// <summary>
+    /// 用户任务撤销：操作者收回了自己的一票，节点重新等他办理
+    /// </summary>
+    public const string TaskRevoked = "workflow.task.revoked";
+
+    /// <summary>
     /// 用户任务提醒（按 <c>ReminderAfterSeconds</c> 周期发布）
     /// </summary>
     public const string TaskReminder = "workflow.task.reminder";

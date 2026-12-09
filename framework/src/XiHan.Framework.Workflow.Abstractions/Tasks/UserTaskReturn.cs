@@ -44,6 +44,14 @@ public sealed record UserTaskReturn
     public string? TargetNodeId { get; init; }
 
     /// <summary>
+    /// 退回发起人
+    /// </summary>
+    /// <remarks>
+    /// 在开始节点给发起人一个重新提交的任务（<see cref="UserTask.Resubmit"/>），实例不结束；与 <see cref="TargetNodeId"/> 只能给一个
+    /// </remarks>
+    public bool ToStarter { get; init; }
+
+    /// <summary>
     /// 意见（写进节点历史与事件）
     /// </summary>
     public string? Comment { get; init; }

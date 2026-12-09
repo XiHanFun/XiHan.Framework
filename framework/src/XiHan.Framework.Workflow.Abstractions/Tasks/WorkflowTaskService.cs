@@ -19,15 +19,10 @@ namespace XiHan.Framework.Workflow.Abstractions.Tasks;
 /// 用户任务服务
 /// </summary>
 /// <remarks>
-/// 待办按书签查、完成经引擎消费书签、转办、加签、认领与释放在实例锁内改书签与节点状态、退回经引擎跳转、催办只发事件。作用域服务：每个操作在调用方的事务里执行（没有可加入的事务时自己开一次调用），只读写调用方租户的分区
+/// 待办按书签查、完成经引擎消费书签、转办、加签、减签、认领与释放在实例锁内改书签与节点状态、退回经引擎跳转、撤销与重新提交经引擎在实例锁内改节点、催办只发事件。作用域服务：每个操作在调用方的事务里执行（没有可加入的事务时自己开一次调用），只读写调用方租户的分区
 /// </remarks>
 internal sealed class WorkflowTaskService : IWorkflowTaskService
 {
-    /// <summary>
-    /// 退回写进节点历史的结果
-    /// </summary>
-    private const string ReturnedOutcome = "returned";
-
     /// <summary>
     /// 引擎
     /// </summary>
@@ -200,6 +195,27 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
         return _scope.RunBatchAsync<IWorkflowTaskService>(urges.Count, "workflow.task.urge", () => EachAsync(urges, UrgeOneAsync, cancellationToken), service => service.UrgeAsync(urges, cancellationToken), cancellationToken);
     }
 
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<Result>> RemoveAssigneesAsync(IReadOnlyList<UserTaskRemoval> removals, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(removals);
+        return _scope.RunBatchAsync<IWorkflowTaskService>(removals.Count, "workflow.task.remove-assignees", () => EachAsync(removals, RemoveOneAsync, cancellationToken), service => service.RemoveAssigneesAsync(removals, cancellationToken), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<Result<WorkflowInstance>>> RevokeAsync(IReadOnlyList<UserTaskRevocation> revocations, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(revocations);
+        return _scope.RunBatchAsync<IWorkflowTaskService, WorkflowInstance>(revocations.Count, "workflow.task.revoke", () => EachAsync(revocations, RevokeOneAsync, cancellationToken), service => service.RevokeAsync(revocations, cancellationToken), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<Result<WorkflowInstance>>> ResubmitAsync(IReadOnlyList<UserTaskResubmission> resubmissions, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(resubmissions);
+        return _scope.RunBatchAsync<IWorkflowTaskService, WorkflowInstance>(resubmissions.Count, "workflow.task.resubmit", () => EachAsync(resubmissions, ResubmitOneAsync, cancellationToken), service => service.ResubmitAsync(resubmissions, cancellationToken), cancellationToken);
+    }
+
     /// <summary>
     /// 按入参顺序逐项执行，逐项结果
     /// </summary>
@@ -221,7 +237,7 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
     private async ValueTask<Result<WorkflowInstance>> CompleteOneAsync(UserTaskCompletion completion, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(completion);
-        var found = await FindTaskBookmarkAsync(completion.TaskId, completion.ActorId, cancellationToken).ConfigureAwait(false);
+        var found = await FindWorkTaskAsync(completion.TaskId, completion.ActorId, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var bookmark))
         {
             return found.Error!;
@@ -263,7 +279,7 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
             return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskAssigneeExists, MessageArguments.Of(("assignee", string.Empty)));
         }
 
-        var found = await FindTaskBookmarkAsync(transfer.TaskId, transfer.ActorId, cancellationToken).ConfigureAwait(false);
+        var found = await FindWorkTaskAsync(transfer.TaskId, transfer.ActorId, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var peek))
         {
             return found.Error!;
@@ -323,7 +339,7 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
     private async ValueTask<Result> AddOneAsync(UserTaskAddition addition, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(addition);
-        var found = await FindTaskBookmarkAsync(addition.TaskId, addition.ActorId, cancellationToken).ConfigureAwait(false);
+        var found = await FindWorkTaskAsync(addition.TaskId, addition.ActorId, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var peek))
         {
             return found.Error!;
@@ -375,7 +391,7 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
     private async ValueTask<Result> ClaimOneAsync(UserTaskClaim claim, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(claim);
-        var found = await FindTaskBookmarkAsync(claim.TaskId, claim.ActorId, cancellationToken).ConfigureAwait(false);
+        var found = await FindWorkTaskAsync(claim.TaskId, claim.ActorId, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var peek))
         {
             return found.Error!;
@@ -439,7 +455,7 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
     private async ValueTask<Result> ReleaseOneAsync(UserTaskRelease release, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(release);
-        var found = await FindTaskBookmarkAsync(release.TaskId, release.ActorId, cancellationToken).ConfigureAwait(false);
+        var found = await FindWorkTaskAsync(release.TaskId, release.ActorId, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var peek))
         {
             return found.Error!;
@@ -493,7 +509,12 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
     private async ValueTask<Result<WorkflowInstance>> ReturnOneAsync(UserTaskReturn request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var found = await FindTaskBookmarkAsync(request.TaskId, request.ActorId, cancellationToken).ConfigureAwait(false);
+        if (request.ToStarter && !string.IsNullOrWhiteSpace(request.TargetNodeId))
+        {
+            return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskReturnTargetConflict, MessageArguments.Of(("task", request.TaskId)));
+        }
+
+        var found = await FindWorkTaskAsync(request.TaskId, request.ActorId, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var peek))
         {
             return found.Error!;
@@ -502,7 +523,9 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
         string? target = null;
         var prepared = await WithLockedTaskAsync(peek, request.ActorId, async (bookmark, nodeInstance, instance) =>
         {
-            var resolved = await ReturnTargetAsync(request, bookmark, nodeInstance, instance, cancellationToken).ConfigureAwait(false);
+            var resolved = request.ToStarter
+                ? await StarterTargetAsync(bookmark, instance, cancellationToken).ConfigureAwait(false)
+                : await ReturnTargetAsync(request, bookmark, nodeInstance, instance, cancellationToken).ConfigureAwait(false);
             if (!resolved.TryGetValue(out var nodeId))
             {
                 return resolved.Error!;
@@ -513,7 +536,7 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
             history.Add((JsonNode?)new JsonObject
             {
                 [UserTaskPayloadKeys.ActorId] = request.ActorId,
-                [UserTaskPayloadKeys.Outcome] = ReturnedOutcome,
+                [UserTaskPayloadKeys.Outcome] = UserTaskOutcomes.Returned,
                 [UserTaskPayloadKeys.Comment] = request.Comment,
                 ["at"] = _clock.GetUtcNow(),
             });
@@ -526,11 +549,13 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
         }
 
         // 跳转由引擎自己加锁执行：上一步交还的锁在本作用域里空闲，引擎复用它；跳转会取消本节点实例与它的书签
-        var jumped = (await _engine.JumpAsync([new WorkflowJump(peek.InstanceId, target!)
-        {
-            Reason = request.Comment,
-            ActorId = request.ActorId,
-        }], cancellationToken).ConfigureAwait(false))[0];
+        var jumped = request.ToStarter
+            ? await _engine.ReturnToStarterAsync(peek.InstanceId, request.ActorId, request.Comment, cancellationToken).ConfigureAwait(false)
+            : (await _engine.JumpAsync([new WorkflowJump(peek.InstanceId, target!)
+            {
+                Reason = request.Comment,
+                ActorId = request.ActorId,
+            }], cancellationToken).ConfigureAwait(false))[0];
         if (!jumped.TryGetValue(out var result))
         {
             return jumped.Error!;
@@ -538,6 +563,205 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
 
         await _events.FlushAsync([new PendingEvent(WorkflowTopics.TaskReturned, EventData(result, peek) with { ActorId = request.ActorId, NodeId = target, Reason = request.Comment })], cancellationToken).ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>
+    /// 减签
+    /// </summary>
+    /// <remarks>
+    /// 在实例锁内从指派人里拿掉还没办理的人：<c>Any</c> / <c>All</c> 删他们的书签，<c>Sequential</c> 只能拿掉还没轮到的；<c>All</c> 按剩下的人数重算阈值，会立即得出结论的不减
+    /// </remarks>
+    private async ValueTask<Result> RemoveOneAsync(UserTaskRemoval removal, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(removal);
+        var found = await FindWorkTaskAsync(removal.TaskId, removal.ActorId, cancellationToken).ConfigureAwait(false);
+        if (!found.TryGetValue(out var peek))
+        {
+            return found.Error!;
+        }
+
+        return await WithLockedTaskAsync(peek, removal.ActorId, async (bookmark, nodeInstance, instance) =>
+        {
+            var state = nodeInstance.State;
+            var assignees = WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Assignees]).ToList();
+            var approved = WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Approved]);
+            var rejected = WorkflowValues.ToStringList(state[UserTaskPayloadKeys.Rejected]);
+            var policy = WorkflowValues.ConvertOr(state[UserTaskPayloadKeys.Policy], UserTaskCompletionPolicy.Any);
+            var removed = (removal.AssigneeIds ?? []).Select(static assignee => assignee.Trim()).Where(static assignee => assignee.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            if (removed.Count == 0)
+            {
+                return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskNotRemovable, MessageArguments.Of(("task", bookmark.Id), ("assignee", string.Empty)));
+            }
+
+            // 顺序会签里排在正轮到的人（操作者）之前的都已办理：只能拿掉排在后面的
+            var current = policy == UserTaskCompletionPolicy.Sequential ? approved.Count : -1;
+            foreach (var assignee in removed)
+            {
+                var index = assignees.FindIndex(candidate => string.Equals(candidate, assignee, StringComparison.Ordinal));
+                if (index < 0 || string.Equals(assignee, removal.ActorId, StringComparison.Ordinal)
+                    || approved.Contains(assignee, StringComparer.Ordinal) || rejected.Contains(assignee, StringComparer.Ordinal)
+                    || (policy == UserTaskCompletionPolicy.Sequential && index <= current))
+                {
+                    return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskNotRemovable, MessageArguments.Of(("task", bookmark.Id), ("assignee", assignee)));
+                }
+            }
+
+            var remaining = assignees.Where(assignee => !removed.Contains(assignee, StringComparer.Ordinal)).ToList();
+            if (policy == UserTaskCompletionPolicy.All)
+            {
+                var decided = await DecidesAsync(instance, bookmark.NodeId, remaining.Count, approved.Count, rejected.Count, cancellationToken).ConfigureAwait(false);
+                if (!decided.TryGetValue(out var decides))
+                {
+                    return decided.Error!;
+                }
+
+                if (decides)
+                {
+                    return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskRemovalDecides, MessageArguments.Of(("task", bookmark.Id)));
+                }
+            }
+
+            var others = await OtherTaskBookmarksAsync(bookmark, cancellationToken).ConfigureAwait(false);
+            if (!others.TryGetValue(out var siblings))
+            {
+                return others.Error!;
+            }
+
+            var deleted = siblings.Where(sibling => removed.Contains(sibling.Key ?? string.Empty, StringComparer.Ordinal)).ToList();
+            state[UserTaskPayloadKeys.Assignees] = StringArray(remaining);
+            var saved = await _instances.SaveNodeInstancesAsync(Tenant, [nodeInstance], cancellationToken).ConfigureAwait(false);
+            if (saved.IsFailure)
+            {
+                return saved;
+            }
+
+            if (deleted.Count > 0)
+            {
+                saved = await _bookmarks.DeleteAsync(Tenant, deleted.Select(static sibling => sibling.Id).ToList(), cancellationToken).ConfigureAwait(false);
+                if (saved.IsFailure)
+                {
+                    return saved;
+                }
+            }
+
+            // 每个减掉的人一条：有任务的带任务 ID，顺序会签里还没轮到的没有任务
+            var events = removed.Select(assignee =>
+            {
+                var task = deleted.FirstOrDefault(sibling => string.Equals(sibling.Key, assignee, StringComparison.Ordinal));
+                return new PendingEvent(WorkflowTopics.TaskRemoved, EventData(instance, task ?? bookmark) with { TaskId = task?.Id, AssigneeId = assignee, ActorId = removal.ActorId, Reason = removal.Comment });
+            }).ToList();
+            await _events.FlushAsync(events, cancellationToken).ConfigureAwait(false);
+            return Result.Success();
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 撤销
+    /// </summary>
+    /// <remarks>
+    /// 先在调用方分区里找到节点实例，再由引擎在实例锁内收回这一票
+    /// </remarks>
+    private async ValueTask<Result<WorkflowInstance>> RevokeOneAsync(UserTaskRevocation revocation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(revocation);
+        var nothing = Error.NotFound(WorkflowErrors.BookmarkNotFound, WorkflowMessages.TaskNothingToRevoke, MessageArguments.Of(("id", revocation.NodeInstanceId ?? string.Empty), ("actor", revocation.ActorId ?? string.Empty)));
+        if (string.IsNullOrWhiteSpace(revocation.NodeInstanceId) || string.IsNullOrWhiteSpace(revocation.ActorId))
+        {
+            return nothing;
+        }
+
+        var nodeFound = await _instances.FindNodeInstanceAsync(Tenant, revocation.NodeInstanceId, cancellationToken).ConfigureAwait(false);
+        if (!nodeFound.TryGetValue(out var nodeMaybe))
+        {
+            return nodeFound.Error!;
+        }
+
+        return nodeMaybe.TryGetValue(out var nodeInstance)
+            ? await _engine.RevokeAsync(nodeInstance.InstanceId, nodeInstance.Id, revocation.ActorId, revocation.Comment, cancellationToken).ConfigureAwait(false)
+            : nothing;
+    }
+
+    /// <summary>
+    /// 重新提交
+    /// </summary>
+    /// <remarks>
+    /// 操作者必须是任务的指派人（发起人）、任务必须是重新提交任务；由引擎在实例锁内合并变量、沿开始节点再走，再发任务完成事件
+    /// </remarks>
+    private async ValueTask<Result<WorkflowInstance>> ResubmitOneAsync(UserTaskResubmission resubmission, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(resubmission);
+        var found = await FindTaskBookmarkAsync(resubmission.TaskId, resubmission.ActorId, cancellationToken).ConfigureAwait(false);
+        if (!found.TryGetValue(out var bookmark))
+        {
+            return found.Error!;
+        }
+
+        if (!UserTask.IsResubmit(bookmark))
+        {
+            return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskNotResubmittable, MessageArguments.Of(("task", bookmark.Id)));
+        }
+
+        var resubmitted = await _engine.ResubmitAsync(bookmark.InstanceId, bookmark.Id, resubmission.ActorId, resubmission.Variables, resubmission.Comment, cancellationToken).ConfigureAwait(false);
+        if (!resubmitted.TryGetValue(out var instance))
+        {
+            return resubmitted.Error!;
+        }
+
+        await _events.FlushAsync([new PendingEvent(WorkflowTopics.TaskCompleted, EventData(instance, bookmark) with { ActorId = resubmission.ActorId, Outcome = UserTaskOutcomes.Resubmitted, Reason = resubmission.Comment })], cancellationToken).ConfigureAwait(false);
+        return instance;
+    }
+
+    /// <summary>
+    /// 退回发起人时的目标：开始节点
+    /// </summary>
+    /// <remarks>
+    /// 实例没有发起人 → <see cref="WorkflowErrors.InputInvalid"/>
+    /// </remarks>
+    private async ValueTask<Result<string>> StarterTargetAsync(WorkflowBookmark bookmark, WorkflowInstance instance, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(instance.StarterId))
+        {
+            return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskNoStarter, MessageArguments.Of(("task", bookmark.Id)));
+        }
+
+        var definitionFound = await _definitions.FindAsync(Tenant, instance.DefinitionId, cancellationToken).ConfigureAwait(false);
+        if (!definitionFound.TryGetValue(out var definitionMaybe))
+        {
+            return definitionFound.Error!;
+        }
+
+        return definitionMaybe.TryGetValue(out var definition) && definition.Nodes.FirstOrDefault(static node => string.Equals(node.ActivityType.Value, ActivityTypes.Start, StringComparison.Ordinal)) is { } start
+            ? start.Id
+            : Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionStartMissing);
+    }
+
+    /// <summary>
+    /// 会签按给定人数与票数是否已有结论
+    /// </summary>
+    /// <remarks>
+    /// 阈值取节点的 <c>ApprovalThreshold</c>，按 <paramref name="assigneeCount"/> 重算
+    /// </remarks>
+    private async ValueTask<Result<bool>> DecidesAsync(WorkflowInstance instance, string nodeId, int assigneeCount, int approvedCount, int rejectedCount, CancellationToken cancellationToken)
+    {
+        var definitionFound = await _definitions.FindAsync(Tenant, instance.DefinitionId, cancellationToken).ConfigureAwait(false);
+        if (!definitionFound.TryGetValue(out var definitionMaybe))
+        {
+            return definitionFound.Error!;
+        }
+
+        JsonNode? property = null;
+        if (definitionMaybe.TryGetValue(out var definition) && definition.FindNode(nodeId).TryGetValue(out var node))
+        {
+            node.Properties.TryGetPropertyValue(UserTaskActivity.ApprovalThresholdProperty, out property);
+        }
+
+        var threshold = UserTaskActivity.RequiredApprovals(property, assigneeCount);
+        if (!threshold.TryGetValue(out var required))
+        {
+            return threshold.Error!;
+        }
+
+        return approvedCount >= required || assigneeCount - rejectedCount < required;
     }
 
     /// <summary>
@@ -688,6 +912,25 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
         }
 
         return instance;
+    }
+
+    /// <summary>
+    /// 找能办理、转办、加减签、认领与退回的任务
+    /// </summary>
+    /// <remarks>
+    /// 校验操作者是指派人；重新提交任务只能重新提交 → <see cref="WorkflowErrors.InputInvalid"/>
+    /// </remarks>
+    private async ValueTask<Result<WorkflowBookmark>> FindWorkTaskAsync(string taskId, string actorId, CancellationToken cancellationToken)
+    {
+        var found = await FindTaskBookmarkAsync(taskId, actorId, cancellationToken).ConfigureAwait(false);
+        if (!found.TryGetValue(out var bookmark))
+        {
+            return found.Error!;
+        }
+
+        return UserTask.IsResubmit(bookmark)
+            ? Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskResubmitOnly, MessageArguments.Of(("task", bookmark.Id)))
+            : bookmark;
     }
 
     /// <summary>

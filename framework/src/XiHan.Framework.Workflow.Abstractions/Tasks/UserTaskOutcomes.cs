@@ -28,4 +28,19 @@ public static class UserTaskOutcomes
     /// 超时
     /// </summary>
     public const string Timeout = "timeout";
+
+    /// <summary>
+    /// 节点历史：退回
+    /// </summary>
+    public const string Returned = "returned";
+
+    /// <summary>
+    /// 节点历史：撤销本人的一票
+    /// </summary>
+    public const string Revoked = "revoked";
+
+    /// <summary>
+    /// 节点历史与任务完成事件：发起人重新提交
+    /// </summary>
+    public const string Resubmitted = "resubmitted";
 }

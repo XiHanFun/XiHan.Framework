@@ -125,48 +125,18 @@ public sealed class UserTaskActivity : IResumableActivity
     public async ValueTask<Result<ActivityOutcome>> ExecuteAsync(ActivityContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var resolver = context.Services.GetRequiredService<AssigneeResolver>();
-        var resolved = await ResolveAssigneesAsync(context, resolver, AssigneesProperty, AssigneesExpressionProperty, AssigneeRulesProperty, cancellationToken).ConfigureAwait(false);
-        if (!resolved.TryGetValue(out var assignees))
+        var planned = await PlanAssigneesAsync(context, cancellationToken).ConfigureAwait(false);
+        if (!planned.TryGetValue(out var plan))
         {
-            return resolved.Error!;
+            return planned.Error!;
         }
 
-        if (context.Property(ExcludeStarterProperty, false) && context.Instance.StarterId is { } starter)
+        if (plan.AutoOutcome is { } autoOutcome)
         {
-            assignees = assignees.Where(assignee => !string.Equals(assignee, starter, StringComparison.Ordinal)).ToList();
+            return ActivityOutcome.Complete(label: autoOutcome);
         }
 
-        if (assignees.Count == 0)
-        {
-            var strategy = context.Property(EmptyAssigneeStrategyProperty, EmptyAssigneeStrategy.Fault);
-            if (context.Property(EmptyAssigneeStrategyProperty) is not null && !WorkflowValues.TryConvert<EmptyAssigneeStrategy>(context.Property(EmptyAssigneeStrategyProperty), out _))
-            {
-                return ActivityFailures.UnknownValue(EmptyAssigneeStrategyProperty, context.Property(EmptyAssigneeStrategyProperty));
-            }
-
-            switch (strategy)
-            {
-                case EmptyAssigneeStrategy.AutoApprove:
-                    return ActivityOutcome.Complete(label: UserTaskOutcomes.Approved);
-                case EmptyAssigneeStrategy.AutoReject:
-                    return ActivityOutcome.Complete(label: UserTaskOutcomes.Rejected);
-                case EmptyAssigneeStrategy.Fallback:
-                    var fallback = await ResolveAssigneesAsync(context, resolver, null, null, FallbackAssigneeRulesProperty, cancellationToken).ConfigureAwait(false);
-                    if (!fallback.TryGetValue(out assignees))
-                    {
-                        return fallback.Error!;
-                    }
-
-                    break;
-            }
-
-            if (assignees.Count == 0)
-            {
-                return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskNoAssignee, MessageArguments.Of(("node", context.Node.Id)));
-            }
-        }
-
+        var assignees = plan.Assignees;
         if (context.Property(CompletionPolicyProperty) is not null && !WorkflowValues.TryConvert<UserTaskCompletionPolicy>(context.Property(CompletionPolicyProperty), out _))
         {
             return ActivityFailures.UnknownValue(CompletionPolicyProperty, context.Property(CompletionPolicyProperty));
@@ -217,6 +187,7 @@ public sealed class UserTaskActivity : IResumableActivity
             reminder = interval;
         }
 
+        var resolver = context.Services.GetRequiredService<AssigneeResolver>();
         var cc = await ResolveAssigneesAsync(context, resolver, CcUserIdsProperty, null, CcRulesProperty, cancellationToken).ConfigureAwait(false);
         if (!cc.TryGetValue(out var ccUserIds))
         {
@@ -242,12 +213,7 @@ public sealed class UserTaskActivity : IResumableActivity
         if (reminder is { } seconds)
         {
             // 提醒书签由引擎处理：到期对本节点实例的每个任务书签发提醒事件并按间隔再排一次，节点结束时随其他书签一起清掉
-            bookmarks.Add(new BookmarkRequest
-            {
-                Kind = BookmarkKinds.Reminder,
-                DueAt = context.Clock.GetUtcNow() + TimeSpan.FromSeconds(seconds),
-                Payload = new JsonObject { [UserTaskPayloadKeys.ReminderIntervalSeconds] = seconds },
-            });
+            bookmarks.Add(ReminderBookmark(seconds, context.Clock.GetUtcNow()));
         }
 
         return ActivityOutcome.Suspend(bookmarks);
@@ -352,9 +318,16 @@ public sealed class UserTaskActivity : IResumableActivity
     /// <remarks>
     /// 载荷取节点状态里的标题、表单、表单键、优先级、截止时刻与抄送
     /// </remarks>
-    internal static BookmarkRequest Bookmark(ActivityContext context, string assignee)
+    internal static BookmarkRequest Bookmark(ActivityContext context, string assignee) => Bookmark(context.State, assignee, context.Instance.CorrelationId);
+
+    /// <summary>
+    /// 按节点状态给一个指派人的书签
+    /// </summary>
+    /// <remarks>
+    /// 撤销重新打开节点时用：节点状态里留着当初的标题、表单与截止时刻
+    /// </remarks>
+    internal static BookmarkRequest Bookmark(JsonObject state, string assignee, string? correlationId)
     {
-        var state = context.State;
         var payload = new JsonObject
         {
             [UserTaskPayloadKeys.Title] = state[UserTaskPayloadKeys.Title]?.DeepClone(),
@@ -364,7 +337,72 @@ public sealed class UserTaskActivity : IResumableActivity
         CopyIfPresent(state, payload, UserTaskPayloadKeys.FormKey);
         CopyIfPresent(state, payload, UserTaskPayloadKeys.Priority);
         CopyIfPresent(state, payload, UserTaskPayloadKeys.DueAt);
-        return new BookmarkRequest { Kind = BookmarkKinds.UserTask, Key = assignee, Payload = payload, CorrelationId = context.Instance.CorrelationId };
+        return new BookmarkRequest { Kind = BookmarkKinds.UserTask, Key = assignee, Payload = payload, CorrelationId = correlationId };
+    }
+
+    /// <summary>
+    /// 提醒书签
+    /// </summary>
+    /// <remarks>
+    /// 首次在 <paramref name="now"/> 之后 <paramref name="seconds"/> 秒到期
+    /// </remarks>
+    internal static BookmarkRequest ReminderBookmark(double seconds, DateTimeOffset now) => new()
+    {
+        Kind = BookmarkKinds.Reminder,
+        DueAt = now + TimeSpan.FromSeconds(seconds),
+        Payload = new JsonObject { [UserTaskPayloadKeys.ReminderIntervalSeconds] = seconds },
+    };
+
+    /// <summary>
+    /// 按节点属性定指派人
+    /// </summary>
+    /// <remarks>
+    /// 合并三个来源、排除发起人；没有指派人时按 <see cref="EmptyAssigneeStrategyProperty"/> 处理：自动通过或拒绝时 <see cref="UserTaskAssigneePlan.AutoOutcome"/> 是结果、指派人为空，兜底规则也解析不出人或策略是故障时返回错误。执行与推演同一份规则
+    /// </remarks>
+    internal static async ValueTask<Result<UserTaskAssigneePlan>> PlanAssigneesAsync(ActivityContext context, CancellationToken cancellationToken)
+    {
+        var resolver = context.Services.GetRequiredService<AssigneeResolver>();
+        var resolved = await ResolveAssigneesAsync(context, resolver, AssigneesProperty, AssigneesExpressionProperty, AssigneeRulesProperty, cancellationToken).ConfigureAwait(false);
+        if (!resolved.TryGetValue(out var assignees))
+        {
+            return resolved.Error!;
+        }
+
+        if (context.Property(ExcludeStarterProperty, false) && context.Instance.StarterId is { } starter)
+        {
+            assignees = assignees.Where(assignee => !string.Equals(assignee, starter, StringComparison.Ordinal)).ToList();
+        }
+
+        if (assignees.Count > 0)
+        {
+            return new UserTaskAssigneePlan(assignees, null);
+        }
+
+        var strategy = context.Property(EmptyAssigneeStrategyProperty, EmptyAssigneeStrategy.Fault);
+        if (context.Property(EmptyAssigneeStrategyProperty) is not null && !WorkflowValues.TryConvert<EmptyAssigneeStrategy>(context.Property(EmptyAssigneeStrategyProperty), out _))
+        {
+            return ActivityFailures.UnknownValue(EmptyAssigneeStrategyProperty, context.Property(EmptyAssigneeStrategyProperty));
+        }
+
+        switch (strategy)
+        {
+            case EmptyAssigneeStrategy.AutoApprove:
+                return new UserTaskAssigneePlan([], UserTaskOutcomes.Approved);
+            case EmptyAssigneeStrategy.AutoReject:
+                return new UserTaskAssigneePlan([], UserTaskOutcomes.Rejected);
+            case EmptyAssigneeStrategy.Fallback:
+                var fallback = await ResolveAssigneesAsync(context, resolver, null, null, FallbackAssigneeRulesProperty, cancellationToken).ConfigureAwait(false);
+                if (!fallback.TryGetValue(out assignees))
+                {
+                    return fallback.Error!;
+                }
+
+                break;
+        }
+
+        return assignees.Count > 0
+            ? new UserTaskAssigneePlan(assignees, null)
+            : Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskNoAssignee, MessageArguments.Of(("node", context.Node.Id)));
     }
 
     /// <summary>
@@ -455,7 +493,7 @@ public sealed class UserTaskActivity : IResumableActivity
     /// <remarks>
     /// 缺省全部；百分比向上取整；人数阈值不超过指派人数、至少 1
     /// </remarks>
-    private static Result<int> RequiredApprovals(JsonNode? property, int assigneeCount)
+    internal static Result<int> RequiredApprovals(JsonNode? property, int assigneeCount)
     {
         if (property is null)
         {

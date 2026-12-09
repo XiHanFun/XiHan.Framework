@@ -150,7 +150,8 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 | `ActivityTypes` 与 `StartActivity`、`UserTaskActivity`、`HttpActivity` 等 | 内置活动的类型名与属性名常量 |
 | `WorkflowHttpClient` | `Http` 活动用的 HTTP 客户端（单例，可替换；缺省的过[出站地址策略](/security/outbound)）；`SendAsync(request, ct)` 不另计时，超时由活动按引擎时钟落成令牌传进来、按令牌归因 |
 | `IWorkflowOutcomeHandler`、`WorkflowOutcomeContext` | `End` 节点带结果时、结束实例之前调用 |
-| `IWorkflowTaskService`、`WorkflowTaskServiceExtensions`、`UserTask`、`UserTaskQuery`、`UserTaskPage`、`UserTaskCompletion`、`UserTaskTransfer`、`UserTaskAddition`、`UserTaskClaim`、`UserTaskRelease`、`UserTaskReturn`、`UserTaskUrge`、`UserTaskCompletionPolicy`、`UserTaskOutcomes` | 用户任务；`QueryAsync` 的过滤（含关键字 `Keyword`：任务标题、实例标题、定义名或关联 ID）、排序与分页下推到存储，返回 `UserTaskPage { Items, Total }`，`Take` 最大 1000，越界是 `WORKFLOW_VALIDATION_002` |
+| `IWorkflowTaskService`、`WorkflowTaskServiceExtensions`、`UserTask`、`UserTaskQuery`、`UserTaskPage`、`UserTaskCompletion`、`UserTaskTransfer`、`UserTaskAddition`、`UserTaskClaim`、`UserTaskRelease`、`UserTaskReturn`、`UserTaskUrge`、`UserTaskRemoval`、`UserTaskRevocation`、`UserTaskResubmission`、`UserTaskCompletionPolicy`、`UserTaskOutcomes` | 用户任务；`QueryAsync` 的过滤（含关键字 `Keyword`：任务标题、实例标题、定义名或关联 ID）、排序与分页下推到存储，返回 `UserTaskPage { Items, Total }`，`Take` 最大 1000，越界是 `WORKFLOW_VALIDATION_002` |
+| `IWorkflowSimulator`、`WorkflowSimulationRequest`、`WorkflowSimulation`、`WorkflowSimulationStep`、`WorkflowSimulationEnd` | 推演：按变量与假定的结果走出路径与每个用户任务的指派人，不建实例（见[推演](/workflow/definitions#推演)） |
 | `IWorkflowExternalTaskService`、`ExternalTask`、`ExternalTaskCompletion`、`ExternalTaskFailure`、`ExternalTaskLockExtension` | 外部任务 |
 | `IAssigneeProvider`、`AssigneeRule`、`AssigneeResolution`、`AssigneeRuleTypes`、`EmptyAssigneeStrategy` | 指派规则；内置 `User`、`Starter`、`Expression` |
 | `IWorkflowExpressionEvaluator`、`WorkflowExpressionEvaluator`、`ExpressionScope` | 表达式：`Evaluate` 返回 `Result<Maybe<JsonNode>>`、`EvaluateCondition`、`Render`、`Validate` |
@@ -160,7 +161,7 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 | `WorkflowTopics`、`WorkflowEventData` | `workflow.*` 事件；`AddMessageDataSchema(WorkflowTopics.…, dataSchema)` 或配置节 `XiHan:Messaging:DataSchemas` 登记了数据模式的主题，引擎与 `PublishEvent` 活动发布的信封带上 `dataschema` |
 | `WorkflowErrors`、`WorkflowMessages`、`WorkflowStatusMessages`、`WorkflowCapabilities` | 错误码、消息键（目录 `workflow`，故障原因也是消息键，`WorkflowFault.Localize()` / `ToError()` 按调用方的区域本地化）、状态的展示名、能力 ID |
 
-`WorkflowServiceCollectionExtensions` 提供 `AddActivity<TActivity>`、`AddAssigneeProvider<TProvider>`、`AddWorkflowOutcomeHandler<THandler>`，以及给 Provider 用的 `AddWorkflowEngine(options)`。`AddWorkflowEngine` 把引擎、目录、任务服务、外部任务服务与校验器注册为作用域服务，表达式求值器、轮询器与 `WorkflowHttpClient` 注册为单例，并登记全部内置活动。
+`WorkflowServiceCollectionExtensions` 提供 `AddActivity<TActivity>`、`AddAssigneeProvider<TProvider>`、`AddWorkflowOutcomeHandler<THandler>`，以及给 Provider 用的 `AddWorkflowEngine(options)`。`AddWorkflowEngine` 把引擎、目录、任务服务、外部任务服务、推演与校验器注册为作用域服务，表达式求值器、轮询器与 `WorkflowHttpClient` 注册为单例，并登记全部内置活动。
 
 ### 行为与限制
 
@@ -183,17 +184,18 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 | 错误码 | 含义 |
 | --- | --- |
 | `WORKFLOW_VALIDATION_001` | 定义不合法，`details.errors` 列出全部问题 |
-| `WORKFLOW_VALIDATION_002` | 启动或操作的输入不合法（HTTP 400）：缺必填变量、子流程深度超限、任务结果不允许、跳转目标不存在、迁移目标不兼容、任务查询缺条件或分页越界、实例查询的分页、关联 ID 集合或清理的条数越界、启动与信号的关联 ID 有孤立的代理项（`workflow.instance.correlation_invalid`）、启动与实例查询的发起人有孤立的代理项（`workflow.instance.starter_invalid`）、实例查询的关联 ID 有空白或孤立的代理项、定义查询的分页越界、定义与实例查询的排序项不合法 |
+| `WORKFLOW_VALIDATION_002` | 启动或操作的输入不合法（HTTP 400）：缺必填变量、子流程深度超限、任务结果不允许、跳转目标不存在、迁移目标不兼容、任务查询缺条件或分页越界、实例查询的分页、关联 ID 集合或清理的条数越界、启动与信号的关联 ID 有孤立的代理项（`workflow.instance.correlation_invalid`）、启动与实例查询的发起人有孤立的代理项（`workflow.instance.starter_invalid`）、实例查询的关联 ID 有空白或孤立的代理项、定义查询的分页越界、定义与实例查询的排序项不合法、减签的人不可减或减后立即得出结论、重新提交任务做别的操作或对别的任务重新提交、退回发起人同时给了目标节点或实例没有发起人、推演假定的结果不在允许范围 |
 | `WORKFLOW_VALIDATION_003` | 表达式语法不合法或求值失败 |
 | `WORKFLOW_NOTFOUND_001` | 定义不存在、没有已发布版本或在别的分区 |
 | `WORKFLOW_NOTFOUND_002` | 实例不存在或在别的分区 |
-| `WORKFLOW_NOTFOUND_003` | 书签（用户任务、外部任务）不存在或在别的分区 |
+| `WORKFLOW_NOTFOUND_003` | 书签（用户任务、外部任务）不存在或在别的分区；撤销时操作者在节点实例上没有可撤销的一票 |
 | `WORKFLOW_NOTFOUND_004` | 活动类型或指派规则类型未登记 |
 | `WORKFLOW_CONFLICT_001` | 实例状态不允许该操作 |
 | `WORKFLOW_CONFLICT_002` | 定义状态不允许该操作 |
 | `WORKFLOW_CONFLICT_003` | 书签不可恢复：实例不在运行中、键不匹配，或用户任务与外部任务的书签直接经引擎恢复（要经任务服务与外部任务服务） |
 | `WORKFLOW_CONFLICT_004` | 指派人已在任务上，或任务已被认领 |
 | `WORKFLOW_CONFLICT_005` | 同一关联 ID 下已有未结束的实例（`RejectActive`） |
+| `WORKFLOW_CONFLICT_006` | 不能撤销：节点之后已经有人办理，或撤销后节点的结论不变 |
 | `WORKFLOW_DENIED_001` | 操作者不是任务的指派人 |
 | `WORKFLOW_DENIED_002` | 工作者没有持有外部任务的锁，或锁已过期 |
 | `WORKFLOW_TIMEOUT_001` | 等工作流的锁超时：锁键是实例 ID、定义 ID（定时启动、目录改写已有定义）或重用策略查重的派生键；消息键 `workflow.lock.timeout`，参数 `id` 是锁键。按错误码判断，不按文案匹配 |
