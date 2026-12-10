@@ -19,7 +19,7 @@
   <PropertyGroup>
     <Version>5.2.0</Version>
     <!-- 包验证基线：同一大版本最近一次发布的正式版，空表示不比对（ADR-0131） -->
-    <XiHanPackageBaselineVersion>5.1.1</XiHanPackageBaselineVersion>
+    <XiHanPackageBaselineVersion>5.2.0</XiHanPackageBaselineVersion>
     <Authors>XiHanFun</Authors>
     <Company>XiHanFun</Company>
     <Copyright>Copyright (c) 2021-Present XiHanFun and contributors.</Copyright>
