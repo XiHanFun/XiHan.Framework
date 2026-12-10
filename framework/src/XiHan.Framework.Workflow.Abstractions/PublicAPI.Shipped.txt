@@ -936,6 +936,55 @@ XiHan.Framework.Workflow.Abstractions.Serialization.ActivityTypeJsonConverter.Ac
 XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowJson
 XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowNameJsonConverter
 XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowNameJsonConverter.WorkflowNameJsonConverter() -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.IWorkflowSimulator
+XiHan.Framework.Workflow.Abstractions.Simulation.IWorkflowSimulator.SimulateAsync(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation!>>
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation!
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.End.get -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.End.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.Equals(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation? other) -> bool
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.Outcome.get -> string?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.Outcome.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.Steps.get -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep!>!
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.Steps.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.StoppedAtNodeId.get -> string?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.StoppedAtNodeId.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.WorkflowSimulation() -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd.Completed = 0 -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd.Faulted = 2 -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd.Looped = 3 -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd.Stalled = 4 -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd.Terminated = 1 -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationEnd
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest!
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.Definition.get -> XiHan.Framework.Workflow.Abstractions.Definitions.WorkflowDefinition!
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.Equals(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest? other) -> bool
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.Outcomes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.Outcomes.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.StarterId.get -> string?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.StarterId.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.Variables.get -> System.Text.Json.Nodes.JsonObject?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.Variables.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.WorkflowSimulationRequest(XiHan.Framework.Workflow.Abstractions.Definitions.WorkflowDefinition! definition) -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep!
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.ActivityType.get -> XiHan.Framework.Workflow.Abstractions.Activities.ActivityType
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.ActivityType.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Assignees.get -> System.Collections.Generic.IReadOnlyList<string!>!
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Assignees.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Equals(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep? other) -> bool
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Fault.get -> XiHan.Framework.Workflow.Abstractions.Instances.WorkflowFault?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Fault.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.NodeId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.NodeId.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Outcome.get -> string?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Outcome.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Simulated.get -> bool
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Simulated.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Title.get -> string?
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Title.init -> void
+XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.WorkflowSimulationStep() -> void
 XiHan.Framework.Workflow.Abstractions.Storage.IWorkflowBookmarkStore
 XiHan.Framework.Workflow.Abstractions.Storage.IWorkflowBookmarkStore.AvailableAsync(string? tenantId, string! kind, string! key, System.DateTimeOffset now, int limit, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowBookmark!>!>>
 XiHan.Framework.Workflow.Abstractions.Storage.IWorkflowBookmarkStore.ByInstanceAsync(string? tenantId, string! instanceId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowBookmark!>!>>
@@ -981,7 +1030,10 @@ XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.ClaimAsync(Syst
 XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.CompleteAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskCompletion!>! completions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>!>
 XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.QueryAsync(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPage!>>
 XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.ReleaseAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease!>! releases, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>
+XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.RemoveAssigneesAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval!>! removals, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>
+XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.ResubmitAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission!>! resubmissions, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>!>
 XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.ReturnAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn!>! returns, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>!>
+XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.RevokeAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation!>! revocations, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>!>
 XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.TransferAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskTransfer!>! transfers, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>
 XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService.UrgeAsync(System.Collections.Generic.IReadOnlyList<XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskUrge!>! urges, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTask
@@ -1015,6 +1067,8 @@ XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.NodeInstanceId.get -> strin
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.NodeInstanceId.init -> void
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.Priority.get -> int?
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.Priority.init -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.Resubmit.get -> bool
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.Resubmit.init -> void
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.StarterId.get -> string?
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.StarterId.init -> void
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.TenantId.get -> string?
@@ -1095,6 +1149,26 @@ XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.ActorId.get -> strin
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.Equals(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease? other) -> bool
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.TaskId.get -> string!
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.UserTaskRelease(string! taskId, string! actorId) -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.ActorId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.AssigneeIds.get -> System.Collections.Generic.IReadOnlyList<string!>!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.AssigneeIds.init -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.Comment.get -> string?
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.Comment.init -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.Equals(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval? other) -> bool
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.TaskId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.UserTaskRemoval(string! taskId, string! actorId) -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.ActorId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.Comment.get -> string?
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.Comment.init -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.Equals(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission? other) -> bool
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.TaskId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.UserTaskResubmission(string! taskId, string! actorId) -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.Variables.get -> System.Text.Json.Nodes.JsonObject?
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.Variables.init -> void
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn!
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.ActorId.get -> string!
@@ -1104,7 +1178,17 @@ XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.Equals(XiHan.Framewor
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.TargetNodeId.get -> string?
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.TargetNodeId.init -> void
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.TaskId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.ToStarter.get -> bool
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.ToStarter.init -> void
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.UserTaskReturn(string! taskId, string! actorId) -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.ActorId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.Comment.get -> string?
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.Comment.init -> void
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.Equals(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation? other) -> bool
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.NodeInstanceId.get -> string!
+XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.UserTaskRevocation(string! nodeInstanceId, string! actorId) -> void
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort.<Clone>$() -> XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort!
 XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort.Deconstruct(out XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSortField Field, out bool Descending) -> void
@@ -1319,7 +1403,9 @@ const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskCompleted 
 const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskCreated = "workflow.task.created" -> string!
 const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskReleased = "workflow.task.released" -> string!
 const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskReminder = "workflow.task.reminder" -> string!
+const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskRemoved = "workflow.task.removed" -> string!
 const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskReturned = "workflow.task.returned" -> string!
+const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskRevoked = "workflow.task.revoked" -> string!
 const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskTransferred = "workflow.task.transferred" -> string!
 const XiHan.Framework.Workflow.Abstractions.Events.WorkflowTopics.TaskUrged = "workflow.task.urged" -> string!
 const XiHan.Framework.Workflow.Abstractions.ExternalTasks.ExternalTaskPayloadKeys.Attempt = "attempt" -> string!
@@ -1348,6 +1434,9 @@ const XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstanceQuery.MaxT
 const XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstanceQuery.Revision = 1 -> int
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskOutcomes.Approved = "approved" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskOutcomes.Rejected = "rejected" -> string!
+const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskOutcomes.Resubmitted = "resubmitted" -> string!
+const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskOutcomes.Returned = "returned" -> string!
+const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskOutcomes.Revoked = "revoked" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskOutcomes.Timeout = "timeout" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.ActorId = "actorId" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.Approved = "approved" -> string!
@@ -1364,6 +1453,7 @@ const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.Policy = "
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.Priority = "priority" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.Rejected = "rejected" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.ReminderIntervalSeconds = "intervalSeconds" -> string!
+const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.Resubmit = "resubmit" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskPayloadKeys.Title = "title" -> string!
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery.MaxSorts = 1 -> int
 const XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery.MaxTake = 1000 -> int
@@ -1384,6 +1474,7 @@ const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.InputInvalid = "WORKF
 const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.InstanceNotFound = "WORKFLOW_NOTFOUND_002" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.InstanceStatus = "WORKFLOW_CONFLICT_001" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.LockTimeout = "WORKFLOW_TIMEOUT_001" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.RevokeBlocked = "WORKFLOW_CONFLICT_006" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.StoreCapacity = "WORKFLOW_UNAVAILABLE_002" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.StoreUnavailable = "WORKFLOW_UNAVAILABLE_001" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowErrors.TaskDenied = "WORKFLOW_DENIED_001" -> string!
@@ -1599,12 +1690,20 @@ const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskClaimed = "work
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskDenied = "workflow.task.denied" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskNoAssignee = "workflow.task.no_assignee" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskNoReturnTarget = "workflow.task.no_return_target" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskNoStarter = "workflow.task.no_starter" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskNotClaimable = "workflow.task.not_claimable" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskNotRemovable = "workflow.task.not_removable" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskNotResubmittable = "workflow.task.not_resubmittable" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskNothingToRevoke = "workflow.task.nothing_to_revoke" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskOutcomeInvalid = "workflow.task.outcome_invalid" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskQueryPageInvalid = "workflow.task.query_page_invalid" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskQuerySortInvalid = "workflow.task.query_sort_invalid" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskQuerySortsTooMany = "workflow.task.query_sorts_too_many" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskQueryTargetMissing = "workflow.task.query_target_missing" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskRemovalDecides = "workflow.task.removal_decides" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskResubmitOnly = "workflow.task.resubmit_only" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskReturnTargetConflict = "workflow.task.return_target_conflict" -> string!
+const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskRevokeBlocked = "workflow.task.revoke_blocked" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.VariableRequired = "workflow.variable.required" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.VariablesTooLarge = "workflow.instance.variables_too_large" -> string!
 const XiHan.Framework.Workflow.Abstractions.WorkflowName.MaxLength = 128 -> int
@@ -1703,6 +1802,15 @@ override XiHan.Framework.Workflow.Abstractions.Serialization.ActivityTypeJsonCon
 override XiHan.Framework.Workflow.Abstractions.Serialization.ActivityTypeJsonConverter.Write(System.Text.Json.Utf8JsonWriter! writer, XiHan.Framework.Workflow.Abstractions.Activities.ActivityType value, System.Text.Json.JsonSerializerOptions! options) -> void
 override XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowNameJsonConverter.Read(ref System.Text.Json.Utf8JsonReader reader, System.Type! typeToConvert, System.Text.Json.JsonSerializerOptions! options) -> XiHan.Framework.Workflow.Abstractions.WorkflowName
 override XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowNameJsonConverter.Write(System.Text.Json.Utf8JsonWriter! writer, XiHan.Framework.Workflow.Abstractions.WorkflowName value, System.Text.Json.JsonSerializerOptions! options) -> void
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.Equals(object? obj) -> bool
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.GetHashCode() -> int
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.ToString() -> string!
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.Equals(object? obj) -> bool
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.GetHashCode() -> int
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.ToString() -> string!
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.Equals(object? obj) -> bool
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.GetHashCode() -> int
+override XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.ToString() -> string!
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.Equals(object? obj) -> bool
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.GetHashCode() -> int
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.ToString() -> string!
@@ -1724,9 +1832,18 @@ override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery.ToString() ->
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.Equals(object? obj) -> bool
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.GetHashCode() -> int
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.ToString() -> string!
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.Equals(object? obj) -> bool
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.GetHashCode() -> int
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.ToString() -> string!
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.Equals(object? obj) -> bool
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.GetHashCode() -> int
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.ToString() -> string!
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.Equals(object? obj) -> bool
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.GetHashCode() -> int
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.ToString() -> string!
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.Equals(object? obj) -> bool
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.GetHashCode() -> int
+override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.ToString() -> string!
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort.Equals(object? obj) -> bool
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort.GetHashCode() -> int
 override XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort.ToString() -> string!
@@ -1870,6 +1987,12 @@ static XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowJson.Serializ
 static XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowJson.Serialize(XiHan.Framework.Workflow.Abstractions.Instances.WorkflowNodeInstance! nodeInstance) -> string!
 static XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowJson.SerializeEvent(XiHan.Framework.Workflow.Abstractions.Events.WorkflowEventData! data) -> byte[]!
 static XiHan.Framework.Workflow.Abstractions.Serialization.WorkflowJson.SerializeFault(XiHan.Framework.Workflow.Abstractions.Instances.WorkflowFault! fault) -> System.Text.Json.Nodes.JsonObject!
+static XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.operator !=(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation? left, XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation.operator ==(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation? left, XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulation? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.operator !=(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest? left, XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest.operator ==(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest? left, XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationRequest? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.operator !=(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep? left, XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep.operator ==(XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep? left, XiHan.Framework.Workflow.Abstractions.Simulation.WorkflowSimulationStep? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.From(XiHan.Framework.Workflow.Abstractions.Instances.WorkflowBookmark! bookmark, XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance! instance) -> XiHan.Framework.Workflow.Abstractions.Tasks.UserTask!
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTask? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTask? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTask.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTask? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTask? right) -> bool
@@ -1885,8 +2008,14 @@ static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery.operator !=(XiH
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskQuery? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation? right) -> bool
+static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort.operator ==(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskSort? right) -> bool
 static XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskTransfer.operator !=(XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskTransfer? left, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskTransfer? right) -> bool
@@ -1897,7 +2026,10 @@ static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions
 static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.ClaimAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskClaim! claim, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
 static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.CompleteAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskCompletion! completion, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>
 static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.ReleaseAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRelease! release, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
+static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.RemoveAssigneesAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRemoval! removal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
+static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.ResubmitAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskResubmission! resubmission, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>
 static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.ReturnAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskReturn! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>
+static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.RevokeAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskRevocation! revocation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<XiHan.Framework.Workflow.Abstractions.Instances.WorkflowInstance!>>
 static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.TransferAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskTransfer! transfer, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
 static XiHan.Framework.Workflow.Abstractions.Tasks.WorkflowTaskServiceExtensions.UrgeAsync(this XiHan.Framework.Workflow.Abstractions.Tasks.IWorkflowTaskService! service, XiHan.Framework.Workflow.Abstractions.Tasks.UserTaskUrge! urge, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
 static XiHan.Framework.Workflow.Abstractions.Values.WorkflowValues.AsString(System.Text.Json.Nodes.JsonValue! value) -> string!
