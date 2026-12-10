@@ -16,15 +16,15 @@
         },
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Logging.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -40,7 +40,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "xunit.v3.assert",
@@ -72,7 +72,7 @@
         },
         {
           "id": "Microsoft.Extensions.Http",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -105,7 +105,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -165,11 +165,11 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Caching.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -277,7 +277,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -314,7 +314,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Http",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -359,15 +359,15 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Json",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Hosting",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Logging.Console",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -383,27 +383,27 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Hosting.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Logging.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Options",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "System.Threading.RateLimiting",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -437,11 +437,11 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -505,15 +505,15 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Logging.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -614,7 +614,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -675,11 +675,11 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -750,7 +750,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Logging.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -794,7 +794,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -832,11 +832,11 @@
       "dependencies": [
         {
           "id": "Microsoft.EntityFrameworkCore",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.EntityFrameworkCore.Relational",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -875,7 +875,7 @@
         },
         {
           "id": "Microsoft.Data.Sqlite",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -917,7 +917,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.DependencyInjection",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -1156,15 +1156,15 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Logging.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -1239,11 +1239,11 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -1307,7 +1307,7 @@
         },
         {
           "id": "Microsoft.Extensions.Logging.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -1355,7 +1355,7 @@
       "dependencies": [
         {
           "id": "System.Formats.Cbor",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -1374,15 +1374,15 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "System.Formats.Cbor",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -1402,15 +1402,15 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.Configuration.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "Microsoft.Extensions.Logging.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         }
       ],
       "frameworkReferences": []
@@ -1427,7 +1427,7 @@
       "dependencies": [
         {
           "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-          "version": "10.0.15"
+          "version": "10.0.16"
         },
         {
           "id": "xunit.v3.assert",
