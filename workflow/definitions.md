@@ -263,6 +263,41 @@ public sealed class DefinitionLint(WorkflowDefinitionValidator validator)
 }
 ```
 
+### 推演
+
+发布之前想看流程会怎么走、每一步派给谁，注入 `IWorkflowSimulator`（作用域服务）推演。它在调用里执行，不建实例、不写存储、不发布事件，草稿与已发布的定义都可以：
+
+```csharp
+using System.Text.Json.Nodes;
+using XiHan.Framework.Primitives;
+using XiHan.Framework.Workflow.Abstractions.Definitions;
+using XiHan.Framework.Workflow.Abstractions.Simulation;
+
+public sealed class LeavePreview(IWorkflowSimulator simulator)
+{
+    // 请 5 天假、经理驳回：看会走到哪里
+    public ValueTask<Result<WorkflowSimulation>> RejectedAsync(WorkflowDefinition draft, CancellationToken cancellationToken)
+        => simulator.SimulateAsync(new WorkflowSimulationRequest(draft)
+        {
+            Variables = new JsonObject { ["days"] = 5 },
+            StarterId = "u-1001",
+            Outcomes = new Dictionary<string, string> { ["manager"] = "rejected" },
+        }, cancellationToken);
+}
+```
+
+规则与执行相同：用户任务按节点属性解析指派人（`ExcludeStarter`、空指派策略照用），取 `Outcomes` 里假定的结果（缺省 `approved`，须在节点允许的范围里）写进变量 `outcome`；判断、并行与汇合按引擎的规则选边与计数。有外部作用的活动（`Http`、外部任务、子流程、延时、等待信号等）不执行，只按出边走过，这一步的 `Simulated` 为 `false`。每个节点只走一次。
+
+| `End` | 含义 |
+| --- | --- |
+| `Completed` | 走到结束节点（`Outcome` 是它的结果），或所有路径都走完 |
+| `Terminated` | 走到终止节点 |
+| `Faulted` | 走到故障节点，或某一步出错：解析不出指派人、条件求值失败、没有可走的出边；错误在那一步的 `Fault` 上，`StoppedAtNodeId` 是出错的节点 |
+| `Looped` | 按假定的结果会再次到达走过的节点（如驳回回到上一步），`StoppedAtNodeId` 是那个节点 |
+| `Stalled` | 汇合没有等齐，`StoppedAtNodeId` 是那个汇合 |
+
+定义不合法返回 `WORKFLOW_VALIDATION_001`；缺必填变量、变量超限、假定的结果不在允许范围返回 `WORKFLOW_VALIDATION_002`。
+
 ### 发布与版本
 
 > 图：定义每个版本是一条独立记录：草稿可改可删，发布后只读；新版本从最新版本复制成草稿，旧版本的状态不受影响

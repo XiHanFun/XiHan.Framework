@@ -184,10 +184,13 @@ var nightly = WorkflowDefinitionBuilder.Create(new WorkflowName("finance.reconci
 | `TransferAsync(transfers)` | 转办给另一个人 | `WORKFLOW_CONFLICT_004`（目标已是指派人） |
 | `AddAssigneesAsync(additions)` | 加签：`Any` / `All` 立即加任务，`Sequential` 排到队尾 | `WORKFLOW_CONFLICT_004` |
 | `ClaimAsync(claims)` / `ReleaseAsync(releases)` | `Any` 策略下认领（撤下其他人的任务）与释放 | `WORKFLOW_CONFLICT_004`（已被认领）、`WORKFLOW_VALIDATION_002`（不是 `Any`） |
-| `ReturnAsync(returns)` | 退回：目标缺省为本节点之前最近完成的用户任务节点，没有则退回 `Start` 之后的首个节点；以跳转实现 | `WORKFLOW_VALIDATION_002` |
+| `ReturnAsync(returns)` | 退回：目标缺省为本节点之前最近完成的用户任务节点，没有则退回 `Start` 之后的首个节点；以跳转实现。`ToStarter` 退回发起人，见下文「退回发起人与重新提交」 | `WORKFLOW_VALIDATION_002`（目标不存在、`ToStarter` 与 `TargetNodeId` 同时给、实例没有发起人） |
 | `UrgeAsync(urges)` | 催办：发布 `workflow.task.urged`，不改状态 | — |
+| `RemoveAssigneesAsync(removals)` | 减签：`Any` / `All` 删掉被减的人的任务，`Sequential` 只能减还没轮到的人；`All` 按剩下的人数重算阈值；每减一人发布 `workflow.task.removed` | `WORKFLOW_DENIED_001`（操作者不是这个任务的指派人）、`WORKFLOW_VALIDATION_002`（被减的人不是指派人、是自己、已经办理过或已经轮到，减完没有人，或减后立即得出结论） |
+| `RevokeAsync(revocations)` | 撤销本人在一个节点实例上的一票，见下文「撤销」；发布 `workflow.task.revoked` | `WORKFLOW_NOTFOUND_003`（没有可撤销的一票）、`WORKFLOW_CONFLICT_006`（下一步已经有人办理，或撤销后结论不变）、`WORKFLOW_CONFLICT_001`（实例不在运行中） |
+| `ResubmitAsync(resubmissions)` | 发起人重新提交退回给自己的任务，可带变量与意见 | `WORKFLOW_DENIED_001`、`WORKFLOW_VALIDATION_002`（不是重新提交任务） |
 
-在快速开始的 `Inbox` 上补搜索、转办、退回、认领、释放、催办与加签：
+在快速开始的 `Inbox` 上补搜索、转办、退回、认领、释放、催办、加签与减签、撤销、退回发起人和重新提交：
 
 ```csharp
 // 待办搜索框：任务标题、流程标题、定义名或单据号（关联 ID）包含关键字即命中
@@ -211,7 +214,36 @@ public ValueTask<Result> UrgeAsync(string taskId, string userId, CancellationTok
 
 public ValueTask<Result> CountersignAsync(string taskId, string userId, string colleague, CancellationToken cancellationToken)
     => tasks.AddAssigneesAsync(new UserTaskAddition(taskId, userId) { AssigneeIds = [colleague] }, cancellationToken);
+
+public ValueTask<Result> DropSignerAsync(string taskId, string userId, string colleague, CancellationToken cancellationToken)
+    => tasks.RemoveAssigneesAsync(new UserTaskRemoval(taskId, userId) { AssigneeIds = [colleague] }, cancellationToken);
+
+// nodeInstanceId 取自审批记录（UserTask.NodeInstanceId 或 NodeInstancesAsync）
+public ValueTask<Result<WorkflowInstance>> TakeBackAsync(string nodeInstanceId, string userId, CancellationToken cancellationToken)
+    => tasks.RevokeAsync(new UserTaskRevocation(nodeInstanceId, userId) { Comment = "点错了" }, cancellationToken);
+
+public ValueTask<Result<WorkflowInstance>> SendBackToStarterAsync(string taskId, string userId, CancellationToken cancellationToken)
+    => tasks.ReturnAsync(new UserTaskReturn(taskId, userId) { ToStarter = true, Comment = "发票缺页" }, cancellationToken);
+
+public ValueTask<Result<WorkflowInstance>> ResubmitAsync(string taskId, string userId, JsonObject changes, CancellationToken cancellationToken)
+    => tasks.ResubmitAsync(new UserTaskResubmission(taskId, userId) { Variables = changes, Comment = "已补发票" }, cancellationToken);
 ```
+
+#### 退回发起人与重新提交
+
+`ToStarter` 把实例退回发起人：未结束的节点（含并行分支上的）作废、任务撤下，开始节点上挂起一个节点实例，给发起人一个任务（视图 `Resubmit = true`），发布 `workflow.instance.jumped` 与 `workflow.task.created`。实例仍是 `Running`，审批轨迹连续，实例级超时照旧计时。
+
+这个任务只能 `ResubmitAsync`：完成、转办、加签、减签、认领、释放、退回都返回 `WORKFLOW_VALIDATION_002`，对普通任务调用 `ResubmitAsync` 也一样。重新提交合并变量（上限与改变量相同）、历史记 `resubmitted`，从开始节点的出边重新执行，发布 `workflow.task.completed`（`Outcome = resubmitted`）。
+
+#### 撤销
+
+`RevokeAsync` 只收回操作者自己的一票，别人的票保留：
+
+- 节点还在等待（`All` 会签途中）：从 `approved` / `rejected` 去掉这一票，操作者重新拿到任务，别人的任务不动。
+- 节点已经完成：只有投出决定性一票的人能撤销，而且节点之后只到达了还没有人办理的用户任务（中间只隔判断节点、没有汇合在等待）。这些任务作废、各发布 `workflow.task.removed`，节点在同一个节点实例上重新挂起：`All` 给操作者和还没办理的人发任务，`Any` 给操作者（认领过的）或全部指派人，`Sequential` 轮回到操作者。下一步已经有人办理，或撤销后按阈值结论不变，返回 `WORKFLOW_CONFLICT_006`。
+- `Sequential` 节点等待中：只能收回最后一个通过的人的票，正轮到的人的任务作废。
+
+撤销后节点重新计时：节点 `Timeout` 与提醒书签重新挂上。
 
 任务标题是节点 `Title` 模板渲染的结果（缺省节点名），实例标题是启动时给的显示名、没给取定义的显示名、再没有取定义名。查询只返回实例处于运行中的任务：
 
@@ -219,7 +251,7 @@ public ValueTask<Result> CountersignAsync(string taskId, string userId, string c
 - 实例故障时全部书签被删除（实例级超时书签也一并删掉）。`RetryAsync` 只从故障节点重新执行，并行分支上别的节点的待办不会回来；要整段重走用 `JumpAsync` 跳到合适的节点。
 - 实例被取消、终止或跳转时，未结束节点的任务一并消失。
 
-过滤、排序与分页都由存储执行，`Total` 是同条件的总数；`Take` 缺省 100、最大 1000（`UserTaskQuery.MaxTake`），越界是上表的 `WORKFLOW_VALIDATION_002`（HTTP 400）。关键字规则见[关键字](/workflow/definitions#关键字)。节点实例的 `State` 记录 `assignees`、`approved`、`rejected`、`claimedBy` 与 `history`（每条含 `actorId`、`outcome`、`comment`、`at`），审批记录从这里读。
+过滤、排序与分页都由存储执行，`Total` 是同条件的总数；`Take` 缺省 100、最大 1000（`UserTaskQuery.MaxTake`），越界是上表的 `WORKFLOW_VALIDATION_002`（HTTP 400）。关键字规则见[关键字](/workflow/definitions#关键字)。节点实例的 `State` 记录 `assignees`、`approved`、`rejected`、`claimedBy` 与 `history`（每条含 `actorId`、`outcome`、`comment`、`at`），审批记录从这里读；`outcome` 除了办理结果还有 `returned`（退回）、`revoked`（撤销）、`resubmitted`（重新提交）与 `timeout`（节点超时）。
 
 #### 自定义指派规则
 
