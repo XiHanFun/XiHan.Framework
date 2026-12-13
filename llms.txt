@@ -13,7 +13,7 @@
 
 ## 首页与更新日志
 
-- [更新日志 · XiHan Framework](https://framework.docs.xihanfun.com/changelog): 本页记录 XiHan Framework 各版本中使用者可感知的变更，每条标注 新增 / 修复 / 优化 / 调整 / 移除 类别；仓库自身的 CI、测试工程与构建脚本不列入。
+- [更新日志 · XiHan Framework](https://framework.docs.xihanfun.com/changelog): 这里只列影响使用与升级的变更，用法见链接的章节。
 - [曦寒开发框架](https://framework.docs.xihanfun.com/): 语言中立的应用框架规范与 .NET 参考实现
 
 ## 关于曦寒与附录
