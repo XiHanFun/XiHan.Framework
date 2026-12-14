@@ -29,7 +29,7 @@ HTTP 路由、gRPC 方法名、MCP tool 名与输入 Schema、命令行命令都
 | --- | --- | --- |
 | 协议 | 一份契约发布到 HTTP、gRPC、MCP、命令行、AI 工具 | 只有 HTTP |
 | 请求与响应 | JSON 对象，编译期生成 Schema 并校验 | 任意：文件、流、表单、重定向、HTML |
-| 路由 | 由操作 ID 与请求形状推导，可配置覆盖 | 自己写 |
+| 路由 | 由操作 ID 与请求形状推导，可用 `HttpRoute` 声明或用配置覆盖 | 自己写 |
 | 授权 | 契约上声明 `Permission` / `Policy` | 端点上挂 `RequireXiHanPermission` 等 |
 | OpenAPI | 自动、与路由逐字一致 | 要补描述元数据，JSON 类型只能引用操作的 Schema |
 | 进程内调用 | `IOperationInvoker`，同一条管道 | 不适用 |
@@ -390,6 +390,7 @@ gRPC 的服务名与方法名是各段的 PascalCase（`order-lines` → `OrderL
 | `Policy` | `string?` | 无 | 调用所需的授权策略名，如内置的 `authenticated`（只要求已登录）；与 `Permission` 二选一 |
 | `ReadOnly` | `bool` | `false` | 声明非标准动词的操作只读（不改变状态、可重复调用），如 `tree`、`list-online`；`create` / `update` / `delete` 不能声明（`XHG005`） |
 | `StepUpMaxAge` | `int` | `0` | 二次验证的有效期（秒）：调用者最近一次认证距今不得超过它，与权限或策略一同判定；0 表示没有要求，负数报 `XHG007`，见[二次验证](/security/authorization#二次验证) |
+| `HttpRoute` | `string?` | 按操作 ID 推导 | HTTP 路由，`/template` 或 `METHOD /template`，只影响 HTTP，见[在操作上声明路由](/web/routing#在操作上声明路由) |
 
 `Permission` 与 `Policy` 同时写、或写成空白字符串，登记时 `OperationContract` 抛出 `ArgumentException`，应用启动失败。
 
@@ -504,6 +505,8 @@ internal static class GeneratedOperations
 | `XHG005` | 错误 | `create` / `update` / `delete` 声明了 `ReadOnly` |
 | `XHG006` | 警告 | 字典的键类型 System.Text.Json 不支持，运行期会失败 |
 | `XHG007` | 错误 | `StepUpMaxAge` 是负数 |
+| `XHG008` | 错误 | `HttpRoute` 不是 `/template` 或 `METHOD /template` |
+| `XHG009` | 错误 | 声明了 `HttpRoute`，但操作没有暴露给 HTTP |
 
 ### 手写登记
 
@@ -620,7 +623,7 @@ public sealed class TodoSeeder(IServiceScopeFactory scopes)
 
 - 加可选字段、加新操作是兼容的；删字段、改类型、把可选改成必填是破坏性的。
 - 需要破坏性变化时，新写一个操作（新动词或新资源段）与新请求类型，旧操作标 `Stability = Stability.Deprecated` 并保留到约定的下线时间；各协议会把它标成弃用。
-- 需要整体的 URL 版本段时，用 `XiHan:Protocols:Http:RoutePrefix`（如 `/api/v1`）或在网关上加前缀，见 [HTTP 路由与载荷](/web/routing#覆盖与前缀)。
+- 需要整体的 URL 版本段时，用 `XiHan:Protocols:Http:RoutePrefix`（如 `/api/v1`）或在网关上加前缀；只有一部分接口要版本段时，在它们的 `HttpRoute` 里写上，见 [HTTP 路由与载荷](/web/routing#版本化路由)。
 
 ### 多宿主与节点角色
 
@@ -682,7 +685,7 @@ public sealed class AnonymousTodoFilter : IOperationResponseFilter
 
 ### 一个操作能不能有多个 HTTP 路由
 
-不能。一个操作对应一条操作 ID，HTTP 上对应一条路由。需要两个动作就写两个操作（`orders.create` 与 `orders.cancel`），它们各有自己的权限与 Schema；要换路由用配置覆盖，见 [HTTP 路由与载荷](/web/routing#覆盖与前缀)。
+不能。一个操作对应一条操作 ID，HTTP 上对应一条路由。需要两个动作就写两个操作（`orders.create` 与 `orders.cancel`），它们各有自己的权限与 Schema；要换路由用 `HttpRoute` 声明，见 [HTTP 路由与载荷](/web/routing#在操作上声明路由)。
 
 ### 操作能返回文件或流吗
 

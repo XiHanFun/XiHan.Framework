@@ -128,7 +128,7 @@ HTTP 加 JSON 是面向浏览器、移动端与第三方开放接口的首选。
 | `orders.cancel` | 有 `id` | `POST /orders/{id}:cancel` |
 | `orders.list` | 带嵌套对象（如分页对象） | `POST /orders:list` |
 
-GET 与 DELETE 不读请求体，所以请求带嵌套对象时改用 POST；自定义动词声明了只读（`ReadOnly = true`）且只有标量字段时用 GET。推导规则的全貌、路由覆盖 `XiHan:Protocols:Http:Routes:<操作 ID>` 与统一前缀 `RoutePrefix` 见 [HTTP 路由与载荷](/web/routing)。PATCH 不在推导结果里，需要时写进路由覆盖。
+GET 与 DELETE 不读请求体，所以请求带嵌套对象时改用 POST；自定义动词声明了只读（`ReadOnly = true`）且只有标量字段时用 GET。推导规则的全貌、操作上声明的 `HttpRoute`、路由覆盖 `XiHan:Protocols:Http:Routes:<操作 ID>` 与统一前缀 `RoutePrefix` 见 [HTTP 路由与载荷](/web/routing)。PATCH 不在推导结果里，需要时写进 `HttpRoute` 或路由覆盖。
 
 ### 状态码
 

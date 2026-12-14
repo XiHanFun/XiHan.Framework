@@ -10,6 +10,14 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
+## v5.3.0（2026-12-14）
+
+::: tip 升级须知
+- 两个操作的路由只差参数名或大小写（`/orders/{id}` 与 `/orders/{no}`）时，以前请求到来才报 500，现在启动失败；给其中一个换一条路由
+:::
+
+- **新增** `[Operation]` 可以用 `HttpRoute` 声明自己的 HTTP 路由，如 `HttpRoute = "/open/v1/orders"`，见[在操作上声明路由](/web/routing#在操作上声明路由)
+
 ## v5.2.0（2026-12-10）
 
 ::: tip 升级须知
@@ -400,7 +408,7 @@ wasmtime 与 Windows 的用户态影子栈（CET）冲突。宿主应用、测�
 
 ### 两个操作启动时报 PROTOCOLS_CONFLICT_002
 
-两个操作推导出了同一条 HTTP 路由（方法与模板都相同），或普通端点与操作共用同一条路由，典型情况是请求都不含 `id` 的 `get` 与 `list`。用 `XiHan:Protocols:Http:Routes` 覆盖其中一条，见 [HTTP 路由与载荷](/web/routing#覆盖与前缀)。
+两个操作得到了同一条 HTTP 路由（方法相同，模板相同或只差参数名与大小写），或普通端点与操作共用同一条路由，典型情况是请求都不含 `id` 的 `get` 与 `list`。给其中一个声明 `HttpRoute`，见 [HTTP 路由与载荷](/web/routing#在操作上声明路由)。
 
 ### 调用返回 503 与 KERNEL_UNAVAILABLE_001
 
@@ -730,6 +738,7 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 | 12 月 1 日 | 5.0.0 | 首个正式版，钉在规范 `v1.0.0` 上；公开面转入 `Shipped`，包验证以它为基线；每个包带 SBOM，CI 有性能门禁 |
 | 12 月 4 日 | 5.1.0 | 钉在规范 `v1.1.0` 上；Nacos 3.x 支持与一批修复 |
 | 12 月 10 日 | 5.2.0 | 钉在规范 `v1.2.0` 上；工作流用户任务的减签、撤销、退回发起人与推演 |
+| 12 月 14 日 | 5.3.0 | 钉在规范 `v1.3.0` 上；操作可以用 `HttpRoute` 声明自己的 HTTP 路由 |
 
 ## 现在
 
@@ -4676,7 +4685,7 @@ app.MapPost("/orders", async (CreateOrderRequest request, OrderService orders) =
 - **约定要可见**：不论用哪种实现，都要能直接看到最终的接口面（OpenAPI 文档、路由列表），并纳入代码评审，否则「改名导致路由变化」这类问题只能在线上发现。
 - **优先编译期**：需要 Native AOT、在意启动速度，或希望契约错误尽早暴露时，选编译期生成的实现。
 - **不要一刀切**：业务读写走动态 API，文件上传下载、服务器推送、第三方回调这类形态特殊的接口手写，两者在同一个应用里并存。
-- **约定之外留出口**：确实需要特定路径时，用配置覆盖单个接口的路由，而不是放弃整套约定。
+- **约定之外留出口**：确实需要特定路径时，给单个接口指定路由，而不是放弃整套约定。
 
 ## 本框架怎么落地
 
@@ -4741,7 +4750,7 @@ app.MapXiHanOperations();   // POST /orders、POST /orders/{id}:cancel
 | `orders.delete` | 有 `id` | `DELETE /orders/{id}` | 200 |
 | `orders.cancel` | 有 `id` | `POST /orders/{id}:cancel` | 200 |
 
-GET 与 DELETE 不读请求体，请求带嵌套对象（分页、复合筛选）时改用 POST 加动词后缀，如 `POST /orders:list`。载荷由路由值、请求体与查询串合并成一个 JSON 对象，再按请求 Schema 校验、解码。需要特定路径时，在 `XiHan:Protocols:Http:Routes:<操作 ID>` 覆盖单个操作；要给全部操作加前缀，用 `RoutePrefix`。规则全文见 [HTTP 路由与载荷](/web/routing)。
+GET 与 DELETE 不读请求体，请求带嵌套对象（分页、复合筛选）时改用 POST 加动词后缀，如 `POST /orders:list`。载荷由路由值、请求体与查询串合并成一个 JSON 对象，再按请求 Schema 校验、解码。需要特定路径时，在操作上写 `[Operation(..., HttpRoute = "/open/v1/orders")]`，或在 `XiHan:Protocols:Http:Routes:<操作 ID>` 覆盖单个操作；要给全部操作加前缀，用 `RoutePrefix`。规则全文见 [HTTP 路由与载荷](/web/routing)。
 
 ### 契约错误尽早暴露
 
@@ -5358,7 +5367,7 @@ HTTP 加 JSON 是面向浏览器、移动端与第三方开放接口的首选。
 | `orders.cancel` | 有 `id` | `POST /orders/{id}:cancel` |
 | `orders.list` | 带嵌套对象（如分页对象） | `POST /orders:list` |
 
-GET 与 DELETE 不读请求体，所以请求带嵌套对象时改用 POST；自定义动词声明了只读（`ReadOnly = true`）且只有标量字段时用 GET。推导规则的全貌、路由覆盖 `XiHan:Protocols:Http:Routes:<操作 ID>` 与统一前缀 `RoutePrefix` 见 [HTTP 路由与载荷](/web/routing)。PATCH 不在推导结果里，需要时写进路由覆盖。
+GET 与 DELETE 不读请求体，所以请求带嵌套对象时改用 POST；自定义动词声明了只读（`ReadOnly = true`）且只有标量字段时用 GET。推导规则的全貌、操作上声明的 `HttpRoute`、路由覆盖 `XiHan:Protocols:Http:Routes:<操作 ID>` 与统一前缀 `RoutePrefix` 见 [HTTP 路由与载荷](/web/routing)。PATCH 不在推导结果里，需要时写进 `HttpRoute` 或路由覆盖。
 
 ### 状态码
 
@@ -13468,7 +13477,7 @@ HTTP 路由、gRPC 方法名、MCP tool 名与输入 Schema、命令行命令都
 | --- | --- | --- |
 | 协议 | 一份契约发布到 HTTP、gRPC、MCP、命令行、AI 工具 | 只有 HTTP |
 | 请求与响应 | JSON 对象，编译期生成 Schema 并校验 | 任意：文件、流、表单、重定向、HTML |
-| 路由 | 由操作 ID 与请求形状推导，可配置覆盖 | 自己写 |
+| 路由 | 由操作 ID 与请求形状推导，可用 `HttpRoute` 声明或用配置覆盖 | 自己写 |
 | 授权 | 契约上声明 `Permission` / `Policy` | 端点上挂 `RequireXiHanPermission` 等 |
 | OpenAPI | 自动、与路由逐字一致 | 要补描述元数据，JSON 类型只能引用操作的 Schema |
 | 进程内调用 | `IOperationInvoker`，同一条管道 | 不适用 |
@@ -13829,6 +13838,7 @@ gRPC 的服务名与方法名是各段的 PascalCase（`order-lines` → `OrderL
 | `Policy` | `string?` | 无 | 调用所需的授权策略名，如内置的 `authenticated`（只要求已登录）；与 `Permission` 二选一 |
 | `ReadOnly` | `bool` | `false` | 声明非标准动词的操作只读（不改变状态、可重复调用），如 `tree`、`list-online`；`create` / `update` / `delete` 不能声明（`XHG005`） |
 | `StepUpMaxAge` | `int` | `0` | 二次验证的有效期（秒）：调用者最近一次认证距今不得超过它，与权限或策略一同判定；0 表示没有要求，负数报 `XHG007`，见[二次验证](/security/authorization#二次验证) |
+| `HttpRoute` | `string?` | 按操作 ID 推导 | HTTP 路由，`/template` 或 `METHOD /template`，只影响 HTTP，见[在操作上声明路由](/web/routing#在操作上声明路由) |
 
 `Permission` 与 `Policy` 同时写、或写成空白字符串，登记时 `OperationContract` 抛出 `ArgumentException`，应用启动失败。
 
@@ -13943,6 +13953,8 @@ internal static class GeneratedOperations
 | `XHG005` | 错误 | `create` / `update` / `delete` 声明了 `ReadOnly` |
 | `XHG006` | 警告 | 字典的键类型 System.Text.Json 不支持，运行期会失败 |
 | `XHG007` | 错误 | `StepUpMaxAge` 是负数 |
+| `XHG008` | 错误 | `HttpRoute` 不是 `/template` 或 `METHOD /template` |
+| `XHG009` | 错误 | 声明了 `HttpRoute`，但操作没有暴露给 HTTP |
 
 ### 手写登记
 
@@ -14059,7 +14071,7 @@ public sealed class TodoSeeder(IServiceScopeFactory scopes)
 
 - 加可选字段、加新操作是兼容的；删字段、改类型、把可选改成必填是破坏性的。
 - 需要破坏性变化时，新写一个操作（新动词或新资源段）与新请求类型，旧操作标 `Stability = Stability.Deprecated` 并保留到约定的下线时间；各协议会把它标成弃用。
-- 需要整体的 URL 版本段时，用 `XiHan:Protocols:Http:RoutePrefix`（如 `/api/v1`）或在网关上加前缀，见 [HTTP 路由与载荷](/web/routing#覆盖与前缀)。
+- 需要整体的 URL 版本段时，用 `XiHan:Protocols:Http:RoutePrefix`（如 `/api/v1`）或在网关上加前缀；只有一部分接口要版本段时，在它们的 `HttpRoute` 里写上，见 [HTTP 路由与载荷](/web/routing#版本化路由)。
 
 ### 多宿主与节点角色
 
@@ -14121,7 +14133,7 @@ public sealed class AnonymousTodoFilter : IOperationResponseFilter
 
 ### 一个操作能不能有多个 HTTP 路由
 
-不能。一个操作对应一条操作 ID，HTTP 上对应一条路由。需要两个动作就写两个操作（`orders.create` 与 `orders.cancel`），它们各有自己的权限与 Schema；要换路由用配置覆盖，见 [HTTP 路由与载荷](/web/routing#覆盖与前缀)。
+不能。一个操作对应一条操作 ID，HTTP 上对应一条路由。需要两个动作就写两个操作（`orders.create` 与 `orders.cancel`），它们各有自己的权限与 Schema；要换路由用 `HttpRoute` 声明，见 [HTTP 路由与载荷](/web/routing#在操作上声明路由)。
 
 ### 操作能返回文件或流吗
 
@@ -14418,21 +14430,22 @@ builder.Services.AddMessageHandler<SessionsRevokedHandler>("sessions.revoked", S
 
 操作契约与协议无关，可 HTTP 客户端要的是具体的方法、路径、状态码与 JSON 形状。如果这些由每个开发者手写，同一个团队里就会出现 `POST /order/add` 与 `POST /orders` 并存、404 与「200 加错误字段」并存的局面，前端得为每个接口单独适配。
 
-`Protocols.Http` 用一条公开的推导规则回答这些问题：`orders.create` 就是 `POST /orders` 返回 201，`orders.get` 就是 `GET /orders/{id}`，失败一律是 RFC 9457 Problem Details，状态码由错误码的 KIND 段决定。有例外时用配置覆盖，而不是在代码里另写一套。
+`Protocols.Http` 用一条公开的推导规则回答这些问题：`orders.create` 就是 `POST /orders` 返回 201，`orders.get` 就是 `GET /orders/{id}`，失败一律是 RFC 9457 Problem Details，状态码由错误码的 KIND 段决定。有例外时在操作上用 `HttpRoute` 声明，或在部署配置里覆盖，不用另写路由代码。
 
 | 做法 | 好处 | 代价 |
 | --- | --- | --- |
-| 约定推导（缺省） | 全站接口形态一致；路由、OpenAPI、客户端代码自动对齐；不用写路由代码 | 路由形态受约定约束，个别接口要靠覆盖 |
-| 配置覆盖 `Routes:<操作 ID>` | 兼容既有 URL、贴合外部约定 | 覆盖越多，越难从操作 ID 猜出路由 |
+| 约定推导（缺省） | 全站接口形态一致；路由、OpenAPI、客户端代码自动对齐；不用写路由代码 | 路由形态受约定约束，个别接口要自己指定 |
+| 操作上声明 `HttpRoute` | 地址写在操作旁边，所有环境一样；写错在编译期报出 | 声明越多，越难从操作 ID 猜出路由 |
+| 配置覆盖 `Routes:<操作 ID>` | 不改代码就能换地址，优先于前两种 | 地址离开了代码，换一份配置就变 |
 | 普通端点 | 任意形态（文件、流、重定向） | 只在 HTTP 上，要自己维护描述元数据 |
 
-选择建议：新接口一律用推导；迁入既有系统、需要保持旧 URL 的少数接口用覆盖；不是「JSON 进、JSON 出」的接口写成[普通端点](/web/endpoints)。
+选择建议：新接口一律用推导；地址是对外契约的（开放接口、按版本分路径段、迁入既有系统要保持旧 URL）用 `HttpRoute` 声明；某个部署要临时换地址的用配置覆盖；不是「JSON 进、JSON 出」的接口写成[普通端点](/web/endpoints)。
 
 适配器在一次请求里做的事：
 
 | 环节 | 在哪里发生 | 做什么 |
 | --- | --- | --- |
-| 路由推导 | `MapXiHanOperations()`，启动时 | 操作 ID 加请求形状 → 方法与模板；两个操作撞路由则启动失败 |
+| 路由推导 | `MapXiHanOperations()`，启动时 | 取配置覆盖、操作声明的 `HttpRoute` 或按操作 ID 与请求形状推导；两个操作撞路由则启动失败 |
 | 授权 | 内核管道，Authorize 阶段 | 按契约的 `Permission` / `Policy` 判定 |
 | 载荷绑定、校验 | 内核管道，Validate 阶段 | 读请求体（有上限、必须是 JSON），与路由值、查询串合并成一个 JSON 对象，按 Schema 校验并解码 |
 | 执行与写响应 | Handle 阶段与宿主 | 执行 `HandleAsync`；成功写响应 JSON，失败由 `UseXiHan()` 写 Problem Details |
@@ -14487,7 +14500,7 @@ app.MapXiHanOperations().RequireCors("web");
 
 判断读源生成的序列化元数据，不用反射；进程外插件这类没有类型化元数据的操作看请求 Schema 的 `properties`，两者都没有时按集合级、无嵌套处理。
 
-> 图：HTTP 路由由动词、请求是否带 id、是否有嵌套对象与契约是否只读决定；配置的覆盖优先，最后统一加前缀
+> 图：HTTP 路由由动词、请求是否带 id、是否有嵌套对象与契约是否只读决定；配置的覆盖与操作声明的 HttpRoute 优先，最后统一加前缀
 
 | 动词 | 请求含 `id` | 请求不含 `id` | 请求带嵌套对象 |
 | --- | --- | --- | --- |
@@ -14518,6 +14531,35 @@ app.MapXiHanOperations().RequireCors("web");
 
 推导规则是公开的：`HttpRouteConvention.Derive(descriptor)` 给出某个操作的 `HttpRoute`（方法与模板），`HttpProtocolOptions.RouteFor(descriptor)` 在此之上套用覆盖与前缀，`HttpRouteConvention.SuccessStatusCode(contract)` 给出成功状态码。测试里核对路由时用它们，不必启动宿主。
 
+### 在操作上声明路由
+
+地址是接口契约的一部分时，在 `[Operation]` 上用 `HttpRoute` 写出来，它代替推导的那一条：
+
+```csharp
+// 只写模板：方法照推导规则，这里是 POST
+[Operation("todos.create", Expose = Expose.Http, HttpRoute = "/open/v1/todos")]
+
+// 连方法一起写：PUT，{id} 绑定到请求的 Id 属性
+[Operation("todos.complete", Expose = Expose.Http, HttpRoute = "PUT /todos/{id}/done")]
+```
+
+- 写法只有两种：`/template` 与 `METHOD /template`。方法限 `GET`、`POST`、`PUT`、`PATCH`、`DELETE`（不区分大小写），与模板之间一个空格；别的写法编译期报 `XHG008`，操作没有暴露给 HTTP 报 `XHG009`。
+- 模板用 ASP.NET Core 路由语法，`{name}` 参数绑定到请求对象的同名属性；没进路径的字段照[载荷绑定](#载荷绑定)从请求体或查询串取。
+- 声明是替换，推导出的那条路由不再发布。成功状态码仍按动词（`create` 201，其余 200）。
+- 只写模板时，方法跟着推导走：请求以后加了嵌套对象，`GET` 会变成 `POST`。对外承诺的接口把方法也写上。
+- 只影响 HTTP。gRPC 方法名、MCP tool 名与命令行照旧由操作 ID 得出。
+
+一组接口有公共前缀时，把前缀写成常量再拼接：
+
+```csharp
+public static class OpenV1
+{
+    public const string Route = "/open/v1";
+}
+
+[Operation("open-todos.create", Expose = Expose.Http, HttpRoute = $"POST {OpenV1.Route}/todos")]
+```
+
 ### 覆盖与前缀
 
 路由覆盖与统一前缀写在配置节 `XiHan:Protocols:Http`：
@@ -14543,7 +14585,7 @@ app.MapXiHanOperations().RequireCors("web");
 }
 ```
 
-覆盖优先于推导，前缀在两者之后加上：上例的 `todos.complete` 最终是 `PUT /api/v1/todos/{id}/done`，`todos.get` 是 `GET /api/v1/todos/{id}`。模板用 ASP.NET Core 路由语法，`{name}` 参数绑定到请求对象的同名属性。覆盖改变的只是路由，成功状态码仍按动词（`create` 201，其余 200）。
+覆盖优先于操作上声明的 `HttpRoute`，声明优先于推导，前缀最后加上：上例的 `todos.complete` 最终是 `PUT /api/v1/todos/{id}/done`，`todos.get` 是 `GET /api/v1/todos/{id}`。模板用 ASP.NET Core 路由语法，`{name}` 参数绑定到请求对象的同名属性。覆盖改变的只是路由，成功状态码仍按动词（`create` 201，其余 200）。
 
 前缀或路由文本不合法、操作 ID 不合法时，读取配置就抛出 `ArgumentException`，应用启动失败。例如前缀写成 `api/v1`：
 
@@ -14673,9 +14715,9 @@ curl -X POST "http://localhost:5000/todos/0f8fad5b-d9cb-469f-a165-70867728950e:r
 
 ### 版本化路由
 
-- 同一进程里同时提供两版接口：新接口写成新的操作（新动词或新资源段），被取代的那个标 `Stability.Deprecated`，OpenAPI 文档会给它 `deprecated: true`。
+- 同一进程里同时提供两版接口：新接口写成新的操作（新动词或新资源段），被取代的那个标 `Stability.Deprecated`，OpenAPI 文档会给它 `deprecated: true`。两版要用不同的版本段时，各自在 `HttpRoute` 里写上（`/open/v1/…`、`/open/v2/…`），见[在操作上声明路由](#在操作上声明路由)。
 - 整个应用按版本部署多份时，每份用自己的 `RoutePrefix`（`/api/v1`、`/api/v2`），网关按前缀转发。
-- 已发布的 URL 需要保持不变时，用 `Routes:<操作 ID>` 覆盖，而不是给操作改名。
+- 已发布的 URL 需要保持不变时，用 `HttpRoute` 声明，而不是给操作改名。
 
 ### 性能与容量
 
@@ -14686,23 +14728,23 @@ curl -X POST "http://localhost:5000/todos/0f8fad5b-d9cb-469f-a165-70867728950e:r
 ## 扩展与二次开发
 
 - **给操作端点统一加约定**：在 `MapXiHanOperations()` 的返回值上调用 ASP.NET Core 的约定方法；要挂框架的授权要求，用 `RequireXiHanPermission` 等扩展，它们与契约上的要求叠加判定，见[端点里使用框架](/web/endpoints)。
-- **改单个路由**：`Routes:<操作 ID>` 覆盖，不必写代码。
-- **在测试里核对路由**：`HttpRouteConvention.Derive` 与 `HttpProtocolOptions.RouteFor` 是纯函数，不需要启动宿主。
+- **改单个路由**：在操作上声明 `HttpRoute`；改不了代码（别人的包、插件声明的操作）时用 `Routes:<操作 ID>` 覆盖。
+- **在测试里核对路由**：`HttpProtocolOptions.RouteFor` 给出最终路由，`HttpRouteConvention.Derive` 只给推导结果，都是纯函数，不需要启动宿主。
 - **改错误到状态码的映射**：框架不提供替换点，状态码由 KIND 唯一决定；需要不同的状态码时换一个 KIND 合适的错误码，见[结果与错误处理](/web/errors)。
 
 ## 常见问题
 
 ### 我想要 `GET /todos/search?keyword=...`，推导出来却是 `POST /todos:search`
 
-两种办法。一是让请求只有标量字段并声明只读：`[Operation("todos.search", ReadOnly = true)]`，推导结果是 `GET /todos:search`。二是用配置覆盖 `Routes:todos.search` 写成 `GET /todos/search`。GET 不读请求体，所有字段都要能放进查询串。
+两种办法。一是让请求只有标量字段并声明只读：`[Operation("todos.search", ReadOnly = true)]`，推导结果是 `GET /todos:search`。二是自己声明路由：`[Operation("todos.search", HttpRoute = "GET /todos/search")]`。GET 不读请求体，所有字段都要能放进查询串。
 
 ### 怎样给全部接口加 `/api` 前缀，又保留探针与 OpenAPI 的路径
 
 把 `XiHan:Protocols:Http:RoutePrefix` 设成 `/api`。它只作用于操作端点，`/health/*` 与 `/openapi.json` 不变。要让 OpenAPI 文档也换路径，给 `MapXiHanOpenApi` 传 `pattern` 参数，见[规范化接口文档](/web/openapi)。
 
-### 覆盖了路由之后，旧路由返回 405
+### 换了路由之后，旧路由返回 404 或 405
 
-覆盖是替换，不是追加：推导出的那条路由就没有了。如果旧路由的路径恰好被别的操作占用（如 `/todos/{id}` 还有 `GET`），换了方法的请求会命中那条路由并得到 405。需要新旧并存时，写两个操作。
+声明与覆盖都是替换，不是追加：推导出的那条路由就没有了。如果旧路由的路径恰好被别的操作占用（如 `/todos/{id}` 还有 `GET`），换了方法的请求会命中那条路由并得到 405。需要新旧并存时，写两个操作。
 
 ### 请求体超了上限，为什么是 400 而不是 413
 
@@ -42144,7 +42186,7 @@ XiHan Framework 由一组可以独立引用的 NuGet 包组成。这一页按领
 | --- | --- |
 | [Primitives](/packages/primitives) | 零行为、零依赖的原语与契约：`Result`、`Error`、`Maybe`、强类型标识、调用上下文、清单模型、管道阶段与消息键 |
 | [Kernel](/packages/kernel) | 微内核：应用构建、能力图谱求解、执行管道与内置中间件、操作契约与调用器、安全原语与健康 |
-| [Kernel.Generators](/packages/kernel-generators) | 源生成器：为 `[Operation]` 类在编译期生成操作登记代码与请求 / 响应 JSON Schema，诊断 XHG001～XHG007 |
+| [Kernel.Generators](/packages/kernel-generators) | 源生成器：为 `[Operation]` 类在编译期生成操作登记代码与请求 / 响应 JSON Schema，诊断 XHG001～XHG009 |
 | [Kernel.Analyzers](/packages/kernel-analyzers) | Roslyn 分析器：把稳定性标注、类型命名、Internal 引用与零反射规则（XH0001～XH0008）交给编译器执行 |
 
 ## 领域与持久化
@@ -42548,7 +42590,7 @@ Roslyn 源生成器：扫描标注 `[Operation]` 且实现 `IOperation<TRequest,
 | 配置节 | —（输出命名空间取 MSBuild 属性 `RootNamespace`） |
 | 依赖 | 只在构建期使用 `Microsoft.CodeAnalysis.CSharp`；目标 `netstandard2.0`，开发依赖（`DevelopmentDependency`），打进包的 `analyzers/dotnet/cs`；生成的代码引用 `XiHan.Framework.Kernel` |
 | AOT | 生成的代码 AOT 兼容（序列化元数据来自源生成的 `JsonSerializerContext`）；生成器本身是编译期组件 |
-| 稳定性 | —（编译期组件）；输入特性 `OperationAttribute` 为 Stable，其中 `StepUpMaxAge` 为 Preview；`OperationDefaultsAttribute` 为 Preview |
+| 稳定性 | —（编译期组件）；输入特性 `OperationAttribute` 为 Stable，其中 `StepUpMaxAge`、`HttpRoute` 为 Preview；`OperationDefaultsAttribute` 为 Preview |
 
 ## 概述
 
@@ -42736,6 +42778,7 @@ internal static class GeneratedOperations
 | | `ReadOnly` | 声明只读：协议据此推导（MCP 的 `readOnlyHint`、HTTP 的 `GET`）；`get` / `list` 本来就是只读 |
 | | `Policy`、`Permission` | 调用方要满足的策略名或持有的权限码，二选一 |
 | | `StepUpMaxAge` | 二次验证的有效期（秒），0 表示没有要求，不能为负（Preview） |
+| | `HttpRoute` | HTTP 路由，`/template` 或 `METHOD /template`，代替按操作 ID 推导的那一条（Preview），见[在操作上声明路由](/web/routing#在操作上声明路由) |
 | `OperationDefaultsAttribute`（程序集级） | `Expose` | 本程序集里没写 `Expose` 的操作取这个值；没写 `Expose` 的 `[assembly: OperationDefaults]` 视为 `Expose.All` |
 | `JsonSerializerContext`（当前项目） | `[JsonSerializable(typeof(T))]` | 请求与响应类型必须在某个上下文里登记；读取它的命名策略、`UseStringEnumConverter`、`DictionaryKeyPolicy`、`DefaultIgnoreCondition` 与 `Converters` |
 | 请求与响应类型 | DataAnnotations、XML 文档 | 折进 Schema，见上表 |
@@ -42755,7 +42798,7 @@ internal static class GeneratedOperations
 
 ## 诊断
 
-全部诊断的类别是 `XiHan`，帮助链接指向本包 README。一个操作按 XHG003 → XHG001 → XHG005 → XHG007 → XHG004 → XHG002 的顺序核对，报了错误级的诊断就不为它生成登记代码；XHG006 在生成 Schema 时报出，同一操作的同一种键类型只报一次。生成器不带代码修复。
+全部诊断的类别是 `XiHan`，帮助链接指向本包 README。一个操作按 XHG003 → XHG001 → XHG005 → XHG007 → XHG008 → XHG004 → XHG009 → XHG002 的顺序核对，报了错误级的诊断就不为它生成登记代码；XHG006 在生成 Schema 时报出，同一操作的同一种键类型只报一次。生成器不带代码修复。
 
 | ID | 级别 | 消息 |
 | --- | --- | --- |
@@ -42766,6 +42809,8 @@ internal static class GeneratedOperations
 | `XHG005` | Error | `Operation '{0}' declares ReadOnly = true, but the '{1}' verb changes state` |
 | `XHG006` | Warning | `Dictionary key type '{0}' used by operation '{1}' is not supported by System.Text.Json and fails at run time; …` |
 | `XHG007` | Error | `Operation '{0}' declares StepUpMaxAge = {1}; use a positive number of seconds, or 0 for no step-up requirement` |
+| `XHG008` | Error | `Operation '{0}' declares HttpRoute = '{1}'; use '/template' or 'METHOD /template' with GET, POST, PUT, PATCH or DELETE` |
+| `XHG009` | Error | `Operation '{0}' declares HttpRoute but is not exposed to HTTP; add Expose.Http or remove HttpRoute` |
 
 ::: details XHG001 类没有实现 IOperation
 ```csharp
@@ -42835,6 +42880,24 @@ public sealed record Stats(Dictionary<string, int> Counts);  // 对：改用字�
 [Operation("notes.delete", StepUpMaxAge = -1)]    // 错
 [Operation("notes.delete", StepUpMaxAge = 300)]   // 对：300 秒内做过二次验证
 [Operation("notes.delete")]                       // 对：没有要求（0）
+```
+:::
+
+::: details XHG008 HttpRoute 的写法不对
+只认 `/template` 与 `METHOD /template`，方法与模板之间一个空格。
+```csharp
+[Operation("notes.export", HttpRoute = "notes/export")]        // 错：模板不以 / 开头
+[Operation("notes.export", HttpRoute = "HEAD /notes/export")]  // 错：不支持的方法
+[Operation("notes.export", HttpRoute = "/notes/export")]       // 对：方法照推导规则
+[Operation("notes.export", HttpRoute = "GET /notes/export")]   // 对
+```
+:::
+
+::: details XHG009 没有暴露给 HTTP 的操作声明了 HttpRoute
+路由永远不会生效。没写 `Expose` 时看程序集缺省。
+```csharp
+[Operation("notes.export", Expose = Expose.Mcp, HttpRoute = "/notes/export")]                // 错
+[Operation("notes.export", Expose = Expose.Http | Expose.Mcp, HttpRoute = "/notes/export")]  // 对
 ```
 :::
 
@@ -42937,7 +43000,7 @@ public sealed record Stats(Dictionary<string, int> Counts);  // 对：改用字�
 | --- | --- |
 | `Stable` | 上表中除下一行以外的全部类型 |
 | `Preview` | `BackgroundLoop`、`BindingRules`、`ConfigurationDirectory`、`ConfigurationValues`、`NodeRoles`、`StartupBannerOptions`、`UnreadableDeadlineLog`、`IOperationResponseFilter`、`OperationDefaultsAttribute`、`ResilienceMiddleware`、`ResilienceOptions`、`ResiliencePolicy`、`ValidationMiddleware`、`JsonSchemaValidator`、`OutboundAddressPolicy`、`OutboundAddressOptions`、`OutboundAddressDeniedException`、`IPlugin`、`IPluginHost`、`PluginContext`、`PluginSource`、`PluginStatus`、`PluginEventSubscription` |
-| `Stable` 类型里单独标为 `Preview` 的成员 | `App.NodeRoles`、`AppBuilder.UseNodeRoles`、`FeatureContext.NodeRoles`、`FeatureStatus.IsDormant`、`KernelErrors.InvalidNodeRoles`、`ResolvedNode.IsRequestedFor`、`OperationAttribute.StepUpMaxAge`、`OperationContract.StepUpMaxAge` |
+| `Stable` 类型里单独标为 `Preview` 的成员 | `App.NodeRoles`、`AppBuilder.UseNodeRoles`、`FeatureContext.NodeRoles`、`FeatureStatus.IsDormant`、`KernelErrors.InvalidNodeRoles`、`ResolvedNode.IsRequestedFor`、`OperationAttribute.StepUpMaxAge`、`OperationContract.StepUpMaxAge`、`OperationAttribute.HttpRoute`、`OperationContract.HttpRoute` |
 
 内核没有 `Experimental`、`Internal` 或 `Deprecated` 的公开类型。
 
@@ -50319,7 +50382,7 @@ JSON Schema 到 protobuf 的映射表见 [由 JSON Schema 推出线格式](/prot
 
 # XiHan.Framework.Protocols.Http
 
-HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（可显式覆盖），把路由值、JSON 请求体与查询串绑定成操作载荷，在 ASP.NET Core 宿主的内核管道内执行操作，并从同一份契约生成 OpenAPI 3.1 文档。适用于要经 REST 暴露操作契约的应用。
+HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（操作可以用 `HttpRoute` 声明自己的，部署配置可以再覆盖），把路由值、JSON 请求体与查询串绑定成操作载荷，在 ASP.NET Core 宿主的内核管道内执行操作，并从同一份契约生成 OpenAPI 3.1 文档。适用于要经 REST 暴露操作契约的应用。
 
 | 项 | 内容 |
 | --- | --- |
@@ -50384,7 +50447,7 @@ app.MapXiHanOpenApi();      // GET /openapi.json
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `XiHan:Protocols:Http:RoutePrefix` | string | 空 | 全部操作路由的前缀，以 `/` 开头、不以 `/` 结尾 |
-| `XiHan:Protocols:Http:Routes:<操作 ID>` | string | — | `METHOD /template` 显式覆盖；方法限 `GET`、`POST`、`PUT`、`PATCH`、`DELETE` |
+| `XiHan:Protocols:Http:Routes:<操作 ID>` | string | — | `METHOD /template` 显式覆盖，优先于操作声明的 `HttpRoute` 与推导；方法限 `GET`、`POST`、`PUT`、`PATCH`、`DELETE` |
 | `XiHan:Protocols:Http:MaxRequestBodyBytes` | long，大于 0 | 4194304（4 MiB） | 操作端点请求体的上限，超过即 400 `PROTOCOLS_VALIDATION_011`；只管操作端点，应用自己映射的端点照 Kestrel 的限制 |
 
 ```json
@@ -50407,7 +50470,7 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 | 类型 | 说明 |
 | --- | --- |
 | `HttpProtocolFeature` | 特性入口 |
-| `HttpProtocolOptions` | `RoutePrefix`、`Routes`、`MaxRequestBodyBytes`；`RouteFor(descriptor)` 给出最终路由；`FromConfiguration` |
+| `HttpProtocolOptions` | `RoutePrefix`、`Routes`、`MaxRequestBodyBytes`；`RouteFor(descriptor)` 给出最终路由（覆盖 → 声明 → 推导，再加前缀）；`FromConfiguration` |
 | `Routing.OperationEndpointRouteBuilderExtensions` | `MapXiHanOperations()`，返回这组操作端点的约定构建器（`IEndpointConventionBuilder`），加在上面的约定作用于每个操作端点 |
 | `Routing.HttpRouteConvention` | 推导规则：`Derive`、`HasIdentifier`、`HasNestedFields`、`SuccessStatusCode`；常量 `IdentifierProperty` = `id` |
 | `Routing.HttpRoute` | 方法与模板；`Parse("POST /todos:export")` |
@@ -50434,18 +50497,19 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 
 | 情形 | 何时 | 错误码 |
 | --- | --- | --- |
-| 两个操作推导出同一条路由 | `MapXiHanOperations()` | `PROTOCOLS_CONFLICT_002` |
+| 两个操作得到同一条路由，或两条路由只差参数名、大小写 | `MapXiHanOperations()` | `PROTOCOLS_CONFLICT_002` |
 | 普通端点与操作共用一条路由 | 第一次请求文档 | `PROTOCOLS_CONFLICT_002` |
 | 普通端点的 JSON 类型引用不到操作的 Schema | 第一次请求文档 | `PROTOCOLS_VALIDATION_010` |
 | 请求体超过 `MaxRequestBodyBytes` | 绑定 | `PROTOCOLS_VALIDATION_011`（400） |
 | 有请求体而 `Content-Type` 不是 JSON 类型 | 绑定 | `PROTOCOLS_VALIDATION_012`（400） |
 | 请求体不是 JSON 对象 | 绑定 | `KERNEL_VALIDATION_001`（400） |
 | 前缀、路由文本或操作 ID 不合法 | 读取配置 | `ArgumentException` |
+| 操作声明的 `HttpRoute` 模板解析不了（如花括号不配对） | `MapXiHanOperations()` | `ArgumentException` |
 
 ## 进阶与大型项目
 
 - **统一前缀**：用 `RoutePrefix`（如 `/api`）给全部操作加前缀，探针、OpenAPI 与普通端点不受影响；网关剥前缀时改用 `UsePathBase`，两种做法的取舍见 [HTTP 路由与载荷](/web/routing#网关后部署)。
-- **覆盖只用来解冲突与兼容**：`Routes` 覆盖让路由与操作 ID 脱钩，客户端生成器与文档里的路径都会跟着变；只在推导结果冲突、或必须保留既有地址时使用，并在配置里集中管理。
+- **不用推导的路由要少**：`HttpRoute` 与 `Routes` 都让路由与操作 ID 脱钩，客户端生成器与文档里的路径都会跟着变；只在推导结果冲突、地址是对外契约或必须保留既有地址时使用。写得进代码的用 `HttpRoute`，`Routes` 留给部署时的差异。
 - **请求体上限**：`MaxRequestBodyBytes` 管操作端点，Kestrel 的 `MaxRequestBodySize` 管全部端点；上传大文件走对象存储的预签名地址，不经操作端点。
 - **插件**：插件运行期登记的操作立即有路由、撤回即消失；同一组里有路由冲突时整组不登记，插件的运维要看登记结果里的 `PROTOCOLS_CONFLICT_002`。
 - **文档纳入评审**：用 `OpenApiDocumentSource` + `OpenApiDocumentBuilder` 在 CI 里导出文档比对，见[规范化接口文档](/web/openapi#不经宿主导出文档)。
@@ -50454,6 +50518,7 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 
 | 扩展点 | 用途 |
 | --- | --- |
+| `[Operation(HttpRoute = …)]` | 操作声明自己的路由 |
 | `XiHan:Protocols:Http:Routes` | 不改代码换掉某个操作的路由 |
 | `MapXiHanOperations()` 的返回值 | 给全部操作端点加约定（如 `RequireHost`、限流、CORS 策略） |
 | `IOpenApiGroupSource` | 运行期的文档分组 |

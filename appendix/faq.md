@@ -76,7 +76,7 @@ wasmtime 与 Windows 的用户态影子栈（CET）冲突。宿主应用、测�
 
 ### 两个操作启动时报 PROTOCOLS_CONFLICT_002
 
-两个操作推导出了同一条 HTTP 路由（方法与模板都相同），或普通端点与操作共用同一条路由，典型情况是请求都不含 `id` 的 `get` 与 `list`。用 `XiHan:Protocols:Http:Routes` 覆盖其中一条，见 [HTTP 路由与载荷](/web/routing#覆盖与前缀)。
+两个操作得到了同一条 HTTP 路由（方法相同，模板相同或只差参数名与大小写），或普通端点与操作共用同一条路由，典型情况是请求都不含 `id` 的 `get` 与 `list`。给其中一个声明 `HttpRoute`，见 [HTTP 路由与载荷](/web/routing#在操作上声明路由)。
 
 ### 调用返回 503 与 KERNEL_UNAVAILABLE_001
 
