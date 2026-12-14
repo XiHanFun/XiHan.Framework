@@ -59,7 +59,7 @@
 | --- | --- |
 | `Stable` | 上表中除下一行以外的全部类型 |
 | `Preview` | `BackgroundLoop`、`BindingRules`、`ConfigurationDirectory`、`ConfigurationValues`、`NodeRoles`、`StartupBannerOptions`、`UnreadableDeadlineLog`、`IOperationResponseFilter`、`OperationDefaultsAttribute`、`ResilienceMiddleware`、`ResilienceOptions`、`ResiliencePolicy`、`ValidationMiddleware`、`JsonSchemaValidator`、`OutboundAddressPolicy`、`OutboundAddressOptions`、`OutboundAddressDeniedException`、`IPlugin`、`IPluginHost`、`PluginContext`、`PluginSource`、`PluginStatus`、`PluginEventSubscription` |
-| `Stable` 类型里单独标为 `Preview` 的成员 | `App.NodeRoles`、`AppBuilder.UseNodeRoles`、`FeatureContext.NodeRoles`、`FeatureStatus.IsDormant`、`KernelErrors.InvalidNodeRoles`、`ResolvedNode.IsRequestedFor`、`OperationAttribute.StepUpMaxAge`、`OperationContract.StepUpMaxAge` |
+| `Stable` 类型里单独标为 `Preview` 的成员 | `App.NodeRoles`、`AppBuilder.UseNodeRoles`、`FeatureContext.NodeRoles`、`FeatureStatus.IsDormant`、`KernelErrors.InvalidNodeRoles`、`ResolvedNode.IsRequestedFor`、`OperationAttribute.StepUpMaxAge`、`OperationContract.StepUpMaxAge`、`OperationAttribute.HttpRoute`、`OperationContract.HttpRoute` |
 
 内核没有 `Experimental`、`Internal` 或 `Deprecated` 的公开类型。
 

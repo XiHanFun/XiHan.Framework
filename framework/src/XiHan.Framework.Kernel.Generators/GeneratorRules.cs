@@ -112,4 +112,34 @@ internal static class GeneratorRules
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         helpLinkUri: HelpLink);
+
+    /// <summary>
+    /// XHG008：<c>HttpRoute</c> 的写法不对
+    /// </summary>
+    /// <remarks>
+    /// 只认 <c>/template</c> 与 <c>METHOD /template</c>，与契约赋值时的核对一致（ADR-0388）；模板本身由 ASP.NET Core 解析
+    /// </remarks>
+    public static readonly DiagnosticDescriptor InvalidHttpRoute = new(
+        "XHG008",
+        "HttpRoute must be a route template",
+        "Operation '{0}' declares HttpRoute = '{1}'; use '/template' or 'METHOD /template' with GET, POST, PUT, PATCH or DELETE",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        helpLinkUri: HelpLink);
+
+    /// <summary>
+    /// XHG009：声明了 <c>HttpRoute</c> 的操作没有暴露给 HTTP
+    /// </summary>
+    /// <remarks>
+    /// 路由永远不会生效；暴露的协议取操作自己的 <c>Expose</c>，没写时取程序集缺省（ADR-0388）
+    /// </remarks>
+    public static readonly DiagnosticDescriptor HttpRouteWithoutHttp = new(
+        "XHG009",
+        "HttpRoute requires an operation exposed to HTTP",
+        "Operation '{0}' declares HttpRoute but is not exposed to HTTP; add Expose.Http or remove HttpRoute",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        helpLinkUri: HelpLink);
 }

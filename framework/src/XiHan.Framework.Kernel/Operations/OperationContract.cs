@@ -9,12 +9,17 @@ namespace XiHan.Framework.Kernel.Operations;
 /// 操作契约的运行期形态
 /// </summary>
 /// <remarks>
-/// 操作 ID、稳定性、暴露的协议、授权要求、是否只读与二次验证的有效期。与 <see cref="OperationAttribute"/> 字段一一对应，由登记代码（手写或生成）提供。
+/// 操作 ID、稳定性、暴露的协议、授权要求、是否只读、二次验证的有效期与声明的 HTTP 路由。与 <see cref="OperationAttribute"/> 字段一一对应，由登记代码（手写或生成）提供。
 /// 构造函数只收 ID，其余字段是 <c>init</c> 属性：以后加字段只加属性，已编译的登记代码不受影响（ADR-0136）；字段之间的约束在赋值时校验，违反即抛出 <see cref="ArgumentException"/>
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed record OperationContract
 {
+    /// <summary>
+    /// 声明的 HTTP 路由可以写的方法
+    /// </summary>
+    private static readonly string[] _httpMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
     /// <summary>
     /// 授权策略名的存储
     /// </summary>
@@ -34,6 +39,11 @@ public sealed record OperationContract
     /// 二次验证有效期的存储
     /// </summary>
     private readonly int? _stepUpMaxAge;
+
+    /// <summary>
+    /// 声明的 HTTP 路由的存储
+    /// </summary>
+    private readonly string? _httpRoute;
 
     /// <summary>
     /// 创建契约
@@ -159,6 +169,27 @@ public sealed record OperationContract
     }
 
     /// <summary>
+    /// 声明的 HTTP 路由
+    /// </summary>
+    /// <remarks>
+    /// <c>/template</c>（方法照推导规则）或 <c>METHOD /template</c>，由 HTTP 协议适配器读取；为 <see langword="null"/> 时整条按操作 ID 推导（ADR-0388）。方法限 GET、POST、PUT、PATCH、DELETE，不区分大小写，模板以 <c>/</c> 开头，否则赋值时抛出 <see cref="ArgumentException"/>
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public string? HttpRoute
+    {
+        get => _httpRoute;
+        init
+        {
+            if (value is not null && !IsHttpRoute(value))
+            {
+                throw new ArgumentException($"HTTP route '{value}' is not valid; expected '/template' or 'METHOD /template' with one of {string.Join(", ", _httpMethods)}.", nameof(HttpRoute));
+            }
+
+            _httpRoute = value;
+        }
+    }
+
+    /// <summary>
     /// 资源段
     /// </summary>
     public string Resource => OperationId.ResourceOf(Id);
@@ -175,4 +206,20 @@ public sealed record OperationContract
     /// <see cref="Operations.Expose.None"/> 永远为 <see langword="false"/>
     /// </remarks>
     public bool IsExposedTo(Expose protocol) => protocol != Expose.None && (Expose & protocol) == protocol;
+
+    /// <summary>
+    /// 是否 <c>/template</c> 或 <c>METHOD /template</c>
+    /// </summary>
+    private static bool IsHttpRoute(string value)
+    {
+        if (value.StartsWith('/'))
+        {
+            return true;
+        }
+
+        var space = value.IndexOf(' ', StringComparison.Ordinal);
+        return space > 0
+            && _httpMethods.Contains(value[..space], StringComparer.OrdinalIgnoreCase)
+            && value.AsSpan(space + 1).StartsWith("/", StringComparison.Ordinal);
+    }
 }

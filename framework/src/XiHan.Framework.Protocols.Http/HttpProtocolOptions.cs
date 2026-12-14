@@ -3,6 +3,7 @@
 
 using Microsoft.Extensions.Configuration;
 using XiHan.Framework.Kernel.Hosting;
+using XiHan.Framework.Kernel.Operations;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Protocols.Http.Routing;
 
@@ -12,7 +13,7 @@ namespace XiHan.Framework.Protocols.Http;
 /// HTTP 协议适配器选项
 /// </summary>
 /// <remarks>
-/// 从配置节 <c>XiHan:Protocols:Http</c> 显式读取：<c>RoutePrefix</c>，<c>Routes:&lt;操作 ID&gt;</c> = <c>METHOD /template</c> 显式覆盖推导的路由
+/// 从配置节 <c>XiHan:Protocols:Http</c> 显式读取：<c>RoutePrefix</c>，<c>Routes:&lt;操作 ID&gt;</c> = <c>METHOD /template</c> 显式覆盖操作声明或推导的路由
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed record HttpProtocolOptions
@@ -67,7 +68,7 @@ public sealed record HttpProtocolOptions
     /// 显式覆盖
     /// </summary>
     /// <remarks>
-    /// 操作 ID → 路由；未覆盖的操作按 <see cref="HttpRouteConvention"/> 推导
+    /// 操作 ID → 路由；未覆盖的操作取自己声明的 <see cref="OperationContract.HttpRoute"/>，没有声明的按 <see cref="HttpRouteConvention"/> 推导
     /// </remarks>
     public IReadOnlyDictionary<string, HttpRoute> Routes
     {
@@ -113,12 +114,23 @@ public sealed record HttpProtocolOptions
     /// 操作最终的路由
     /// </summary>
     /// <remarks>
-    /// 显式覆盖优先，否则按约定推导；都加上前缀
+    /// 显式覆盖 → 操作声明的 <see cref="OperationContract.HttpRoute"/> → 按约定推导，取先有的那个；都加上前缀
     /// </remarks>
-    public HttpRoute RouteFor(XiHan.Framework.Kernel.Operations.OperationDescriptor descriptor)
+    public HttpRoute RouteFor(OperationDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
-        var route = Routes.TryGetValue(descriptor.Id, out var overridden) ? overridden : HttpRouteConvention.Derive(descriptor);
+        var route = Routes.TryGetValue(descriptor.Id, out var overridden) ? overridden : DeclaredOrDerived(descriptor);
         return RoutePrefix.Length == 0 ? route : new HttpRoute(route.Method, RoutePrefix + route.Template);
     }
+
+    /// <summary>
+    /// 操作声明的路由，没有声明时按约定推导
+    /// </summary>
+    private static HttpRoute DeclaredOrDerived(OperationDescriptor descriptor) => descriptor.Contract.HttpRoute switch
+    {
+        null => HttpRouteConvention.Derive(descriptor),
+        // 只写了模板：方法照约定推导，请求加了嵌套对象时同样从 GET 变成 POST
+        ['/', ..] template => new HttpRoute(HttpRouteConvention.Derive(descriptor).Method, template),
+        var text => HttpRoute.Parse(text),
+    };
 }

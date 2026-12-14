@@ -15,10 +15,10 @@ namespace XiHan.Framework.Protocols.Http;
 public static class HttpErrors
 {
     /// <summary>
-    /// 两个操作推导出同一条 HTTP 路由（方法与模板都相同）
+    /// 两个操作得到同一条 HTTP 路由（方法相同，模板相同或只差参数名与大小写）
     /// </summary>
     /// <remarks>
-    /// 或普通端点与操作共用同一条路由。用 <c>XiHan:Protocols:Http:Routes</c> 覆盖其中一个
+    /// 或普通端点与操作共用同一条路由。给其中一个声明 <c>HttpRoute</c>，或用 <c>XiHan:Protocols:Http:Routes</c> 覆盖
     /// </remarks>
     public const string DuplicateRoute = "PROTOCOLS_CONFLICT_002";
 

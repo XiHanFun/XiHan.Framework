@@ -43,7 +43,7 @@ XiHan Framework 由一组可以独立引用的 NuGet 包组成。这一页按领
 | --- | --- |
 | [Primitives](/packages/primitives) | 零行为、零依赖的原语与契约：`Result`、`Error`、`Maybe`、强类型标识、调用上下文、清单模型、管道阶段与消息键 |
 | [Kernel](/packages/kernel) | 微内核：应用构建、能力图谱求解、执行管道与内置中间件、操作契约与调用器、安全原语与健康 |
-| [Kernel.Generators](/packages/kernel-generators) | 源生成器：为 `[Operation]` 类在编译期生成操作登记代码与请求 / 响应 JSON Schema，诊断 XHG001～XHG007 |
+| [Kernel.Generators](/packages/kernel-generators) | 源生成器：为 `[Operation]` 类在编译期生成操作登记代码与请求 / 响应 JSON Schema，诊断 XHG001～XHG009 |
 | [Kernel.Analyzers](/packages/kernel-analyzers) | Roslyn 分析器：把稳定性标注、类型命名、Internal 引用与零反射规则（XH0001～XH0008）交给编译器执行 |
 
 ## 领域与持久化

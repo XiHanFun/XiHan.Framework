@@ -3,11 +3,11 @@ import XdFigure from "../components/XdFigure.vue";
 </script>
 
 <template>
-  <XdFigure caption="HTTP 路由由动词、请求是否带 id、是否有嵌套对象与契约是否只读决定；配置的覆盖优先，最后统一加前缀" :min-width="860">
+  <XdFigure caption="HTTP 路由由动词、请求是否带 id、是否有嵌套对象与契约是否只读决定；配置的覆盖与操作声明的 HttpRoute 优先，最后统一加前缀" :min-width="860">
     <div class="xd-col is-center">
       <div class="xd-box is-brand">
         <span class="xd-title">操作 ID <code>{resource}.{verb}</code></span>
-        <span class="xd-sub">配置里有 <code>Routes:&lt;操作 ID&gt;</code> 时直接用它，跳过推导</span>
+        <span class="xd-sub">配置里有 <code>Routes:&lt;操作 ID&gt;</code>，或操作声明了 <code>HttpRoute</code> 时直接用它，跳过推导</span>
       </div>
       <span class="xd-arrow is-down" />
       <div class="xd-row is-top">

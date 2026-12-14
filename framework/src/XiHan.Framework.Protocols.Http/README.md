@@ -6,7 +6,7 @@
 
 ## 主要特性
 
-* `orders.create` → `POST /orders`、`orders.get` → `GET /orders/{id}` 等路由推导，可显式覆盖
+* `orders.create` → `POST /orders`、`orders.get` → `GET /orders/{id}` 等路由推导；操作可以用 `[Operation(..., HttpRoute = "/open/v1/orders")]` 声明自己的路由，部署配置可以再覆盖
 * 路由值、请求体与查询串合并成一个请求载荷
 * 没有 `http` 角色的节点（`XiHan:Hosting:Roles`）上 `MapXiHanOperations()` 与 `MapXiHanOpenApi()` 不映射端点，返回空的路由组
 * `/openapi.json`：带权限与策略扩展、按区域本地化、支持分组文档；`Stability.Deprecated` 的操作带标准的 `deprecated: true`

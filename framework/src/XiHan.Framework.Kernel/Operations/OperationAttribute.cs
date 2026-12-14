@@ -77,4 +77,13 @@ public sealed class OperationAttribute : Attribute
     /// </remarks>
     [ApiLevel(Stability.Preview, "5.0")]
     public int StepUpMaxAge { get; init; }
+
+    /// <summary>
+    /// HTTP 路由，代替按操作 ID 推导的那一条
+    /// </summary>
+    /// <remarks>
+    /// 写成 <c>/template</c>（方法照推导规则）或 <c>METHOD /template</c>，如 <c>PUT /orders/{id}/done</c>；前缀 <c>RoutePrefix</c> 照样加在前面，部署配置 <c>XiHan:Protocols:Http:Routes</c> 的覆盖优先于它（<c>spec/conventions/operation-ids.md</c>，ADR-0388）。只影响 HTTP，其他协议的名字不变。写法不对由生成器报 <c>XHG008</c>，操作没有暴露给 HTTP 报 <c>XHG009</c>
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public string? HttpRoute { get; init; }
 }

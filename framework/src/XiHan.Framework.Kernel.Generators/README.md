@@ -9,7 +9,7 @@
 * 生成 `internal` 的 `GeneratedOperations`：每个操作一个 `Add<类名>`，以及登记全部操作的 `AddGeneratedOperations`
 * 生成 JSON Schema（draft 2020-12），供 HTTP 的 OpenAPI、MCP 的 tool 描述与内核的契约校验使用
 * `[Required]`、`[Range]`、`[StringLength]`、XML 文档注释折进 Schema
-* `XHG001`–`XHG007` 诊断：缺接口、缺序列化登记、操作 ID 文法、`StepUpMaxAge` 为负数等
+* `XHG001`–`XHG009` 诊断：缺接口、缺序列化登记、操作 ID 文法、`StepUpMaxAge` 为负数、`HttpRoute` 写法不对等
 
 ## 如何使用
 
@@ -36,7 +36,7 @@ public void Configure(FeatureContext context) => context.AddGeneratedOperations(
 
 此库提供的主要类型：
 
-* `OperationAttribute`：声明操作的 ID、稳定性、暴露协议与权限
+* `OperationAttribute`：声明操作的 ID、稳定性、暴露协议、权限与可选的 HTTP 路由
 * `OperationDefaultsAttribute`：程序集级的暴露协议缺省
 * `GeneratedOperations`（生成）：`AddGeneratedOperations(this FeatureContext)`
 

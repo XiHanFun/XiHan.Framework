@@ -131,12 +131,101 @@ public sealed class HttpProtocolTests
         Assert.Throws<ArgumentException>(static () => HttpRoute.Parse("/orders"));
         Assert.Throws<ArgumentException>(static () => new HttpRoute("HEAD", "/orders"));
         Assert.Throws<ArgumentException>(static () => new HttpRoute("GET", "orders"));
+        // 模板本身 ASP.NET Core 解析不了：带着模板报出，配置里写错的在读配置时就失败
+        Assert.Contains("'/orders/{id'", Assert.Throws<ArgumentException>(static () => HttpRoute.Parse("GET /orders/{id")).Message, StringComparison.Ordinal);
         Assert.Throws<ArgumentException>(static () => new HttpProtocolOptions { RoutePrefix = "api/" });
         Assert.Throws<ArgumentException>(() => new HttpProtocolOptions { Routes = new Dictionary<string, HttpRoute> { ["Bad"] = route } });
 
         var options = new HttpProtocolOptions { RoutePrefix = "/api", Routes = new Dictionary<string, HttpRoute> { ["orders.export"] = route } };
         Assert.Equal("POST /api/orders:export", options.RouteFor(Describe("orders.export")).ToString());
         Assert.Equal("GET /api/orders/{id}", options.RouteFor(Describe("orders.get")).ToString());
+    }
+
+    [Fact]
+    public void DeclaredRoute_ReplacesTheConvention_AndYieldsToConfiguration()
+    {
+        var options = new HttpProtocolOptions { RoutePrefix = "/api", Routes = new Dictionary<string, HttpRoute> { ["orders.export"] = HttpRoute.Parse("PATCH /orders/exports") } };
+
+        // 写了方法的整条照用；只写模板的方法照约定：create 是 POST，get 是 GET，声明只读的自定义动词是 GET
+        Assert.Equal("PUT /api/orders/{id}/done", options.RouteFor(Describe(new OperationContract("orders.complete") { HttpRoute = "put /orders/{id}/done" })).ToString());
+        Assert.Equal("POST /api/open/v1/orders", options.RouteFor(Describe(new OperationContract("orders.create") { HttpRoute = "/open/v1/orders" })).ToString());
+        Assert.Equal("GET /api/open/v1/order", options.RouteFor(Describe(new OperationContract("orders.get") { HttpRoute = "/open/v1/order" })).ToString());
+        Assert.Equal("GET /api/open/v1/order-tree", options.RouteFor(Describe(new OperationContract("orders.tree") { IsReadOnly = true, HttpRoute = "/open/v1/order-tree" })).ToString());
+        // 部署配置的覆盖优先于代码里的声明（ADR-0388）
+        Assert.Equal("PATCH /api/orders/exports", options.RouteFor(Describe(new OperationContract("orders.export") { HttpRoute = "/open/v1/exports" })).ToString());
+        // 约定推导本身不看声明
+        Assert.Equal("POST /orders/{id}:export", HttpRouteConvention.Derive(Describe(new OperationContract("orders.export") { HttpRoute = "/open/v1/exports" })).ToString());
+        // 契约收下的方法与 HttpRoute 的一致
+        Assert.All(HttpRoute.Methods, static method => Assert.Equal($"{method} /orders", new HttpProtocolOptions().RouteFor(Describe(new OperationContract("orders.export") { HttpRoute = $"{method} /orders" })).ToString()));
+    }
+
+    [Fact]
+    public async Task DeclaredRoutes_AreServed_AndPublishedInOpenApi()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection([new("XiHan:Protocols:Http:RoutePrefix", "/api")]);
+        builder.AddXiHan(static xihan => xihan.UseFeature<HttpProtocolFeature>().UseFeature<DeclaredRouteFeature>());
+        await using var app = builder.Build();
+        app.UseXiHan();
+        app.MapXiHanOperations();
+        app.MapXiHanOpenApi();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        // 只写了模板、没有 {id} 段：GET，全部字段走查询串
+        var found = await ReplyOf(await client.GetAsync("/api/open/v1/find-order?id=42&page=3"));
+        Assert.Equal(("open-v1.find-order", "42", 3), (found.Operation, found.Id, found.Page));
+        // 写了方法与参数：路由值进请求，成功状态码仍按动词（create 201，其余 200）
+        var completed = await client.PutAsync("/api/orders/7/done", Json("""{"reason":"late"}"""));
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        Assert.Equal(("orders.complete", "7", "late"), (await ReplyOf(completed)).Let(static r => (r.Operation, r.Id, r.Reason)));
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsync("/api/open/v1/place-order", Json("""{"name":"widget"}"""))).StatusCode);
+        // 声明是替换：推导的那条路由没有了
+        HttpStatusCode[] unrouted = [HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed];
+        Assert.Contains((await client.GetAsync("/api/open-v1/42:find-order")).StatusCode, unrouted);
+        Assert.Contains((await client.PostAsync("/api/orders/7:complete", Json("{}"))).StatusCode, unrouted);
+
+        // 文档里是同一张路由表
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi.json"));
+        var paths = document.RootElement.GetProperty("paths").EnumerateObject()
+            .SelectMany(static path => path.Value.EnumerateObject().Select(method => $"{method.Name.ToUpperInvariant()} {path.Name} {method.Value.GetProperty("operationId").GetString()}"))
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(["GET /api/open/v1/find-order open-v1.find-order", "POST /api/open/v1/place-order orders.create", "PUT /api/orders/{id}/done orders.complete"], paths);
+    }
+
+    [Fact]
+    public void DeclaredRoute_TakenByAnotherOperation_IsAConflict()
+    {
+        var options = new HttpProtocolOptions();
+        var derived = Describe(new OperationContract("orders.create") { Expose = Expose.Http });
+        var declared = Describe(new OperationContract("orders.place") { Expose = Expose.Http, HttpRoute = "/orders" });
+
+        // 声明的路由撞上推导的、撞上声明的，都与两条推导的路由相撞同一个错误
+        Assert.Equal(HttpErrors.DuplicateRoute, OperationEndpointDataSource.RouteConflictOf(options, [derived], [declared])?.Code);
+        Assert.Equal(HttpErrors.DuplicateRoute, OperationEndpointDataSource.RouteConflictOf(options, [], [declared, Describe(new OperationContract("orders.submit") { Expose = Expose.Http, HttpRoute = "POST /orders" })])?.Code);
+        Assert.Null(OperationEndpointDataSource.RouteConflictOf(options, [derived], [Describe(new OperationContract("orders.submit") { Expose = Expose.Http, HttpRoute = "PUT /orders" })]));
+    }
+
+    [Theory]
+    [InlineData("GET /orders/{id}", "GET /orders/{no}", true)]
+    [InlineData("GET /orders/{id}", "GET /Orders/{id}", true)]
+    [InlineData("GET /orders/{id:int}", "GET /orders/{no:int}", true)]
+    [InlineData("GET /orders/{id}:tree", "GET /orders/{no}:tree", true)]
+    [InlineData("GET /orders/{id:int}", "GET /orders/{no:alpha}", false)]
+    [InlineData("GET /orders/{id}", "GET /orders/{no}/lines", false)]
+    [InlineData("GET /orders/{id}", "GET /orders/recent", false)]
+    [InlineData("GET /orders/{id}", "GET /orders/{*path}", false)]
+    [InlineData("GET /orders/{id}", "POST /orders/{id}", false)]
+    public void Routes_ThatMatchTheSameRequests_AreAConflict(string existing, string added, bool conflicts)
+    {
+        var options = new HttpProtocolOptions();
+
+        // 只差参数名或大小写的两条路由，启动时不报就要等请求来了才报匹配不唯一（500）
+        var conflict = OperationEndpointDataSource.RouteConflictOf(options, [Describe(new OperationContract("orders.find") { HttpRoute = existing })], [Describe(new OperationContract("orders.look") { HttpRoute = added })]);
+
+        Assert.Equal(conflicts ? HttpErrors.DuplicateRoute : null, conflict?.Code);
+        Assert.Equal(conflicts ? added : null, conflict?.Details?["route"]);
     }
 
     [Fact]

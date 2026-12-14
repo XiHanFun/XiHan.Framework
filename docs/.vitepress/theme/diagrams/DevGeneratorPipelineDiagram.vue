@@ -24,7 +24,7 @@ const consumers = ["Validate 阶段", "HTTP · OpenAPI", "gRPC", "MCP tool", "�
       <div class="xd-col is-center">
         <div class="xd-box is-brand">
           <span class="xd-title">OperationGenerator</span>
-          <span class="xd-sub">编译期 · XHG001～XHG007</span>
+          <span class="xd-sub">编译期 · XHG001～XHG009</span>
         </div>
         <span class="xd-arrow is-down" />
         <div class="xd-box is-left">

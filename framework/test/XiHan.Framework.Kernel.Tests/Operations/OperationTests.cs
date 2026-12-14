@@ -436,6 +436,33 @@ public sealed class OperationTests
         Assert.Throws<ArgumentOutOfRangeException>(static () => new OperationContract("orders.export") { StepUpMaxAge = -5 });
     }
 
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/open/v1/orders")]
+    [InlineData("PUT /orders/{id}/done")]
+    [InlineData("get /orders")]
+    public void Contract_HttpRoute_KeepsTheDeclaredText(string route)
+    {
+        Assert.Equal(route, new OperationContract("orders.export") { HttpRoute = route }.HttpRoute);
+        Assert.Equal(route, new OperationAttribute("orders.export") { HttpRoute = route }.HttpRoute);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("orders")]
+    [InlineData(" /orders")]
+    [InlineData("PUT")]
+    [InlineData("PUT orders")]
+    [InlineData("PUT  /orders")]
+    [InlineData("HEAD /orders")]
+    public void Contract_HttpRoute_RejectsOtherForms(string route)
+    {
+        // 不声明为空，按操作 ID 推导（ADR-0388）
+        Assert.Null(new OperationContract("orders.export").HttpRoute);
+        Assert.Throws<ArgumentException>(() => new OperationContract("orders.export") { HttpRoute = route });
+    }
+
     [Fact]
     public async Task WithoutAnAuthorizeStage_StepUpOperations_AreRejected_LikePermissions()
     {

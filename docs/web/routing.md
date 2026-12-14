@@ -8,21 +8,22 @@
 
 操作契约与协议无关，可 HTTP 客户端要的是具体的方法、路径、状态码与 JSON 形状。如果这些由每个开发者手写，同一个团队里就会出现 `POST /order/add` 与 `POST /orders` 并存、404 与「200 加错误字段」并存的局面，前端得为每个接口单独适配。
 
-`Protocols.Http` 用一条公开的推导规则回答这些问题：`orders.create` 就是 `POST /orders` 返回 201，`orders.get` 就是 `GET /orders/{id}`，失败一律是 RFC 9457 Problem Details，状态码由错误码的 KIND 段决定。有例外时用配置覆盖，而不是在代码里另写一套。
+`Protocols.Http` 用一条公开的推导规则回答这些问题：`orders.create` 就是 `POST /orders` 返回 201，`orders.get` 就是 `GET /orders/{id}`，失败一律是 RFC 9457 Problem Details，状态码由错误码的 KIND 段决定。有例外时在操作上用 `HttpRoute` 声明，或在部署配置里覆盖，不用另写路由代码。
 
 | 做法 | 好处 | 代价 |
 | --- | --- | --- |
-| 约定推导（缺省） | 全站接口形态一致；路由、OpenAPI、客户端代码自动对齐；不用写路由代码 | 路由形态受约定约束，个别接口要靠覆盖 |
-| 配置覆盖 `Routes:<操作 ID>` | 兼容既有 URL、贴合外部约定 | 覆盖越多，越难从操作 ID 猜出路由 |
+| 约定推导（缺省） | 全站接口形态一致；路由、OpenAPI、客户端代码自动对齐；不用写路由代码 | 路由形态受约定约束，个别接口要自己指定 |
+| 操作上声明 `HttpRoute` | 地址写在操作旁边，所有环境一样；写错在编译期报出 | 声明越多，越难从操作 ID 猜出路由 |
+| 配置覆盖 `Routes:<操作 ID>` | 不改代码就能换地址，优先于前两种 | 地址离开了代码，换一份配置就变 |
 | 普通端点 | 任意形态（文件、流、重定向） | 只在 HTTP 上，要自己维护描述元数据 |
 
-选择建议：新接口一律用推导；迁入既有系统、需要保持旧 URL 的少数接口用覆盖；不是「JSON 进、JSON 出」的接口写成[普通端点](/web/endpoints)。
+选择建议：新接口一律用推导；地址是对外契约的（开放接口、按版本分路径段、迁入既有系统要保持旧 URL）用 `HttpRoute` 声明；某个部署要临时换地址的用配置覆盖；不是「JSON 进、JSON 出」的接口写成[普通端点](/web/endpoints)。
 
 适配器在一次请求里做的事：
 
 | 环节 | 在哪里发生 | 做什么 |
 | --- | --- | --- |
-| 路由推导 | `MapXiHanOperations()`，启动时 | 操作 ID 加请求形状 → 方法与模板；两个操作撞路由则启动失败 |
+| 路由推导 | `MapXiHanOperations()`，启动时 | 取配置覆盖、操作声明的 `HttpRoute` 或按操作 ID 与请求形状推导；两个操作撞路由则启动失败 |
 | 授权 | 内核管道，Authorize 阶段 | 按契约的 `Permission` / `Policy` 判定 |
 | 载荷绑定、校验 | 内核管道，Validate 阶段 | 读请求体（有上限、必须是 JSON），与路由值、查询串合并成一个 JSON 对象，按 Schema 校验并解码 |
 | 执行与写响应 | Handle 阶段与宿主 | 执行 `HandleAsync`；成功写响应 JSON，失败由 `UseXiHan()` 写 Problem Details |
@@ -108,6 +109,35 @@ app.MapXiHanOperations().RequireCors("web");
 
 推导规则是公开的：`HttpRouteConvention.Derive(descriptor)` 给出某个操作的 `HttpRoute`（方法与模板），`HttpProtocolOptions.RouteFor(descriptor)` 在此之上套用覆盖与前缀，`HttpRouteConvention.SuccessStatusCode(contract)` 给出成功状态码。测试里核对路由时用它们，不必启动宿主。
 
+### 在操作上声明路由
+
+地址是接口契约的一部分时，在 `[Operation]` 上用 `HttpRoute` 写出来，它代替推导的那一条：
+
+```csharp
+// 只写模板：方法照推导规则，这里是 POST
+[Operation("todos.create", Expose = Expose.Http, HttpRoute = "/open/v1/todos")]
+
+// 连方法一起写：PUT，{id} 绑定到请求的 Id 属性
+[Operation("todos.complete", Expose = Expose.Http, HttpRoute = "PUT /todos/{id}/done")]
+```
+
+- 写法只有两种：`/template` 与 `METHOD /template`。方法限 `GET`、`POST`、`PUT`、`PATCH`、`DELETE`（不区分大小写），与模板之间一个空格；别的写法编译期报 `XHG008`，操作没有暴露给 HTTP 报 `XHG009`。
+- 模板用 ASP.NET Core 路由语法，`{name}` 参数绑定到请求对象的同名属性；没进路径的字段照[载荷绑定](#载荷绑定)从请求体或查询串取。
+- 声明是替换，推导出的那条路由不再发布。成功状态码仍按动词（`create` 201，其余 200）。
+- 只写模板时，方法跟着推导走：请求以后加了嵌套对象，`GET` 会变成 `POST`。对外承诺的接口把方法也写上。
+- 只影响 HTTP。gRPC 方法名、MCP tool 名与命令行照旧由操作 ID 得出。
+
+一组接口有公共前缀时，把前缀写成常量再拼接：
+
+```csharp
+public static class OpenV1
+{
+    public const string Route = "/open/v1";
+}
+
+[Operation("open-todos.create", Expose = Expose.Http, HttpRoute = $"POST {OpenV1.Route}/todos")]
+```
+
 ### 覆盖与前缀
 
 路由覆盖与统一前缀写在配置节 `XiHan:Protocols:Http`：
@@ -133,7 +163,7 @@ app.MapXiHanOperations().RequireCors("web");
 }
 ```
 
-覆盖优先于推导，前缀在两者之后加上：上例的 `todos.complete` 最终是 `PUT /api/v1/todos/{id}/done`，`todos.get` 是 `GET /api/v1/todos/{id}`。模板用 ASP.NET Core 路由语法，`{name}` 参数绑定到请求对象的同名属性。覆盖改变的只是路由，成功状态码仍按动词（`create` 201，其余 200）。
+覆盖优先于操作上声明的 `HttpRoute`，声明优先于推导，前缀最后加上：上例的 `todos.complete` 最终是 `PUT /api/v1/todos/{id}/done`，`todos.get` 是 `GET /api/v1/todos/{id}`。模板用 ASP.NET Core 路由语法，`{name}` 参数绑定到请求对象的同名属性。覆盖改变的只是路由，成功状态码仍按动词（`create` 201，其余 200）。
 
 前缀或路由文本不合法、操作 ID 不合法时，读取配置就抛出 `ArgumentException`，应用启动失败。例如前缀写成 `api/v1`：
 
@@ -263,9 +293,9 @@ curl -X POST "http://localhost:5000/todos/0f8fad5b-d9cb-469f-a165-70867728950e:r
 
 ### 版本化路由
 
-- 同一进程里同时提供两版接口：新接口写成新的操作（新动词或新资源段），被取代的那个标 `Stability.Deprecated`，OpenAPI 文档会给它 `deprecated: true`。
+- 同一进程里同时提供两版接口：新接口写成新的操作（新动词或新资源段），被取代的那个标 `Stability.Deprecated`，OpenAPI 文档会给它 `deprecated: true`。两版要用不同的版本段时，各自在 `HttpRoute` 里写上（`/open/v1/…`、`/open/v2/…`），见[在操作上声明路由](#在操作上声明路由)。
 - 整个应用按版本部署多份时，每份用自己的 `RoutePrefix`（`/api/v1`、`/api/v2`），网关按前缀转发。
-- 已发布的 URL 需要保持不变时，用 `Routes:<操作 ID>` 覆盖，而不是给操作改名。
+- 已发布的 URL 需要保持不变时，用 `HttpRoute` 声明，而不是给操作改名。
 
 ### 性能与容量
 
@@ -276,23 +306,23 @@ curl -X POST "http://localhost:5000/todos/0f8fad5b-d9cb-469f-a165-70867728950e:r
 ## 扩展与二次开发
 
 - **给操作端点统一加约定**：在 `MapXiHanOperations()` 的返回值上调用 ASP.NET Core 的约定方法；要挂框架的授权要求，用 `RequireXiHanPermission` 等扩展，它们与契约上的要求叠加判定，见[端点里使用框架](/web/endpoints)。
-- **改单个路由**：`Routes:<操作 ID>` 覆盖，不必写代码。
-- **在测试里核对路由**：`HttpRouteConvention.Derive` 与 `HttpProtocolOptions.RouteFor` 是纯函数，不需要启动宿主。
+- **改单个路由**：在操作上声明 `HttpRoute`；改不了代码（别人的包、插件声明的操作）时用 `Routes:<操作 ID>` 覆盖。
+- **在测试里核对路由**：`HttpProtocolOptions.RouteFor` 给出最终路由，`HttpRouteConvention.Derive` 只给推导结果，都是纯函数，不需要启动宿主。
 - **改错误到状态码的映射**：框架不提供替换点，状态码由 KIND 唯一决定；需要不同的状态码时换一个 KIND 合适的错误码，见[结果与错误处理](/web/errors)。
 
 ## 常见问题
 
 ### 我想要 `GET /todos/search?keyword=...`，推导出来却是 `POST /todos:search`
 
-两种办法。一是让请求只有标量字段并声明只读：`[Operation("todos.search", ReadOnly = true)]`，推导结果是 `GET /todos:search`。二是用配置覆盖 `Routes:todos.search` 写成 `GET /todos/search`。GET 不读请求体，所有字段都要能放进查询串。
+两种办法。一是让请求只有标量字段并声明只读：`[Operation("todos.search", ReadOnly = true)]`，推导结果是 `GET /todos:search`。二是自己声明路由：`[Operation("todos.search", HttpRoute = "GET /todos/search")]`。GET 不读请求体，所有字段都要能放进查询串。
 
 ### 怎样给全部接口加 `/api` 前缀，又保留探针与 OpenAPI 的路径
 
 把 `XiHan:Protocols:Http:RoutePrefix` 设成 `/api`。它只作用于操作端点，`/health/*` 与 `/openapi.json` 不变。要让 OpenAPI 文档也换路径，给 `MapXiHanOpenApi` 传 `pattern` 参数，见[规范化接口文档](/web/openapi)。
 
-### 覆盖了路由之后，旧路由返回 405
+### 换了路由之后，旧路由返回 404 或 405
 
-覆盖是替换，不是追加：推导出的那条路由就没有了。如果旧路由的路径恰好被别的操作占用（如 `/todos/{id}` 还有 `GET`），换了方法的请求会命中那条路由并得到 405。需要新旧并存时，写两个操作。
+声明与覆盖都是替换，不是追加：推导出的那条路由就没有了。如果旧路由的路径恰好被别的操作占用（如 `/todos/{id}` 还有 `GET`），换了方法的请求会命中那条路由并得到 405。需要新旧并存时，写两个操作。
 
 ### 请求体超了上限，为什么是 400 而不是 413
 

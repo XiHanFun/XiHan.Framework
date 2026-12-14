@@ -136,10 +136,10 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
     public override IChangeToken GetChangeToken() => _registry.GetChangeToken();
 
     /// <summary>
-    /// 两个操作推导出同一条路由时的错误
+    /// 两个操作得到同一条路由时的错误
     /// </summary>
     /// <remarks>
-    /// 经 <c>OperationRegistry.EnforceAdditions</c> 挂上：新增的一组与已登记的、组内各项之间比较。只看发布给 HTTP 且不是 <see cref="Stability.Internal"/> 的操作；都不冲突为 <see langword="null"/>
+    /// 经 <c>OperationRegistry.EnforceAdditions</c> 挂上：新增的一组与已登记的、组内各项之间比较。只看发布给 HTTP 且不是 <see cref="Stability.Internal"/> 的操作，按 <see cref="HttpRoute.MatchKey"/> 比较：只差参数名或大小写的两条路由匹配同一批请求，也算同一条（ADR-0388）；都不冲突为 <see langword="null"/>
     /// </remarks>
     /// <param name="options">HTTP 选项</param>
     /// <param name="existing">已登记的操作</param>
@@ -149,15 +149,16 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
         var routes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var descriptor in existing.Where(IsPublished))
         {
-            routes.TryAdd(options.RouteFor(descriptor).ToString(), descriptor.Id);
+            routes.TryAdd(options.RouteFor(descriptor).MatchKey(), descriptor.Id);
         }
 
         foreach (var descriptor in added.Where(IsPublished))
         {
-            var route = options.RouteFor(descriptor).ToString();
-            if (!routes.TryAdd(route, descriptor.Id))
+            var route = options.RouteFor(descriptor);
+            var key = route.MatchKey();
+            if (!routes.TryAdd(key, descriptor.Id))
             {
-                return Error.Conflict(HttpErrors.DuplicateRoute, HttpMessages.RouteDuplicate, MessageArguments.Of(("route", route), ("existing", routes[route]), ("id", descriptor.Id)));
+                return Error.Conflict(HttpErrors.DuplicateRoute, HttpMessages.RouteDuplicate, MessageArguments.Of(("route", route.ToString()), ("existing", routes[key]), ("id", descriptor.Id)));
             }
         }
 

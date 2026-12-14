@@ -48,7 +48,7 @@ app.MapPost("/orders", async (CreateOrderRequest request, OrderService orders) =
 - **约定要可见**：不论用哪种实现，都要能直接看到最终的接口面（OpenAPI 文档、路由列表），并纳入代码评审，否则「改名导致路由变化」这类问题只能在线上发现。
 - **优先编译期**：需要 Native AOT、在意启动速度，或希望契约错误尽早暴露时，选编译期生成的实现。
 - **不要一刀切**：业务读写走动态 API，文件上传下载、服务器推送、第三方回调这类形态特殊的接口手写，两者在同一个应用里并存。
-- **约定之外留出口**：确实需要特定路径时，用配置覆盖单个接口的路由，而不是放弃整套约定。
+- **约定之外留出口**：确实需要特定路径时，给单个接口指定路由，而不是放弃整套约定。
 
 ## 本框架怎么落地
 
@@ -113,7 +113,7 @@ app.MapXiHanOperations();   // POST /orders、POST /orders/{id}:cancel
 | `orders.delete` | 有 `id` | `DELETE /orders/{id}` | 200 |
 | `orders.cancel` | 有 `id` | `POST /orders/{id}:cancel` | 200 |
 
-GET 与 DELETE 不读请求体，请求带嵌套对象（分页、复合筛选）时改用 POST 加动词后缀，如 `POST /orders:list`。载荷由路由值、请求体与查询串合并成一个 JSON 对象，再按请求 Schema 校验、解码。需要特定路径时，在 `XiHan:Protocols:Http:Routes:<操作 ID>` 覆盖单个操作；要给全部操作加前缀，用 `RoutePrefix`。规则全文见 [HTTP 路由与载荷](/web/routing)。
+GET 与 DELETE 不读请求体，请求带嵌套对象（分页、复合筛选）时改用 POST 加动词后缀，如 `POST /orders:list`。载荷由路由值、请求体与查询串合并成一个 JSON 对象，再按请求 Schema 校验、解码。需要特定路径时，在操作上写 `[Operation(..., HttpRoute = "/open/v1/orders")]`，或在 `XiHan:Protocols:Http:Routes:<操作 ID>` 覆盖单个操作；要给全部操作加前缀，用 `RoutePrefix`。规则全文见 [HTTP 路由与载荷](/web/routing)。
 
 ### 契约错误尽早暴露
 

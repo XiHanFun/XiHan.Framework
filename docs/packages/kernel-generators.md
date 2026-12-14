@@ -11,7 +11,7 @@ Roslyn 源生成器：扫描标注 `[Operation]` 且实现 `IOperation<TRequest,
 | 配置节 | —（输出命名空间取 MSBuild 属性 `RootNamespace`） |
 | 依赖 | 只在构建期使用 `Microsoft.CodeAnalysis.CSharp`；目标 `netstandard2.0`，开发依赖（`DevelopmentDependency`），打进包的 `analyzers/dotnet/cs`；生成的代码引用 `XiHan.Framework.Kernel` |
 | AOT | 生成的代码 AOT 兼容（序列化元数据来自源生成的 `JsonSerializerContext`）；生成器本身是编译期组件 |
-| 稳定性 | —（编译期组件）；输入特性 `OperationAttribute` 为 Stable，其中 `StepUpMaxAge` 为 Preview；`OperationDefaultsAttribute` 为 Preview |
+| 稳定性 | —（编译期组件）；输入特性 `OperationAttribute` 为 Stable，其中 `StepUpMaxAge`、`HttpRoute` 为 Preview；`OperationDefaultsAttribute` 为 Preview |
 
 ## 概述
 
@@ -199,6 +199,7 @@ internal static class GeneratedOperations
 | | `ReadOnly` | 声明只读：协议据此推导（MCP 的 `readOnlyHint`、HTTP 的 `GET`）；`get` / `list` 本来就是只读 |
 | | `Policy`、`Permission` | 调用方要满足的策略名或持有的权限码，二选一 |
 | | `StepUpMaxAge` | 二次验证的有效期（秒），0 表示没有要求，不能为负（Preview） |
+| | `HttpRoute` | HTTP 路由，`/template` 或 `METHOD /template`，代替按操作 ID 推导的那一条（Preview），见[在操作上声明路由](/web/routing#在操作上声明路由) |
 | `OperationDefaultsAttribute`（程序集级） | `Expose` | 本程序集里没写 `Expose` 的操作取这个值；没写 `Expose` 的 `[assembly: OperationDefaults]` 视为 `Expose.All` |
 | `JsonSerializerContext`（当前项目） | `[JsonSerializable(typeof(T))]` | 请求与响应类型必须在某个上下文里登记；读取它的命名策略、`UseStringEnumConverter`、`DictionaryKeyPolicy`、`DefaultIgnoreCondition` 与 `Converters` |
 | 请求与响应类型 | DataAnnotations、XML 文档 | 折进 Schema，见上表 |
@@ -218,7 +219,7 @@ internal static class GeneratedOperations
 
 ## 诊断
 
-全部诊断的类别是 `XiHan`，帮助链接指向本包 README。一个操作按 XHG003 → XHG001 → XHG005 → XHG007 → XHG004 → XHG002 的顺序核对，报了错误级的诊断就不为它生成登记代码；XHG006 在生成 Schema 时报出，同一操作的同一种键类型只报一次。生成器不带代码修复。
+全部诊断的类别是 `XiHan`，帮助链接指向本包 README。一个操作按 XHG003 → XHG001 → XHG005 → XHG007 → XHG008 → XHG004 → XHG009 → XHG002 的顺序核对，报了错误级的诊断就不为它生成登记代码；XHG006 在生成 Schema 时报出，同一操作的同一种键类型只报一次。生成器不带代码修复。
 
 | ID | 级别 | 消息 |
 | --- | --- | --- |
@@ -229,6 +230,8 @@ internal static class GeneratedOperations
 | `XHG005` | Error | `Operation '{0}' declares ReadOnly = true, but the '{1}' verb changes state` |
 | `XHG006` | Warning | `Dictionary key type '{0}' used by operation '{1}' is not supported by System.Text.Json and fails at run time; …` |
 | `XHG007` | Error | `Operation '{0}' declares StepUpMaxAge = {1}; use a positive number of seconds, or 0 for no step-up requirement` |
+| `XHG008` | Error | `Operation '{0}' declares HttpRoute = '{1}'; use '/template' or 'METHOD /template' with GET, POST, PUT, PATCH or DELETE` |
+| `XHG009` | Error | `Operation '{0}' declares HttpRoute but is not exposed to HTTP; add Expose.Http or remove HttpRoute` |
 
 ::: details XHG001 类没有实现 IOperation
 ```csharp
@@ -298,6 +301,24 @@ public sealed record Stats(Dictionary<string, int> Counts);  // 对：改用字�
 [Operation("notes.delete", StepUpMaxAge = -1)]    // 错
 [Operation("notes.delete", StepUpMaxAge = 300)]   // 对：300 秒内做过二次验证
 [Operation("notes.delete")]                       // 对：没有要求（0）
+```
+:::
+
+::: details XHG008 HttpRoute 的写法不对
+只认 `/template` 与 `METHOD /template`，方法与模板之间一个空格。
+```csharp
+[Operation("notes.export", HttpRoute = "notes/export")]        // 错：模板不以 / 开头
+[Operation("notes.export", HttpRoute = "HEAD /notes/export")]  // 错：不支持的方法
+[Operation("notes.export", HttpRoute = "/notes/export")]       // 对：方法照推导规则
+[Operation("notes.export", HttpRoute = "GET /notes/export")]   // 对
+```
+:::
+
+::: details XHG009 没有暴露给 HTTP 的操作声明了 HttpRoute
+路由永远不会生效。没写 `Expose` 时看程序集缺省。
+```csharp
+[Operation("notes.export", Expose = Expose.Mcp, HttpRoute = "/notes/export")]                // 错
+[Operation("notes.export", Expose = Expose.Http | Expose.Mcp, HttpRoute = "/notes/export")]  // 对
 ```
 :::
 

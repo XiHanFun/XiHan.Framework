@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -381,6 +382,55 @@ public sealed class OperationGeneratorTests
         var (_, negative, _) = Run(DefaultsSource.Replace("ASSEMBLY_DEFAULTS", string.Empty, StringComparison.Ordinal)
             .Replace("[Operation(\"pings.create\")]", "[Operation(\"pings.create\", StepUpMaxAge = -1)]", StringComparison.Ordinal));
         Assert.Equal(["XHG007"], negative.Select(static d => d.Id));
+    }
+
+    /// <summary>
+    /// 给 <c>pings.create</c> 写上 <c>[Operation]</c> 参数的源码
+    /// </summary>
+    private static string WithCreateArguments(string arguments, string assemblyDefaults = "")
+        => DefaultsSource.Replace("ASSEMBLY_DEFAULTS", assemblyDefaults, StringComparison.Ordinal)
+            .Replace("[Operation(\"pings.create\")]", $"[Operation(\"pings.create\", {arguments})]", StringComparison.Ordinal);
+
+    [Fact]
+    public void HttpRoute_IsEmitted_AsWritten()
+    {
+        // 前缀常量的内插字符串也是常量，落到契约里是求值之后的文本（ADR-0388）
+        var (compile, generator, generated) = Run(WithCreateArguments("HttpRoute = $\"{Routes.V1}/pings\"")
+            .Replace("public sealed record Ping(", "public static class Routes { public const string V1 = \"/open/v1\"; }\npublic sealed record Ping(", StringComparison.Ordinal));
+
+        Assert.Empty(generator);
+        Assert.Empty(compile);
+        Assert.Contains(ContractOf("pings.create", "HttpRoute = @\"/open/v1/pings\"") + ",", generated, StringComparison.Ordinal);
+        // 没有声明的不写初始化器
+        Assert.DoesNotContain(ContractOf("pings.get", "HttpRoute"), generated, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("pings")]
+    [InlineData("PUT pings")]
+    [InlineData("HEAD /pings")]
+    public void HttpRoute_InOtherForms_IsReported(string route)
+    {
+        var (_, generator, generated) = Run(WithCreateArguments($"HttpRoute = \"{route}\""));
+
+        Assert.Equal(["XHG008"], generator.Select(static d => d.Id));
+        Assert.Contains($"HttpRoute = '{route}'", generator[0].GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        // 只跳过写错的这个操作，其他操作照常生成
+        Assert.DoesNotContain("pings.create", generated, StringComparison.Ordinal);
+        Assert.Contains("pings.get", generated, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Expose = Expose.Mcp, HttpRoute = \"/pings\"", "")]
+    [InlineData("HttpRoute = \"/pings\"", "[assembly: OperationDefaults(Expose = Expose.Grpc)]")]
+    public void HttpRoute_OnAnOperationWithoutHttp_IsReported(string arguments, string assemblyDefaults)
+    {
+        // 路由永远不会生效：暴露的协议取操作自己的，没写时取程序集缺省
+        var (_, generator, generated) = Run(WithCreateArguments(arguments, assemblyDefaults));
+
+        Assert.Equal(["XHG009"], generator.Select(static d => d.Id));
+        Assert.DoesNotContain("pings.create", generated, StringComparison.Ordinal);
     }
 
     [Fact]

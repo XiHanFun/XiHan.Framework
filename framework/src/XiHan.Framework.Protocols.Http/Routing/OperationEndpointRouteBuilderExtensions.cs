@@ -28,11 +28,11 @@ public static class OperationEndpointRouteBuilderExtensions
     /// </summary>
     /// <remarks>
     /// 端点随登记表变化（ADR-0251）：此后登记的操作（插件运行期加载）立即有路由，撤回的随即没有，请求按宿主对未匹配地址的处理答复；已经在执行的请求照常完成。加在返回值上的约定（授权、限流、CORS、标签、过滤器）作用于每个操作端点，此后出现的也一样，与其他 <c>MapXiHan*</c> 一样（ADR-0144）。授权约定与各操作契约的权限叠加判定，不顶替它（ADR-0174）
-    /// 映射时同时挂上路由的整组核对：此后登记的一组与已登记的、组内各项之间推导出同一条路由，整组不登记，登记返回 <see cref="HttpErrors.DuplicateRoute"/>
+    /// 映射时同时挂上路由的整组核对：此后登记的一组与已登记的、组内各项之间得到同一条路由，整组不登记，登记返回 <see cref="HttpErrors.DuplicateRoute"/>
     /// 本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射任何操作端点，返回不含端点的路由组；路由的整组核对照样挂上（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
     /// <returns>这组操作端点的约定构建器</returns>
-    /// <exception cref="FrameworkException">映射时已登记的两个操作推导出同一条路由（<see cref="HttpErrors.DuplicateRoute"/>）</exception>
+    /// <exception cref="FrameworkException">映射时已登记的两个操作得到同一条路由（<see cref="HttpErrors.DuplicateRoute"/>）</exception>
     public static IEndpointConventionBuilder MapXiHanOperations(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -41,7 +41,7 @@ public static class OperationEndpointRouteBuilderExtensions
         // 同一方法 + 模板只能有一个操作：无 id 的 get 与 list 都是 GET /{resource}。已登记的在映射时报出来，此后登记的在登记时整组被拒，都不留给路由匹配时的 500
         if (registry.EnforceAdditions((existing, added) => OperationEndpointDataSource.RouteConflictOf(options, existing, added)) is { } conflict)
         {
-            throw new FrameworkException(HttpErrors.DuplicateRoute, $"Operations '{conflict.Details?["existing"]}' and '{conflict.Details?["id"]}' derive the same HTTP route '{conflict.Details?["route"]}'. Override one of them via 'XiHan:Protocols:Http:Routes'.");
+            throw new FrameworkException(HttpErrors.DuplicateRoute, $"Operations '{conflict.Details?["existing"]}' and '{conflict.Details?["id"]}' derive the same HTTP route '{conflict.Details?["route"]}'. Set 'HttpRoute' on one of them, or override it via 'XiHan:Protocols:Http:Routes'.");
         }
 
         // 路由冲突在每个节点上同样报出、同样拒绝此后的登记（各节点的登记表一致）；只是没有 http 角色的节点不映射，返回空的路由组

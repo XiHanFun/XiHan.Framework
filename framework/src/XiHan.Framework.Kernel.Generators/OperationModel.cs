@@ -14,7 +14,7 @@ internal sealed class OperationModel
     /// <summary>
     /// 创建模型
     /// </summary>
-    public OperationModel(INamedTypeSymbol operationType, string id, int stability, int expose, string? policy, string? permission, bool readOnly, int stepUpMaxAge, ITypeSymbol requestType, ITypeSymbol responseType)
+    public OperationModel(INamedTypeSymbol operationType, string id, int stability, int expose, string? policy, string? permission, bool readOnly, int stepUpMaxAge, string? httpRoute, ITypeSymbol requestType, ITypeSymbol responseType)
     {
         OperationType = operationType;
         Id = id;
@@ -24,6 +24,7 @@ internal sealed class OperationModel
         Permission = permission;
         ReadOnly = readOnly;
         StepUpMaxAge = stepUpMaxAge;
+        HttpRoute = httpRoute;
         RequestType = requestType;
         ResponseType = responseType;
     }
@@ -40,6 +41,14 @@ internal sealed class OperationModel
     /// 0 表示没有要求
     /// </remarks>
     public int StepUpMaxAge { get; }
+
+    /// <summary>
+    /// 声明的 HTTP 路由
+    /// </summary>
+    /// <remarks>
+    /// 为 <see langword="null"/> 表示按操作 ID 推导
+    /// </remarks>
+    public string? HttpRoute { get; }
 
     /// <summary>
     /// 操作实现类型

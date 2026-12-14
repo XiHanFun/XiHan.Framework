@@ -20,8 +20,8 @@ import XdFigure from "../components/XdFigure.vue";
       </div>
       <span class="xd-arrow" />
       <div class="xd-box is-brand is-left">
-        <span class="xd-title"><code>HttpRouteConvention</code></span>
-        <span class="xd-sub">按操作 ID 推导，配置覆盖优先</span>
+        <span class="xd-title"><code>HttpProtocolOptions.RouteFor</code></span>
+        <span class="xd-sub">配置覆盖 → HttpRoute → 按操作 ID 推导</span>
         <span class="xd-sub">再加 RoutePrefix</span>
         <span class="xd-sub">同一条路由 → <code>PROTOCOLS_CONFLICT_002</code></span>
       </div>

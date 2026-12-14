@@ -41,9 +41,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
     private const int ExposeAll = 31;
 
     /// <summary>
+    /// <c>Expose.Http</c> 的数值
+    /// </summary>
+    private const int ExposeHttp = 1;
+
+    /// <summary>
     /// <c>Expose</c> 的各个协议位与成员名，按位从低到高
     /// </summary>
-    private static readonly (int Bit, string Name)[] _exposeMembers = [(1, "Http"), (2, "Grpc"), (4, "Mcp"), (8, "CommandLine"), (16, "Ai")];
+    private static readonly (int Bit, string Name)[] _exposeMembers = [(ExposeHttp, "Http"), (2, "Grpc"), (4, "Mcp"), (8, "CommandLine"), (16, "Ai")];
 
     /// <summary>
     /// <c>Stability</c> 的成员名，下标即数值
@@ -62,6 +67,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// 结尾用 <c>\z</c> 而不是 <c>$</c>：<c>$</c> 会放过结尾的一个换行，生成器放行、运行期的 <c>OperationId</c> 才拒绝
     /// </remarks>
     private static readonly Regex _operationId = new("^[a-z][a-z0-9]*(-[a-z0-9]+)*\\.[a-z][a-z0-9]*(-[a-z0-9]+)*\\z", RegexOptions.Compiled);
+
+    /// <summary>
+    /// 声明的 HTTP 路由，与内核 <c>OperationContract.HttpRoute</c> 赋值时的核对一致
+    /// </summary>
+    /// <remarks>
+    /// <c>/template</c> 或 <c>METHOD /template</c>，方法不区分大小写
+    /// </remarks>
+    private static readonly Regex _httpRoute = new("^((GET|POST|PUT|PATCH|DELETE) )?/", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -185,6 +198,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
         string? permission = null;
         var readOnly = false;
         var stepUpMaxAge = 0;
+        string? httpRoute = null;
         foreach (var argument in attribute.NamedArguments)
         {
             switch (argument.Key)
@@ -207,6 +221,9 @@ public sealed class OperationGenerator : IIncrementalGenerator
                 case "StepUpMaxAge" when argument.Value.Value is int m:
                     stepUpMaxAge = m;
                     break;
+                case "HttpRoute":
+                    httpRoute = argument.Value.Value as string;
+                    break;
             }
         }
 
@@ -225,13 +242,26 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return null;
         }
 
+        // 写法不对的路由在运行期构造契约时抛出，这里提前到编译期
+        if (httpRoute is not null && !_httpRoute.IsMatch(httpRoute))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.InvalidHttpRoute, location, id, httpRoute));
+            return null;
+        }
+
         if (explicitExpose is null && defaultExpose is null)
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.ImplicitExposeAll, location, id));
         }
 
         var expose = explicitExpose ?? defaultExpose ?? ExposeAll;
-        var model = new OperationModel(symbol, id, stability, expose, policy, permission, readOnly, stepUpMaxAge, implemented.TypeArguments[0], implemented.TypeArguments[1]);
+        if (httpRoute is not null && (expose & ExposeHttp) == 0)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.HttpRouteWithoutHttp, location, id));
+            return null;
+        }
+
+        var model = new OperationModel(symbol, id, stability, expose, policy, permission, readOnly, stepUpMaxAge, httpRoute, implemented.TypeArguments[0], implemented.TypeArguments[1]);
         if (!Resolve(contexts, model.RequestType, out var requestContext, out var requestProperty))
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.MissingJsonTypeInfo, location, model.RequestType.ToDisplayString(), id));
@@ -370,6 +400,11 @@ public sealed class OperationGenerator : IIncrementalGenerator
         if (model.StepUpMaxAge > 0)
         {
             members.Add("StepUpMaxAge = " + model.StepUpMaxAge.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (model.HttpRoute is not null)
+        {
+            members.Add("HttpRoute = " + Literal(model.HttpRoute));
         }
 
         var construction = "new global::XiHan.Framework.Kernel.Operations.OperationContract(" + Literal(model.Id) + ")";

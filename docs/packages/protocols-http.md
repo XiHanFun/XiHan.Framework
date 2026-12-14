@@ -1,6 +1,6 @@
 # XiHan.Framework.Protocols.Http
 
-HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（可显式覆盖），把路由值、JSON 请求体与查询串绑定成操作载荷，在 ASP.NET Core 宿主的内核管道内执行操作，并从同一份契约生成 OpenAPI 3.1 文档。适用于要经 REST 暴露操作契约的应用。
+HTTP 协议适配器，提供 `protocols.http@1`：按操作 ID 推导路由（操作可以用 `HttpRoute` 声明自己的，部署配置可以再覆盖），把路由值、JSON 请求体与查询串绑定成操作载荷，在 ASP.NET Core 宿主的内核管道内执行操作，并从同一份契约生成 OpenAPI 3.1 文档。适用于要经 REST 暴露操作契约的应用。
 
 | 项 | 内容 |
 | --- | --- |
@@ -65,7 +65,7 @@ app.MapXiHanOpenApi();      // GET /openapi.json
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
 | `XiHan:Protocols:Http:RoutePrefix` | string | 空 | 全部操作路由的前缀，以 `/` 开头、不以 `/` 结尾 |
-| `XiHan:Protocols:Http:Routes:<操作 ID>` | string | — | `METHOD /template` 显式覆盖；方法限 `GET`、`POST`、`PUT`、`PATCH`、`DELETE` |
+| `XiHan:Protocols:Http:Routes:<操作 ID>` | string | — | `METHOD /template` 显式覆盖，优先于操作声明的 `HttpRoute` 与推导；方法限 `GET`、`POST`、`PUT`、`PATCH`、`DELETE` |
 | `XiHan:Protocols:Http:MaxRequestBodyBytes` | long，大于 0 | 4194304（4 MiB） | 操作端点请求体的上限，超过即 400 `PROTOCOLS_VALIDATION_011`；只管操作端点，应用自己映射的端点照 Kestrel 的限制 |
 
 ```json
@@ -88,7 +88,7 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 | 类型 | 说明 |
 | --- | --- |
 | `HttpProtocolFeature` | 特性入口 |
-| `HttpProtocolOptions` | `RoutePrefix`、`Routes`、`MaxRequestBodyBytes`；`RouteFor(descriptor)` 给出最终路由；`FromConfiguration` |
+| `HttpProtocolOptions` | `RoutePrefix`、`Routes`、`MaxRequestBodyBytes`；`RouteFor(descriptor)` 给出最终路由（覆盖 → 声明 → 推导，再加前缀）；`FromConfiguration` |
 | `Routing.OperationEndpointRouteBuilderExtensions` | `MapXiHanOperations()`，返回这组操作端点的约定构建器（`IEndpointConventionBuilder`），加在上面的约定作用于每个操作端点 |
 | `Routing.HttpRouteConvention` | 推导规则：`Derive`、`HasIdentifier`、`HasNestedFields`、`SuccessStatusCode`；常量 `IdentifierProperty` = `id` |
 | `Routing.HttpRoute` | 方法与模板；`Parse("POST /todos:export")` |
@@ -115,18 +115,19 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 
 | 情形 | 何时 | 错误码 |
 | --- | --- | --- |
-| 两个操作推导出同一条路由 | `MapXiHanOperations()` | `PROTOCOLS_CONFLICT_002` |
+| 两个操作得到同一条路由，或两条路由只差参数名、大小写 | `MapXiHanOperations()` | `PROTOCOLS_CONFLICT_002` |
 | 普通端点与操作共用一条路由 | 第一次请求文档 | `PROTOCOLS_CONFLICT_002` |
 | 普通端点的 JSON 类型引用不到操作的 Schema | 第一次请求文档 | `PROTOCOLS_VALIDATION_010` |
 | 请求体超过 `MaxRequestBodyBytes` | 绑定 | `PROTOCOLS_VALIDATION_011`（400） |
 | 有请求体而 `Content-Type` 不是 JSON 类型 | 绑定 | `PROTOCOLS_VALIDATION_012`（400） |
 | 请求体不是 JSON 对象 | 绑定 | `KERNEL_VALIDATION_001`（400） |
 | 前缀、路由文本或操作 ID 不合法 | 读取配置 | `ArgumentException` |
+| 操作声明的 `HttpRoute` 模板解析不了（如花括号不配对） | `MapXiHanOperations()` | `ArgumentException` |
 
 ## 进阶与大型项目
 
 - **统一前缀**：用 `RoutePrefix`（如 `/api`）给全部操作加前缀，探针、OpenAPI 与普通端点不受影响；网关剥前缀时改用 `UsePathBase`，两种做法的取舍见 [HTTP 路由与载荷](/web/routing#网关后部署)。
-- **覆盖只用来解冲突与兼容**：`Routes` 覆盖让路由与操作 ID 脱钩，客户端生成器与文档里的路径都会跟着变；只在推导结果冲突、或必须保留既有地址时使用，并在配置里集中管理。
+- **不用推导的路由要少**：`HttpRoute` 与 `Routes` 都让路由与操作 ID 脱钩，客户端生成器与文档里的路径都会跟着变；只在推导结果冲突、地址是对外契约或必须保留既有地址时使用。写得进代码的用 `HttpRoute`，`Routes` 留给部署时的差异。
 - **请求体上限**：`MaxRequestBodyBytes` 管操作端点，Kestrel 的 `MaxRequestBodySize` 管全部端点；上传大文件走对象存储的预签名地址，不经操作端点。
 - **插件**：插件运行期登记的操作立即有路由、撤回即消失；同一组里有路由冲突时整组不登记，插件的运维要看登记结果里的 `PROTOCOLS_CONFLICT_002`。
 - **文档纳入评审**：用 `OpenApiDocumentSource` + `OpenApiDocumentBuilder` 在 CI 里导出文档比对，见[规范化接口文档](/web/openapi#不经宿主导出文档)。
@@ -135,6 +136,7 @@ OpenAPI 的标题、版本、`servers` 与分组不走配置，由传给 `MapXiH
 
 | 扩展点 | 用途 |
 | --- | --- |
+| `[Operation(HttpRoute = …)]` | 操作声明自己的路由 |
 | `XiHan:Protocols:Http:Routes` | 不改代码换掉某个操作的路由 |
 | `MapXiHanOperations()` 的返回值 | 给全部操作端点加约定（如 `RequireHost`、限流、CORS 策略） |
 | `IOpenApiGroupSource` | 运行期的文档分组 |

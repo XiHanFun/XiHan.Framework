@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using Microsoft.AspNetCore.Routing.Patterns;
 using XiHan.Framework.Primitives;
 
 namespace XiHan.Framework.Protocols.Http.Routing;
@@ -23,7 +24,7 @@ public sealed record HttpRoute
     /// 创建路由
     /// </summary>
     /// <param name="method">HTTP 方法，不区分大小写</param>
-    /// <param name="template">路由模板，以 <c>/</c> 开头</param>
+    /// <param name="template">路由模板，以 <c>/</c> 开头，ASP.NET Core 能解析</param>
     public HttpRoute(string method, string template)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
@@ -39,6 +40,16 @@ public sealed record HttpRoute
             throw new ArgumentException($"Route template '{template}' must start with '/'.", nameof(template));
         }
 
+        // 花括号不配对、参数重名这类错误在这里带着模板报出；留到建端点时，异常里只有原因，看不出是哪一条
+        try
+        {
+            _ = RoutePatternFactory.Parse(template);
+        }
+        catch (RoutePatternException exception)
+        {
+            throw new ArgumentException($"Route template '{template}' is not valid: {exception.Message}", nameof(template), exception);
+        }
+
         Method = normalized;
         Template = template;
     }
@@ -52,6 +63,20 @@ public sealed record HttpRoute
     /// 路由模板
     /// </summary>
     public string Template { get; }
+
+    /// <summary>
+    /// 匹配同一批请求的路由得到同一个键
+    /// </summary>
+    /// <remarks>
+    /// ASP.NET Core 匹配时字面段不分大小写、不看参数名：<c>GET /orders/{id}</c> 与 <c>GET /Orders/{no}</c> 会在请求到来时报匹配不唯一。键把字面段写成小写、去掉参数名，留下约束、可选与通配，它们影响匹配
+    /// </remarks>
+    internal string MatchKey() => Method + " /" + string.Join('/', RoutePatternFactory.Parse(Template).PathSegments.Select(static segment => string.Concat(segment.Parts.Select(static part => part switch
+    {
+        RoutePatternLiteralPart literal => literal.Content.ToLowerInvariant(),
+        RoutePatternParameterPart parameter => "{" + (parameter.IsCatchAll ? "*" : string.Empty) + string.Concat(parameter.ParameterPolicies.Select(static policy => ":" + policy.Content)) + (parameter.IsOptional ? "?}" : "}"),
+        RoutePatternSeparatorPart separator => separator.Content,
+        _ => string.Empty,
+    }))));
 
     /// <summary>
     /// 解析 <c>METHOD /template</c> 形态的文本
