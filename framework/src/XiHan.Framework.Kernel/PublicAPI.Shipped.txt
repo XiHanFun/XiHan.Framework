@@ -271,6 +271,8 @@ XiHan.Framework.Kernel.Operations.IOperationResponseFilter.FilterAsync(XiHan.Fra
 XiHan.Framework.Kernel.Operations.OperationAttribute
 XiHan.Framework.Kernel.Operations.OperationAttribute.Expose.get -> XiHan.Framework.Kernel.Operations.Expose
 XiHan.Framework.Kernel.Operations.OperationAttribute.Expose.init -> void
+XiHan.Framework.Kernel.Operations.OperationAttribute.HttpRoute.get -> string?
+XiHan.Framework.Kernel.Operations.OperationAttribute.HttpRoute.init -> void
 XiHan.Framework.Kernel.Operations.OperationAttribute.Id.get -> string!
 XiHan.Framework.Kernel.Operations.OperationAttribute.OperationAttribute(string! id) -> void
 XiHan.Framework.Kernel.Operations.OperationAttribute.Permission.get -> string?
@@ -288,6 +290,8 @@ XiHan.Framework.Kernel.Operations.OperationContract.<Clone>$() -> XiHan.Framewor
 XiHan.Framework.Kernel.Operations.OperationContract.Equals(XiHan.Framework.Kernel.Operations.OperationContract? other) -> bool
 XiHan.Framework.Kernel.Operations.OperationContract.Expose.get -> XiHan.Framework.Kernel.Operations.Expose
 XiHan.Framework.Kernel.Operations.OperationContract.Expose.init -> void
+XiHan.Framework.Kernel.Operations.OperationContract.HttpRoute.get -> string?
+XiHan.Framework.Kernel.Operations.OperationContract.HttpRoute.init -> void
 XiHan.Framework.Kernel.Operations.OperationContract.Id.get -> string!
 XiHan.Framework.Kernel.Operations.OperationContract.IsExposedTo(XiHan.Framework.Kernel.Operations.Expose protocol) -> bool
 XiHan.Framework.Kernel.Operations.OperationContract.IsReadOnly.get -> bool
