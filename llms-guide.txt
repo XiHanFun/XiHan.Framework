@@ -13023,7 +13023,7 @@ curl -s localhost:5000/openapi.json
 | 路径参数、查询参数、请求体 | 请求 Schema：模板里的 `{name}` 是必填路径参数，GET / DELETE 的其余属性是查询参数，POST / PUT / PATCH 的请求 Schema 整体作 `requestBody` |
 | 成功响应 | 状态码同 HTTP 映射（`create` 201，其余 200），正文是响应 Schema |
 | `default` 响应 | `application/problem+json`，引用 `components/schemas/ProblemDetails` |
-| `components/schemas` | Schema 里的 `$defs` 提升而来；字符串枚举也是一个组件 |
+| `components/schemas` | Schema 里的 `$defs` 提升而来；字符串枚举也是一个组件。同名组件取说明最多的一份：别的程序集里的操作引用一个类型时，生成的那份读不到它的 XML 注释、没有说明 |
 | `x-xihan-stability` | 稳定性不是 `Stable` 的操作 |
 | `deprecated` | 契约的 `Stability` 为 `Stability.Deprecated` 的操作另写 OpenAPI 标准的 `"deprecated": true`，文档界面与客户端生成器据此标成弃用；其余级别不写，`x-xihan-stability` 照旧 |
 | `x-xihan-permission` / `x-xihan-policy` | 契约或端点上的权限码 / 策略名 |
