@@ -386,3 +386,4 @@
 | [0386](0386-Oracle夹具删用户的等待放宽并带上剩下的会话.md) | Oracle 测试夹具删用户前等会话消失的上限从 10 秒放到 30 秒（锁账户之后不再有新会话登录，等待有上界），`DROP USER` 仍报 `ORA-01940` 时另查 `v$session`，把剩下会话的状态、登录时刻、等待事件与最后的语句写进异常；只改测试夹具 | 已采纳 |
 | [0387](0387-用户任务减签撤销退回发起人与推演.md) | 用户任务加减签 `RemoveAssigneesAsync`、撤销本人的一票 `RevokeAsync`（节点已完成且下一步没人办理时重新打开节点，否则 `WORKFLOW_CONFLICT_006`）、退回发起人 `UserTaskReturn.ToStarter` 与重新提交 `ResubmitAsync`（开始节点上给发起人一个只能重新提交的任务，实例不结束），新增主题 `workflow.task.removed`、`workflow.task.revoked`；新增推演 `IWorkflowSimulator`，与执行共用选边和指派人计划，不建实例 | 已采纳 |
 | [0388](0388-操作声明自己的HTTP路由.md) | `[Operation]` 与契约增加 `HttpRoute`：`/template`（方法照推导）或 `METHOD /template`，次序是部署配置的覆盖、契约的声明、推导；生成器报 `XHG008`（写法不对）、`XHG009`（没有暴露给 HTTP）；只差参数名或大小写的两条路由也算冲突，启动即 `PROTOCOLS_CONFLICT_002`，以前请求到来才 500 | 已采纳 |
+| [0389](0389-OpenAPI同名组件取说明更全的一份.md) | `OpenApiDocumentBuilder` 合并同名组件（`$defs` 提升与根提升）时取说明更多的一份（只数值为字符串的 `description`），一样多时先到者为准；以前只留先到的，类型被别的程序集里的操作引用时，源生成器读不到它的 XML 注释，那份没有说明的先到就占住组件名 | 已采纳 |

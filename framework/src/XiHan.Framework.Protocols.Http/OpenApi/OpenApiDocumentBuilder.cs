@@ -1208,11 +1208,7 @@ public static partial class OpenApiDocumentBuilder
             {
                 foreach (var definition in definitions.EnumerateObject())
                 {
-                    // 同名定义按先到者为准：同一类型在多个操作里出现时内容相同
-                    if (!Components.ContainsKey(definition.Name))
-                    {
-                        Components[definition.Name] = JsonDocument.Parse(definition.Value.GetRawText());
-                    }
+                    Keep(definition.Name, definition.Value);
                 }
             }
 
@@ -1282,20 +1278,72 @@ public static partial class OpenApiDocumentBuilder
             var name = document.RootElement.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String && title.GetString() is { Length: > 0 } text
                 ? text
                 : descriptor.Id.Replace('.', '_').Replace('-', '_') + (role == SchemaRole.Request ? "_request" : "_response");
-            // 根提升时去掉 $schema 与已提升的 $defs；同名组件先到者为准（同一类型的根内容相同）
-            if (!Components.ContainsKey(name))
+            // 根提升时去掉 $schema 与已提升的 $defs
+            using var stripped = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stripped))
             {
-                using var stripped = new MemoryStream();
-                using (var writer = new Utf8JsonWriter(stripped))
-                {
-                    WriteStripped(writer, document.RootElement);
-                }
+                WriteStripped(writer, document.RootElement);
+            }
 
-                Components[name] = JsonDocument.Parse(stripped.ToArray());
+            using (var root = JsonDocument.Parse(stripped.ToArray()))
+            {
+                Keep(name, root.RootElement);
             }
 
             _promoted[(descriptor.Id, role)] = name;
             return name;
+        }
+
+        /// <summary>
+        /// 收下一份同名组件
+        /// </summary>
+        /// <remarks>
+        /// 同名组件是同一个类型，只在说明上有差别：别的程序集引用这个类型时，源生成器读不到它的 XML 注释，那份没有说明。
+        /// 取说明更多的一份，一样多时先到者为准；被换下的留到构建结束再释放，之前取过它的地方仍可读
+        /// </remarks>
+        private void Keep(string name, JsonElement schema)
+        {
+            if (Components.TryGetValue(name, out var existing))
+            {
+                if (Descriptions(schema) <= Descriptions(existing.RootElement))
+                {
+                    return;
+                }
+
+                _documents.Add(existing);
+            }
+
+            Components[name] = JsonDocument.Parse(schema.GetRawText());
+        }
+
+        /// <summary>
+        /// 数出 Schema 里的说明
+        /// </summary>
+        /// <remarks>
+        /// 只数值为字符串的 <c>description</c>；名叫 description 的属性是对象，不算
+        /// </remarks>
+        private static int Descriptions(JsonElement schema)
+        {
+            var count = 0;
+            switch (schema.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var property in schema.EnumerateObject())
+                    {
+                        count += property.NameEquals("description") && property.Value.ValueKind == JsonValueKind.String ? 1 : Descriptions(property.Value);
+                    }
+
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in schema.EnumerateArray())
+                    {
+                        count += Descriptions(item);
+                    }
+
+                    break;
+            }
+
+            return count;
         }
 
         /// <summary>

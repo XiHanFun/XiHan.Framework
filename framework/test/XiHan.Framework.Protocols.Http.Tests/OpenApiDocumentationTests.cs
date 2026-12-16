@@ -176,6 +176,27 @@ public sealed class OpenApiDocumentationTests
     }
 
     [Fact]
+    public void SameNamedDefinitions_KeepTheCopyWithMoreDescriptions_WhicheverLoadsFirst()
+    {
+        // 同一个类型被别的程序集引用时，源生成器读不到它的 XML 注释，那份定义没有说明；alpha 先写，Stage 在它那里有说明、State 没有，beta 反过来
+        var alpha = new OperationSchema(
+            """{"title":"AlphaRequest","type":"object","properties":{"stage":{"$ref":"#/$defs/Stage"},"state":{"$ref":"#/$defs/State"}},"$defs":{"Stage":{"description":"阶段。","type":"string","enum":["Opened"]},"State":{"type":"object","properties":{"code":{"type":"string"}}}}}""",
+            """{"title":"AlphaReply","type":"object"}""");
+        var beta = new OperationSchema(
+            """{"title":"BetaRequest","type":"object","properties":{"stage":{"$ref":"#/$defs/Stage"},"state":{"$ref":"#/$defs/State"}},"$defs":{"Stage":{"type":"string","enum":["Opened"]},"State":{"description":"状态。","type":"object","properties":{"code":{"description":"状态码。","type":"string"}}}}}""",
+            """{"title":"BetaReply","type":"object"}""");
+        var registry = new OperationRegistry(new PermissionRegistry());
+        registry.Add(new OperationDescriptor<OrdersOperation, OrderRequest, OrderReply>(new OperationContract("alpha.create") { Expose = Expose.Http }, "xihan.test.alpha", OrdersJsonContext.Default.OrderRequest, OrdersJsonContext.Default.OrderReply, alpha)).ThrowIfFailure();
+        registry.Add(new OperationDescriptor<OrdersOperation, OrderRequest, OrderReply>(new OperationContract("beta.create") { Expose = Expose.Http }, "xihan.test.beta", OrdersJsonContext.Default.OrderRequest, OrdersJsonContext.Default.OrderReply, beta)).ThrowIfFailure();
+
+        using var document = JsonDocument.Parse(OpenApiDocumentBuilder.Build(new OpenApiDocumentSource(registry, new HttpProtocolOptions())));
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+        Assert.Equal("阶段。", schemas.GetProperty("Stage").GetProperty("description").GetString());
+        Assert.Equal("状态。", schemas.GetProperty("State").GetProperty("description").GetString());
+        Assert.Equal("状态码。", schemas.GetProperty("State").GetProperty("properties").GetProperty("code").GetProperty("description").GetString());
+    }
+
+    [Fact]
     public async Task MappedGroupDocuments_AreServed_AndListedForTheDocumentationUi()
     {
         var builder = WebApplication.CreateBuilder();
