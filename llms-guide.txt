@@ -17443,7 +17443,11 @@ var query = EntityQuery.All<LoginLog>().Within(october, october.AddMonths(1).Add
 var logs = await loginLogs.ListAsync(query, cancellationToken);
 ```
 
-写入按 `[SplitField]` 的值落表，缺少的分表由 SqlSugar 建出。分表查询是多表 `UNION ALL`，不能加行锁，分表实体的更新与删除靠并发戳防并发。分表实体不用 `[EntityIndex]`，直接用 `[SugarIndex]` 与 `{split_table}` 占位符。
+写入按 `[SplitField]` 的值落表，缺少的分表在写入前建出，不用提前建。PostgreSQL、SQL Server、MySQL、Oracle 上用独立连接建表并立即提交，写入的事务回滚后空表会留下；其他数据库由 SqlSugar 在写入的事务里建。分表查询是多表 `UNION ALL`，不能加行锁，分表实体的更新与删除靠并发戳防并发。分表实体不用 `[EntityIndex]`，直接用 `[SugarIndex]` 与 `{split_table}` 占位符。
+
+::: warning 连接池要大于并发的写事务数
+SqlSugar 每次插入分表都另开一个连接核对表，写事务自己还占着一个。并发的写事务数到连接池上限时会互等到连接超时，按峰值调大连接池（连接串的 `Maximum Pool Size`，缺省 100），数据库的最大连接数要大于所有实例的连接池之和。
+:::
 
 ## 读写分离
 
