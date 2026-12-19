@@ -317,9 +317,9 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
             var nodeInstance = session.NodeInstance(bookmark.NodeInstanceId);
             if (node is null || nodeInstance is null)
             {
-                // 定义或节点实例对不上：书签是孤儿，消费掉
-                session.RemoveBookmark(bookmarkId);
-                return BookmarkNotFound(bookmarkId);
+                // 定义或节点实例对不上：可能是更新的版本写的种类，留着不删，轮询器把它后推
+                LogBookmarkOrphaned(_logger, bookmarkId, bookmark.Kind, bookmark.InstanceId);
+                return Error.Conflict(WorkflowErrors.BookmarkNotResumable, WorkflowMessages.BookmarkNotResumable, MessageArguments.Of(("id", bookmarkId)));
             }
 
             // 子流程回调只接受本轮启动的子实例，旧一轮（重试前）的回调忽略
@@ -1632,9 +1632,10 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
             for (var skip = 0; ; skip += WorkflowInstanceQuery.MaxTake)
             {
                 var children = await _instances.ListAsync(Tenant, new WorkflowInstanceQuery { ParentInstanceId = instance.Id, Skip = skip, Take = WorkflowInstanceQuery.MaxTake }, cancellationToken).ConfigureAwait(false);
-                // 读不出子实例：停止级联
+                // 读不出子实例：停止级联，留下日志，剩下的子实例要另外取消
                 if (!children.TryGetValue(out var list))
                 {
+                    LogCascadeFailed(_logger, instance.Id, children.Error!.Code);
                     break;
                 }
 
@@ -1642,9 +1643,17 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
                 // 只处理还没结束的子实例，动作与本实例一致：取消或终止
                 if (open.Count > 0)
                 {
-                    _ = cascade == WorkflowInstanceStatus.Canceled
+                    var ended = cascade == WorkflowInstanceStatus.Canceled
                         ? await CancelAsync(open, instance.CancellationReason, cancellationToken).ConfigureAwait(false)
                         : await TerminateAsync(open, instance.CancellationReason, cancellationToken).ConfigureAwait(false);
+                    // 没能结束的子实例（如等锁超时）逐个记下，它们还在运行
+                    for (var index = 0; index < ended.Count; index++)
+                    {
+                        if (ended[index].IsFailure)
+                        {
+                            LogCascadeFailed(_logger, open[index], ended[index].Error!.Code);
+                        }
+                    }
                 }
 
                 // 这一页没满：已经是最后一页
@@ -1954,6 +1963,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
                 return;
             // 终止活动：实例 → 已终止，由波次收尾清理
             case ActivityOutcomeKind.Terminated:
+                // 输出映射失败只是不写变量，不妨碍终止：流程已经决定到此为止
                 CompleteNode(session, node, nodeInstance, outcome);
                 session.Instance.Status = WorkflowInstanceStatus.Terminated;
                 session.Instance.CancellationReason = outcome.Reason;
@@ -1974,7 +1984,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
     /// 节点完成
     /// </summary>
     /// <remarks>
-    /// 记输出与结果标签、合并变量、套用输出映射、登记子流程、清掉剩余书签；输出映射求值失败返回错误。合并之后变量超过上限时放回写入之前的值、不留输出，返回错误（ADR-0182）
+    /// 记输出与结果标签、合并变量、套用输出映射、登记子流程、清掉剩余书签。输出映射求值失败、合并之后变量超过上限时都放回写入之前的值、不留输出，返回错误（ADR-0182）
     /// </remarks>
     /// <param name="session">工作流会话</param>
     /// <param name="node">流程节点</param>
@@ -1993,7 +2003,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
         }
 
         nodeInstance.Outputs = outputs;
-        // 先记下将被覆盖的变量，超限时放回
+        // 先记下将被覆盖的变量，映射失败或超限时放回
         var previous = CaptureVariables(session.Instance.Variables, outcome.Outputs, node.OutputMappings);
         session.Variables.Merge(outcome.Outputs);
         if (node.OutputMappings is { Count: > 0 } mappings)
@@ -2003,9 +2013,11 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
             foreach (var (variable, expression) in mappings)
             {
                 var evaluated = _evaluator.Evaluate(expression, scope);
-                // 映射求值失败：返回错误，后面的映射不再执行
+                // 映射求值失败：返回错误，前面已写的变量一并放回，重试时从写入之前的值算起
                 if (!evaluated.TryGetValue(out var value))
                 {
+                    RestoreVariables(session.Instance.Variables, previous);
+                    nodeInstance.Outputs = [];
                     return evaluated.Error!;
                 }
 
@@ -2881,6 +2893,25 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
     /// <param name="parentInstanceId">父实例 ID</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Parent instance '{ParentInstanceId}' stayed locked; its child workflow callback was saved and will be delivered by the bookmark poller.")]
     private static partial void LogChildCallbackSaved(ILogger logger, string parentInstanceId);
+
+    /// <summary>
+    /// 父实例取消或终止时没能一并结束子实例
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="instanceId">读不出子实例的父实例 ID，或没能结束的子实例 ID</param>
+    /// <param name="errorCode">失败的错误码</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cascading the end of a parent workflow stopped at instance '{InstanceId}' with '{ErrorCode}'; child instances may still be running.")]
+    private static partial void LogCascadeFailed(ILogger logger, string instanceId, string errorCode);
+
+    /// <summary>
+    /// 书签指向的节点或节点实例不存在
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="bookmarkId">书签 ID</param>
+    /// <param name="kind">书签种类</param>
+    /// <param name="instanceId">实例 ID</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bookmark '{BookmarkId}' of kind '{Kind}' points to a node that instance '{InstanceId}' does not have; it was left in place.")]
+    private static partial void LogBookmarkOrphaned(ILogger logger, string bookmarkId, string kind, string instanceId);
 
     /// <summary>
     /// 补偿失败

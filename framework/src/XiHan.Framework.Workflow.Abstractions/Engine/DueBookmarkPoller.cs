@@ -448,7 +448,7 @@ public sealed partial class DueBookmarkPoller : IDisposable
                 return Result.Success();
             }
 
-            // 实例不在运行中：过一段时间再来看
+            // 实例不在运行中，或书签指向的节点对不上：过一段时间再来看
             deferred.DueAt = _clock.GetUtcNow() + _options.NotResumableBackoff;
             return await store.SaveAsync(bookmark.TenantId, [deferred], cancellationToken).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
