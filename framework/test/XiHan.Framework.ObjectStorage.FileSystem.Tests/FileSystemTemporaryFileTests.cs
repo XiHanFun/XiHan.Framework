@@ -2,10 +2,12 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Text;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using XiHan.Framework.ObjectStorage.Abstractions.Blobs;
 using XiHan.Framework.ObjectStorage.Abstractions.Keys;
 using XiHan.Framework.ObjectStorage.Abstractions.Listing;
+using XiHan.Framework.Testing;
 
 namespace XiHan.Framework.ObjectStorage.FileSystem.Tests;
 
@@ -13,7 +15,7 @@ namespace XiHan.Framework.ObjectStorage.FileSystem.Tests;
 /// 临时文件与对象的文件名互不混淆（ADR-0212）
 /// </summary>
 /// <remarks>
-/// 临时文件的名字片段是键的编码不会产出的字符，判定只看文件名：键里、目录里、根路径里出现同样的文字都不算临时文件
+/// 临时文件的名字片段是键的编码不会产出的字符，判定只看文件名：键里、目录里、根路径里出现同样的文字都不算临时文件。启动时删不掉的临时文件不挡住启动
 /// </remarks>
 public sealed class FileSystemTemporaryFileTests : IDisposable
 {
@@ -110,11 +112,61 @@ public sealed class FileSystemTemporaryFileTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("data", "a" + FileSystemBlobStore.TemporaryMarker)]
+    [InlineData("data", "a.xihan-tmp-")]
+    [InlineData("meta", "a.json" + FileSystemBlobStore.TemporaryMarker)]
+    [InlineData("meta", "a.json.xihan-tmp-")]
+    public async Task Initialize_SkipsTheTemporaryFileItCannotRemove(string directory, string prefix)
+    {
+        FilePermissions.SkipWhenNotEnforced();
+        var container = new ContainerName("ctr");
+        var first = await CreateAsync(_root.Path);
+        Assert.True((await first.PutAsync(container, new BlobKey("x/object"), Bytes("12345"), BlobPutOptions.Default, CancellationToken.None)).IsSuccess);
+
+        // 一个删不掉，另外两个在别的目录里、能删
+        var stuck = Path.Combine(_root.Path, "ctr", directory, "x", prefix + Guid.NewGuid().ToString("N"));
+        await File.WriteAllBytesAsync(stuck, new byte[100]);
+        List<string> removable =
+        [
+            Path.Combine(_root.Path, "ctr", "data", "y", "z" + FileSystemBlobStore.TemporaryMarker + Guid.NewGuid().ToString("N")),
+            Path.Combine(_root.Path, "ctr", "meta", "y", "z.json" + FileSystemBlobStore.TemporaryMarker + Guid.NewGuid().ToString("N")),
+        ];
+        foreach (var file in removable)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await File.WriteAllBytesAsync(file, new byte[100]);
+        }
+
+        using (FilePermissions.Undeletable(Path.GetDirectoryName(stuck)!, "a*"))
+        {
+            var logs = new LogCapture();
+            var second = await CreateAsync(_root.Path, logs);
+
+            // 启动照常：删不掉的留着、记一条警告，其余的照样清掉
+            Assert.True(File.Exists(stuck));
+            Assert.All(removable, static file => Assert.False(File.Exists(file)));
+            var warning = Assert.Single(logs.Entries, static entry => entry.Level == LogLevel.Warning);
+            Assert.Contains(Path.GetFileName(stuck), warning.Message, StringComparison.Ordinal);
+            Assert.NotNull(warning.Exception);
+            // 留下的不是对象：不计入用量，也列不出来
+            Assert.Equal(5, second.UsedBytes);
+            Assert.Equal(["x/object"], await KeysAsync(second, container));
+        }
+
+        // 能删了：下次启动清掉
+        await CreateAsync(_root.Path);
+        Assert.False(File.Exists(stuck));
+    }
+
     /// <summary>
     /// 在给定根目录上建出并初始化存储
     /// </summary>
-    private static async Task<FileSystemBlobStore> CreateAsync(string root)
-        => await FileSystemBlobStore.CreateAsync(new FileSystemObjectStorageOptions { RootPath = root }, TimeProvider.System, NullLoggerFactory.Instance, CancellationToken.None);
+    /// <param name="root">根目录</param>
+    /// <param name="logs">日志；为 <see langword="null"/> 时不记</param>
+    /// <returns>初始化好的存储</returns>
+    private static async Task<FileSystemBlobStore> CreateAsync(string root, LogCapture? logs = null)
+        => await FileSystemBlobStore.CreateAsync(new FileSystemObjectStorageOptions { RootPath = root }, TimeProvider.System, logs ?? (ILoggerFactory)NullLoggerFactory.Instance, CancellationToken.None);
 
     /// <summary>
     /// 列出容器里的全部键

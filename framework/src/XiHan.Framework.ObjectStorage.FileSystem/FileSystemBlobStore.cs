@@ -47,7 +47,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// 旧版临时文件的名字片段
     /// </summary>
     /// <remarks>
-    /// ADR-0212 之前的写法，后面跟 32 位十六进制。只用于启动时清掉旧版崩溃留下的临时文件
+    /// ADR-0212 之前的写法，后面跟 32 位十六进制。启动时据此清掉旧版崩溃留下的临时文件，列举时跳过没清掉的
     /// </remarks>
     private const string LegacyTemporaryMarker = ".xihan-tmp-";
 
@@ -151,7 +151,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// 创建并初始化
     /// </summary>
     /// <remarks>
-    /// 建根目录、扫描已用量并清掉过期的分片上传后才交出：没有扫描过的存储配额从零算起，会放过超额的写入，所以不提供不初始化的公开构造（ADR-0163）。目录无权限或磁盘错误照常抛出
+    /// 建根目录、扫描已用量并清掉过期的分片上传后才交出：没有扫描过的存储配额从零算起，会放过超额的写入，所以不提供不初始化的公开构造（ADR-0163）。目录无权限或磁盘错误照常抛出；上次崩溃留下的临时文件删不掉时只记警告
     /// </remarks>
     /// <param name="options">存储选项：根目录、配额与分片上传的保留期</param>
     /// <param name="clock">时钟</param>
@@ -200,7 +200,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// 建根目录并扫描已用量，清掉过期（早于 <see cref="FileSystemObjectStorageOptions.MultipartExpiry"/>）的分片上传
     /// </summary>
     /// <remarks>
-    /// 可重复调用，每次重新扫描。已用量含对象内容与未完成上传暂存的分片，并数出未完成的上传（ADR-0184）。内容、元数据与上传目录里上次崩溃留下的临时文件一并清掉（ADR-0212、ADR-0240）。清不掉或列不出的上传目录记一条警告后跳过，不影响启动
+    /// 可重复调用，每次重新扫描。已用量含对象内容与未完成上传暂存的分片，并数出未完成的上传（ADR-0184）。内容、元数据与上传目录里上次崩溃留下的临时文件一并清掉（ADR-0212、ADR-0240）。清不掉的临时文件、清不掉或列不出的上传目录各记一条警告后跳过，不影响启动；留下的临时文件仍占磁盘，但不计入已用量
     /// </remarks>
     /// <param name="cancellationToken">取消令牌</param>
     internal Task InitializeAsync(CancellationToken cancellationToken)
@@ -217,7 +217,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             total += staged;
             uploads += open;
             // 在判断内容目录之前清：元数据目录的清理不取决于内容目录在不在
-            RemoveTemporaryMetadata(Path.Combine(container, MetaDirectory), cancellationToken);
+            var meta = Path.Combine(container, MetaDirectory);
+            RemoveTemporaryMetadata(meta, cancellationToken);
             var data = Path.Combine(container, DataDirectory);
             // 这个容器还没写过对象（可能只有未完成的上传）：没有内容要数
             if (!Directory.Exists(data))
@@ -229,10 +230,10 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             foreach (var file in Directory.EnumerateFiles(data, "*", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // 上次崩溃留下的临时文件不算用量，顺手清掉。旧版的临时文件名与键的编码会重合，没有元数据文件的才是临时文件
-                if (IsTemporary(file) || (IsLegacyTemporary(file) && !File.Exists(Path.Combine(container, MetaDirectory, Path.GetRelativePath(data, file) + MetaSuffix))))
+                // 上次崩溃留下的临时文件不是对象：清掉它，删不掉的也不计入用量
+                if (IsLeftover(data, meta, file))
                 {
-                    File.Delete(file);
+                    RemoveTemporary(file);
                     continue;
                 }
 
@@ -259,7 +260,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// </remarks>
     /// <param name="meta">一个容器的元数据目录</param>
     /// <param name="cancellationToken">取消令牌</param>
-    private static void RemoveTemporaryMetadata(string meta, CancellationToken cancellationToken)
+    private void RemoveTemporaryMetadata(string meta, CancellationToken cancellationToken)
     {
         // 还没有元数据目录：没有要清的
         if (!Directory.Exists(meta))
@@ -273,8 +274,25 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             // 名字是临时文件的样子就删，正式的元数据文件不会命中
             if (IsTemporary(file) || IsLegacyTemporary(file))
             {
-                File.Delete(file);
+                RemoveTemporary(file);
             }
+        }
+    }
+
+    /// <summary>
+    /// 删掉一个上次崩溃留下的临时文件，删不掉就记一条警告
+    /// </summary>
+    /// <param name="file">临时文件的完整路径</param>
+    private void RemoveTemporary(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // 被占用或没有权限：留在原处等下次启动再删，不让它挡住整个存储启动
+            LogTemporaryNotRemoved(_logger, Path.GetRelativePath(_options.RootPath, file), exception);
         }
     }
 
@@ -530,6 +548,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         try
         {
             var data = Path.Combine(_options.RootPath, container.Value, DataDirectory);
+            var meta = Path.Combine(_options.RootPath, container.Value, MetaDirectory);
             // 这个容器还没写过对象：空页，不是错误
             if (!Directory.Exists(data))
             {
@@ -542,8 +561,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             foreach (var file in Directory.EnumerateFiles(data, "*", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // 正在写入或崩溃留下的临时文件不是对象
-                if (IsTemporary(file))
+                // 正在写入或崩溃留下的临时文件不是对象，启动时没删掉的旧版临时文件也不是
+                if (IsLeftover(data, meta, file))
                 {
                     continue;
                 }
@@ -879,6 +898,19 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <param name="path">文件路径</param>
     /// <returns>文件名带临时文件片段为真</returns>
     internal static bool IsTemporary(string path) => Path.GetFileName(path).Contains(TemporaryMarker, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 内容目录里的一个文件是不是临时文件
+    /// </summary>
+    /// <remarks>
+    /// 旧版的临时文件名与键的编码会重合，没有元数据文件的才是临时文件（ADR-0212）
+    /// </remarks>
+    /// <param name="data">容器的内容目录</param>
+    /// <param name="meta">容器的元数据目录</param>
+    /// <param name="file">内容目录里的文件路径</param>
+    /// <returns>是新版或旧版的临时文件为真，是对象的内容为假</returns>
+    private static bool IsLeftover(string data, string meta, string file)
+        => IsTemporary(file) || (IsLegacyTemporary(file) && !File.Exists(Path.Combine(meta, Path.GetRelativePath(data, file) + MetaSuffix)));
 
     /// <summary>
     /// 文件名是不是旧版临时文件的样子
@@ -1355,6 +1387,15 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "A file system operation of the blob store failed.")]
     private static partial void LogIoFailed(ILogger logger, Exception exception);
+
+    /// <summary>
+    /// 启动时删不掉上次崩溃留下的临时文件
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="file">相对存储根目录的路径</param>
+    /// <param name="exception">删除时的异常</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The temporary file '{File}' left by an interrupted write could not be removed; it stays on disk without counting towards the quota until a later startup removes it.")]
+    private static partial void LogTemporaryNotRemoved(ILogger logger, string file, Exception exception);
 
     /// <summary>
     /// 分片上传已经完成或过期，目录却没删干净

@@ -1,9 +1,6 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -43,12 +40,11 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     [Fact]
     public async Task UnreadableManifest_IsUnavailable_OnEveryCall()
     {
-        // 特权进程不受文件权限约束，造不出读不了的文件
-        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess, "A privileged process can read every file.");
+        FilePermissions.SkipWhenNotEnforced();
         var store = Store(NullLoggerFactory.Instance);
         var upload = (await store.StartAsync(_container, new BlobKey("a"), BlobPutOptions.Default, CancellationToken.None)).ValueOrThrow();
         var part = (await store.UploadPartAsync(upload, 1, new MemoryStream(new byte[16]), CancellationToken.None)).ValueOrThrow();
-        using (Unreadable(Path.Combine(_root.Path, "uploads", "uploads", upload.UploadId, "manifest.json")))
+        using (FilePermissions.Unreadable(Path.Combine(_root.Path, "uploads", "uploads", upload.UploadId, "manifest.json")))
         {
             Assert.Equal(ObjectStorageErrors.StoreUnavailable, (await store.UploadPartAsync(upload, 2, new MemoryStream(new byte[16]), CancellationToken.None)).Error?.Code);
             Assert.Equal(ObjectStorageErrors.StoreUnavailable, (await store.ListPartsAsync(upload, CancellationToken.None)).Error?.Code);
@@ -107,11 +103,11 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     [InlineData("*~xihan-tmp-*")]
     public async Task PeriodicCleanup_SkipsTheUploadItCannotRemove(string held)
     {
-        SkipWhenPermissionsDoNotApply();
+        FilePermissions.SkipWhenNotEnforced();
         var logs = new LogCapture();
         var store = Store(logs);
         var stuck = await ExpiredUploadsAsync(store);
-        using (Undeletable(stuck, held))
+        using (FilePermissions.Undeletable(stuck, held))
         {
             // 到了清理周期：删不掉的那个只记警告，其余的照样清掉，这次发起不受影响
             var started = (await store.StartAsync(_container, new BlobKey("new"), BlobPutOptions.Default, CancellationToken.None)).ValueOrThrow();
@@ -135,9 +131,9 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     [InlineData("*~xihan-tmp-*")]
     public async Task Startup_SkipsTheExpiredUploadItCannotRemove(string held)
     {
-        SkipWhenPermissionsDoNotApply();
+        FilePermissions.SkipWhenNotEnforced();
         var stuck = await ExpiredUploadsAsync(Store(NullLoggerFactory.Instance));
-        using (Undeletable(stuck, held))
+        using (FilePermissions.Undeletable(stuck, held))
         {
             var logs = new LogCapture();
             var store = Store(logs);
@@ -154,11 +150,11 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     [Fact]
     public async Task PeriodicCleanup_SkipsTheUploadWhoseManifestCannotBeRead()
     {
-        SkipWhenPermissionsDoNotApply();
+        FilePermissions.SkipWhenNotEnforced();
         var logs = new LogCapture();
         var store = Store(logs);
         var stuck = await ExpiredUploadsAsync(store);
-        using (Unreadable(Path.Combine(stuck, "manifest.json")))
+        using (FilePermissions.Unreadable(Path.Combine(stuck, "manifest.json")))
         {
             // 说不清它过没过期：留着，其余的照样清掉
             var started = (await store.StartAsync(_container, new BlobKey("new"), BlobPutOptions.Default, CancellationToken.None)).ValueOrThrow();
@@ -171,11 +167,11 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     [Fact]
     public async Task PeriodicCleanup_SkipsTheContainerItCannotList()
     {
-        SkipWhenPermissionsDoNotApply();
+        FilePermissions.SkipWhenNotEnforced();
         var logs = new LogCapture();
         var store = Store(logs);
         await ExpiredUploadsAsync(store);
-        using (Unreadable(Path.Combine(_root.Path, "uploads", "uploads")))
+        using (FilePermissions.Unreadable(Path.Combine(_root.Path, "uploads", "uploads")))
         {
             // 列不出别的容器的上传，不影响在这个容器里发起
             Assert.True((await store.StartAsync(new ContainerName("other"), new BlobKey("new"), BlobPutOptions.Default, CancellationToken.None)).IsSuccess);
@@ -188,11 +184,11 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     [Fact]
     public async Task Startup_SkipsTheUploadItCannotList()
     {
-        SkipWhenPermissionsDoNotApply();
+        FilePermissions.SkipWhenNotEnforced();
         var first = Store(NullLoggerFactory.Instance);
         var stuck = await ExpiredUploadsAsync(first);
         Assert.True((await first.PutAsync(_container, new BlobKey("object"), new MemoryStream(new byte[5]), BlobPutOptions.Default, CancellationToken.None)).IsSuccess);
-        using (Unreadable(stuck))
+        using (FilePermissions.Unreadable(stuck))
         {
             var logs = new LogCapture();
             var store = Store(logs);
@@ -236,12 +232,6 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
         => new(new FileSystemObjectStorageOptions { RootPath = _root.Path, MultipartExpiry = TimeSpan.FromHours(24) }, _clock, logs);
 
     /// <summary>
-    /// 特权进程不受文件权限约束，造不出删不掉、读不了的文件：跳过
-    /// </summary>
-    private static void SkipWhenPermissionsDoNotApply()
-        => Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess, "A privileged process is not bound by file permissions.");
-
-    /// <summary>
     /// 发起三个上传，各传一片、留一个临时文件，再让它们全部过期
     /// </summary>
     /// <param name="store">存储</param>
@@ -265,92 +255,4 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     /// <returns>上传标识</returns>
     private IEnumerable<string> UploadIds()
         => Directory.GetDirectories(Path.Combine(_root.Path, "uploads", "uploads")).Select(static directory => Path.GetFileName(directory)).Order(StringComparer.Ordinal);
-
-    /// <summary>
-    /// 让一个上传目录删不掉
-    /// </summary>
-    /// <param name="directory">上传目录</param>
-    /// <param name="held">Windows 上被别的程序占用的文件；其他平台上占用不妨碍删除，改为去掉目录的写权限</param>
-    /// <returns>释放时恢复成能删</returns>
-    private static IDisposable Undeletable(string directory, string held)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return new FileStream(Assert.Single(Directory.GetFiles(directory, held)), FileMode.Open, FileAccess.Read, FileShare.Read);
-        }
-
-        var mode = File.GetUnixFileMode(directory);
-        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        return new Restore(() =>
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(directory, mode);
-            }
-        });
-    }
-
-    /// <summary>
-    /// 让当前用户读不了一个文件，或列不出一个目录
-    /// </summary>
-    /// <param name="path">文件或目录的路径</param>
-    /// <returns>释放时恢复原来的权限</returns>
-    private static Restore Unreadable(string path)
-    {
-        // Windows 上加一条拒绝读取的规则，其他平台去掉全部权限位
-        if (OperatingSystem.IsWindows())
-        {
-            DenyRead(path, true);
-            return new Restore(() =>
-            {
-                if (OperatingSystem.IsWindows())
-                {
-                    DenyRead(path, false);
-                }
-            });
-        }
-
-        var mode = File.GetUnixFileMode(path);
-        File.SetUnixFileMode(path, UnixFileMode.None);
-        return new Restore(() =>
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(path, mode);
-            }
-        });
-    }
-
-    /// <summary>
-    /// 加上或去掉拒绝当前用户读取的规则
-    /// </summary>
-    /// <param name="path">文件或目录的路径；对目录来说读取就是列出内容</param>
-    /// <param name="deny">加上为真，去掉为假</param>
-    [SupportedOSPlatform("windows")]
-    private static void DenyRead(string path, bool deny)
-    {
-        var file = new FileInfo(path);
-        var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ReadData, AccessControlType.Deny);
-        var security = file.GetAccessControl();
-        if (deny)
-        {
-            security.AddAccessRule(rule);
-        }
-        else
-        {
-            security.RemoveAccessRule(rule);
-        }
-
-        file.SetAccessControl(security);
-    }
-
-    /// <summary>
-    /// 释放时执行一个动作
-    /// </summary>
-    /// <param name="action">要执行的动作</param>
-    private sealed class Restore(Action action) : IDisposable
-    {
-        /// <inheritdoc />
-        public void Dispose() => action();
-    }
 }
