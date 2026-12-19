@@ -442,7 +442,7 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
     /// 清掉一个容器里发起时间早于 <see cref="FileSystemObjectStorageOptions.MultipartExpiry"/> 的上传
     /// </summary>
     /// <remarks>
-    /// 清单损坏或缺失的按目录修改时间判断；暂存的分片从用量里扣掉，有清单的让出名额
+    /// 清单损坏或缺失的按目录修改时间判断；暂存的分片从用量里扣掉，有清单的让出名额。清不掉的目录（被占用、没有权限）记一条警告后跳过，留给以后的清理
     /// </remarks>
     /// <param name="containerPath">容器目录的完整路径</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -459,17 +459,22 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
         foreach (var directory in Directory.EnumerateDirectories(uploads))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // 早于保留期的不会再有人来完成，连同暂存的分片一起清掉
-            if (IsExpired(StartedAt(directory)))
+            try
             {
-                try
+                // 早于保留期的不会再有人来完成，连同暂存的分片一起清掉
+                if (IsExpired(StartedAt(directory)))
                 {
                     RemoveUpload(directory);
                 }
-                catch (DirectoryNotFoundException)
-                {
-                    // 别的调用先删掉了
-                }
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // 别的调用先删掉了
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // 读不了清单或删不掉：跳过这一个接着清其余的，不让清理带着发起或启动一起失败
+                store.ReportUploadNotCleaned(directory, exception);
             }
         }
     }
@@ -478,12 +483,12 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
     /// 数一个容器里未完成上传暂存的分片字节与上传数
     /// </summary>
     /// <remarks>
-    /// 启动扫描用；顺手删掉上次崩溃留下的临时分片文件
+    /// 启动扫描用；顺手删掉上次崩溃留下的临时分片文件。列不出内容的上传目录记一条警告，它的分片不计入用量
     /// </remarks>
     /// <param name="containerPath">容器目录的完整路径</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>暂存分片的总字节数与未完成的上传数</returns>
-    public static (long StagedBytes, int OpenUploads) Scan(string containerPath, CancellationToken cancellationToken)
+    public (long StagedBytes, int OpenUploads) Scan(string containerPath, CancellationToken cancellationToken)
     {
         var uploads = Path.Combine(containerPath, UploadsDirectory);
         // 这个容器没有发起过分片上传
@@ -503,24 +508,53 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
                 open++;
             }
 
-            // 分片计入用量，临时文件顺手删掉
-            foreach (var file in Directory.EnumerateFiles(directory))
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                // 上传目录里的文件名都由本实现起，旧版与新版的临时文件都可以直接删
-                if (FileSystemBlobStore.IsTemporary(file) || FileSystemBlobStore.IsLegacyTemporary(file))
-                {
-                    File.Delete(file);
-                }
-                else if (file.EndsWith(PartSuffix, StringComparison.Ordinal))
-                {
-                    // 正式的分片：占着盘，计入用量；清单文件不计
-                    staged += new FileInfo(file).Length;
-                }
+                staged += ScanParts(directory, cancellationToken);
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                // 没有权限列出这一个目录：不让它挡住整个存储启动，警告里说明它没有计入用量
+                store.ReportUploadNotCounted(directory, exception);
             }
         }
 
         return (staged, open);
+    }
+
+    /// <summary>
+    /// 数一个上传目录里分片的字节，顺手删掉临时文件
+    /// </summary>
+    /// <param name="directory">上传目录的完整路径</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>分片的总字节数</returns>
+    private static long ScanParts(string directory, CancellationToken cancellationToken)
+    {
+        long staged = 0;
+        // 分片计入用量，临时文件顺手删掉
+        foreach (var file in Directory.EnumerateFiles(directory))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // 上传目录里的文件名都由本实现起，旧版与新版的临时文件都可以直接删
+            if (FileSystemBlobStore.IsTemporary(file) || FileSystemBlobStore.IsLegacyTemporary(file))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // 删不掉的留在原处：临时文件不计用量，过期清理会连同目录再删，仍删不掉时由它记警告
+                }
+            }
+            else if (file.EndsWith(PartSuffix, StringComparison.Ordinal))
+            {
+                // 正式的分片：占着盘，计入用量；清单文件不计
+                staged += new FileInfo(file).Length;
+            }
+        }
+
+        return staged;
     }
 
     /// <summary>
@@ -540,7 +574,7 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
     /// 到了清理周期就清掉全部容器里过期的上传
     /// </summary>
     /// <remarks>
-    /// 周期取 <see cref="FileSystemObjectStorageOptions.MultipartExpiry"/> 与一小时中较短的；并发发起时只有一个调用去清理
+    /// 周期取 <see cref="FileSystemObjectStorageOptions.MultipartExpiry"/> 与一小时中较短的；并发发起时只有一个调用去清理。列不出上传的容器记一条警告后跳过
     /// </remarks>
     /// <param name="cancellationToken">取消令牌</param>
     private void SweepIfDue(CancellationToken cancellationToken)
@@ -566,7 +600,15 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
 
         foreach (var container in Directory.EnumerateDirectories(options.RootPath))
         {
-            RemoveExpired(container, cancellationToken);
+            try
+            {
+                RemoveExpired(container, cancellationToken);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // 列不出这个容器的上传：接着清别的容器，触发清理的那次发起照常进行
+                store.ReportUploadNotCleaned(Path.Combine(container, UploadsDirectory), exception);
+            }
         }
     }
 

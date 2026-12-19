@@ -200,7 +200,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// 建根目录并扫描已用量，清掉过期（早于 <see cref="FileSystemObjectStorageOptions.MultipartExpiry"/>）的分片上传
     /// </summary>
     /// <remarks>
-    /// 可重复调用，每次重新扫描。已用量含对象内容与未完成上传暂存的分片，并数出未完成的上传（ADR-0184）。内容、元数据与上传目录里上次崩溃留下的临时文件一并清掉（ADR-0212、ADR-0240）
+    /// 可重复调用，每次重新扫描。已用量含对象内容与未完成上传暂存的分片，并数出未完成的上传（ADR-0184）。内容、元数据与上传目录里上次崩溃留下的临时文件一并清掉（ADR-0212、ADR-0240）。清不掉或列不出的上传目录记一条警告后跳过，不影响启动
     /// </remarks>
     /// <param name="cancellationToken">取消令牌</param>
     internal Task InitializeAsync(CancellationToken cancellationToken)
@@ -213,7 +213,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         foreach (var container in Directory.EnumerateDirectories(_options.RootPath))
         {
             _multipart.RemoveExpired(container, cancellationToken);
-            var (staged, open) = FileSystemMultipartUploads.Scan(container, cancellationToken);
+            var (staged, open) = _multipart.Scan(container, cancellationToken);
             total += staged;
             uploads += open;
             // 在判断内容目录之前清：元数据目录的清理不取决于内容目录在不在
@@ -1333,6 +1333,22 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         => LogStagedPartsLeft(_logger, upload.UploadId, exception);
 
     /// <summary>
+    /// 记下过期清理跳过的上传目录
+    /// </summary>
+    /// <param name="directory">清不掉的上传目录；整个容器的上传都列不出时为它们的上级目录</param>
+    /// <param name="exception">读清单、列目录或删除时的异常</param>
+    internal void ReportUploadNotCleaned(string directory, Exception exception)
+        => LogUploadNotCleaned(_logger, Path.GetRelativePath(_options.RootPath, directory), exception);
+
+    /// <summary>
+    /// 记下启动扫描时列不出内容、没有计入用量的上传目录
+    /// </summary>
+    /// <param name="directory">上传目录的完整路径</param>
+    /// <param name="exception">列目录时的异常</param>
+    internal void ReportUploadNotCounted(string directory, Exception exception)
+        => LogUploadNotCounted(_logger, Path.GetRelativePath(_options.RootPath, directory), exception);
+
+    /// <summary>
     /// IO 失败
     /// </summary>
     /// <param name="logger">日志</param>
@@ -1348,6 +1364,24 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <param name="exception">删除时的异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The staged parts of the finished or expired upload '{Upload}' could not be removed; the periodic cleanup retries.")]
     private static partial void LogStagedPartsLeft(ILogger logger, string upload, Exception exception);
+
+    /// <summary>
+    /// 过期清理跳过了一个清不掉的上传目录
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="directory">相对存储根目录的路径</param>
+    /// <param name="exception">读清单、列目录或删除时的异常</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The cleanup of expired multipart uploads skipped '{Directory}' because it could not be read or removed; a later cleanup retries.")]
+    private static partial void LogUploadNotCleaned(ILogger logger, string directory, Exception exception);
+
+    /// <summary>
+    /// 启动扫描列不出一个上传目录的内容
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="directory">相对存储根目录的路径</param>
+    /// <param name="exception">列目录时的异常</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The multipart upload directory '{Directory}' could not be listed; its staged parts are not counted towards the quota.")]
+    private static partial void LogUploadNotCounted(ILogger logger, string directory, Exception exception);
 
     /// <summary>
     /// 元数据文件已损坏

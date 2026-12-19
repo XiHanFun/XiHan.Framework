@@ -137,7 +137,7 @@ Console.WriteLine($"{put.ValueOrThrow().ETag}, used {store.UsedBytes} bytes");
 - 每次上传一个目录 `uploads/<上传标识>/`，`manifest.json` 记完成后对象的键与写入选项，分片文件名带编号与内容的 SHA-256（`00001.<etag>.part`），同一编号重传先落新文件再删旧的，ETag 与内容永远对得上。
 - 完成时按清单拼接成同目录临时文件再原子替换，计入配额后删掉上传目录。
 - 暂存的分片边写边预留、计入总配额；未完成的上传最多 `MaxMultipartUploads` 个，达到上限时发起新上传返回 `OBJECTSTORAGE_UNAVAILABLE_002`，完成、放弃或过期后让出名额。
-- 发起时刻早于 `MultipartExpiryHours` 的上传即过期：再传分片与完成都返回 `OBJECTSTORAGE_NOTFOUND_002`，碰到即清掉，暂存的分片立即释放。启动扫描时清掉全部过期上传；运行期间发起新上传时，到了清理周期（`MultipartExpiry` 与 1 小时中较短的）也清理一次。
+- 发起时刻早于 `MultipartExpiryHours` 的上传即过期：再传分片与完成都返回 `OBJECTSTORAGE_NOTFOUND_002`，碰到即清掉，暂存的分片立即释放。启动扫描时清掉全部过期上传；运行期间发起新上传时，到了清理周期（`MultipartExpiry` 与 1 小时中较短的）也清理一次。清不掉的目录（被占用、没有权限）记一条警告后跳过，留给以后的清理，不影响启动与发起。
 - 上传标识只认本实现发出的 32 位小写十六进制。
 
 ### 健康与命名实例
