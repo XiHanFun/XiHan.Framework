@@ -129,14 +129,14 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
     /// 把逐项结果写进键值表
     /// </summary>
     /// <remarks>
-    /// 调用方已核对条数。首次时失败项按 <see cref="SecretsConfigurationOptions.Optional"/> 决定跳过或抛出；重读时失败项保留旧值
+    /// 调用方已核对条数。加载时失败项按 <see cref="SecretsConfigurationOptions.Optional"/> 决定跳过或抛出；跳过的项与重读时失败的项一样保留旧值，首次加载时它没有旧值，就是空的
     /// </remarks>
     /// <param name="lookups">与映射的密钥名一一对应的结果</param>
-    /// <param name="initial">是否为首次读取；重读时为假</param>
+    /// <param name="initial">由 <see cref="Load"/> 调用为真，含应用要求重新加载；周期重读时为假</param>
     private void Apply(IReadOnlyList<Result<SecretValue>> lookups, bool initial)
     {
-        // 首次从空表开始；重读从现有键值开始，没读到的项自然保留旧值
-        var data = initial ? new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) : Snapshot();
+        // 从现有键值开始，没读到的项自然保留旧值；首次加载时现有的就是空表
+        var data = Snapshot();
         List<string>? failed = null;
         string? firstCode = null;
         // 逐项处理：读到的写入新值，没读到的先报告
@@ -151,7 +151,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
 
             var error = lookups[i].Error!;
             Report(error);
-            // 首次读取且不是可选的：先记下来，看完全部再一起报错
+            // 加载时不是可选的：先记下来，看完全部再一起报错
             if (initial && !_options.Optional)
             {
                 (failed ??= []).Add(_keys[i]);

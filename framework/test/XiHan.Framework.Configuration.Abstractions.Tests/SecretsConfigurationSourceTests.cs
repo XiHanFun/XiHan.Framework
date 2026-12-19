@@ -121,6 +121,36 @@ public sealed class SecretsConfigurationSourceTests
     }
 
     [Fact]
+    public void ReloadingTheRoot_KeepsTheOldValueOfASecretThatCannotBeReadThisTime()
+    {
+        var store = new InMemorySecretStore();
+        store.Put(new SecretName("orders/db"), "pw1");
+        store.Put(new SecretName("orders/api"), "key1");
+        var errors = new List<Error>();
+        var root = new ConfigurationBuilder()
+            .AddXiHanSecrets(store, new SecretsConfigurationOptions(new Dictionary<string, SecretName>
+            {
+                ["ConnectionStrings:Orders"] = new SecretName("orders/db"),
+                ["Api:Key"] = new SecretName("orders/api"),
+            })
+            {
+                Optional = true,
+                OnError = errors.Add,
+            })
+            .Build();
+        using var disposable = root as IDisposable;
+
+        // 应用自己要求重新加载：读到的换成新值，没读到的与周期重读一样保留旧值
+        store.Put(new SecretName("orders/db"), "pw2");
+        store.Denied.Add("orders/api");
+        root.Reload();
+
+        Assert.Equal("pw2", root["ConnectionStrings:Orders"]);
+        Assert.Equal("key1", root["Api:Key"]);
+        Assert.Equal(ConfigurationErrors.SecretDenied, Assert.Single(errors).Code);
+    }
+
+    [Fact]
     public async Task Load_OptionalTimeout_StillStartsRefreshing()
     {
         var store = new InMemorySecretStore { Hang = true };
