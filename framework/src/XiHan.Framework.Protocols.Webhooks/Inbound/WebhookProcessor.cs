@@ -95,6 +95,30 @@ internal sealed partial class WebhookProcessor
     public AsyncServiceScope CreateScope() => _scopes.CreateAsyncScope();
 
     /// <summary>
+    /// 从当次的作用域解析接收方
+    /// </summary>
+    /// <remarks>
+    /// 构造时抛出的异常记 Error 日志，结果为 <see cref="KernelErrors.Unexpected"/>
+    /// </remarks>
+    /// <param name="services">当次的作用域</param>
+    /// <param name="registration">接收方的登记</param>
+    /// <param name="webhook">原始报文</param>
+    /// <returns>接收方；没有登记进容器或依赖建不出时为非预期错误</returns>
+    public Result<IWebhookReceiver> ResolveReceiver(IServiceProvider services, WebhookReceiverRegistration registration, InboundWebhook webhook)
+    {
+        try
+        {
+            return Result.Success(registration.Resolve(services));
+        }
+        catch (Exception exception)
+        {
+            // 装配错误或依赖暂时不可用：与验签、派发出错一样只影响这一份报文
+            LogReceiverFailed(_logger, exception, webhook.Kind, webhook.Id, "resolve");
+            return ReceiverFailed(webhook.Kind, "resolve");
+        }
+    }
+
+    /// <summary>
     /// 验签并回写结果
     /// </summary>
     /// <remarks>
@@ -334,7 +358,7 @@ internal sealed partial class WebhookProcessor
     /// 接收方抛出异常时的结果
     /// </summary>
     /// <param name="kind">报文类型</param>
-    /// <param name="stage">出错的阶段：<c>verify</c> 或 <c>dispatch</c></param>
+    /// <param name="stage">出错的阶段：<c>resolve</c>、<c>verify</c> 或 <c>dispatch</c></param>
     /// <returns>不带异常细节的非预期错误</returns>
     private static Error ReceiverFailed(string kind, string stage)
         => Error.Unexpected(KernelErrors.Unexpected, WebhooksMessages.ReceiverFailed, MessageArguments.Of(("kind", kind), ("stage", stage)));
@@ -346,7 +370,7 @@ internal sealed partial class WebhookProcessor
     /// <param name="exception">异常</param>
     /// <param name="kind">报文类型</param>
     /// <param name="id">报文标识</param>
-    /// <param name="stage">出错的阶段：<c>verify</c> 或 <c>dispatch</c></param>
+    /// <param name="stage">出错的阶段：<c>resolve</c>、<c>verify</c> 或 <c>dispatch</c></param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The webhook receiver of kind '{Kind}' threw during '{Stage}' for webhook '{Id}'.")]
     private static partial void LogReceiverFailed(ILogger logger, Exception exception, string kind, string id, string stage);
 

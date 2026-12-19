@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Protocols.Webhooks.Tests.Fixtures;
 
 namespace XiHan.Framework.Protocols.Webhooks.Tests;
@@ -85,6 +86,29 @@ public sealed class WebhookReplayTests
                 Assert.Equal(known, found.Id);
                 Assert.True(found.Outcome.IsSuccess);
             });
+    }
+
+    [Fact]
+    public async Task ReceiverThatCannotBeResolved_FailsOnlyItsOwnWebhook()
+    {
+        // 收到报文时还建得出接收方，重放时它的依赖已经坏了
+        var broken = false;
+        await using var host = await WebhookHost.StartAsync(services => services.AddScoped(_ => broken ? throw new InvalidOperationException("The receiver key is gone.") : new EchoReceiver()));
+        await host.PostAsync("echo", "text/plain", string.Empty);
+        var echo = host.Store.Last.Id;
+        await host.PostAsync("pay", "text/plain", "Q-18");
+        var pay = host.Store.Last.Id;
+        broken = true;
+
+        var replayed = await host.Replayer.ReplayAsync([echo, pay], TestContext.Current.CancellationToken);
+
+        // 修之前异常从整批里抛出，排在后面的报文不再重放，前面的结果也拿不到
+        var results = replayed.ValueOrThrow();
+        Assert.Equal([echo, pay], results.Select(static result => result.Id));
+        Assert.Equal(WebhooksMessages.ReceiverFailed, results[0].Outcome.Error!.MessageKey);
+        Assert.Equal("resolve", results[0].Outcome.Error!.Details!["stage"]);
+        Assert.DoesNotContain("key is gone", results[0].Outcome.Error!.Message, StringComparison.Ordinal);
+        Assert.True(results[1].Outcome.IsSuccess);
     }
 
     [Fact]

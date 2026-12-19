@@ -138,7 +138,13 @@ public sealed partial class WebhookReplayer
         }
 
         await using var scope = _processor.CreateScope();
-        var receiver = registration.Resolve(scope.ServiceProvider);
+        var resolved = _processor.ResolveReceiver(scope.ServiceProvider, registration, webhook);
+        // 建不出接收方只算这一份失败，同一批的其余报文照常重放
+        if (!resolved.TryGetValue(out var receiver))
+        {
+            return new WebhookReplayResult { Id = id, Outcome = resolved.ToResult() };
+        }
+
         // 重放同样先验签，时效仍以当初收到报文的时刻为准
         var verified = await _processor.VerifyAsync(scope.ServiceProvider, receiver, webhook, cancellationToken).ConfigureAwait(false);
         // 验签不过：不再派发，也不算一次处理
