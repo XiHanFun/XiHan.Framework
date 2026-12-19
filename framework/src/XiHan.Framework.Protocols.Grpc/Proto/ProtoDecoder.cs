@@ -154,11 +154,17 @@ public static class ProtoDecoder
         while (position < input.Length)
         {
             var tag = ReadVarint(input.Span, ref position);
+            // 标签只有 32 位，字段号因此最大 2^29-1：超出的截断后会冒充别的字段，按非法消息拒绝
+            if (tag > uint.MaxValue)
+            {
+                throw new ProtoException("A field tag exceeds 32 bits.");
+            }
+
             // 标签的低 3 位是线类型，其余是字段号
             var number = (int)(tag >> 3);
             var wireType = (int)(tag & 7);
             // 字段号从 1 开始，0 说明字节流不是合法消息
-            if (number <= 0)
+            if (number == 0)
             {
                 throw new ProtoException("A field number of zero is not valid.");
             }
