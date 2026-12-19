@@ -689,7 +689,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
     /// 保存一次更新或删除
     /// </summary>
     /// <remarks>
-    /// 并发令牌不匹配时把 <see cref="DbUpdateConcurrencyException"/> 转为 <see cref="PersistenceErrors.Concurrency"/> 结果。其余保存失败时核对 <paramref name="written"/> 是否撞上了唯一索引（更新把业务键改成别的行已有的值；软删除只在唯一索引的列里显式写了删除标记时撞上同一业务键已删除的行，部分唯一索引不约束已删除的行）：SaveChanges 已回到它自动建的保存点，在同一事务里查（见 <see cref="UniqueKeyConflicts"/>）；撞上就把这些实体移出跟踪（它们的改动没有写进去，之后的保存不再带上），返回唯一键重复并把工作单元标为失败，提交时返回同一错误；没撞上异常原样抛出
+    /// 并发令牌不匹配时把 <see cref="DbUpdateConcurrencyException"/> 转为 <see cref="PersistenceErrors.Concurrency"/> 结果，并把这些实体移出跟踪：留着的话重读拿到的还是旧值，之后的每次保存都会再撞一次；工作单元不标为失败，调用方可以重读再写。其余保存失败时核对 <paramref name="written"/> 是否撞上了唯一索引（更新把业务键改成别的行已有的值；软删除只在唯一索引的列里显式写了删除标记时撞上同一业务键已删除的行，部分唯一索引不约束已删除的行）：SaveChanges 已回到它自动建的保存点，在同一事务里查（见 <see cref="UniqueKeyConflicts"/>）；撞上就把这些实体移出跟踪（它们的改动没有写进去，之后的保存不再带上），返回唯一键重复并把工作单元标为失败，提交时返回同一错误；没撞上异常原样抛出
     /// </remarks>
     /// <param name="written">这次保存涉及的跟踪实例，用来核对撞上了哪个唯一索引</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -704,6 +704,8 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         catch (DbUpdateConcurrencyException exception)
         {
             // 保存影响的行数与预期不符：并发戳对不上或行已被删，按并发冲突返回
+            // SaveChanges 已回到保存点，这些改动都没有写进去；移出跟踪后重读才能看到对方写入的行
+            Detach(written);
             return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.ConcurrencyConflict, MessageArguments.Of(("entity", typeof(TEntity).Name), ("reason", exception.Message)));
         }
         catch (DbUpdateException exception) when (exception is not DbUpdateConcurrencyException)
@@ -716,15 +718,24 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
             }
 
             // 这些实体的改动没有写进去，移出跟踪，免得之后的保存又带上它们
-            foreach (var entity in written)
-            {
-                Context.Entry(entity).State = EntityState.Detached;
-            }
+            Detach(written);
 
             // 确认是唯一键重复：把工作单元标为失败，之后提交也返回这个错误
             var conflict = UniqueKeyConflict(index);
             _unitOfWork.Fail(conflict);
             return conflict;
+        }
+    }
+
+    /// <summary>
+    /// 把没有写进去的实体移出跟踪
+    /// </summary>
+    /// <param name="entities">这次保存涉及的跟踪实例</param>
+    private void Detach(IReadOnlyList<TEntity> entities)
+    {
+        foreach (var entity in entities)
+        {
+            Context.Entry(entity).State = EntityState.Detached;
         }
     }
 
@@ -747,10 +758,7 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
         catch (DbUpdateException exception) when (exception is not DbUpdateConcurrencyException)
         {
             // 第一步：这些实体没有写进去，先移出跟踪
-            foreach (var entity in added)
-            {
-                Context.Entry(entity).State = EntityState.Detached;
-            }
+            Detach(added);
 
             // 第二步：查这些标识在库里是否已经存在
             var ids = Distinct(added.Select(static e => e.Id));

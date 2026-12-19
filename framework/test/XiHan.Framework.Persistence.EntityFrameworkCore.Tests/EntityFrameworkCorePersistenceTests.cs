@@ -101,6 +101,50 @@ public sealed class EntityFrameworkCorePersistenceTests : IDisposable
         Assert.Equal("v2", current!.Name);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Update_AfterLosingARace_TheRereadSeesTheWinner_AndOtherWritesGoThrough(bool batch)
+    {
+        await using var host = await _database.StartHostAsync();
+        var id = Guid.CreateVersion7();
+        var other = Guid.CreateVersion7();
+        (await RunAsync(host, ctx => Repository(ctx).AddAsync(new ConformanceOrder { Id = id, Name = "v1" }, ctx.CancellationToken))).ThrowIfFailure();
+
+        var outcome = await RunAsync(host, async ctx =>
+        {
+            var repository = Repository(ctx);
+            var mine = (await repository.FindAsync(id, ctx.CancellationToken)).ValueOrThrow();
+            // 读出之后、写入之前，另一个调用改了同一行并提交
+            (await RunAsync(host, async rival =>
+            {
+                var loaded = (await Repository(rival).FindAsync(id, rival.CancellationToken)).ValueOrThrow();
+                loaded.Name = "rival";
+                return await Repository(rival).UpdateAsync(loaded, rival.CancellationToken);
+            })).ThrowIfFailure();
+            mine.Name = "mine";
+            Assert.Equal(PersistenceErrors.Concurrency, (await UpdateAsync(repository, mine)).Error?.Code);
+
+            // 没写进去的改动不会被后面的保存再带上
+            (await repository.AddAsync(new ConformanceOrder { Id = other, Name = "other" }, ctx.CancellationToken)).ThrowIfFailure();
+            // 重读拿到对方写入的行，再改就能写进去
+            var current = batch
+                ? Assert.Single(await repository.FindManyAsync([id], ctx.CancellationToken))
+                : (await repository.FindAsync(id, ctx.CancellationToken)).ValueOrThrow();
+            Assert.Equal("rival", current.Name);
+            current.Amount = 7;
+            return await UpdateAsync(repository, current);
+        });
+
+        Assert.Null(outcome.Error);
+        var stored = (await FindAsync(host, id)).ValueOrThrow();
+        Assert.Equal(("rival", 7), (stored.Name, stored.Amount));
+        Assert.True((await FindAsync(host, other)).HasValue);
+
+        async ValueTask<Result> UpdateAsync(IRepository<ConformanceOrder, Guid> repository, ConformanceOrder order)
+            => batch ? Assert.Single(await repository.UpdateRangeAsync([order], CancellationToken.None)) : await repository.UpdateAsync(order, CancellationToken.None);
+    }
+
     [Fact]
     public async Task Update_WithFreshDetachedEntity_CopiesValuesAndAuditBack()
     {
