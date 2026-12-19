@@ -281,6 +281,47 @@ public sealed class InMemoryDeliveryTests
     }
 
     [Fact]
+    public async Task Publish_ThatReportsSuccess_LosesNothing_WhileARetryTakesTheLastSlot()
+    {
+        const int Capacity = 64;
+        await using var host = await TestHost.StartAsync(static _ => { });
+        var subscriptions = Subscriptions(SubscriptionMode.Competing);
+        using var broker = new InMemoryMessageBroker(new InMemoryMessagingOptions { MaxQueuedMessages = Capacity }, new MessagingOptions { MaxAttempts = 1_000_000 }, subscriptions, host.App, NullLoggerFactory.Instance);
+        var seen = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        var retrying = "";
+        await broker.StartAsync(
+            [.. subscriptions.All],
+            (delivery, _) =>
+            {
+                seen[delivery.Envelope.Id] = true;
+                // 这一轮的重试消息一直失败：不断取出又放回，占着一个时有时无的空位
+                return ValueTask.FromResult(delivery.Envelope.Id == Volatile.Read(ref retrying) ? Result.Failure(Error.Literal("ORDERS_VALIDATION_001", "Rejected.")) : Result.Success());
+            },
+            CancellationToken.None);
+
+        for (var round = 0; round < 200; round++)
+        {
+            Volatile.Write(ref retrying, $"retry-{round}");
+            Assert.True((await broker.PublishAsync(Topic, Envelope($"retry-{round}"), CancellationToken.None)).IsSuccess);
+            // 正好一整个队列的量：只有重试消息被取出的那一瞬间才装得下，写到一半它又要放回来
+            MessageEnvelope[] envelopes = [.. Enumerable.Range(0, Capacity).Select(index => Envelope($"{round}-{index}"))];
+            var deadline = DateTimeOffset.UtcNow + _patience;
+            while (!(await broker.PublishManyAsync(Topic, envelopes, CancellationToken.None))[0].IsSuccess)
+            {
+                Assert.True(DateTimeOffset.UtcNow < deadline, "The batch never fitted into the queue.");
+            }
+
+            Volatile.Write(ref retrying, "");
+
+            // 报了成功就一条都不能少
+            SpinWait.SpinUntil(() => envelopes.All(envelope => seen.ContainsKey(envelope.Id)) && broker.QueuedCount(Topic) == 0, _patience);
+            Assert.Equal(Capacity, envelopes.Count(envelope => seen.ContainsKey(envelope.Id)));
+        }
+
+        await broker.StopAsync(CancellationToken.None).WaitAsync(_patience);
+    }
+
+    [Fact]
     public async Task ThrowingDispatch_IsRetried_AndTheExceptionIsLoggedUnderTheBrokersCategory()
     {
         await using var host = await TestHost.StartAsync(static _ => { });

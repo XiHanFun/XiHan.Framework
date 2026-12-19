@@ -363,7 +363,7 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
             {
                 // 停止打断了这次投递（还在等服务状态，或处理器被取消）：按原尝试号放回队列，不计为失败
                 // 只有停止信号会带来这个结论，循环到此结束
-                queue.Channel.Writer.TryWrite(delivery);
+                queue.TryRequeue(delivery);
                 return;
             }
 
@@ -377,7 +377,7 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
             // 未达上限则以下一次尝试号重新入队（队尾），只给这一种订阅方式
             if (outcome.Disposition == DeliveryDisposition.Retry)
             {
-                if (queue.Channel.Writer.TryWrite(new MessageDelivery
+                if (queue.TryRequeue(new MessageDelivery
                 {
                     Topic = delivery.Topic,
                     Envelope = delivery.Envelope,
@@ -470,9 +470,23 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
         /// 发布锁
         /// </summary>
         /// <remarks>
-        /// 批量发布在锁内完成容量判定与整批写入，单条发布同样在锁内写入，二者不会交错
+        /// 往通道写的都在锁内：批量发布、单条发布与重新入队。发布先按剩余容量判定再写，判定之后只有消费者取走、没有别人写入，写入就不会失败
         /// </remarks>
         public Lock PublishGate { get; } = new();
+
+        /// <summary>
+        /// 把取出来的投递放回队尾
+        /// </summary>
+        /// <param name="delivery">要放回的投递</param>
+        /// <returns>放回了为真；它腾出的位置已被发布占用、队列又满了为假</returns>
+        public bool TryRequeue(MessageDelivery delivery)
+        {
+            // 不取锁的话会插进发布的判定与写入之间，占掉它算好的空位：发布报了成功，最后一条却没写进去
+            lock (PublishGate)
+            {
+                return Channel.Writer.TryWrite(delivery);
+            }
+        }
 
         /// <summary>
         /// 死信，按进入顺序
