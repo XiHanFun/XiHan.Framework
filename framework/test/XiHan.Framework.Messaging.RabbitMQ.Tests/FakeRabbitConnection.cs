@@ -25,6 +25,11 @@ public class FakeRabbitConnection : DispatchProxy
     public Action<FakeRabbitChannel>? OnChannel { get; set; }
 
     /// <summary>
+    /// 是否已经释放
+    /// </summary>
+    public bool Disposed { get; private set; }
+
+    /// <summary>
     /// 创建一个打桩连接
     /// </summary>
     public static (IConnection Connection, FakeRabbitConnection Fake) Create()
@@ -57,6 +62,7 @@ public class FakeRabbitConnection : DispatchProxy
             case "get_CloseReason":
                 return null;
             case "DisposeAsync":
+                Disposed = true;
                 return ValueTask.CompletedTask;
             case "Dispose":
                 return null;

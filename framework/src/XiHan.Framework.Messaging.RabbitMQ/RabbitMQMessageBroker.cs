@@ -102,6 +102,14 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     private readonly SemaphoreSlim _publishGate = new(1, 1);
 
     /// <summary>
+    /// 串行化建立连接的信号量
+    /// </summary>
+    /// <remarks>
+    /// 并发的首次发布共用一条连接
+    /// </remarks>
+    private readonly SemaphoreSlim _connectGate = new(1, 1);
+
+    /// <summary>
     /// 已声明并绑定过的死信队列名
     /// </summary>
     /// <remarks>
@@ -271,30 +279,53 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// 建立连接与发布通道
     /// </summary>
     /// <remarks>
-    /// 发布通道开启发布确认并由客户端跟踪：每次发布在代理确认后才完成，拒绝或退回以 <see cref="PublishException"/> 抛出。随后声明交换机
+    /// 发布通道开启发布确认并由客户端跟踪：每次发布在代理确认后才完成，拒绝或退回以 <see cref="PublishException"/> 抛出。随后声明交换机。任何一步失败都关掉这条连接，下一次调用从头再建
     /// </remarks>
     /// <param name="cancellationToken">取消令牌</param>
     internal async Task ConnectAsync(CancellationToken cancellationToken)
     {
-        // 已经建立过连接：不重复建立
-        if (_connection is not null)
+        // 发布通道已经建好：不重复建立
+        if (_publishChannel is not null)
         {
             return;
         }
 
+        // 同一时刻只让一个调用去连接，其余的等它
+        await _connectGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        IConnection? connection = null;
         try
         {
-            _connection = await _connect(cancellationToken).ConfigureAwait(false);
+            // 双检：等锁期间别的调用可能已经连好了
+            if (_publishChannel is not null)
+            {
+                return;
+            }
+
+            connection = await _connect(cancellationToken).ConfigureAwait(false);
             // 不开确认时 BasicPublishAsync 写出即返回，代理没收下（磁盘告警、内部错误）或无法路由的消息也被当作已发布；
             // 开启并跟踪确认后，每条发布等到 basic.ack 才完成，basic.nack 与 mandatory 的 basic.return 都抛 PublishException
-            _publishChannel = await _connection.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), cancellationToken).ConfigureAwait(false);
+            var channel = await connection.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), cancellationToken).ConfigureAwait(false);
             // 发布方只声明交换机、不声明队列：没有订阅者的主题不会因为发布而多出一个没人消费、越堆越多的持久队列（ADR-0079）
-            await _publishChannel.ExchangeDeclareAsync(_options.Exchange, ExchangeType.Direct, durable: true, autoDelete: false, arguments: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await channel.ExchangeDeclareAsync(_options.Exchange, ExchangeType.Direct, durable: true, autoDelete: false, arguments: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            // 三步都成了才记下：半途失败时字段仍为空，下一次调用会重新连接
+            _connection = connection;
+            _publishChannel = channel;
+            connection = null;
         }
         catch (Exception exception) when (exception is RabbitMQClientException or IOException)
         {
             // 连不上、建不了通道或声明不了交换机，都转成代理不可用抛出
             throw Unavailable("Failed to connect to RabbitMQ", exception);
+        }
+        finally
+        {
+            // 还留在局部变量里的是半途失败的连接：关掉它，通道随连接关闭
+            if (connection is not null)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+
+            _connectGate.Release();
         }
     }
 
@@ -514,6 +545,7 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
         }
 
         _publishGate.Dispose();
+        _connectGate.Dispose();
     }
 
     /// <summary>
