@@ -231,6 +231,48 @@ public sealed class ResilienceMiddlewareTests
         await app.StopAsync(CancellationToken.None);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CircuitBreaker_CallAdmittedBeforeOpening_DoesNotDecideTheProbe(bool slowSucceeds)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var (provider, app, gate) = await StartAsync(clock, ("XiHan:Kernel:Resilience:FailureThreshold", "1"), ("XiHan:Kernel:Resilience:BreakSeconds", "10"));
+        await using var _ = provider;
+        var (slow, releaseSlow) = await EnterAsync(slowSucceeds);
+        gate.Behavior = FailUnavailable;
+        Assert.Equal("ECHOES_UNAVAILABLE_001", (await InvokeAsync(provider)).Error?.Code);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        var (probe, releaseProbe) = await EnterAsync(true);
+
+        // 打开之前放行的慢调用这时才结束：它说的是打开前的情况，不替试探下结论
+        releaseSlow();
+        Assert.Equal(slowSucceeds, (await slow).IsSuccess);
+        gate.Behavior = static (context, next) => next(context);
+        Assert.Equal(KernelErrors.CircuitOpen, (await InvokeAsync(provider)).Error?.Code);
+
+        releaseProbe();
+        Assert.True((await probe).IsSuccess);
+        Assert.True((await InvokeAsync(provider)).IsSuccess);
+        await app.StopAsync(CancellationToken.None);
+
+        // 发起一次停在下游的调用，返回它与放行它的动作
+        async Task<(Task<OperationResponse> Call, Action Release)> EnterAsync(bool succeeds)
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            gate.Behavior = async (context, next) =>
+            {
+                entered.TrySetResult();
+                await release.Task;
+                await (succeeds ? next(context) : FailUnavailable(context, next));
+            };
+            var call = InvokeAsync(provider);
+            await entered.Task;
+            return (call, release.SetResult);
+        }
+    }
+
     [Fact]
     public async Task CircuitBreaker_CountsUnhandledExceptions()
     {

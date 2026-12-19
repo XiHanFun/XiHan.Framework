@@ -78,8 +78,9 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
 
         // 判定顺序：先熔断（打开时连许可都不消耗），再限流，再并发；任一拒绝都不进后续阶段
         var breaker = limits.Breaker;
+        var round = 0L;
         // 熔断器打开或试探名额已被占用：快速失败，不再去打不健康的下游
-        if (breaker is not null && !breaker.TryEnter(out var retryAfter))
+        if (breaker is not null && !breaker.TryEnter(out round, out var retryAfter))
         {
             context.SetOutcome(Error.Unavailable(KernelErrors.CircuitOpen, KernelMessages.CircuitOpen, MessageArguments.Of(("id", descriptor.Id), ("retryAfter", Seconds(retryAfter)))));
             return;
@@ -108,14 +109,14 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
 
             // 全部许可都拿到了：从这里起由执行的结论决定熔断器的状态
             admitted = true;
-            await ExecuteAsync(context, nextStep, breaker).ConfigureAwait(false);
+            await ExecuteAsync(context, nextStep, breaker, round).ConfigureAwait(false);
         }
         finally
         {
             if (!admitted)
             {
                 // 放行后没执行到下游（被限流 / 并发拒绝或排队被取消）：半开态把试探名额让出来
-                breaker?.Abandon();
+                breaker?.Abandon(round);
             }
         }
     }
@@ -140,7 +141,8 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     /// <param name="context">调用上下文</param>
     /// <param name="nextStep">下一步</param>
     /// <param name="breaker">熔断器；不熔断为 <see langword="null"/></param>
-    private static async ValueTask ExecuteAsync(InvocationContext context, PipelineStep nextStep, CircuitBreaker? breaker)
+    /// <param name="round">熔断器放行时给的轮次</param>
+    private static async ValueTask ExecuteAsync(InvocationContext context, PipelineStep nextStep, CircuitBreaker? breaker, long round)
     {
         // 没有熔断器：不需要看结论
         if (breaker is null)
@@ -158,13 +160,13 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
         catch (OperationCanceledException) when (IsCancelledByCaller(context, deadline))
         {
             // 调用方自己放弃了：没有得出下游是否健康的结论，半开态让出试探名额
-            breaker.Abandon();
+            breaker.Abandon(round);
             throw;
         }
         catch
         {
             // 其余异常是最明确的失败信号，超时与下游自己的取消也在内；记完再原样抛给外层翻译
-            breaker.RecordFailure();
+            breaker.RecordFailure(round);
             throw;
         }
 
@@ -173,22 +175,22 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
         if (error is not null && string.Equals(error.Code, KernelErrors.RateLimited, StringComparison.Ordinal))
         {
             // 下游的分区限流挡下了调用方：额度用超与下游是否健康无关，既不算失败也不算成功；半开态让出试探名额，由下一个调用接着试探
-            breaker.Abandon();
+            breaker.Abandon(round);
         }
         else if (IsCancelled(error) && IsCancelledByCaller(context, deadline))
         {
             // 下游接住调用方的取消、写成了取消结果：与抛出来的一样不计
-            breaker.Abandon();
+            breaker.Abandon(round);
         }
         else if (error is not null && (IsInfrastructureFailure(error) || (IsCancelled(error) && deadline.IsCancellationRequested)))
         {
             // 下游不可用、意外错误或超时：算一次失败；写成取消结果而截止时间已到的，外层会改报超时，这里按超时算
-            breaker.RecordFailure();
+            breaker.RecordFailure(round);
         }
         else
         {
             // 成功，或校验、拒绝这类与下游健康无关的失败：都说明下游能正常应答
-            breaker.RecordSuccess();
+            breaker.RecordSuccess(round);
         }
     }
 
