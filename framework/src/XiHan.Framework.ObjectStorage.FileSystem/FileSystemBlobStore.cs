@@ -280,18 +280,31 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     }
 
     /// <summary>
-    /// 删掉一个上次崩溃留下的临时文件，删不掉就记一条警告
+    /// 删掉一个没有换上去的临时文件，删不掉就记一条警告
     /// </summary>
-    /// <param name="file">临时文件的完整路径</param>
-    private void RemoveTemporary(string file)
+    /// <remarks>
+    /// 启动时清理上次崩溃留下的，写入结束时收尾都用它。收尾在 <c>finally</c> 里，抛出会盖掉写入本来的错误或取消，还会中断同一批后面的项
+    /// </remarks>
+    /// <param name="file">临时文件的完整路径；已经换上去或删掉的不做事</param>
+    internal void RemoveTemporary(string file)
     {
+        // 已经改名成正式的文件，或别的调用先删掉了
+        if (!File.Exists(file))
+        {
+            return;
+        }
+
         try
         {
             File.Delete(file);
         }
+        catch (DirectoryNotFoundException)
+        {
+            // 判断之后整个目录被删掉（分片上传被放弃或过期）：文件也随着没了
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // 被占用或没有权限：留在原处等下次启动再删，不让它挡住整个存储启动
+            // 被占用或没有权限：留在原处等下次启动再删，不影响启动与写入的结果
             LogTemporaryNotRemoved(_logger, Path.GetRelativePath(_options.RootPath, file), exception);
         }
     }
@@ -681,10 +694,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             // 收尾：退还没交给提交的预留，删掉没换上去的临时文件
             Release(reserved);
             // 提交成功后临时文件已改名，不在原处；还在说明没写成
-            if (File.Exists(temporary))
-            {
-                File.Delete(temporary);
-            }
+            RemoveTemporary(temporary);
         }
     }
 
@@ -762,10 +772,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             }
 
             // 没换上去的元数据临时文件不留在盘上（换上去之后它已不在原处）
-            if (File.Exists(metaTemporary))
-            {
-                File.Delete(metaTemporary);
-            }
+            RemoveTemporary(metaTemporary);
         }
 
         return Result.Success(ToMetadata(key, document));
@@ -1389,12 +1396,12 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     private static partial void LogIoFailed(ILogger logger, Exception exception);
 
     /// <summary>
-    /// 启动时删不掉上次崩溃留下的临时文件
+    /// 删不掉没有换上去的临时文件
     /// </summary>
     /// <param name="logger">日志</param>
     /// <param name="file">相对存储根目录的路径</param>
     /// <param name="exception">删除时的异常</param>
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The temporary file '{File}' left by an interrupted write could not be removed; it stays on disk without counting towards the quota until a later startup removes it.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The temporary file '{File}' left by an unfinished write could not be removed; it stays on disk without counting towards the quota until a later startup removes it.")]
     private static partial void LogTemporaryNotRemoved(ILogger logger, string file, Exception exception);
 
     /// <summary>

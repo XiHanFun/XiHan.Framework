@@ -164,22 +164,4 @@ public sealed class FileSystemMultipartAbortTests : IDisposable
     /// </summary>
     private FileSystemBlobStore Store(int maxUploads = 1000)
         => new(new FileSystemObjectStorageOptions { RootPath = _root.Path, MultipartExpiry = TimeSpan.FromHours(24), MaxMultipartUploads = maxUploads }, _clock, NullLoggerFactory.Instance);
-
-    /// <summary>
-    /// 时刻固定、取时刻时先执行一个动作的时钟
-    /// </summary>
-    private sealed class CallbackClock(DateTimeOffset now) : TimeProvider
-    {
-        /// <summary>
-        /// 取时刻之前执行的动作
-        /// </summary>
-        public Action? OnRead { get; set; }
-
-        /// <inheritdoc />
-        public override DateTimeOffset GetUtcNow()
-        {
-            OnRead?.Invoke();
-            return now;
-        }
-    }
 }

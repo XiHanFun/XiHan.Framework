@@ -222,10 +222,7 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
             // 收尾：退还没转成用量的预留，删掉没改名成功的临时文件
             store.Release(reserved);
             // 成功时已改名，不在原处；还在说明没写成
-            if (File.Exists(temporary))
-            {
-                File.Delete(temporary);
-            }
+            store.RemoveTemporary(temporary);
         }
     }
 
@@ -396,10 +393,10 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
         {
             // 收尾：退还没交给提交的预留，删掉没提交成功的拼接文件
             store.Release(reserved);
-            // 提交成功后已改名，不在原处；还在说明没提交成功
-            if (temporary is not null && File.Exists(temporary))
+            // 为空说明还没开始拼接；提交成功后已改名，不在原处，还在说明没提交成功
+            if (temporary is not null)
             {
-                File.Delete(temporary);
+                store.RemoveTemporary(temporary);
             }
         }
     }

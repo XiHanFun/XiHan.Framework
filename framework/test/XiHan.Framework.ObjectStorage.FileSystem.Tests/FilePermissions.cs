@@ -43,6 +43,58 @@ internal static class FilePermissions
     }
 
     /// <summary>
+    /// 让一个文件删不掉，它正被独占着写也行
+    /// </summary>
+    /// <param name="file">文件路径；Windows 上标成只读，其他平台上去掉所在目录的写权限</param>
+    /// <returns>释放时恢复成能删</returns>
+    public static IDisposable Undeletable(string file)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return Undeletable(Path.GetDirectoryName(file)!, Path.GetFileName(file));
+        }
+
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        return new Restore(() =>
+        {
+            // 可以重复释放：恢复之后文件可能已经被清掉
+            if (File.Exists(file))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+        });
+    }
+
+    /// <summary>
+    /// 让当前用户能在一个目录里建文件、不能删文件
+    /// </summary>
+    /// <param name="directory">目录</param>
+    /// <returns>释放时恢复成能删</returns>
+    [SupportedOSPlatform("windows")]
+    public static IDisposable CreateOnly(string directory)
+    {
+        var rule = new FileSystemAccessRule(
+            WindowsIdentity.GetCurrent().User!,
+            FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Deny);
+        var info = new DirectoryInfo(directory);
+        var security = info.GetAccessControl();
+        security.AddAccessRule(rule);
+        info.SetAccessControl(security);
+        return new Restore(() =>
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var current = info.GetAccessControl();
+                current.RemoveAccessRule(rule);
+                info.SetAccessControl(current);
+            }
+        });
+    }
+
+    /// <summary>
     /// 让当前用户读不了一个文件，或列不出一个目录
     /// </summary>
     /// <param name="path">文件或目录的路径</param>
