@@ -193,12 +193,18 @@ internal sealed partial class HostSampler : IAsyncDisposable
 
         // 网卡：两次都采到的才有速率，新出现的网卡等下一次采样
         var network = new Dictionary<string, (double?, double?)>(StringComparer.Ordinal);
-        var earlier = previous.Network.ToDictionary(static c => c.Id, StringComparer.Ordinal);
+        // 标识由系统给出，不保证唯一：两块网卡同标识时都以先列出的那块为准，不让整次采样失败
+        var earlier = new Dictionary<string, NetworkCounters>(StringComparer.Ordinal);
+        foreach (var counters in previous.Network)
+        {
+            earlier.TryAdd(counters.Id, counters);
+        }
+
         foreach (var counters in current.Network)
         {
             if (earlier.TryGetValue(counters.Id, out var last))
             {
-                network[counters.Id] = (PerSecond(last.Received, counters.Received, elapsed), PerSecond(last.Sent, counters.Sent, elapsed));
+                network.TryAdd(counters.Id, (PerSecond(last.Received, counters.Received, elapsed), PerSecond(last.Sent, counters.Sent, elapsed)));
             }
         }
 

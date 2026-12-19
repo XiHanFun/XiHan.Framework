@@ -84,6 +84,25 @@ public sealed class HostSamplerTests
     }
 
     [Fact]
+    public void AdaptersSharingAnId_DoNotStopTheSampling()
+    {
+        var sampler = Create();
+        _platform.Cpu = new CpuTimes(100, 1000);
+        _platform.Network = [new NetworkCounters("eth0", 1000, 2000), new NetworkCounters("eth0", 7, 7)];
+        sampler.Sample();
+
+        // 修之前第二次采样按标识建表时抛出，使用率与速率一直算不出
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        _platform.Cpu = new CpuTimes(150, 1100);
+        _platform.Network = [new NetworkCounters("eth0", 1100, 2300), new NetworkCounters("eth0", 9, 9)];
+        sampler.Sample();
+
+        Assert.Equal(50d, sampler.CpuUsagePercent);
+        // 两块网卡分不清时以先列出的那块为准
+        Assert.Equal((100d, 300d), sampler.NetworkRate("eth0"));
+    }
+
+    [Fact]
     public void Percentages_AreClampedToHundred()
     {
         var sampler = Create();
