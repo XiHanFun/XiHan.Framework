@@ -146,6 +146,11 @@ public sealed class CliHostTests
         await RunAsync(shorthand, "orders", "create", "--name", "widget");
         Assert.Equal(["run", "--configuration", "Release", "--", "invoke", "orders.create", "--name", "widget"], shorthand.Arguments);
 
+        // 以 -- 开头的值与位置参数：应用那边解析出来要与这里相同，不能把值当成另一个选项
+        var dashed = new RecordingLauncher();
+        await RunAsync(dashed, "invoke", "orders.create", "--name=--draft", "--separator=--", "--note", "a=b", "--", "--literal");
+        Assert.Equal(["run", "--configuration", "Release", "--", "invoke", "--name=--draft", "--separator=--", "--note", "a=b", "--", "orders.create", "--literal"], dashed.Arguments);
+
         var unavailable = new RecordingLauncher { Unavailable = true };
         var (failed, _, error) = await RunAsync(unavailable, "pipeline");
         Assert.Equal(CommandLineExitCodes.Unavailable, failed);

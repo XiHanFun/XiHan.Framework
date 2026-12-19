@@ -63,7 +63,13 @@ internal sealed class ForwardCommand : ICommand
         // -- 之后的内容不再由 dotnet 解释，原样成为应用的参数
         arguments.Add("--");
         arguments.Add(Name);
-        arguments.AddRange(context.Arguments);
+        // 位置参数放在选项前面；有以 -- 开头的时候只能放到最后、用 -- 隔开，否则应用会把它当成选项
+        var literal = context.Arguments.Any(LooksLikeOption);
+        if (!literal)
+        {
+            arguments.AddRange(context.Arguments);
+        }
+
         // 其余选项原样转发；标志在解析时已成 "true"，转发成 "--flag true" 语义相同
         foreach (var (option, values) in context.CommandLine.Options)
         {
@@ -76,9 +82,22 @@ internal sealed class ForwardCommand : ICommand
             // 同一选项给了多次就按原顺序逐个转发
             foreach (var value in values)
             {
+                // 值以 -- 开头时分成两个参数会被当成另一个选项：写成一个 --name=value
+                if (LooksLikeOption(value))
+                {
+                    arguments.Add($"--{option}={value}");
+                    continue;
+                }
+
                 arguments.Add("--" + option);
                 arguments.Add(value);
             }
+        }
+
+        if (literal)
+        {
+            arguments.Add("--");
+            arguments.AddRange(context.Arguments);
         }
 
         // 子进程能启动时把它的退出码原样返回；启动不了才写成失败
@@ -87,6 +106,13 @@ internal sealed class ForwardCommand : ICommand
             ? code
             : await CommandLineFailure.WriteAsync(context.Error, exit.Error!, context.Services, null).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 单独成一个参数时会不会被解析成选项或选项的结束符
+    /// </summary>
+    /// <param name="value">要转发的文本</param>
+    /// <returns>以 <c>--</c> 开头为真</returns>
+    private static bool LooksLikeOption(string value) => value.StartsWith("--", StringComparison.Ordinal);
 
     /// <summary>
     /// 当前目录有合法的应用清单时取它的项目
