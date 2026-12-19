@@ -183,8 +183,8 @@ internal sealed class WasmInstance : IDisposable
             if (request.Length > 0)
             {
                 pointer = _alloc(request.Length);
-                // 客体给的地址不可信：为空或越界都当作内存耗尽
-                if (pointer <= 0 || pointer + request.Length > _memory.GetLength())
+                // 客体给的地址不可信：为空或越界都当作内存耗尽；按 long 相加，接近 int 上限的地址才不会溢出成负数
+                if (pointer <= 0 || pointer + (long)request.Length > _memory.GetLength())
                 {
                     return WasmCallOutcome.Failed(WasmCallStatus.Exhausted, $"xihan_alloc could not provide {request.Length} bytes for the request");
                 }

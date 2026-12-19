@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using XiHan.Framework.Kernel;
 using XiHan.Framework.Kernel.Operations;
+using XiHan.Framework.Plugins.Protocol;
 using XiHan.Framework.Plugins.Wasm.Tests.Fixtures;
 using XiHan.Framework.Testing;
 
@@ -68,6 +69,20 @@ public sealed class WasmSandboxLimitTests : IDisposable
         var entry = Assert.Single(logs.Entries, static e => e.Message.Contains('\0', StringComparison.Ordinal));
         // 修之前这一条有 2 MiB
         Assert.InRange(entry.Message.Length, 1, 32 * 1024);
+    }
+
+    [Fact]
+    public async Task AllocatedPointerNearTheIntegerLimit_IsOutOfBounds()
+    {
+        // 第一次调用之后 xihan_alloc 一直返回 0x7FFFFFF0：加上请求长度超过 int 的上限
+        using var plugin = WatPlugin.Custom(imports: string.Empty, body: "(global.set $forged (i32.const 0x7ffffff0)) {ok}");
+        await using var host = await StartAsync(plugin);
+        Assert.True((await CallAsync(host)).Outcome.IsSuccess);
+
+        var response = await CallAsync(host);
+
+        // 修之前按 int 相加溢出成负数、通过了越界检查，写内存时才抛出未归类的异常
+        Assert.Equal(PluginErrors.ResourceExhausted, response.Outcome.Error?.Code);
     }
 
     [Fact]

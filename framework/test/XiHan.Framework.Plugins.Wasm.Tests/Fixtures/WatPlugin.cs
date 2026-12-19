@@ -203,7 +203,7 @@ internal sealed class WatPlugin : IDisposable
     /// 生成一个 <c>xihan_invoke</c> 由用例给出的插件
     /// </summary>
     /// <remarks>
-    /// 用来核对沙箱的资源上限。<paramref name="body"/> 里的 <c>{ok}</c> 换成回成功应答的表达式；<c>60000</c> 起到第一页末尾是没有数据段的空白，可作暂存
+    /// 用来核对沙箱的资源上限。<paramref name="body"/> 里的 <c>{ok}</c> 换成回成功应答的表达式；<c>60000</c> 起到第一页末尾是没有数据段的空白，可作暂存；全局变量 <c>$forged</c> 不为 0 时 <c>xihan_alloc</c> 直接返回它
     /// </remarks>
     /// <param name="imports">额外的导入（WAT 文本）</param>
     /// <param name="body"><c>xihan_invoke</c> 的函数体</param>
@@ -371,11 +371,13 @@ internal sealed class WatPlugin : IDisposable
               (memory (export "memory") {{pages}})
               {{fields}}
               (global $heap (mut i32) (i32.const {{HeapStart}}))
+              (global $forged (mut i32) (i32.const 0))
             {{segments}}
               (func $pack (param $pointer i32) (param $length i32) (result i64)
                 (i64.or (i64.shl (i64.extend_i32_u (local.get $pointer)) (i64.const 32)) (i64.extend_i32_u (local.get $length))))
               (func (export "xihan_abi_version") (result i32) (i32.const 1))
               (func (export "xihan_alloc") (param $size i32) (result i32) (local $pointer i32)
+                (if (global.get $forged) (then (return (global.get $forged))))
                 (if (i32.gt_u (i32.add (global.get $heap) (local.get $size)) (i32.const {{pages * 65536}}))
                   (then (global.set $heap (i32.const {{HeapStart}}))))
                 (local.set $pointer (global.get $heap))
