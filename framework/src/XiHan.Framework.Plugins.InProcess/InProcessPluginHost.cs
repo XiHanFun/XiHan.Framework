@@ -229,7 +229,7 @@ public sealed partial class InProcessPluginHost : IPluginHost, IAsyncDisposable
     /// 在独立加载上下文里加载程序集、实例化入口类型、配置并启动插件
     /// </summary>
     /// <remarks>
-    /// 任一步失败都释放已建的容器并卸载上下文，以 <see cref="Result{T}"/> 返回错误；取消异常原样向上传播
+    /// 任一步失败都释放已建的容器并卸载上下文，以 <see cref="Result{T}"/> 返回错误。调用方取消时同样释放，再把取消异常原样向上传播；插件自己抛出的取消异常（例如它的请求超时）不是调用方取消，按失败返回
     /// </remarks>
     /// <param name="manifest">插件清单，已核对过隔离级别、权限与绑定</param>
     /// <param name="source">插件来源（目录与宿主的授予）</param>
@@ -278,18 +278,56 @@ public sealed partial class InProcessPluginHost : IPluginHost, IAsyncDisposable
             await plugin.StartAsync(provider, cancellationToken).ConfigureAwait(false);
             return new LoadedPlugin(manifest, plugin, provider, context);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception)
         {
-            // 入口、配置或启动抛出：记日志、释放已建的资源，转成错误返回；取消不在这里处理
+            // 失败与取消都没有登记这个插件，之后没有人会再释放它：先在这里放掉
+            var releaseFailure = await ReleaseAsync(provider, context).ConfigureAwait(false);
+            if (releaseFailure is not null)
+            {
+                // 释放也出错：只记日志，返回的仍是最初的原因
+                LogPluginFailed(_logger, releaseFailure, manifest.Id);
+            }
+
+            // 调用方取消：不是插件的失败，原样抛出
+            if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            // 入口、配置或启动抛出：记日志，转成错误返回
             LogPluginFailed(_logger, exception, manifest.Id);
-            // 容器已经建好：先释放它，再卸载加载上下文
+            return Error.Unexpected(PluginErrors.LoadFailed, PluginMessages.LoadFailed, MessageArguments.Of(("id", manifest.Id), ("reason", exception.Message)), exception is FrameworkException framework ? framework.ToError() : null);
+        }
+    }
+
+    /// <summary>
+    /// 释放插件的容器并卸载它的加载上下文
+    /// </summary>
+    /// <remarks>
+    /// 容器里的对象是插件的代码，释放时可能抛出：上下文照样卸载，异常交回调用方决定怎么报告
+    /// </remarks>
+    /// <param name="provider">插件私有的服务容器；<see langword="null"/> 表示还没有建</param>
+    /// <param name="context">插件的加载上下文</param>
+    /// <returns>释放容器时抛出的异常；顺利释放为 <see langword="null"/></returns>
+    private static async Task<Exception?> ReleaseAsync(ServiceProvider? provider, PluginLoadContext context)
+    {
+        try
+        {
+            // 先释放容器再卸载上下文：容器里对象的类型来自这个上下文
             if (provider is not null)
             {
                 await provider.DisposeAsync().ConfigureAwait(false);
             }
 
+            return null;
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+        finally
+        {
             context.Unload();
-            return Error.Unexpected(PluginErrors.LoadFailed, PluginMessages.LoadFailed, MessageArguments.Of(("id", manifest.Id), ("reason", exception.Message)), exception is FrameworkException framework ? framework.ToError() : null);
         }
     }
 

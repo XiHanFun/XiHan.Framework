@@ -168,7 +168,7 @@ await app.RunAsync();
 5. 在一个新的可收集加载上下文里加载程序集，按 `entry` 类型名实例化，要求它实现 `IPlugin` 且自带清单的 ID 与文件一致。
 6. 调用 `IPlugin.Configure(PluginContext)`，构建插件专属的 `ServiceProvider`，再调用 `StartAsync`。成功后状态为 `Ready`。
 
-前四步在加载任何插件代码之前完成。失败以 `Result` 返回，不抛出到宿主；加载失败时已建的容器被释放、加载上下文被卸载；取消异常原样传播。
+前四步在加载任何插件代码之前完成。失败以 `Result` 返回，不抛出到宿主；加载失败或被取消时，已建的容器被释放、加载上下文被卸载。`LoadAsync` 的调用方取消时抛出取消异常；插件在 `StartAsync` 里自己抛出的 `OperationCanceledException`（例如它的请求超时）按加载失败返回。
 
 ### 绑定根目录
 
