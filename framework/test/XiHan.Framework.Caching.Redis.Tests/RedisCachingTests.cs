@@ -76,6 +76,27 @@ public sealed class RedisCachingTests
     }
 
     [Fact]
+    public async Task Subscribe_WhenTheChannelCannotBeSubscribed_LeavesNoHandlerBehind()
+    {
+        var (connection, fake) = FakeScanConnection.Create();
+        fake.Pages.Add(static () => ["orders:1"]);
+        fake.SubscribeFailures.Enqueue(new TimeoutException("The subscription timed out."));
+        var store = new RedisCacheStore(connection, new RedisCachingOptions { Configuration = "fake" });
+        var failed = new List<string?>();
+        var subscribed = new List<string?>();
+
+        // 调用方没拿到订阅，也就没有办法退订：失败的处理器不能留下
+        Assert.Throws<TimeoutException>(() => store.Subscribe(change => failed.Add(change.Prefix)));
+        using (store.Subscribe(change => subscribed.Add(change.Prefix)))
+        {
+            await store.RemoveByPrefixAsync("orders:", CancellationToken.None);
+        }
+
+        Assert.Empty(failed);
+        Assert.Equal(["orders:"], subscribed);
+    }
+
+    [Fact]
     public void Options_FromConfigurationAndBinding_PreferBinding()
     {
         // 用内存键值对构建配置

@@ -474,13 +474,15 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         // 登记订阅者与首次订阅频道在同一把锁内，频道只会订阅一次
         lock (_subscriptions)
         {
-            _handlers = [.. _handlers, handler];
             if (!_listening)
             {
                 // 其他实例的变更经频道转发；订阅在第一次有人关心时才建
                 _connection.GetSubscriber().Subscribe(Channel, (_, message) => OnMessage(message));
                 _listening = true;
             }
+
+            // 频道订阅成功才登记：失败时调用方拿不到订阅、没法退订，处理器不能留下
+            _handlers = [.. _handlers, handler];
         }
 
         return new Subscription(this, handler);
