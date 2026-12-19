@@ -127,8 +127,12 @@ public sealed class OutboxHealthTests
         // 重投入口与健康项来自同一个特性：重投之后行不再是死信，投递循环的下一轮把它发出
         var results = await host.Services.GetRequiredService<OutboxDeadLetters>().RedriveManyAsync([dead.Id], CancellationToken.None);
         Assert.True(Assert.Single(results).IsSuccess);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        await WaitUntilAsync(async () => (await RowsAsync(host)).Single().DispatchedAt is not null);
+        // 启动时的那一轮在后台跑，这时可能还没跑完、没挂上等下一轮的定时器：每查一次就走一个轮询间隔，什么时候挂上都会到点
+        await WaitUntilAsync(async () =>
+        {
+            clock.Advance(new OutboxOptions().PollInterval);
+            return (await RowsAsync(host)).Single().DispatchedAt is not null;
+        });
 
         var recovered = await ProbeAsync(host);
         Assert.Equal(LifecycleState.Ready, recovered.State);
