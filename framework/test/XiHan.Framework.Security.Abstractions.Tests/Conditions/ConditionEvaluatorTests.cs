@@ -116,6 +116,24 @@ public sealed class ConditionEvaluatorTests
         Assert.Equal(ConditionOutcome.Matched, await EvaluateAsync(new ConditionClause("environment.now", ConditionOperator.Equals, "2026-01-01T00:00:00Z"), instant, UtcPlus8));
     }
 
+    [Theory]
+    [InlineData("12-25-2024")]
+    [InlineData("12-25-2024 00:00")]
+    [InlineData("2024-12-25")]
+    [InlineData("2024-12-25T00:00:00+05:00")]
+    [InlineData("2024-12-25T00:00:00+0500")]
+    [InlineData("2024-12-25T00:00:00 +5")]
+    [InlineData("2024-12-24T19:00:00z")]
+    [InlineData("Tue, 24 Dec 2024 19:00:00 GMT")]
+    public async Task DateTime_OnlyARealOffsetOverridesTheCompileTimeZone(string text)
+    {
+        // 东五区：与常见的构建机时区（UTC、东八区）都不同，误用本机时区会露出来
+        var utcPlus5 = TimeZoneInfo.CreateCustomTimeZone("utc+5", TimeSpan.FromHours(5), "utc+5", "utc+5");
+        var instant = Values(("environment.now", new DateTimeOffset(2024, 12, 24, 19, 0, 0, TimeSpan.Zero)));
+
+        Assert.Equal(ConditionOutcome.Matched, await EvaluateAsync(new ConditionClause("environment.now", ConditionOperator.Equals, text), instant, utcPlus5));
+    }
+
     [Fact]
     public async Task Boolean_AcceptsTrueFalseOneZero()
     {

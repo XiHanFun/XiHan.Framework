@@ -4,7 +4,6 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using System.Text.RegularExpressions;
 
 namespace XiHan.Framework.Security.Abstractions.Conditions;
 
@@ -14,7 +13,7 @@ namespace XiHan.Framework.Security.Abstractions.Conditions;
 /// <remarks>
 /// 各值种类统一成一种 CLR 表示：字符串 → <see cref="string"/>、数字 → <see cref="decimal"/>、布尔 → <see cref="bool"/>、日期时间 → <see cref="DateTimeOffset"/>、日期 → <see cref="DateOnly"/>、时刻 → <see cref="TimeOnly"/>、IP → <see cref="IPAddress"/>（IPv4 映射地址还原成 IPv4），条件值集合里的网段 → <see cref="IPNetwork"/>
 /// </remarks>
-internal static partial class ConditionValues
+internal static class ConditionValues
 {
     /// <summary>
     /// 解析条件值原文里的一个元素
@@ -269,19 +268,20 @@ internal static partial class ConditionValues
     private static bool TryParseDateTime(string text, TimeZoneInfo timeZone, out DateTimeOffset value)
     {
         value = default;
-        // 自带偏移：时刻已经确定，与给定时区无关
-        if (OffsetSuffix().IsMatch(text))
-        {
-            return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
-        }
-
-        // 不带偏移：先读出墙钟时间，再按给定时区换成时刻
-        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+        // 保留解析器认出的时区信息：文本里没有偏移时 Kind 是未指定，不靠文本样子猜（12-25-2024 的末尾像偏移）
+        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var local))
         {
             return false;
         }
 
-        value = FromDateTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), timeZone);
+        // 自带偏移：时刻已经确定，与给定时区无关，再按带偏移的类型读一次以保留原偏移
+        if (local.Kind != DateTimeKind.Unspecified)
+        {
+            return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+        }
+
+        // 不带偏移：读出的是墙钟时间，按给定时区换成时刻
+        value = FromDateTime(local, timeZone);
         return true;
     }
 
@@ -369,11 +369,4 @@ internal static partial class ConditionValues
 
         return true;
     }
-
-    /// <summary>
-    /// 日期时间文本末尾的偏移（<c>Z</c> 或 <c>±hh:mm</c>）
-    /// </summary>
-    /// <returns>编译期生成的正则</returns>
-    [GeneratedRegex(@"(Z|[+-]\d{2}:?\d{2})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex OffsetSuffix();
 }
