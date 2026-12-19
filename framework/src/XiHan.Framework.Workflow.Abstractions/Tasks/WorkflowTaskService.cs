@@ -314,7 +314,7 @@ internal sealed class WorkflowTaskService : IWorkflowTaskService
         // 没给目标指派人
         if (string.IsNullOrWhiteSpace(transfer.TargetAssigneeId))
         {
-            return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskAssigneeExists, MessageArguments.Of(("assignee", string.Empty)));
+            return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskTransferTargetMissing);
         }
 
         var found = await FindWorkTaskAsync(transfer.TaskId, transfer.ActorId, cancellationToken).ConfigureAwait(false);

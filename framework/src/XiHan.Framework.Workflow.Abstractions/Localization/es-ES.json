@@ -222,5 +222,6 @@
   "workflow.task.query_sort_invalid": "Las tareas de usuario no se pueden ordenar por '{sort}'.",
   "workflow.task.query_sorts_too_many": "Las tareas de usuario admiten como máximo {max} criterios de ordenación; se indicaron {count}.",
   "workflow.task.query_target_missing": "La consulta de tareas necesita un ID de asignatario o un ID de instancia.",
+  "workflow.task.transfer_target_missing": "La transferencia necesita el ID del asignatario de destino.",
   "workflow.variable.required": "La variable '{name}' es obligatoria."
 }

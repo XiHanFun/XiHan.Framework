@@ -222,5 +222,6 @@
   "workflow.task.query_sort_invalid": "タスククエリは '{sort}' で並べ替えできません。",
   "workflow.task.query_sorts_too_many": "タスククエリの並べ替え項目は最大 {max} 件です（{count} 件が指定されました）。",
   "workflow.task.query_target_missing": "タスクのクエリには担当者 ID またはインスタンス ID が必要です。",
+  "workflow.task.transfer_target_missing": "転送には転送先の担当者 ID が必要です。",
   "workflow.variable.required": "変数 '{name}' は必須です。"
 }

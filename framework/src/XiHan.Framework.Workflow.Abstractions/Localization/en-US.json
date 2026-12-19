@@ -222,5 +222,6 @@
   "workflow.task.query_sort_invalid": "User tasks cannot be sorted by '{sort}'.",
   "workflow.task.query_sorts_too_many": "User tasks accept at most {max} sort items; {count} were given.",
   "workflow.task.query_target_missing": "The task query needs an assignee ID or an instance ID.",
+  "workflow.task.transfer_target_missing": "The transfer needs a target assignee ID.",
   "workflow.variable.required": "Variable '{name}' is required."
 }

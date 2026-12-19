@@ -222,5 +222,6 @@
   "workflow.task.query_sort_invalid": "待辦查詢不支援按 '{sort}' 排序。",
   "workflow.task.query_sorts_too_many": "待辦查詢最多 {max} 個排序項，收到 {count} 個。",
   "workflow.task.query_target_missing": "待辦查詢需要指派人 ID 或實例 ID。",
+  "workflow.task.transfer_target_missing": "轉辦需要目標指派人 ID。",
   "workflow.variable.required": "變數 '{name}' 必填。"
 }

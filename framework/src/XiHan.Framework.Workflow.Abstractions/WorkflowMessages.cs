@@ -755,6 +755,11 @@ public static class WorkflowMessages
     public const string TaskQueryTargetMissing = "workflow.task.query_target_missing";
 
     /// <summary>
+    /// 转办没有给目标指派人
+    /// </summary>
+    public const string TaskTransferTargetMissing = "workflow.task.transfer_target_missing";
+
+    /// <summary>
     /// 外部任务的锁定时长不是正数
     /// </summary>
     public const string ExternalTaskLockDurationInvalid = "workflow.external.lock_duration_invalid";

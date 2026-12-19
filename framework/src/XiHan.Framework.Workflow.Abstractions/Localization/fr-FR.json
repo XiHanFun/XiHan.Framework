@@ -222,5 +222,6 @@
   "workflow.task.query_sort_invalid": "Les tâches utilisateur ne peuvent pas être triées par « {sort} ».",
   "workflow.task.query_sorts_too_many": "Les tâches utilisateur acceptent au plus {max} critères de tri ; {count} ont été fournis.",
   "workflow.task.query_target_missing": "La requête de tâches nécessite un ID d'assigné ou un ID d'instance.",
+  "workflow.task.transfer_target_missing": "Le transfert nécessite l'ID de l'assigné cible.",
   "workflow.variable.required": "La variable '{name}' est obligatoire."
 }

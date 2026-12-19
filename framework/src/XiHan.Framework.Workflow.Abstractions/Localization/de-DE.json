@@ -222,5 +222,6 @@
   "workflow.task.query_sort_invalid": "Benutzeraufgaben können nicht nach '{sort}' sortiert werden.",
   "workflow.task.query_sorts_too_many": "Benutzeraufgaben akzeptieren höchstens {max} Sortierangaben; {count} wurden angegeben.",
   "workflow.task.query_target_missing": "Die Aufgabenabfrage benötigt eine Bearbeiter-ID oder eine Instanz-ID.",
+  "workflow.task.transfer_target_missing": "Die Übergabe benötigt die ID des neuen Bearbeiters.",
   "workflow.variable.required": "Die Variable '{name}' ist erforderlich."
 }
