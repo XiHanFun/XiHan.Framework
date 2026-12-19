@@ -75,7 +75,8 @@ internal sealed class YamlText
     /// <returns>本对象，供继续拼接</returns>
     public YamlText Block(int indent, string key, string content)
     {
-        Line(indent, key + ": |");
+        // 内容第一个非空行以空格开头时写明缩进：解析器默认拿这一行定缩进，会把它自己的空格也算进去
+        Line(indent, key + (content.AsSpan().TrimStart("\r\n").StartsWith(' ') ? ": |2" : ": |"));
         // 换行统一成 LF，逐行补上缩进
         foreach (var line in content.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n').Split('\n'))
         {

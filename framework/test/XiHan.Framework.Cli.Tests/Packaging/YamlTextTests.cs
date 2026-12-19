@@ -47,6 +47,14 @@ public sealed class YamlTextTests
         => Assert.Equal(value, YamlText.Scalar(value));
 
     [Theory]
+    [InlineData("a:\n  b: 1\n", "  key: |\n    a:\n      b: 1\n")]
+    [InlineData("\na\n", "  key: |\n    \n    a\n")]
+    [InlineData("  a: 1\nb: 2\n", "  key: |2\n      a: 1\n    b: 2\n")]
+    [InlineData("\n  {\n}\n", "  key: |2\n    \n      {\n    }\n")]
+    public void Block_StatesTheIndentationWhenTheContentStartsWithASpace(string content, string expected)
+        => Assert.Equal(expected, new YamlText().Block(2, "key", content).ToString());
+
+    [Theory]
     [InlineData("a\nb", "\"a\\nb\"")]
     [InlineData("a\r\n\tb", "\"a\\r\\n\\tb\"")]
     [InlineData("a\0b", "\"a\\x00b\"")]
