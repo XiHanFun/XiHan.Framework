@@ -86,6 +86,32 @@ public sealed class ModelErrorTests
         Assert.IsType<HttpRequestException>(retrieving.Exception);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public async Task Embedding_WithTheWrongNumberOfVectors_IsUnavailable(int extra)
+    {
+        var logs = new LogCapture();
+        await using var host = await TestHost.StartAsync(
+            static b => b.UseFeature<HashingEmbeddingFeature>(),
+            [new("XiHan:AI:Providers:short:Kind", MiscountingEmbeddingGeneratorFactory.KindName)],
+            services =>
+            {
+                services.AddSingleton<IEmbeddingGeneratorFactory>(new MiscountingEmbeddingGeneratorFactory(extra));
+                services.AddSingleton<IKnowledgeStore>(new FakeKnowledgeStore());
+                services.AddSingleton<ILoggerFactory>(logs);
+            });
+        await using var scope = host.Services.CreateAsyncScope();
+
+        // 修之前少一条时按下标取向量抛 ArgumentOutOfRangeException，多一条时悄悄丢掉
+        var ingested = await scope.ServiceProvider.GetRequiredService<IKnowledgeIngestor>().IngestAsync(new KnowledgeIngestRequest { DocumentId = "doc", Text = "text", Provider = "short" }, CancellationToken.None);
+        AssertOnlyTheType(ingested.Error, typeof(InvalidOperationException), "short");
+        Assert.Contains($"{1 + extra} embeddings for 1 inputs", Assert.Single(ModelEntries(logs, typeof(KnowledgeIngestor))).Exception!.Message, StringComparison.Ordinal);
+
+        var retrieved = await scope.ServiceProvider.GetRequiredService<IKnowledgeRetriever>().RetrieveAsync(new KnowledgeQuery { Text = "text", Provider = "short" }, CancellationToken.None);
+        AssertOnlyTheType(retrieved.Error, typeof(InvalidOperationException), "short");
+    }
+
     /// <summary>
     /// 错误码、消息键与 Provider 名照旧，<c>reason</c> 只有类型全名，文案里没有异常消息
     /// </summary>

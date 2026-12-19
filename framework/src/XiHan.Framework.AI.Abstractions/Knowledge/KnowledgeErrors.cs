@@ -69,7 +69,7 @@ internal static class KnowledgeErrors
     /// <param name="timeProvider">时间源</param>
     /// <param name="logger">日志（调用失败时记下完整异常）</param>
     /// <param name="cancellationToken">调用方令牌</param>
-    /// <returns>与输入对应的嵌入；Provider 未配置、调用失败或超时时为对应的错误</returns>
+    /// <returns>与输入一一对应的嵌入；Provider 未配置、调用失败、条数对不上或超时时为对应的错误</returns>
     public static async ValueTask<Result<GeneratedEmbeddings<Embedding<float>>>> EmbedAsync(IAIProviderCatalog providers, string provider, IReadOnlyList<string> inputs, TimeProvider timeProvider, ILogger logger, CancellationToken cancellationToken)
     {
         var generator = providers.ResolveEmbeddingGenerator(provider);
@@ -103,7 +103,15 @@ internal static class KnowledgeErrors
         }
 
         // 生成器接住取消、正常返回的结果可能条数不全：超时令牌已触发即超时，只有调用方取消时抛出取消
-        return timeout.ReturnedAfterTimeout() ? Timeout(provider) : generated;
+        if (timeout.ReturnedAfterTimeout())
+        {
+            return Timeout(provider);
+        }
+
+        // 向量按下标对应输入：条数对不上就不知道哪条是谁的，按模型不可用报告，条数只进日志
+        return generated.Count == inputs.Count
+            ? generated
+            : ModelErrors.Unavailable(logger, provider, new InvalidOperationException($"The embedding generator returned {generated.Count} embeddings for {inputs.Count} inputs."));
     }
 
     /// <summary>
