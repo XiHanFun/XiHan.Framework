@@ -188,7 +188,7 @@ internal sealed class BoundedLruTable<TValue>(int capacity, TimeSpan defaultTime
                 return false;
             }
 
-            node.Value.ExpiresAt = timeProvider.GetUtcNow() + timeToLive;
+            node.Value.ExpiresAt = ExpiresIn(timeToLive);
             _recency.Remove(node);
             _recency.AddFirst(node);
             return true;
@@ -338,7 +338,7 @@ internal sealed class BoundedLruTable<TValue>(int capacity, TimeSpan defaultTime
         // 滑动过期：每次命中都把到期时刻推后一个窗口
         if (node.Value.Sliding is { } sliding)
         {
-            node.Value.ExpiresAt = timeProvider.GetUtcNow() + sliding;
+            node.Value.ExpiresAt = ExpiresIn(sliding);
         }
 
         // 移到链表头部表示最近使用
@@ -423,9 +423,20 @@ internal sealed class BoundedLruTable<TValue>(int capacity, TimeSpan defaultTime
         var entry = new Entry(key, value)
         {
             Sliding = options.SlidingExpiration,
-            ExpiresAt = timeProvider.GetUtcNow() + (options.TimeToLive ?? options.SlidingExpiration ?? defaultTimeToLive),
+            ExpiresAt = ExpiresIn(options.TimeToLive ?? options.SlidingExpiration ?? defaultTimeToLive),
         };
         _index[key] = _recency.AddFirst(entry);
+    }
+
+    /// <summary>
+    /// 从现在起存活 <paramref name="timeToLive"/> 的到期时刻
+    /// </summary>
+    /// <param name="timeToLive">存活时间</param>
+    /// <returns>到期时刻；超出能表示的范围时为 <see cref="DateTimeOffset.MaxValue"/>，即不过期</returns>
+    private DateTimeOffset ExpiresIn(TimeSpan timeToLive)
+    {
+        var now = timeProvider.GetUtcNow();
+        return timeToLive < DateTimeOffset.MaxValue - now ? now + timeToLive : DateTimeOffset.MaxValue;
     }
 
     /// <summary>

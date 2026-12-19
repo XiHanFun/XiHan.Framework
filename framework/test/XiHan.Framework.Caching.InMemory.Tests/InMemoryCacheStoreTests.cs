@@ -68,6 +68,25 @@ public sealed class InMemoryCacheStoreTests
     }
 
     [Fact]
+    public async Task HugeLifetimes_NeverExpire_InsteadOfOverflowing()
+    {
+        // 与 Redis 存储一致：极大的存活时间就是不过期，不因为到期时刻超出能表示的范围而抛异常
+        var (store, clock) = Arrange(defaultTtl: TimeSpan.MaxValue);
+        await store.SetAsync(new CacheKey("default"), Bytes("v"), CacheEntryOptions.Default, CancellationToken.None);
+        await store.SetAsync(new CacheKey("absolute"), Bytes("v"), CacheEntryOptions.Expires(TimeSpan.MaxValue), CancellationToken.None);
+        await store.SetAsync(new CacheKey("sliding"), Bytes("v"), CacheEntryOptions.Sliding(TimeSpan.MaxValue), CancellationToken.None);
+        Assert.True(await store.TryRefreshAsync(new CacheKey("absolute"), Bytes("v"), TimeSpan.MaxValue, CancellationToken.None));
+
+        clock.Advance(TimeSpan.FromDays(36500));
+
+        // 滑动窗口在每次命中时都重新起算
+        foreach (var key in new[] { "default", "absolute", "sliding", "sliding" })
+        {
+            Assert.True((await store.GetAsync(new CacheKey(key), CancellationToken.None)).HasValue);
+        }
+    }
+
+    [Fact]
     public async Task SlidingExpiration_RefreshesOnRead_WithFakeClock()
     {
         var (store, clock) = Arrange();
