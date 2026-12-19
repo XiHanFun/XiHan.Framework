@@ -272,23 +272,44 @@ internal sealed class HostClient : IDisposable
                 handler.ConnectCallback = async (_, cancellationToken) =>
                 {
                     var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-                    await socket.ConnectAsync(new UnixDomainSocketEndPoint(address), cancellationToken).ConfigureAwait(false);
-                    return new NetworkStream(socket, ownsSocket: true);
+                    try
+                    {
+                        await socket.ConnectAsync(new UnixDomainSocketEndPoint(address), cancellationToken).ConfigureAwait(false);
+                        return new NetworkStream(socket, ownsSocket: true);
+                    }
+                    catch
+                    {
+                        // 没连上：释放套接字，异常照常抛出
+                        socket.Dispose();
+                        throw;
+                    }
                 };
-                return GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler });
+                return Open("http://localhost");
             case "npipe":
                 // 命名管道：客户端只认管道名，去掉地址里的前缀
                 var pipeName = address.StartsWith(PipePrefix, StringComparison.OrdinalIgnoreCase) ? address[PipePrefix.Length..] : address;
                 handler.ConnectCallback = async (_, cancellationToken) =>
                 {
                     var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-                    await pipe.ConnectAsync(cancellationToken).ConfigureAwait(false);
-                    return pipe;
+                    try
+                    {
+                        await pipe.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                        return pipe;
+                    }
+                    catch
+                    {
+                        // 没连上：释放管道，异常照常抛出
+                        await pipe.DisposeAsync().ConfigureAwait(false);
+                        throw;
+                    }
                 };
-                return GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler });
+                return Open("http://localhost");
             default:
                 // TCP：直接按回环地址与端口连接
-                return GrpcChannel.ForAddress("http://" + address, new GrpcChannelOptions { HttpHandler = handler });
+                return Open("http://" + address);
         }
+
+        // 处理器是这里建的：释放通道时一起释放，连接才会关掉
+        GrpcChannel Open(string target) => GrpcChannel.ForAddress(target, new GrpcChannelOptions { HttpHandler = handler, DisposeHttpClient = true });
     }
 }
