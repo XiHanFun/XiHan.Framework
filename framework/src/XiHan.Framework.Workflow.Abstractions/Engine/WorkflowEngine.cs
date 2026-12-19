@@ -1662,16 +1662,11 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
     /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask NotifyParentAsync(string parentInstanceId, string parentNodeInstanceId, JsonObject inputs, CancellationToken cancellationToken)
     {
-        // 锁外先看一眼：父节点没有在等子流程（不等待的子流程、父实例已结束）就不必去取父实例的锁
-        var found = await _bookmarks.ByKindAndKeyAsync(Tenant, BookmarkKinds.SubWorkflow, parentNodeInstanceId, cancellationToken).ConfigureAwait(false);
-        // 读不到书签：放弃这次通知
-        if (!found.TryGetValue(out var bookmarks))
-        {
-            return;
-        }
-
-        // 父节点已经不在等子流程
-        if (!bookmarks.Any(candidate => string.Equals(candidate.InstanceId, parentInstanceId, StringComparison.Ordinal)))
+        // 锁外先看一眼：父节点已经结束（不等待的子流程、父实例已取消）就不必去取父实例的锁
+        // 看节点实例而不看书签：父节点每收一个回调就先删旧书签再存新的，锁外正好看在两步之间会误以为没人等
+        var found = await _instances.FindNodeInstanceAsync(Tenant, parentNodeInstanceId, cancellationToken).ConfigureAwait(false);
+        // 读失败不在这里放弃：照常去锁内处理，仍读不出由那边记日志
+        if (found.TryGetValue(out var peeked) && (!peeked.TryGetValue(out var parentNode) || parentNode.EndedAt is not null))
         {
             return;
         }

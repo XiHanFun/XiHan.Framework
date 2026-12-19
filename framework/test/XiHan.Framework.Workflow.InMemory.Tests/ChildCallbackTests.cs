@@ -10,6 +10,7 @@ using XiHan.Framework.Workflow.Abstractions.Activities;
 using XiHan.Framework.Workflow.Abstractions.Definitions;
 using XiHan.Framework.Workflow.Abstractions.Engine;
 using XiHan.Framework.Workflow.Abstractions.Instances;
+using XiHan.Framework.Workflow.Abstractions.Storage;
 
 namespace XiHan.Framework.Workflow.InMemory.Tests;
 
@@ -102,14 +103,56 @@ public sealed class ChildCallbackTests
         Assert.Equal(16, ((JsonArray)done.Variables["results"]!).Count);
     }
 
+    [Fact]
+    public async Task ForEach_ChildEndingWhileTheParentSwapsItsBookmark_StillReachesTheParent()
+    {
+        var swapping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var armed = false;
+        await using var host = await StartHostAsync(async bookmarks =>
+        {
+            // 只停第一次换书签：此时旧的已经删掉，新的还没存
+            if (bookmarks.Any(static bookmark => bookmark.Kind == BookmarkKinds.SubWorkflow) && Interlocked.Exchange(ref armed, false))
+            {
+                swapping.SetResult();
+                await release.Task;
+            }
+        });
+        await PublishAsync(host, ForEachParent("fan-out"));
+        var parent = await StartAsync(host, "fan-out", new JsonObject { ["items"] = new JsonArray(0, 1) });
+        var children = await ChildrenAsync(host, parent.Id);
+
+        Volatile.Write(ref armed, true);
+        var first = Task.Run(() => SignalChildAsync(host, children[0], 10));
+        await swapping.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        // 第二个在空档里结束：它要等父实例的锁，而不是因为看不到书签就当没人等
+        var second = Task.Run(() => SignalChildAsync(host, children[1], 11));
+        await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(300)));
+        release.SetResult();
+        await Task.WhenAll(first, second);
+
+        var done = await InstanceAsync(host, parent.Id);
+        Assert.Equal(WorkflowInstanceStatus.Completed, done.Status);
+        Assert.Equal([10, 11], ((JsonArray)done.Variables["results"]!).Select(static item => item!["amount"]!.GetValue<int>()));
+    }
+
     /// <summary>
     /// 起一个内存工作流宿主，并发布等信号的子流程
     /// </summary>
-    private static async Task<TestHost> StartHostAsync()
+    /// <param name="onBookmarksSaving">存书签前调用；为 <see langword="null"/> 时用原样的存储</param>
+    private static async Task<TestHost> StartHostAsync(Func<IReadOnlyList<WorkflowBookmark>, ValueTask>? onBookmarksSaving = null)
     {
         var host = await TestHost.StartAsync(
             static b => b.UseFeature<InMemoryWorkflowFeature>(),
-            [new($"{InMemoryWorkflowOptions.ConfigurationSection}:PollIntervalSeconds", "3600")]);
+            [new($"{InMemoryWorkflowOptions.ConfigurationSection}:PollIntervalSeconds", "3600")],
+            services =>
+            {
+                // 换上带钩子的书签存储，其余照旧
+                if (onBookmarksSaving is not null)
+                {
+                    services.AddSingleton<IWorkflowBookmarkStore>(sp => new ScanHookBookmarkStore(sp.GetRequiredService<InMemoryWorkflowBookmarkStore>(), null, onBookmarksSaving));
+                }
+            });
         await PublishAsync(host, WorkflowDefinitionBuilder.Create(new WorkflowName(Child))
             .AddStart()
             .AddNode("wait", new ActivityType(ActivityTypes.WaitSignal), configure: static node => node.WithProperty(WaitSignalActivity.SignalNameProperty, Signal).WithProperty(WaitSignalActivity.AcceptAnyCorrelationProperty, true))

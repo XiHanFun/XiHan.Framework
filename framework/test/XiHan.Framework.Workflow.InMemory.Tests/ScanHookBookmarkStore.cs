@@ -9,17 +9,25 @@ using XiHan.Framework.Workflow.Abstractions.Tasks;
 namespace XiHan.Framework.Workflow.InMemory.Tests;
 
 /// <summary>
-/// 扫描到期书签前先调用钩子的书签存储装饰器
+/// 扫描到期书签、存书签前先调用钩子的书签存储装饰器
 /// </summary>
 /// <remarks>
-/// 钩子收到被扫描的分区（空为平台）；用例借它在轮询周期的某个分区扫描进行中切换应用状态。其余调用原样转给 Provider 的存储
+/// 扫描的钩子收到被扫描的分区（空为平台）；用例借它在轮询周期的某个分区扫描进行中切换应用状态。存书签的钩子收到要存的书签；引擎先删旧书签再存新的，用例借它停在两步之间。其余调用原样转给 Provider 的存储
 /// </remarks>
-internal sealed class ScanHookBookmarkStore(IWorkflowBookmarkStore inner, Func<string?, ValueTask> onDue) : IWorkflowBookmarkStore
+/// <param name="inner">被装饰的存储</param>
+/// <param name="onDue">扫描前调用；为 <see langword="null"/> 时直接扫描</param>
+/// <param name="onSave">存书签前调用；为 <see langword="null"/> 时直接存</param>
+internal sealed class ScanHookBookmarkStore(IWorkflowBookmarkStore inner, Func<string?, ValueTask>? onDue, Func<IReadOnlyList<WorkflowBookmark>, ValueTask>? onSave = null) : IWorkflowBookmarkStore
 {
     /// <inheritdoc />
     public async ValueTask<Result<IReadOnlyList<WorkflowBookmark>>> DueAsync(string? tenantId, DateTimeOffset now, int limit, CancellationToken cancellationToken)
     {
-        await onDue(tenantId).ConfigureAwait(false);
+        // 用例要在扫描进行中做事：等它做完再扫描
+        if (onDue is not null)
+        {
+            await onDue(tenantId).ConfigureAwait(false);
+        }
+
         return await inner.DueAsync(tenantId, now, limit, cancellationToken).ConfigureAwait(false);
     }
 
@@ -48,7 +56,16 @@ internal sealed class ScanHookBookmarkStore(IWorkflowBookmarkStore inner, Func<s
     public ValueTask<Result<IReadOnlyList<WorkflowBookmark>>> BySignalAsync(string? tenantId, string signalName, string? correlationId, CancellationToken cancellationToken) => inner.BySignalAsync(tenantId, signalName, correlationId, cancellationToken);
 
     /// <inheritdoc />
-    public ValueTask<Result> SaveAsync(string? tenantId, IReadOnlyList<WorkflowBookmark> bookmarks, CancellationToken cancellationToken) => inner.SaveAsync(tenantId, bookmarks, cancellationToken);
+    public async ValueTask<Result> SaveAsync(string? tenantId, IReadOnlyList<WorkflowBookmark> bookmarks, CancellationToken cancellationToken)
+    {
+        // 用例要停在旧书签已删、新书签未存的时候：等它放行再存
+        if (onSave is not null)
+        {
+            await onSave(bookmarks).ConfigureAwait(false);
+        }
+
+        return await inner.SaveAsync(tenantId, bookmarks, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <inheritdoc />
     public ValueTask<Result> DeleteAsync(string? tenantId, IReadOnlyList<string> ids, CancellationToken cancellationToken) => inner.DeleteAsync(tenantId, ids, cancellationToken);
