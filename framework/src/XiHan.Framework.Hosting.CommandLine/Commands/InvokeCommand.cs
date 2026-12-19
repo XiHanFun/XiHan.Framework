@@ -122,7 +122,9 @@ internal sealed class InvokeCommand : ICommand
                 return Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeDataMissing, MessageArguments.Of(("path", path)));
             }
 
-            return ObjectOrError(await File.ReadAllBytesAsync(path, context.CancellationToken).ConfigureAwait(false));
+            var content = await File.ReadAllBytesAsync(path, context.CancellationToken).ConfigureAwait(false);
+            // 文件开头的 UTF-8 BOM 是编码标记，不是 JSON 的内容：去掉再解析，载荷里也不带它
+            return ObjectOrError(content.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? content[Encoding.UTF8.Preamble.Length..] : content);
         }
 
         // 既没有 --json 也没有 --data：把其余选项当作字段拼成对象

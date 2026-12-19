@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -138,6 +139,10 @@ public sealed class CommandLineRunnerTests : IAsyncLifetime
         try
         {
             Assert.Equal("from-file", Json((await RunAsync("orders", "get", "--data", "@" + path)).Output).GetProperty("name").GetString());
+
+            // Windows 上的编辑器与脚本存 UTF-8 时常带 BOM：它是文件的编码标记，不是 JSON 的内容
+            await File.WriteAllTextAsync(path, """{"name":"with-bom"}""", new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            Assert.Equal("with-bom", Json((await RunAsync("orders", "get", "--data", path)).Output).GetProperty("name").GetString());
         }
         finally
         {
@@ -235,6 +240,9 @@ public sealed class CommandLineRunnerTests : IAsyncLifetime
             ["invoke", "orders.get", "--data", Path.Combine(Path.GetTempPath(), "missing-" + Path.GetRandomFileName())],
             ["invoke", "orders.get", "--timeout", "abc"],
             ["invoke", "orders.get", "--timeout", "0"],
+            ["invoke", "orders.get", "--timeout", "NaN"],
+            ["invoke", "orders.get", "--timeout", "1E12"],
+            ["invoke", "orders.get", "--timeout", "1E300"],
             ["invoke", "orders.get", "--authorization", "no-scheme"],
         })
         {

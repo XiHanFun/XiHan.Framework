@@ -86,13 +86,14 @@ public static class CommandLineInvocation
         // --timeout 是从现在起的秒数，换算成绝对的截止时间
         if (context.Option("timeout").TryGetValue(out var timeout))
         {
-            // 不是数字、不大于 0 或无穷大
-            if (!double.TryParse(timeout, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || seconds <= 0 || double.IsInfinity(seconds))
+            var now = (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+            // 不是数字、不大于 0（含非数），或大到截止时刻超出能表示的范围（含无穷）
+            if (!double.TryParse(timeout, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || !(seconds > 0 && seconds < (DateTimeOffset.MaxValue - now).TotalSeconds))
             {
                 return Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeTimeoutInvalid);
             }
 
-            deadline = (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow() + TimeSpan.FromSeconds(seconds);
+            deadline = now + TimeSpan.FromSeconds(seconds);
         }
 
         var invocation = App.CreateContext(services, new InvocationContextOptions { Deadline = deadline, Baggage = baggage }, context.CancellationToken);
