@@ -153,26 +153,31 @@ public abstract class SqlSugarSplitTableRaceTests
     /// </summary>
     /// <param name="hooked">为真时，执行完一条分表查询就触发插队的写入</param>
     /// <returns>已启动的宿主，由调用方释放</returns>
-    private Task<TestHost> StartHostAsync(bool hooked) => TestHost.StartAsync(
-        static builder => builder.UseFeature(new SqlSugarPersistenceFeature()),
-        [],
-        services =>
-        {
-            services.AddSingleton(TimeProvider.System);
-            services.AddRepository<SplitTableRecord, Guid>();
-            services.AddRepository<SoftDeletedSplitRecord, Guid>();
-            services.AddRepository<CustomSplitRecord, Guid>();
-            services.AddScoped<ISqlSugarClient>(_ =>
+    private Task<TestHost> StartHostAsync(bool hooked)
+    {
+        // 先取连接串：没配数据库时在这里跳过用例，放进客户端工厂里取会被管道接住、算成调用失败
+        var connectionString = ConnectionString;
+        return TestHost.StartAsync(
+            static builder => builder.UseFeature(new SqlSugarPersistenceFeature()),
+            [],
+            services =>
             {
-                var client = new SqlSugarClient(SqlSugarConventions.Apply(new ConnectionConfig { DbType = DbType, ConnectionString = ConnectionString, IsAutoCloseConnection = true }));
-                if (hooked)
+                services.AddSingleton(TimeProvider.System);
+                services.AddRepository<SplitTableRecord, Guid>();
+                services.AddRepository<SoftDeletedSplitRecord, Guid>();
+                services.AddRepository<CustomSplitRecord, Guid>();
+                services.AddScoped<ISqlSugarClient>(_ =>
                 {
-                    client.Aop.OnLogExecuted = (sql, _) => OnExecuted(client, sql);
-                }
+                    var client = new SqlSugarClient(SqlSugarConventions.Apply(new ConnectionConfig { DbType = DbType, ConnectionString = connectionString, IsAutoCloseConnection = true }));
+                    if (hooked)
+                    {
+                        client.Aop.OnLogExecuted = (sql, _) => OnExecuted(client, sql);
+                    }
 
-                return client;
+                    return client;
+                });
             });
-        });
+    }
 
     /// <summary>
     /// 一条语句执行完：写事务里读过分表就触发插队的写入
