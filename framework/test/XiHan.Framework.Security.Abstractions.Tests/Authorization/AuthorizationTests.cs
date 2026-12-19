@@ -72,6 +72,18 @@ public sealed class AuthorizationTests
     }
 
     [Fact]
+    public async Task PermissionChecker_IgnoresBlankRoleClaims()
+    {
+        var store = new DictionaryGrantStore(_grants);
+        var checker = new PermissionChecker(store, new SecurityOptions());
+        var alice = new SecurityContext { Principal = SecurityHosts.Alice(string.Empty, " ", "editor"), Tenant = null };
+
+        // 修之前空白的角色声明抛 ArgumentException，每次权限检查都以 500 结束
+        Assert.True((await checker.HasPermissionAsync(alice, "orders.read", CancellationToken.None)).ValueOrThrow());
+        Assert.Equal([GrantSubject.ForUser("alice"), GrantSubject.ForRole("editor")], Assert.Single(store.Calls));
+    }
+
+    [Fact]
     public async Task PermissionChecker_NarrowsGrantedPermissions_ThroughEveryFilter()
     {
         // 套餐白名单式的收窄：只放行 orders.read 与 reports.read；第二个过滤器全部放行，只用来证明逐个 AND

@@ -149,9 +149,9 @@ public sealed class PermissionChecker : IPermissionChecker
     /// <returns>授予命中为真；授予读不到时为对应的错误</returns>
     private async ValueTask<Result<bool>> IsGrantedAsync(SecurityContext security, string principalId, string permission, CancellationToken cancellationToken)
     {
-        // 第一步：把用户自己与它的每个角色都当作授予主体
+        // 第一步：把用户自己与它的每个角色都当作授予主体；空白的角色声明不是角色，身份提供方写了也不理会
         List<GrantSubject> subjects = [GrantSubject.ForUser(principalId)];
-        subjects.AddRange(security.Principal.ClaimValues(_options.RoleClaim).Select(GrantSubject.ForRole));
+        subjects.AddRange(security.Principal.ClaimValues(_options.RoleClaim).Where(static role => !string.IsNullOrWhiteSpace(role)).Select(GrantSubject.ForRole));
         var stored = await _store.GetManyAsync(subjects, security.Tenant?.Id, cancellationToken).ConfigureAwait(false);
         // 授予存储读不到：原样返回失败
         if (!stored.TryGetValue(out var grants))
