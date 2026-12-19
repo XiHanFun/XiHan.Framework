@@ -128,6 +128,13 @@ internal static partial class AppManifestReader
                 problems.Add($"binding name '{name}' must match ^[a-z][a-z0-9-]*$");
             }
 
+            // 写成了 null：反序列化不核对集合里的值，在这里报出来
+            if (binding is null)
+            {
+                problems.Add($"binding '{name}' must not be null");
+                continue;
+            }
+
             // 类型决定部署哪种后端，不认识就没法生成
             if (BindingKind.Find(binding.Type) is null)
             {
@@ -196,8 +203,14 @@ internal static partial class AppManifestReader
             problems.Add($"leader.lease '{leader.Lease}' must be a DNS label");
         }
 
-        foreach (var key in manifest.Environment.Keys)
+        foreach (var (key, value) in manifest.Environment)
         {
+            // 同样可能写成了 null
+            if (value is null)
+            {
+                problems.Add($"environment key '{key}' must not be null");
+            }
+
             // 环境变量名要合乎 shell 的写法
             if (!EnvironmentName().IsMatch(key))
             {

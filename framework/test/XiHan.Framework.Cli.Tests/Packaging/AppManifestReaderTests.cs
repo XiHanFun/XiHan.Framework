@@ -45,6 +45,23 @@ public sealed class AppManifestReaderTests
         Assert.False(manifest.Image.Aot);
     }
 
+    [Theory]
+    [InlineData("\"name\": null, \"project\": \"Orders.csproj\"", "name")]
+    [InlineData("\"name\": \"orders\", \"project\": \"Orders.csproj\", \"build\": null", "build")]
+    [InlineData("\"name\": \"orders\", \"project\": \"Orders.csproj\", \"config\": { \"mountPath\": null }", "mountPath")]
+    [InlineData("\"name\": \"orders\", \"project\": \"Orders.csproj\", \"config\": { \"files\": [null] }", "config.files")]
+    [InlineData("\"name\": \"orders\", \"project\": \"Orders.csproj\", \"bindings\": { \"db\": null }", "binding 'db'")]
+    [InlineData("\"name\": \"orders\", \"project\": \"Orders.csproj\", \"environment\": { \"LEVEL\": null }", "environment key 'LEVEL'")]
+    public void Read_ExplicitNull_IsAProblemOfThatField(string members, string field)
+    {
+        using var fixture = new ManifestFixture("{ " + members + " }");
+
+        var failure = AppManifestReader.Read(fixture.ManifestPath);
+
+        Assert.Equal(CliErrors.ManifestInvalid, failure.Error?.Code);
+        Assert.Contains(field, (string)failure.Error!.Details!["reason"]!, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Read_InvalidManifest_ListsEveryProblem()
     {
