@@ -198,7 +198,16 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 进程在运行且处于可服务状态
     /// </summary>
-    public bool IsServing => _process is { HasExited: false } && State is LifecycleState.Started or LifecycleState.Ready or LifecycleState.Degraded;
+    public bool IsServing => Serving is not null;
+
+    /// <summary>
+    /// 可服务的进程
+    /// </summary>
+    /// <remarks>
+    /// 只读一次进程字段：判断与取用之间进程可能被停止或换掉
+    /// </remarks>
+    private PluginProcess? Serving
+        => _process is { HasExited: false } process && State is LifecycleState.Started or LifecycleState.Ready or LifecycleState.Degraded ? process : null;
 
     /// <summary>
     /// 诊断快照
@@ -436,7 +445,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     private async Task<Result<PluginProcess>> AcquireAsync(CancellationToken cancellationToken)
     {
         // 正在服务：直接用当前进程，不用排队拿锁
-        if (IsServing)
+        if (Serving is { } current)
         {
             return _process!;
         }
@@ -455,7 +464,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
 
         // 启动之后再看一眼：这期间可能又退出或被停止
-        return IsServing ? _process! : _lifecycle.Unavailable();
+        return Serving is { } started ? started : _lifecycle.Unavailable();
     }
 
     /// <summary>
