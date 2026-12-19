@@ -192,6 +192,8 @@ public async ValueTask<IReadOnlyList<JobRunView>> FailuresAsync(JobName job, Can
 - `RequestsRecovery = true` 的作业，以一次性触发器（`recovery-` 前缀，`JobTrigger.Recovery`）重新入队一次。
 - 删除节点记录。
 
+作业结束时存储恰好不可用，结果写不回去：节点在之后的每个周期补写，写回之前这次运行仍显示为运行中，独占的作业也等它。停止时再补写一次，仍写不回就按节点失联处理。
+
 `NodeTimeoutSeconds` 要明显大于轮询周期与一次存储往返之和：设得太短，正常但卡顿（长时间 GC、数据库慢）的节点会被误判失联，它手上的作业被别人重跑。不共享的内存存储没有节点表，也就没有失联恢复。
 
 ### 领导选举

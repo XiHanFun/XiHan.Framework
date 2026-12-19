@@ -80,7 +80,8 @@ internal sealed class FaultyJobStore(IJobStore inner) : IJobStore
         => TakeFailure(nameof(TryBeginRunAsync)) ? ValueTask.FromResult<Result<bool>>(Unavailable()) : inner.TryBeginRunAsync(run, exclusive, cancellationToken);
 
     /// <inheritdoc />
-    public ValueTask<Result> CompleteRunAsync(JobRunRecord run, CancellationToken cancellationToken) => inner.CompleteRunAsync(run, cancellationToken);
+    public ValueTask<Result> CompleteRunAsync(JobRunRecord run, CancellationToken cancellationToken)
+        => TakeFailure(nameof(CompleteRunAsync)) ? ValueTask.FromResult<Result>(Unavailable()) : inner.CompleteRunAsync(run, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask<Result<bool>> BlockTriggerAsync(TriggerRecord trigger, CancellationToken cancellationToken)

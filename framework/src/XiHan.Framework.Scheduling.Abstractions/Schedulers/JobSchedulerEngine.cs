@@ -56,6 +56,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     private const int LocalRefreshTicks = 10;
 
     /// <summary>
+    /// 最多登记多少条没能写进存储的运行结果
+    /// </summary>
+    private const int MaxUncompletedRuns = 1000;
+
+    /// <summary>
     /// 存储
     /// </summary>
     private readonly IJobStore _store;
@@ -162,6 +167,15 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// 只在触发器写锁内读写；每条触发器至多一项，不会超过本节点抢占着的条数
     /// </remarks>
     private readonly Dictionary<TriggerKey, Action<TriggerRecord>> _unsettled = [];
+
+    /// <summary>
+    /// 已经结束、结果却没能写进存储的运行
+    /// </summary>
+    /// <remarks>
+    /// 由之后的周期补写。不补的话存储里一直是运行中，独占的作业被它占着、再也不运行，失联恢复也只管死掉的节点。
+    /// 只在轮询互斥内取出，至多 <see cref="MaxUncompletedRuns"/> 条，满了不再登记
+    /// </remarks>
+    private readonly Queue<JobRunRecord> _uncompleted = new();
 
     /// <summary>
     /// 启动时刻
@@ -362,6 +376,8 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         await _polling.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
+            // 没写回的结果不会再有周期来补：停止前再写一次，还不行就留给失联恢复
+            await CompleteRemainingAsync().ConfigureAwait(false);
             await ReleaseLeadershipAsync().ConfigureAwait(false);
         }
         finally
@@ -852,7 +868,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             await HousekeepAsync(now, cancellationToken).ConfigureAwait(false);
         }
 
-        // 先处理取消请求，再依次运行本地触发器、本地重试与抢占到的触发器
+        // 先补写以前没写回的运行结果：被它们占着的作业这个周期就能再运行
+        await CompleteRemainingAsync().ConfigureAwait(false);
+        // 再处理取消请求，依次运行本地触发器、本地重试与抢占到的触发器
         await ApplyCancelRequestsAsync(cancellationToken).ConfigureAwait(false);
         await RefreshLocalIfDueAsync(now, cancellationToken).ConfigureAwait(false);
         await FireLocalTriggersAsync(now, cancellationToken).ConfigureAwait(false);
@@ -1858,10 +1876,18 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         var completed = await _store.CompleteRunAsync(record, CancellationToken.None).ConfigureAwait(false);
-        // 写不回去只记日志，后面的收尾与事件照常进行
+        // 写不回去：登记下来由之后的周期补写，后面的收尾与事件照常进行
         if (completed.IsFailure)
         {
             LogStoreFailed(_logger, "complete-run", completed.Error!.Code);
+            lock (_lock)
+            {
+                // 攒到上限说明存储长期只读得了、写不回：不再登记，免得无限增长
+                if (_uncompleted.Count < MaxUncompletedRuns)
+                {
+                    _uncompleted.Enqueue(record);
+                }
+            }
         }
 
         // 标为完成、占用释放之后间隔触发器才回到等待
@@ -1890,6 +1916,46 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 补写以前没能写进存储的运行结果
+    /// </summary>
+    /// <remarks>
+    /// 调用方已持有轮询互斥；平时是空的，不访问存储
+    /// </remarks>
+    private async ValueTask CompleteRemainingAsync()
+    {
+        while (true)
+        {
+            JobRunRecord? record;
+            lock (_lock)
+            {
+                // 先看不取：存储抛出异常时这一条还在
+                if (!_uncompleted.TryPeek(out record))
+                {
+                    return;
+                }
+            }
+
+            var completed = await _store.CompleteRunAsync(record, CancellationToken.None).ConfigureAwait(false);
+            lock (_lock)
+            {
+                _uncompleted.Dequeue();
+                // 还是写不回：排到最后，始终写不回的一条不挡住别的
+                if (completed.IsFailure)
+                {
+                    _uncompleted.Enqueue(record);
+                }
+            }
+
+            // 存储还没恢复：剩下的留到下个周期
+            if (completed.IsFailure)
+            {
+                LogStoreFailed(_logger, "complete-run", completed.Error!.Code);
+                return;
+            }
+        }
     }
 
     /// <summary>

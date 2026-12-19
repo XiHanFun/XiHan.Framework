@@ -14,7 +14,7 @@ using XiHan.Framework.Testing;
 namespace XiHan.Framework.Scheduling.InMemory.Tests;
 
 /// <summary>
-/// 抢占到触发器之后存储短暂故障：触发器不丢，也不停在已抢占
+/// 抢占到触发器之后存储短暂故障：触发器与运行都不停在半途
 /// </summary>
 public sealed class StoreFaultSchedulingTests
 {
@@ -86,6 +86,40 @@ public sealed class StoreFaultSchedulingTests
         Assert.Equal(TriggerState.Waiting, Assert.Single(await node.TriggersAsync()).State);
         await node.PollAfterAsync(TimeSpan.FromMinutes(11));
         Assert.Equal(2, node.Log.Runs.Count);
+    }
+
+    [Fact]
+    public async Task StoreFaultWhenCompletingARun_CompletesItLater_AndTheNextRunStarts()
+    {
+        await using var node = await NodeAsync(JobSchedule.FromCron("0 3 * * *"));
+
+        // 运行结束了，结果连着两次没写回去：记录还在运行中，独占的作业一直被它占着
+        node.Store.FailAfterAcquire(nameof(IJobStore.CompleteRunAsync), 2);
+        await node.PollAfterAsync(TimeSpan.FromMinutes(1));
+        await node.PollAfterAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(JobRunState.Running, Assert.Single(await node.RunsAsync()).State);
+
+        // 存储恢复之后的周期补写：结束时刻是当时的，不是补写的时刻
+        await node.PollAfterAsync(TimeSpan.FromSeconds(1));
+        var completed = Assert.Single(await node.RunsAsync());
+        Assert.Equal((JobRunState.Succeeded, _start + TimeSpan.FromMinutes(1)), (completed.State, completed.CompletedAt));
+
+        // 第二天的计划时刻照常运行：时钟拨过了轮询间隔，后台循环也会走一个周期，由哪边运行都算
+        await node.PollAfterAsync(TimeSpan.FromDays(1));
+        await node.Log.WaitAsync(_name, 2, TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task StoreFaultWhenCompletingARun_IsRetriedOnceMoreWhenTheEngineStops()
+    {
+        await using var node = await NodeAsync(JobSchedule.FromCron("0 3 * * *"));
+        node.Store.FailAfterAcquire(nameof(IJobStore.CompleteRunAsync));
+        await node.PollAfterAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(JobRunState.Running, Assert.Single(await node.RunsAsync()).State);
+
+        // 不再有下一个周期：停止时补写，否则记录停在运行中
+        await node.Engine.StopAsync(CancellationToken.None);
+        Assert.Equal(JobRunState.Succeeded, Assert.Single(await node.RunsAsync()).State);
     }
 
     [Fact]
@@ -166,6 +200,12 @@ public sealed class StoreFaultSchedulingTests
         /// </summary>
         public async Task<IReadOnlyList<TriggerRecord>> TriggersAsync()
             => (await host.Services.GetRequiredService<InMemoryJobStore>().ListTriggersAsync(_name, CancellationToken.None)).ValueOrThrow();
+
+        /// <summary>
+        /// 内存存储里作业的运行记录，不受注入的故障影响
+        /// </summary>
+        public async Task<IReadOnlyList<JobRunRecord>> RunsAsync()
+            => (await host.Services.GetRequiredService<InMemoryJobStore>().ListRunsAsync(new JobRunQuery { Job = _name }, CancellationToken.None)).ValueOrThrow();
 
         /// <inheritdoc />
         public ValueTask DisposeAsync() => host.DisposeAsync();
