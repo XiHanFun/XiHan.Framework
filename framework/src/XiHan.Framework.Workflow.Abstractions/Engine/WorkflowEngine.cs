@@ -440,7 +440,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
 
     /// <inheritdoc />
     public ValueTask<IReadOnlyList<Result<WorkflowInstance>>> ResumeInstancesAsync(IReadOnlyList<string> instanceIds, CancellationToken cancellationToken)
-        => Batch(instanceIds, "workflow.resume-instances", engine => engine.ResumeInstancesAsync(instanceIds, cancellationToken), session =>
+        => Batch(instanceIds, "workflow.resume-instances", engine => engine.ResumeInstancesAsync(instanceIds, cancellationToken), async session =>
         {
             // 只有已挂起的能恢复
             if (session.Instance.Status != WorkflowInstanceStatus.Suspended)
@@ -448,10 +448,18 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
                 return StatusConflict(session.Instance);
             }
 
-            // 已挂起 → 运行中：不立即执行节点，等书签被恢复或到期
+            // 已挂起 → 运行中：没有补送的回调就不立即执行节点，等书签被恢复或到期
             session.Instance.Status = WorkflowInstanceStatus.Running;
             session.Instance.CancellationReason = null;
             session.Publish(WorkflowTopics.InstanceResumed, session.EventData());
+            // 挂起期间结束的子实例只通知过一次：按到达次序逐个补送，补送途中实例结束或故障就不再继续
+            while (session.Instance.Status == WorkflowInstanceStatus.Running && session.TakeDeferredChildCallback() is { } deferred)
+            {
+                // 每个回调是自己的一个波次，执行数不与前一个累计
+                session.Executed = 0;
+                await ContinueWithChildAsync(session, deferred.NodeInstance, deferred.Bookmark, deferred.Inputs).ConfigureAwait(false);
+            }
+
             return Result.Success();
         }, cancellationToken);
 
@@ -1643,7 +1651,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
     }
 
     /// <summary>
-    /// 以子流程书签回调父实例
+    /// 把子实例的结局回调给父实例
     /// </summary>
     /// <remarks>
     /// 等锁超时重试几次
@@ -1654,6 +1662,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
     /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask NotifyParentAsync(string parentInstanceId, string parentNodeInstanceId, JsonObject inputs, CancellationToken cancellationToken)
     {
+        // 锁外先看一眼：父节点没有在等子流程（不等待的子流程、父实例已结束）就不必去取父实例的锁
         var found = await _bookmarks.ByKindAndKeyAsync(Tenant, BookmarkKinds.SubWorkflow, parentNodeInstanceId, cancellationToken).ConfigureAwait(false);
         // 读不到书签：放弃这次通知
         if (!found.TryGetValue(out var bookmarks))
@@ -1661,9 +1670,8 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
             return;
         }
 
-        var bookmark = bookmarks.FirstOrDefault(candidate => string.Equals(candidate.InstanceId, parentInstanceId, StringComparison.Ordinal));
         // 父节点已经不在等子流程
-        if (bookmark is null)
+        if (!bookmarks.Any(candidate => string.Equals(candidate.InstanceId, parentInstanceId, StringComparison.Ordinal)))
         {
             return;
         }
@@ -1671,14 +1679,14 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
         // 父实例可能正被别人锁住，等一会儿再试
         for (var attempt = 1; attempt <= ParentNotifyAttempts; attempt++)
         {
-            var resumed = await ResumeAsync(bookmark.Id, inputs, null, cancellationToken).ConfigureAwait(false);
+            var notified = await ChildEndedAsync(parentInstanceId, parentNodeInstanceId, inputs, cancellationToken).ConfigureAwait(false);
             // 除了等锁超时，其他结果重试也不会变
-            if (resumed.IsSuccess || resumed.Error!.Code != WorkflowErrors.LockTimeout)
+            if (notified.IsSuccess || notified.Error!.Code != WorkflowErrors.LockTimeout)
             {
-                // 书签已被消费或父实例不在运行中不记日志，其他失败才记
-                if (resumed.IsFailure && resumed.Error!.Code is not (WorkflowErrors.BookmarkNotFound or WorkflowErrors.BookmarkNotResumable))
+                // 父节点已不再等待或父实例已结束不记日志，其他失败才记
+                if (notified.IsFailure && notified.Error!.Code is not (WorkflowErrors.BookmarkNotFound or WorkflowErrors.BookmarkNotResumable))
                 {
-                    LogParentNotifyFailed(_logger, parentInstanceId, resumed.Error.Code);
+                    LogParentNotifyFailed(_logger, parentInstanceId, notified.Error.Code);
                 }
 
                 return;
@@ -1687,6 +1695,75 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
             // 每次比上一次多等 100 毫秒
             await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), _clock, cancellationToken).ConfigureAwait(false);
         }
+
+        // 几次都没等到锁：这次通知不再送，留下日志供排查
+        LogParentNotifyFailed(_logger, parentInstanceId, WorkflowErrors.LockTimeout);
+    }
+
+    /// <summary>
+    /// 父实例收下一个子实例的结局
+    /// </summary>
+    /// <param name="parentInstanceId">父实例 ID</param>
+    /// <param name="parentNodeInstanceId">启动子流程的节点实例 ID</param>
+    /// <param name="inputs">回调输入：子实例的 ID、状态、变量与故障</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>收下后的父实例；父节点不再等待、父实例已结束或等锁超时时为错误</returns>
+    internal ValueTask<Result<WorkflowInstance>> ChildEndedAsync(string parentInstanceId, string parentNodeInstanceId, JsonObject inputs, CancellationToken cancellationToken)
+        => _scope.RunAsync<WorkflowEngine, WorkflowInstance>(true, "workflow.resume", () => RunLockedAsync(parentInstanceId, session => ChildEndedCoreAsync(session, parentNodeInstanceId, inputs), cancellationToken), engine => engine.ChildEndedAsync(parentInstanceId, parentNodeInstanceId, inputs, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// 父实例收下一个子实例的结局（在父实例锁内）
+    /// </summary>
+    /// <param name="session">父实例的会话</param>
+    /// <param name="nodeInstanceId">启动子流程的节点实例 ID</param>
+    /// <param name="inputs">回调输入：子实例的 ID、状态、变量与故障</param>
+    /// <returns>成功；父节点不再等待或父实例已结束时为错误</returns>
+    private async ValueTask<Result> ChildEndedCoreAsync(WorkflowSession session, string nodeInstanceId, JsonObject inputs)
+    {
+        // 书签在锁内按节点取：ForEach 每收一个回调就换一个书签，拿着锁外看到的那个会错过刚换上的
+        var nodeInstance = session.NodeInstance(nodeInstanceId);
+        var bookmark = session.ChildCallbackBookmark(nodeInstanceId);
+        // 父节点已经结束，或这是重试之前那一轮启动的子实例：没有人等它
+        if (nodeInstance is null || bookmark is null || inputs[ChildInstanceIdInput] is not JsonValue child
+            || !WorkflowSession.ChildInstanceIds(nodeInstance).Contains(WorkflowValues.AsString(child), StringComparer.Ordinal))
+        {
+            return BookmarkNotFound(nodeInstanceId);
+        }
+
+        // 父实例挂起中：子实例只通知这一次，先记进节点状态，恢复实例时再送达
+        if (session.Instance.Status == WorkflowInstanceStatus.Suspended)
+        {
+            session.DeferChildCallback(nodeInstance, inputs);
+            return Result.Success();
+        }
+
+        // 父实例已结束或故障：不再推进
+        if (session.Instance.Status != WorkflowInstanceStatus.Running)
+        {
+            return Error.Conflict(WorkflowErrors.BookmarkNotResumable, WorkflowMessages.BookmarkNotResumable, MessageArguments.Of(("id", bookmark.Id)));
+        }
+
+        await ContinueWithChildAsync(session, nodeInstance, bookmark, inputs).ConfigureAwait(false);
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// 消费子流程书签，带着子实例的结局恢复父节点
+    /// </summary>
+    /// <param name="session">父实例的会话，实例在运行中</param>
+    /// <param name="nodeInstance">启动子流程的节点实例</param>
+    /// <param name="bookmark">它正在等的子流程书签</param>
+    /// <param name="inputs">回调输入：子实例的 ID、状态、变量与故障</param>
+    private async ValueTask ContinueWithChildAsync(WorkflowSession session, WorkflowNodeInstance nodeInstance, WorkflowBookmark bookmark, JsonObject inputs)
+    {
+        session.RemoveBookmark(bookmark.Id);
+        // 定义里已经没有这个节点：书签是孤儿，只消费不执行
+        if (session.Graph.Node(nodeInstance.NodeId) is { } node)
+        {
+            session.Queue.Enqueue(new WorkItem(WorkItemKind.Resume, node, nodeInstance, bookmark, inputs));
+        }
+
+        await RunBurstAsync(session).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1753,6 +1830,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
                 nodeInstance.Fault = null;
                 nodeInstance.EndedAt = null;
                 nodeInstance.State.Remove(WorkflowSession.ChildInstanceIdsKey);
+                nodeInstance.State.Remove(WorkflowSession.DeferredChildCallbacksKey);
                 session.RemoveBookmarksOf(nodeInstance.Id);
                 session.Touch(nodeInstance);
                 break;

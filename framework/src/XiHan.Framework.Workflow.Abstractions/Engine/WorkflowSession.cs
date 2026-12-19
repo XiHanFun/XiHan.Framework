@@ -54,6 +54,14 @@ internal sealed class WorkflowSession
     public const string ChildInstanceIdsKey = "childInstanceIds";
 
     /// <summary>
+    /// 节点实例状态里记录父实例挂起期间收到的子流程回调的键
+    /// </summary>
+    /// <remarks>
+    /// 值是回调输入的数组，按到达次序；子实例只通知一次，恢复实例时从这里补送
+    /// </remarks>
+    public const string DeferredChildCallbacksKey = "deferredChildCallbacks";
+
+    /// <summary>
     /// 创建
     /// </summary>
     /// <param name="definition">流程定义</param>
@@ -387,6 +395,61 @@ internal sealed class WorkflowSession
     /// <returns>子实例 ID；没有启动过子流程时为空列表</returns>
     public static IReadOnlyList<string> ChildInstanceIds(WorkflowNodeInstance nodeInstance)
         => WorkflowValues.ToStringList(nodeInstance.State.TryGetPropertyValue(ChildInstanceIdsKey, out var ids) ? ids : null);
+
+    /// <summary>
+    /// 节点实例正在等的子流程书签
+    /// </summary>
+    /// <param name="nodeInstanceId">节点实例 ID</param>
+    /// <returns>子流程书签；这个节点没有在等子流程为 <see langword="null"/></returns>
+    public WorkflowBookmark? ChildCallbackBookmark(string nodeInstanceId)
+        => BookmarksOf(nodeInstanceId).FirstOrDefault(static bookmark => string.Equals(bookmark.Kind, BookmarkKinds.SubWorkflow, StringComparison.Ordinal));
+
+    /// <summary>
+    /// 实例挂起期间收到子流程回调：记进节点实例状态，等恢复时补送
+    /// </summary>
+    /// <param name="nodeInstance">启动子流程的节点实例</param>
+    /// <param name="inputs">回调输入，会拷贝一份</param>
+    public void DeferChildCallback(WorkflowNodeInstance nodeInstance, JsonObject inputs)
+    {
+        // 第一个回调时建数组，之后的接在后面
+        if (nodeInstance.State[DeferredChildCallbacksKey] is not JsonArray deferred)
+        {
+            deferred = [];
+            nodeInstance.State[DeferredChildCallbacksKey] = deferred;
+        }
+
+        deferred.Add((JsonNode)inputs.DeepClone());
+        Touch(nodeInstance);
+    }
+
+    /// <summary>
+    /// 取走一个挂起期间记下的子流程回调
+    /// </summary>
+    /// <returns>回调所属的节点实例、它当前的书签与回调输入；没有要补送的为 <see langword="null"/></returns>
+    public (WorkflowNodeInstance NodeInstance, WorkflowBookmark Bookmark, JsonObject Inputs)? TakeDeferredChildCallback()
+    {
+        foreach (var nodeInstance in _nodeInstanceOrder)
+        {
+            // 没有记下回调，或节点已不再等子流程（补送前一个时已故障、已完成）：没有可补送的
+            if (nodeInstance.State[DeferredChildCallbacksKey] is not JsonArray { Count: > 0 } deferred || ChildCallbackBookmark(nodeInstance.Id) is not { } bookmark)
+            {
+                continue;
+            }
+
+            // 取最先到的一个；取空了就连键一起删，状态里不留空数组
+            var inputs = (JsonObject)deferred[0]!;
+            deferred.RemoveAt(0);
+            if (deferred.Count == 0)
+            {
+                nodeInstance.State.Remove(DeferredChildCallbacksKey);
+            }
+
+            Touch(nodeInstance);
+            return (nodeInstance, bookmark, inputs);
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// 登记要在锁外启动的子流程，并把子实例 ID 记进节点实例状态
