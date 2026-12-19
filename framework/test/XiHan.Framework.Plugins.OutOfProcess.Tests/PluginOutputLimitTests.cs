@@ -121,6 +121,11 @@ public sealed class PluginOutputLimitTests : IAsyncDisposable
     /// <summary>
     /// 启动一个把 <paramref name="output"/> 原样写到 stdout 的脚本插件的参数
     /// </summary>
+    /// <remarks>
+    /// 写完输出后脚本等着 stdin 关闭才退出，与真实插件一样一直活到宿主释放它：写完就退出的话，宿主还没读到握手行、进程已经没了时按崩溃返回，用例随负载偶发失败。等待用 shell 内建的命令，不多起一个进程
+    /// </remarks>
+    /// <param name="output">要写到 stdout 的内容，含换行符</param>
+    /// <returns>插件进程的启动参数，握手时限 30 秒</returns>
     private PluginLaunch Launch(string output)
     {
         var content = Path.Combine(_directory.FullName, "output.txt");
@@ -129,12 +134,12 @@ public sealed class PluginOutputLimitTests : IAsyncDisposable
         if (OperatingSystem.IsWindows())
         {
             script = Path.Combine(_directory.FullName, "flood.cmd");
-            File.WriteAllText(script, $"@type \"{content}\"\r\n");
+            File.WriteAllText(script, $"@type \"{content}\"\r\n@set /p line=\r\n");
         }
         else
         {
             script = Path.Combine(_directory.FullName, "flood.sh");
-            File.WriteAllText(script, $"#!/bin/sh\ncat '{content}'\n");
+            File.WriteAllText(script, $"#!/bin/sh\ncat '{content}'\nread -r line\n");
             File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
