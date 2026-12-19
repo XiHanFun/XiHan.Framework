@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using StackExchange.Redis;
 using XiHan.Framework.Kernel;
 using XiHan.Framework.Messaging.Abstractions;
@@ -53,6 +54,33 @@ public sealed class RedisDeliveryTests
         Assert.Equal(["1-1"], fake.Acknowledged);
         Assert.Empty(fake.Claimed);
         Assert.Empty(fake.Added);
+    }
+
+    [Fact]
+    public async Task UnexpectedReadFailures_DoNotEndTheSubscription()
+    {
+        // 主从切换后连着副本时客户端抛的是 RedisCommandException，它不是 RedisException；修之前这类异常让循环退出，订阅再也没人消费
+        await using var host = await TestHost.StartAsync(static _ => { });
+        var (database, fake) = FakeRedisDatabase.Create(Entry("1-1", "ok"));
+        fake.ReadFailures.Enqueue(new RedisCommandException("Command cannot be issued to a replica: XREADGROUP"));
+        fake.ReadFailures.Enqueue(new InvalidOperationException("Boom."));
+        var clock = new FakeTimeProvider();
+        var consumer = Consumer(host, database, SubscriptionMode.Competing, clock: clock);
+        using var stopping = new CancellationTokenSource();
+
+        var loop = consumer.RunAsync(static (_, _) => ValueTask.FromResult(Result.Success()), stopping.Token);
+        var delivered = SpinWait.SpinUntil(
+            () =>
+            {
+                // 出错之后要等几秒才再取：拨快时钟
+                clock.Advance(TimeSpan.FromSeconds(1));
+                return loop.IsCompleted || fake.Read(static f => f.Acknowledged.Count) == 1;
+            },
+            _patience);
+        await StopAsync(stopping, loop);
+
+        Assert.True(delivered);
+        Assert.Equal(["1-1"], fake.Acknowledged);
     }
 
     [Theory]
@@ -449,16 +477,16 @@ public sealed class RedisDeliveryTests
     /// 在打桩数据库上建一个订阅的消费：最多投递 2 次
     /// </summary>
     /// <remarks>
-    /// <paramref name="logger"/> 为空时不收日志；<paramref name="claimIdleTime"/> 为空时用缺省的回收阈值
+    /// <paramref name="logger"/> 为空时不收日志；<paramref name="claimIdleTime"/> 为空时用缺省的回收阈值；<paramref name="clock"/> 为空时用系统时钟
     /// </remarks>
-    private static RedisStreamConsumer Consumer(TestHost host, IDatabase database, SubscriptionMode mode, ILogger? logger = null, TimeSpan? claimIdleTime = null)
+    private static RedisStreamConsumer Consumer(TestHost host, IDatabase database, SubscriptionMode mode, ILogger? logger = null, TimeSpan? claimIdleTime = null, TimeProvider? clock = null)
         => new(
             database,
             new RedisMessagingOptions { Configuration = "unused:6379", PollInterval = TimeSpan.FromMilliseconds(20), ClaimIdleTime = claimIdleTime ?? TimeSpan.FromSeconds(60) },
             new MessagingOptions { MaxAttempts = 2 },
             new MessagingInstance(new MessagingOptions()),
             host.App,
-            TimeProvider.System,
+            clock ?? TimeProvider.System,
             logger ?? NullLogger.Instance,
             new MessageSubscription(Topic, mode));
 

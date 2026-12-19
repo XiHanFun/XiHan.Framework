@@ -30,7 +30,7 @@ internal sealed partial class RedisStreamConsumer
     private static readonly TimeSpan _maxMaintenanceInterval = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// 消费出错（Redis 不可达、超时）后再取之前的等待
+    /// 消费出错（Redis 不可达、超时、连着副本等）后再取之前的等待
     /// </summary>
     private static readonly TimeSpan _errorDelay = TimeSpan.FromSeconds(5);
 
@@ -279,9 +279,9 @@ internal sealed partial class RedisStreamConsumer
                 LogGroupRecreated(_logger, _group, Subscription.Topic);
                 await RecreateGroupAsync(stopping).ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is RedisException or TimeoutException)
+            catch (Exception exception)
             {
-                // 正在处理的条目没有确认，留在待确认列表里，恢复后由回收接着投递；循环不退出，否则这个订阅再也没人消费
+                // 哪种异常都一样：正在处理的条目没有确认，留在待确认列表里，恢复后由回收接着投递；循环不退出，否则这个订阅再也没人消费
                 LogConsumeFailed(_logger, Subscription.Topic, _group, _errorDelay, exception);
                 await DelayQuietlyAsync(_errorDelay, stopping).ConfigureAwait(false);
             }
@@ -344,7 +344,7 @@ internal sealed partial class RedisStreamConsumer
         {
             await EnsureGroupAsync().ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception)
         {
             // 仍然建不成：等一会儿回到循环，下一次读取还会因为组不存在走到这里
             LogConsumeFailed(_logger, Subscription.Topic, _group, _errorDelay, exception);
@@ -368,7 +368,7 @@ internal sealed partial class RedisStreamConsumer
                 [_key],
                 [_options.ConsumerGroup + "@", _group, _ownBroadcastGroup, _consumer, ClaimIdleMilliseconds, IsBroadcast ? "0" : "1"]).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception)
         {
             // 只记日志，不抛给消费循环
             LogMaintenanceFailed(_logger, _stream, exception);
@@ -563,7 +563,7 @@ internal sealed partial class RedisStreamConsumer
         {
             await _database.ScriptEvaluateAsync(RedisStreamScripts.RestoreDeliveryCounts, [_key], arguments).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception)
         {
             // 退不掉只记日志，不影响停止
             LogRestoreFailed(_logger, entries.Count, Subscription.Topic, _group, exception);

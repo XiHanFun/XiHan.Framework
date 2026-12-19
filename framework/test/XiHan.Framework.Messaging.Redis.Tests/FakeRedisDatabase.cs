@@ -74,6 +74,11 @@ public class FakeRedisDatabase : DispatchProxy
     public TaskCompletionSource MaintenanceEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
+    /// 排在前面的几次读取各自抛出的异常，抛完才正常读取
+    /// </summary>
+    public Queue<Exception> ReadFailures { get; } = [];
+
+    /// <summary>
     /// 写入过的条目：流键与字段，按顺序
     /// </summary>
     public List<(string Key, Dictionary<string, string> Fields)> Added { get; } = [];
@@ -132,6 +137,11 @@ public class FakeRedisDatabase : DispatchProxy
                     return Task.FromResult(StreamAutoClaimResult.Null);
                 case "StreamReadGroupAsync":
                     Reads++;
+                    if (ReadFailures.TryDequeue(out var failure))
+                    {
+                        return Task.FromException<StreamEntry[]>(failure);
+                    }
+
                     StreamEntry[] batch = [.. _entries];
                     _entries.Clear();
                     return Task.FromResult(batch);
