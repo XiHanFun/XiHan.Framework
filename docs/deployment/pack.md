@@ -189,6 +189,8 @@ Deployment 里各字段的落点：
 | `resources` | 容器 `resources` |
 | `environment` | 追加在上述环境变量之后，按键名排序 |
 
+Kubernetes 的名字不许以 `-` 结尾，卷名最长 63 个字符，Secret 名最长 253 个，清单没有这些限制。卷名 `binding-<绑定名>` 或缺省的 Secret 名 `<name>-<绑定名>` 不合要求时换一个：去掉结尾的 `-`，超长的截短，与别的名字重复时加 `-2`。例如应用 `orders` 的绑定 `db-`，Secret 叫 `orders-db`，仍挂到 `/bindings/db-`。`bindings.example.yaml` 里是同样的名字，照它创建即可。
+
 安全基线固定写入：Pod `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`；容器 `allowPrivilegeEscalation: false`、`readOnlyRootFilesystem: true`、丢弃全部能力；只有 emptyDir 挂的 `/tmp` 可写。探针、停机、热更新与 Lease 在集群里的行为见 [Kubernetes](/deployment/kubernetes)。
 
 ::: tip 有 scaling 时给 CPU 请求
@@ -415,7 +417,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.override.yaml up
 
 ### 应用在 Compose 里读得到连接串，在集群里读不到
 
-检查三件事：绑定名是否与 Provider 读取的名字一致（`db`、`cache`、`queue`、`objectstorage`、`stream`、`nacos`）；Secret 是否已创建且名字与 `bindings.<绑定名>.secret`（缺省 `<name>-<绑定名>`）一致、带 `type` 与 `uri` 两个键；Pod 里是否有 `SERVICE_BINDING_ROOT=/bindings` 与对应的挂载。
+检查三件事：绑定名是否与 Provider 读取的名字一致（`db`、`cache`、`queue`、`objectstorage`、`stream`、`nacos`）；Secret 是否已创建且名字与 `bindings.<绑定名>.secret`（缺省 `<name>-<绑定名>`，以 `deployment.yaml` 里的 `secretName` 为准）一致、带 `type` 与 `uri` 两个键；Pod 里是否有 `SERVICE_BINDING_ROOT=/bindings` 与对应的挂载。
 
 ### pack 报 CLI_VALIDATION_007
 

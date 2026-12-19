@@ -24,6 +24,22 @@ internal static class KustomizeGenerator
     private const string BindingRoot = "/bindings";
 
     /// <summary>
+    /// 卷名最多多少个字符
+    /// </summary>
+    /// <remarks>
+    /// Kubernetes 按 DNS 标签核对
+    /// </remarks>
+    private const int MaxVolumeNameLength = 63;
+
+    /// <summary>
+    /// Secret 名最多多少个字符
+    /// </summary>
+    /// <remarks>
+    /// Kubernetes 按 DNS 子域名核对，比卷名宽
+    /// </remarks>
+    private const int MaxSecretNameLength = 253;
+
+    /// <summary>
     /// 生成全部文件
     /// </summary>
     /// <remarks>
@@ -85,13 +101,50 @@ internal static class KustomizeGenerator
     private static int ReplicaCount(AppManifest manifest) => manifest.Scaling?.Min ?? manifest.Replicas;
 
     /// <summary>
-    /// 绑定的 Secret 名
+    /// 各绑定的 Secret 名
     /// </summary>
+    /// <remarks>
+    /// Deployment 与 Secret 示例各取一次，同一份清单每次得到的相同
+    /// </remarks>
     /// <param name="manifest">应用清单</param>
-    /// <param name="binding">绑定名</param>
-    /// <param name="settings">绑定的设置</param>
-    /// <returns>清单指定的名字；没有指定时为「应用名-绑定名」</returns>
-    private static string SecretName(AppManifest manifest, string binding, BindingSettings settings) => settings.Secret ?? manifest.Name + "-" + binding;
+    /// <returns>绑定名到 Secret 名的映射：清单指定的原样用，没有指定的是「应用名-绑定名」，Kubernetes 不接受时改写</returns>
+    private static Dictionary<string, string> SecretNames(AppManifest manifest)
+    {
+        // 清单指定的名字先占住：改写出来的名字不能指到别的绑定的 Secret 上
+        var specified = manifest.Bindings.Where(static b => b.Value.Secret is not null).ToDictionary(static b => b.Key, static b => b.Value.Secret!, StringComparer.Ordinal);
+        var names = BindingNames(manifest.Bindings.Keys.Where(binding => !specified.ContainsKey(binding)), manifest.Name + "-", MaxSecretNameLength, specified.Values);
+        foreach (var (binding, secret) in specified)
+        {
+            names.Add(binding, secret);
+        }
+
+        return names;
+    }
+
+    /// <summary>
+    /// 由绑定名得到一组 Kubernetes 接受、改写后互不重复的名字
+    /// </summary>
+    /// <remarks>
+    /// 清单已校验过绑定名以小写字母开头、只有小写字母、数字与连字符；Kubernetes 另外不许以连字符结尾，并限制长度
+    /// </remarks>
+    /// <param name="bindings">绑定名</param>
+    /// <param name="prefix">加在绑定名前面的前缀</param>
+    /// <param name="maxLength">连同前缀最多多少个字符</param>
+    /// <param name="reserved">改写时要避开的名字</param>
+    /// <returns>绑定名到名字的映射；接受的就是前缀加绑定名，其余去掉结尾的连字符并截短，重名时加数字</returns>
+    private static Dictionary<string, string> BindingNames(IEnumerable<string> bindings, string prefix, int maxLength, IEnumerable<string> reserved)
+    {
+        var names = bindings.ToDictionary(static binding => binding, binding => prefix + binding, StringComparer.Ordinal);
+        var rejected = names.Where(name => name.Value.Length > maxLength || name.Value.EndsWith('-')).OrderBy(static name => name.Key, StringComparer.Ordinal).ToList();
+        // 能原样用的先占住，由改写的让开；要改写的原名留在里面也无妨，改写结果不会与它们相同
+        var taken = new HashSet<string>(names.Values.Concat(reserved), StringComparer.Ordinal);
+        foreach (var (binding, name) in rejected)
+        {
+            names[binding] = UniqueName.Take(taken, name.TrimEnd('-'), "-", maxLength);
+        }
+
+        return names;
+    }
 
     /// <summary>
     /// 公共标签
@@ -204,10 +257,11 @@ internal static class KustomizeGenerator
             .Line(10, "volumeMounts:")
             .Line(12, "- name: tmp")
             .Pair(14, "mountPath", "/tmp");
-        // 每个绑定的 Secret 挂成一个以绑定名命名的只读目录
+        // 每个绑定的 Secret 挂成一个以绑定名命名的只读目录；卷名可能改写过，目录名不变，内核按它认绑定
+        var volumes = BindingNames(manifest.Bindings.Keys, "binding-", MaxVolumeNameLength, []);
         foreach (var binding in manifest.Bindings.Keys.OrderBy(static k => k, StringComparer.Ordinal))
         {
-            yaml.Line(12, "- name: binding-" + binding)
+            yaml.Line(12, "- name: " + volumes[binding])
                 .Pair(14, "mountPath", BindingRoot + "/" + binding)
                 .Pair(14, "readOnly", true);
         }
@@ -224,11 +278,12 @@ internal static class KustomizeGenerator
         yaml.Line(6, "volumes:")
             .Line(8, "- name: tmp")
             .Line(10, "emptyDir: {}");
-        foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
+        var secrets = SecretNames(manifest);
+        foreach (var binding in manifest.Bindings.Keys.OrderBy(static k => k, StringComparer.Ordinal))
         {
-            yaml.Line(8, "- name: binding-" + binding)
+            yaml.Line(8, "- name: " + volumes[binding])
                 .Line(10, "secret:")
-                .Pair(12, "secretName", SecretName(manifest, binding, settings));
+                .Pair(12, "secretName", secrets[binding]);
         }
 
         // 配置目录的内容来自 ConfigMap
@@ -455,6 +510,7 @@ internal static class KustomizeGenerator
     private static string BindingSecrets(AppManifest manifest)
     {
         var yaml = new YamlText().Line(0, "# 示例：按 Service Binding 规范为每个绑定创建 Secret，再挂到 " + BindingRoot + "/<绑定名>；真实值不要提交到仓库。");
+        var secrets = SecretNames(manifest);
         var first = true;
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
@@ -468,7 +524,7 @@ internal static class KustomizeGenerator
             yaml.Line(0, "apiVersion: v1")
                 .Line(0, "kind: Secret")
                 .Line(0, "metadata:")
-                .Pair(2, "name", SecretName(manifest, binding, settings))
+                .Pair(2, "name", secrets[binding])
                 .Line(0, "stringData:")
                 .Pair(2, "type", settings.Type)
                 .Pair(2, "uri", "<" + binding + " connection string>");

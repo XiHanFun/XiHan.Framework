@@ -198,7 +198,7 @@ internal static class AspireGenerator
         // 按名字排序，重复生成的内容相同
         foreach (var binding in manifest.Bindings.Keys.OrderBy(static name => name, StringComparer.Ordinal))
         {
-            variables[binding] = Unique(taken, Identifier(binding, lowerFirst: true), string.Empty, int.MaxValue);
+            variables[binding] = UniqueName.Take(taken, Identifier(binding, lowerFirst: true), string.Empty, int.MaxValue);
         }
 
         return variables;
@@ -237,32 +237,7 @@ internal static class AspireGenerator
     /// <returns>合文法、没有重复的资源名</returns>
     private static string ResourceName(HashSet<string> taken, string name, int maxLength)
         // 连续的连字符并成一个，结尾的去掉
-        => Unique(taken, string.Join('-', name.Split('-', StringSplitOptions.RemoveEmptyEntries)), "-", maxLength);
-
-    /// <summary>
-    /// 取一个没被占用的名字并占住它
-    /// </summary>
-    /// <param name="taken">已被占用的名字，取到的也加进去</param>
-    /// <param name="name">想用的名字，没被占用、不超长就用它</param>
-    /// <param name="separator">名字与数字之间的分隔符</param>
-    /// <param name="maxLength">连同数字最多多少个字符，超出的从 <paramref name="name"/> 的末尾截掉</param>
-    /// <returns>没有重复的名字</returns>
-    private static string Unique(HashSet<string> taken, string name, string separator, int maxLength)
-    {
-        var tail = string.Empty;
-        // 被占用就从 2 起往后找第一个空着的
-        for (var suffix = 2; ; suffix++)
-        {
-            // 截短给数字留位置；截口正好落在连字符上时一并去掉，不让它落在结尾或与分隔符相连
-            var head = name.Length + tail.Length > maxLength ? name[..(maxLength - tail.Length)].TrimEnd('-') : name;
-            if (taken.Add(head + tail))
-            {
-                return head + tail;
-            }
-
-            tail = separator + suffix.ToString(CultureInfo.InvariantCulture);
-        }
-    }
+        => UniqueName.Take(taken, string.Join('-', name.Split('-', StringSplitOptions.RemoveEmptyEntries)), "-", maxLength);
 
     /// <summary>
     /// 转义成 C# 普通字符串字面量的内容

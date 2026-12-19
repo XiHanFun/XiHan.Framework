@@ -192,6 +192,107 @@ public sealed partial class PackagerTests
         Assert.Contains("volumes:\n  blob-data: {}\n  db-data: {}", compose, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("db-", "cache", "binding-db", "orders-db", "binding-cache", "orders-cache")]
+    [InlineData("db-", "db", "binding-db-2", "orders-db-2", "binding-db", "orders-db")]
+    [InlineData("db--", "db-", "binding-db-2", "orders-db-2", "binding-db", "orders-db")]
+    [InlineData("db--main", "a-b", "binding-db--main", "orders-db--main", "binding-a-b", "orders-a-b")]
+    public void Kustomize_BindingNamesKubernetesRejects_GetTheirOwnVolumeAndSecretNames(string first, string second, string firstVolume, string firstSecret, string secondVolume, string secondSecret)
+    {
+        var mounts = AcceptedBindingMounts($$"""
+            { "{{first}}": { "type": "connection:relational" }, "{{second}}": { "type": "cache:distributed" } }
+            """);
+
+        // 连续的连字符在 Kubernetes 里合法，原样保留；只改不以字母数字结尾的，并让着能原样用的
+        Assert.Equal((firstVolume, firstSecret), mounts[first]);
+        Assert.Equal((secondVolume, secondSecret), mounts[second]);
+    }
+
+    [Theory]
+    [InlineData(55)]
+    [InlineData(56)]
+    [InlineData(246)]
+    [InlineData(247)]
+    [InlineData(400)]
+    public void Kustomize_LongBindingNames_AreCutToTheLengthKubernetesAccepts(int length)
+    {
+        // 只差最后一个字母：截短之后会重名
+        var first = new string('a', length - 1) + "x";
+        var second = new string('a', length - 1) + "y";
+        var mounts = AcceptedBindingMounts($$"""
+            { "{{first}}": { "type": "connection:relational" }, "{{second}}": { "type": "cache:distributed" } }
+            """);
+
+        // 卷名最长 63、Secret 名最长 253，放得下的都不改
+        Assert.Equal(length <= 55, mounts[first].Volume == "binding-" + first);
+        Assert.Equal(length <= 246, mounts[second].Secret == "orders-" + second);
+    }
+
+    [Fact]
+    public void Kustomize_RewrittenSecretNames_GiveWayToTheOnesTheManifestSets()
+    {
+        var mounts = AcceptedBindingMounts("""
+            {
+              "db-": { "type": "connection:relational" },
+              "cache-": { "type": "cache:distributed", "secret": "shared" },
+              "queue": { "type": "queue", "secret": "orders-db" }
+            }
+            """);
+
+        // 清单指定的名字不动；改写出来的不会指到别的绑定的 Secret 上
+        Assert.Equal("orders-db-2", mounts["db-"].Secret);
+        Assert.Equal(("binding-cache", "shared"), mounts["cache-"]);
+        Assert.Equal("orders-db", mounts["queue"].Secret);
+    }
+
+    /// <summary>
+    /// 生成 Kustomize 产物，断言绑定的卷名与 Secret 名 Kubernetes 都接受，并取出它们
+    /// </summary>
+    /// <param name="bindings">清单的 <c>bindings</c>，JSON 对象</param>
+    /// <returns>绑定名到卷名与 Secret 名的映射</returns>
+    private static Dictionary<string, (string Volume, string Secret)> AcceptedBindingMounts(string bindings)
+    {
+        using var fixture = new ManifestFixture($$"""{ "name": "orders", "project": "Orders.csproj", "bindings": {{bindings}} }""");
+        var (_, files) = Generate(fixture, PackKinds.Kustomize);
+        var deployment = files["kustomize/deployment.yaml"];
+        var secrets = BindingVolume().Matches(deployment).ToDictionary(static match => match.Groups["volume"].Value, static match => match.Groups["secret"].Value, StringComparer.Ordinal);
+        var mounts = BindingMount().Matches(deployment).ToDictionary(static match => match.Groups["binding"].Value, match => (match.Groups["volume"].Value, secrets[match.Groups["volume"].Value]), StringComparer.Ordinal);
+
+        Assert.Equal(secrets.Count, mounts.Count);
+        Assert.All(secrets, static pair =>
+        {
+            // 卷名是 DNS 标签，Secret 名是 DNS 子域名
+            Assert.Matches("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$", pair.Key);
+            Assert.Matches("^[a-z0-9]([-a-z0-9]{0,251}[a-z0-9])?$", pair.Value);
+        });
+        // 样板建出来的就是 Deployment 要挂的那几个
+        Assert.Equal(
+            secrets.Values.Order(StringComparer.Ordinal),
+            SecretName().Matches(files["kustomize/bindings.example.yaml"]).Select(static match => match.Groups["name"].Value).Order(StringComparer.Ordinal));
+        return mounts;
+    }
+
+    /// <summary>
+    /// Deployment 里绑定的挂载点：卷名与以绑定名命名的目录
+    /// </summary>
+    /// <returns>匹配挂载点的正则</returns>
+    [GeneratedRegex("- name: (?<volume>binding-\\S+)\\n +mountPath: /bindings/(?<binding>\\S+)")]
+    private static partial Regex BindingMount();
+
+    /// <summary>
+    /// Deployment 里绑定的卷：卷名与 Secret 名
+    /// </summary>
+    /// <returns>匹配卷声明的正则</returns>
+    [GeneratedRegex("- name: (?<volume>binding-\\S+)\\n +secret:\\n +secretName: (?<secret>\\S+)")]
+    private static partial Regex BindingVolume();
+
+    /// <summary>
+    /// 绑定 Secret 样板里的名字
+    /// </summary>
+    /// <returns>匹配 <c>metadata.name</c> 的正则</returns>
+    [GeneratedRegex("metadata:\\n +name: (?<name>\\S+)")]
+    private static partial Regex SecretName();
+
     [Fact]
     public void Aspire_RegistersProjectWithResourcesAndBindingEnvironment()
     {

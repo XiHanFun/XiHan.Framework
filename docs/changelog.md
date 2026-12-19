@@ -88,6 +88,7 @@
 - **修复** 文件系统对象存储：写入或分片上传没有成功、临时文件又删不掉时，返回写入本来的错误，不再抛出异常并中断整批
 - **修复** `xihan pack` 生成的 Aspire 文件：数据库资源不再与应用重名；以前有 `connection:relational` 绑定时 AppHost 一启动就抛异常（ADR-0397）
 - **修复** `xihan pack` 生成的 Aspire 文件：绑定名或应用名含连续的 `-`、以 `-` 结尾或过长时换成 Aspire 接受的资源名，不再让 AppHost 一启动就抛异常，见[Aspire](/deployment/pack#aspire)（ADR-0397）
+- **修复** `xihan pack` 生成的 Kustomize 文件：绑定名以 `-` 结尾或过长时，卷名与缺省的 Secret 名换成 Kubernetes 接受的，不再让 `kubectl apply` 被拒绝，见[Kustomize](/deployment/pack#kustomize)
 
 ## v5.3.2（2026-12-19）
 
