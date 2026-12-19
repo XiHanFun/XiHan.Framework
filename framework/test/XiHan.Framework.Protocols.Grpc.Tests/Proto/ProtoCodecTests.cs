@@ -159,6 +159,42 @@ public sealed class ProtoCodecTests
     }
 
     [Fact]
+    public void Decoder_RejectsFieldNumbersBeyondTheWireFormat()
+    {
+        var message = ProtoSchema.FromJsonSchema(RichSchema);
+
+        // 字段号最大是 2 的 29 次方减 1：最大的仍按未知字段跳过
+        Assert.DoesNotContain("\"s\"", Decode(message, [.. ProtoBytes.Varint((((1UL << 29) - 1) << 3) | 2), 0x01, 0x61]), StringComparison.Ordinal);
+
+        // 标签超过 32 位：修之前截断成 int，字段号 2 的 32 次方加 1 被当成字段 1
+        Assert.Throws<ProtoException>(() => Decode(message, [.. ProtoBytes.Varint((((1UL << 32) + 1) << 3) | 2), 0x01, 0x61]));
+        Assert.Throws<ProtoException>(() => Decode(message, [.. ProtoBytes.Varint(((1UL << 29) << 3) | 2), 0x01, 0x61]));
+    }
+
+    [Theory]
+    [InlineData("\"12.50\"", true)]
+    [InlineData("\"-3\"", true)]
+    [InlineData("\"abc\"", false)]
+    [InlineData("\"\"", false)]
+    [InlineData("\"NaN\"", false)]
+    [InlineData("\"{}\"", false)]
+    public void Encoder_AcceptsOnlyNumbersInDecimalText(string value, bool valid)
+    {
+        var message = ProtoSchema.FromJsonSchema(RichSchema);
+        var json = "{\"m\":" + value + "}";
+
+        // 修之前任何字符串都照写，接收端解码时才失败
+        if (valid)
+        {
+            Assert.Contains("\"m\":" + value.Trim('"'), Decode(message, Encode(message, json)), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("Rich.m", Assert.Throws<ProtoException>(() => Encode(message, json)).Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void ProtoFile_RendersMessagesServicesAndJsonNames()
     {
         var rich = ProtoSchema.FromJsonSchema(RichSchema);

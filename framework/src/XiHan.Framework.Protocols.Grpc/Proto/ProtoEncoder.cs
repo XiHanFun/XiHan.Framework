@@ -199,8 +199,9 @@ public static class ProtoEncoder
                     throw new ProtoException($"'{path}' must be a JSON number.");
                 }
 
+                var digits = value.ValueKind == JsonValueKind.Number ? value.GetRawText() : NumberText(value.GetString()!, path);
                 WriteTag(output, number, WireLengthDelimited);
-                WriteLengthDelimited(output, Encoding.UTF8.GetBytes(value.ValueKind == JsonValueKind.Number ? value.GetRawText() : value.GetString()!));
+                WriteLengthDelimited(output, Encoding.UTF8.GetBytes(digits));
                 break;
             case ProtoKind.Json:
                 WriteTag(output, number, WireLengthDelimited);
@@ -216,6 +217,34 @@ public static class ProtoEncoder
             default:
                 throw new InvalidOperationException($"Unknown proto kind '{type.Kind}'.");
         }
+    }
+
+    /// <summary>
+    /// 核对字符串写的是一个 JSON 数字，返回数字的原文
+    /// </summary>
+    /// <remarks>
+    /// 接收端只认 JSON 数字：不是数字的在写出之前就拒绝，不等对方解码时才失败
+    /// </remarks>
+    /// <param name="text">字符串的内容</param>
+    /// <param name="path">字段路径，用在错误消息里</param>
+    /// <returns>数字的原文，不带两端空白</returns>
+    private static string NumberText(string text, string path)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            // 是合法 JSON 但不是数字，例如对象或布尔，走末尾的失败
+            if (document.RootElement.ValueKind == JsonValueKind.Number)
+            {
+                return document.RootElement.GetRawText();
+            }
+        }
+        catch (JsonException)
+        {
+            // 连 JSON 都不是（普通文本、空串、NaN）：同样走末尾的失败
+        }
+
+        throw new ProtoException($"'{path}' must be a JSON number.");
     }
 
     /// <summary>
