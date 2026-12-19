@@ -895,7 +895,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             // 推送断开：记日志，改用轮询
             LogHealthStreamLost(Logger, Manifest.Id, exception.StatusCode);
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is RpcException or OperationCanceledException)
         {
             // 停止监视：直接结束
             return;
@@ -926,7 +926,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
                     return;
                 }
             }
-            catch (OperationCanceledException)
+            catch (Exception exception) when (exception is RpcException or OperationCanceledException)
             {
                 // 停止监视：直接结束
                 return;
