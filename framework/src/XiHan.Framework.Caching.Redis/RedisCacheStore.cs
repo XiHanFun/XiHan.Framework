@@ -428,6 +428,8 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
 
         long removed = 0;
+        // 扫完了，或中途停下但已经删过键：这两种都要通知
+        var notify = false;
         try
         {
             // 扫完整个游标：每一页的键当场删除（SCAN 允许遍历期间删除）
@@ -439,18 +441,29 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
                 // 一页里可以一个匹配的键都没有，游标没回到 0 就继续扫
                 if (keys.Count > 0)
                 {
+                    // 发出删除就算：超时的删除可能已经执行，多通知一次只是让副本重读
+                    notify = true;
                     removed += await _connection.GetDatabase().KeyDeleteAsync([.. keys]).ConfigureAwait(false);
                 }
             }
             while (cursor != "0");
+
+            notify = true;
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
             // 中途失败：前面几页的键已经删掉，剩下的没有删
             throw Unavailable(exception);
         }
+        finally
+        {
+            // 失败与取消也走到这里：不通知的话，其他实例的进程内副本会留着已经删掉的键直到过期
+            if (notify)
+            {
+                Notify(CacheChange.ForPrefix(prefix));
+            }
+        }
 
-        Notify(CacheChange.ForPrefix(prefix));
         return removed;
     }
 
