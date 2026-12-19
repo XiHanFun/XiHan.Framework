@@ -56,6 +56,8 @@ XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.CancelRequested.get ->
 XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.CancelRequested.set -> void
 XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.CompletedAt.get -> System.DateTimeOffset?
 XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.CompletedAt.set -> void
+XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.ConcurrencyStamp.get -> string?
+XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.ConcurrencyStamp.set -> void
 XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.Data.get -> string!
 XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.Data.set -> void
 XiHan.Framework.Scheduling.Database.Entities.JobRunEntity.ErrorCode.get -> string?

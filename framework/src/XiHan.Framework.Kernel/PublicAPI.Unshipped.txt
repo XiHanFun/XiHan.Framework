@@ -1,2 +1,1 @@
 #nullable enable
-XiHan.Framework.Kernel.Hosting.App.DisposeAsync() -> System.Threading.Tasks.ValueTask

@@ -1,3 +1,1 @@
 #nullable enable
-const XiHan.Framework.Workflow.Abstractions.Instances.BookmarkKinds.ChildCallback = "ChildCallback" -> string!
-const XiHan.Framework.Workflow.Abstractions.WorkflowMessages.TaskTransferTargetMissing = "workflow.task.transfer_target_missing" -> string!

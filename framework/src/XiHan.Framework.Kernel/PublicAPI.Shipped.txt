@@ -52,6 +52,7 @@ XiHan.Framework.Kernel.Hosting.App.Contributions.get -> System.Collections.Gener
 XiHan.Framework.Kernel.Hosting.App.DescribeGraph() -> string!
 XiHan.Framework.Kernel.Hosting.App.DescribePipeline() -> string!
 XiHan.Framework.Kernel.Hosting.App.Dispose() -> void
+XiHan.Framework.Kernel.Hosting.App.DisposeAsync() -> System.Threading.Tasks.ValueTask
 XiHan.Framework.Kernel.Hosting.App.Features.get -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Kernel.Hosting.FeatureStatus!>!
 XiHan.Framework.Kernel.Hosting.App.Graph.get -> XiHan.Framework.Kernel.Capabilities.ResolvedGraph!
 XiHan.Framework.Kernel.Hosting.App.Health() -> XiHan.Framework.Kernel.Hosting.HealthSnapshot!

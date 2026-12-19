@@ -51,6 +51,7 @@ XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginStatus.Status.init -> voi
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginSubscriptions
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature.Configure(XiHan.Framework.Kernel.Hosting.FeatureContext! context) -> void
+XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature.DisposeAsync() -> System.Threading.Tasks.ValueTask
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature.OutOfProcessPluginsFeature() -> void
 XiHan.Framework.Plugins.OutOfProcess.OutOfProcessPluginsFeature.StartAsync(System.IServiceProvider! services, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

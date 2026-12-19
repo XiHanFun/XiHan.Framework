@@ -59,6 +59,7 @@ XiHan.Framework.Plugins.Wasm.WasmPluginStatus.WasmPluginStatus() -> void
 XiHan.Framework.Plugins.Wasm.WasmPluginSubscriptions
 XiHan.Framework.Plugins.Wasm.WasmPluginsFeature
 XiHan.Framework.Plugins.Wasm.WasmPluginsFeature.Configure(XiHan.Framework.Kernel.Hosting.FeatureContext! context) -> void
+XiHan.Framework.Plugins.Wasm.WasmPluginsFeature.DisposeAsync() -> System.Threading.Tasks.ValueTask
 XiHan.Framework.Plugins.Wasm.WasmPluginsFeature.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
 XiHan.Framework.Plugins.Wasm.WasmPluginsFeature.StartAsync(System.IServiceProvider! services, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 XiHan.Framework.Plugins.Wasm.WasmPluginsFeature.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
