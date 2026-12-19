@@ -161,9 +161,10 @@ public sealed record FileSystemObjectStorageOptions
         // 分片上传的保留时长：单位小时，可以是小数
         if (expiry is not null)
         {
-            options = double.TryParse(expiry, NumberStyles.Float, CultureInfo.InvariantCulture, out var hours) && hours > 0 && !double.IsInfinity(hours)
-                ? options with { MultipartExpiry = TimeSpan.FromHours(hours) }
-                : throw new ArgumentException($"{prefix}MultipartExpiryHours must be a positive number, but was '{expiry}'.");
+            // 不足一个时钟周期的与超出时长类型的都换算不出来，同样算没写对
+            options = double.TryParse(expiry, NumberStyles.Float, CultureInfo.InvariantCulture, out var hours) && hours * TimeSpan.TicksPerHour is >= 1 and < long.MaxValue
+                ? options with { MultipartExpiry = TimeSpan.FromTicks((long)(hours * TimeSpan.TicksPerHour)) }
+                : throw new ArgumentException($"{prefix}MultipartExpiryHours must be a positive number of hours that fits a time span, but was '{expiry}'.");
         }
 
         var uploads = read("MaxMultipartUploads");

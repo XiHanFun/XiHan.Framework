@@ -151,9 +151,9 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
         ArgumentNullException.ThrowIfNull(content);
         BlobMultipart.ValidatePartNumber(partNumber);
         // 不存在、已完成、已放弃或已过期：都不能再传
-        if (!TryOpen(upload, out var directory, out _))
+        if (Open(upload, out var directory, out _) is { } refused)
         {
-            return UploadNotFound(upload);
+            return refused;
         }
 
         // 临时文件就放在上传目录里，上传被放弃时随目录一起删掉
@@ -238,9 +238,9 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
     {
         ArgumentNullException.ThrowIfNull(upload);
         // 不存在、已完成、已放弃或已过期：没有分片可列
-        if (!TryOpen(upload, out var directory, out _))
+        if (Open(upload, out var directory, out _) is { } refused)
         {
-            return UploadNotFound(upload);
+            return refused;
         }
 
         try
@@ -279,9 +279,9 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
         }
 
         // 不存在、已完成、已放弃或已过期：没有东西可以完成
-        if (!TryOpen(upload, out var directory, out var manifest))
+        if (Open(upload, out var directory, out var manifest) is { } refused)
         {
-            return UploadNotFound(upload);
+            return refused;
         }
 
         string? temporary = null;
@@ -366,7 +366,20 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
             }
 
             // 第五步：对象已经落成，删掉上传目录并让出名额
-            RemoveUpload(directory);
+            try
+            {
+                RemoveUpload(directory);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // 同时有别的调用删掉了目录：没有剩下的了
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // 分片正被占用之类：对象已经写成，不能报成失败；没删掉的由过期清理再删
+                store.ReportStagedPartsLeft(upload, exception);
+            }
+
             return committed;
         }
         catch (DirectoryNotFoundException)
@@ -402,10 +415,10 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
     public Result Abort(BlobMultipartUpload upload)
     {
         ArgumentNullException.ThrowIfNull(upload);
-        // 已经不存在：放弃是幂等的，按成功返回
-        if (!TryOpen(upload, out var directory, out _))
+        if (Open(upload, out var directory, out _) is { } refused)
         {
-            return Result.Success();
+            // 已经不存在：放弃是幂等的，按成功返回；读不了清单时没有放弃成，原样返回错误
+            return refused.Code == ObjectStorageErrors.UploadNotFound ? Result.Success() : refused;
         }
 
         try
@@ -602,28 +615,31 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
     /// <summary>
     /// 发起时刻早于保留期即过期
     /// </summary>
+    /// <remarks>
+    /// 比较已经过去的时长，不从此刻往前减：保留期很长时减出来的时刻会早于能表示的最早时刻
+    /// </remarks>
     /// <param name="startedAt">上传的发起时刻</param>
     /// <returns>已经超过保留期为真</returns>
-    private bool IsExpired(DateTimeOffset startedAt) => startedAt < clock.GetUtcNow() - options.MultipartExpiry;
+    private bool IsExpired(DateTimeOffset startedAt) => clock.GetUtcNow() - startedAt > options.MultipartExpiry;
 
     /// <summary>
-    /// 上传是否存在且没有过期
+    /// 打开一个存在且没有过期的上传
     /// </summary>
     /// <remarks>
-    /// 标识是本实现发出的格式、目录与清单都在、清单的键就是上传的键。过期的上传当作不存在并就地清掉：再传分片与完成都被拒绝，暂存的分片立即释放（ADR-0184）
+    /// 标识是本实现发出的格式、目录与清单都在、清单的键就是上传的键。过期的上传当作不存在并就地清掉：再传分片与完成都被拒绝，暂存的分片立即释放（ADR-0184）。没有权限读清单时说不清在不在，按存储不可用返回
     /// </remarks>
     /// <param name="upload">要打开的分片上传</param>
     /// <param name="directory">上传目录的完整路径；标识不合法时为空串</param>
-    /// <param name="manifest">读出的清单；返回假时为 <see langword="null"/>，不要使用</param>
-    /// <returns>上传存在、没有过期且与句柄相符为真</returns>
-    private bool TryOpen(BlobMultipartUpload upload, out string directory, out MultipartManifestDocument manifest)
+    /// <param name="manifest">读出的清单；返回错误时为 <see langword="null"/>，不要使用</param>
+    /// <returns>打开了为 <see langword="null"/>；上传不存在、过期或与句柄不符时为找不到上传，读不了清单时为存储不可用</returns>
+    private Error? Open(BlobMultipartUpload upload, out string directory, out MultipartManifestDocument manifest)
     {
         directory = string.Empty;
         manifest = null!;
         // 标识会拼进路径：只认本实现发出的 32 位小写十六进制，别的一律当作不存在
         if (upload.UploadId.Length != 32 || !upload.UploadId.All(char.IsAsciiHexDigitLower))
         {
-            return false;
+            return UploadNotFound(upload);
         }
 
         directory = UploadPath(upload.Container, upload.UploadId);
@@ -631,7 +647,7 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
         // 没有清单：没发起过，或已经完成、放弃
         if (!File.Exists(path))
         {
-            return false;
+            return UploadNotFound(upload);
         }
 
         try
@@ -640,29 +656,48 @@ internal sealed class FileSystemMultipartUploads(FileSystemBlobStore store, File
             // 清单记的键与句柄不同：句柄被改过，不能把分片拼到别的键上
             if (document is null || !string.Equals(document.Key, upload.Key.Value, StringComparison.Ordinal))
             {
-                return false;
+                return UploadNotFound(upload);
             }
 
-            // 已过保留期：就地清掉，之后与不存在一样
-            if (IsExpired(document.StartedAt))
+            // 没过保留期：可以用
+            if (!IsExpired(document.StartedAt))
             {
-                RemoveUpload(directory);
-                return false;
+                manifest = document;
+                return null;
             }
-
-            manifest = document;
-            return true;
         }
         catch (DirectoryNotFoundException)
         {
-            // 清理或读取时目录刚好被别的调用删掉
-            return false;
+            // 读取时目录刚好被别的调用删掉
+            return UploadNotFound(upload);
         }
         catch (Exception exception) when (exception is IOException or JsonException)
         {
             // 清单读不出来或已损坏：当作不存在，等过期清理删掉
-            return false;
+            return UploadNotFound(upload);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            // 没有权限读清单：上传可能还在，不能说它不存在
+            return store.Unavailable(exception);
+        }
+
+        try
+        {
+            // 已过保留期：就地清掉，之后与不存在一样
+            RemoveUpload(directory);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // 同时有别的调用删掉了目录
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // 没删掉也一样算过期，留给周期清理再删
+            store.ReportStagedPartsLeft(upload, exception);
+        }
+
+        return UploadNotFound(upload);
     }
 
     /// <summary>

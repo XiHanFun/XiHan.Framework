@@ -1308,12 +1308,39 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     }
 
     /// <summary>
+    /// 记下没删干净的分片上传目录
+    /// </summary>
+    /// <param name="upload">已完成或已过期的上传</param>
+    /// <param name="exception">删除时的异常</param>
+    internal void ReportStagedPartsLeft(BlobMultipartUpload upload, Exception exception)
+        => LogStagedPartsLeft(_logger, upload.UploadId, exception);
+
+    /// <summary>
     /// IO 失败
     /// </summary>
     /// <param name="logger">日志</param>
     /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "A file system operation of the blob store failed.")]
     private static partial void LogIoFailed(ILogger logger, Exception exception);
+
+    /// <summary>
+    /// 分片上传已经完成或过期，目录却没删干净
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="upload">上传标识</param>
+    /// <param name="exception">删除时的异常</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The staged parts of the finished or expired upload '{Upload}' could not be removed; the periodic cleanup retries.")]
+    private static partial void LogStagedPartsLeft(ILogger logger, string upload, Exception exception);
+
+    /// <summary>
+    /// 元数据文件已损坏
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="exception">解析时的异常</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The metadata file of the blob '{Container}/{Key}' is damaged; its metadata is rebuilt from the content file until the blob is written again.")]
+    private static partial void LogMetadataDamaged(ILogger logger, string container, string key, Exception exception);
 
     /// <summary>
     /// 卷不支持 POSIX 语义的替换改名
