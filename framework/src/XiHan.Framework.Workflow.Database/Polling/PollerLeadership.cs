@@ -52,6 +52,10 @@ internal sealed partial class PollerLeadership
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="options">数据库工作流选项，取其中的持有者标识、租约时长与租约表的连接</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public PollerLeadership(IServiceProvider services, DatabaseWorkflowOptions options, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -74,6 +78,8 @@ internal sealed partial class PollerLeadership
     /// <remarks>
     /// 持有且距上次续约已过三分之一租约就续约；返回本周期是否持有
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>本周期持有领导权为真</returns>
     public async ValueTask<bool> TryHoldAsync(CancellationToken cancellationToken)
     {
         var now = _clock.GetUtcNow();
@@ -86,33 +92,40 @@ internal sealed partial class PollerLeadership
             }
 
             var renewed = await _leases.RenewAsync(Resource, _holder, _lease, cancellationToken).ConfigureAwait(false);
+            // 续上了：从现在起重新计算三分之一租约
             if (renewed.IsSuccess && renewed.ValueOrThrow())
             {
                 _renewedAt = now;
                 return true;
             }
 
+            // 存储失败而不是被接管：先记日志，再看租约还剩多少
             if (renewed.IsFailure)
             {
                 LogRenewFailed(_logger, renewed.Error!.Code);
+                // 租约还没到期：别人接管不了，仍算持有
                 if (now - _renewedAt < _lease)
                 {
                     return true;
                 }
             }
 
+            // 已被接管或已到期：从持有转为失去
             IsLeader = false;
             LogLost(_logger, Resource);
             return false;
         }
 
+        // 没有持有：试一次获取，不等待
         var attempt = await _leases.TryAcquireAsync(Resource, _holder, _lease, cancellationToken).ConfigureAwait(false);
+        // 存储失败：这个周期不轮询，下个周期再试
         if (attempt.IsFailure)
         {
             LogAcquireFailed(_logger, attempt.Error!.Code);
             return false;
         }
 
+        // 别人持有或刚被抢先：这个周期不轮询
         if (attempt.ValueOrThrow() != LeaseAttempt.Acquired)
         {
             return false;
@@ -130,8 +143,10 @@ internal sealed partial class PollerLeadership
     /// <remarks>
     /// 没持有时什么也不做
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask ReleaseAsync(CancellationToken cancellationToken)
     {
+        // 没有持有：没有要释放的
         if (!IsLeader)
         {
             return;
@@ -139,6 +154,7 @@ internal sealed partial class PollerLeadership
 
         IsLeader = false;
         var released = await _leases.ReleaseAsync(Resource, _holder, cancellationToken).ConfigureAwait(false);
+        // 没删成只记日志：租约到期后别的节点照样能接管
         if (released.IsFailure)
         {
             LogReleaseFailed(_logger, released.Error!.Code);
@@ -148,30 +164,40 @@ internal sealed partial class PollerLeadership
     /// <summary>
     /// 拿到领导权
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">领导权的资源名</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Acquired the workflow poller leadership '{Resource}'.")]
     private static partial void LogAcquired(ILogger logger, string resource);
 
     /// <summary>
     /// 失去领导权
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">领导权的资源名</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Lost the workflow poller leadership '{Resource}'.")]
     private static partial void LogLost(ILogger logger, string resource);
 
     /// <summary>
     /// 获取失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Acquiring the workflow poller leadership failed with '{ErrorCode}'.")]
     private static partial void LogAcquireFailed(ILogger logger, string errorCode);
 
     /// <summary>
     /// 续约失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Renewing the workflow poller leadership failed with '{ErrorCode}'.")]
     private static partial void LogRenewFailed(ILogger logger, string errorCode);
 
     /// <summary>
     /// 释放失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Releasing the workflow poller leadership failed with '{ErrorCode}'; it expires on its own.")]
     private static partial void LogReleaseFailed(ILogger logger, string errorCode);
 }

@@ -19,6 +19,8 @@ internal static class S3ContentTypeHeader
     /// <remarks>
     /// 照 SDK 的做法解析再写出，与原值逐字符相同才算原样
     /// </remarks>
+    /// <param name="contentType">调用方给的内容类型</param>
+    /// <returns>写到线上的与原值逐字符相同为真；解析不了或会被改写为假</returns>
     public static bool IsSentVerbatim(string contentType)
         => MediaTypeHeaderValue.TryParse(contentType, out var parsed) && string.Equals(parsed.ToString(), contentType, StringComparison.Ordinal);
 }

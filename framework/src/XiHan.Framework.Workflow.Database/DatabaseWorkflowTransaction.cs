@@ -32,6 +32,7 @@ public sealed class DatabaseWorkflowTransaction : IWorkflowTransaction
     /// <summary>
     /// 创建（作用域服务）
     /// </summary>
+    /// <param name="services">服务提供者</param>
     public DatabaseWorkflowTransaction(IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);

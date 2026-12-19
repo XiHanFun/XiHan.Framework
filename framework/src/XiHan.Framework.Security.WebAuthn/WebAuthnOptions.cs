@@ -99,6 +99,8 @@ public sealed record WebAuthnOptions
     /// <remarks>
     /// <c>RelyingPartyId</c> 与 <c>Origins</c>（数组）必填；<c>UserVerification</c>、<c>ResidentKey</c> 取枚举名（不收数字），<c>TimeoutSeconds</c> 是正整数，<c>ChallengeSize</c> 是 16 到 64 的整数
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Security:WebAuthn</c> 节读取</param>
+    /// <returns>读出并核对过的选项；没写的项保持默认值</returns>
     /// <exception cref="ArgumentException">缺少必填项，或某个值不合法</exception>
     public static WebAuthnOptions FromConfiguration(IConfiguration configuration)
     {
@@ -112,6 +114,7 @@ public sealed record WebAuthnOptions
             Origins = origins.Count > 0 ? origins : throw new ArgumentException($"{ConfigurationSection}:Origins must list at least one origin."),
         };
 
+        // 以下各项都是写了才覆盖默认值
         if (ConfigurationValues.ReadEnum<WebAuthnRequirement>(section, "UserVerification") is { } userVerification)
         {
             options = options with { UserVerification = userVerification };
@@ -141,9 +144,11 @@ public sealed record WebAuthnOptions
     /// <summary>
     /// 核对来源与 RP ID 配套
     /// </summary>
+    /// <param name="options">要核对的选项</param>
     /// <exception cref="ArgumentException">某个来源的主机既不是 RP ID 也不是它的子域</exception>
     internal static void Validate(WebAuthnOptions options)
     {
+        // 每个来源的主机必须是 RP ID 或它的子域，否则浏览器会拒绝仪式
         foreach (var origin in options.Origins)
         {
             var host = new Uri(origin, UriKind.Absolute).Host;
@@ -157,14 +162,19 @@ public sealed record WebAuthnOptions
     /// <summary>
     /// 是否是不带协议、端口与路径的域名
     /// </summary>
+    /// <param name="value">要检查的文本</param>
+    /// <returns>是合法的域名为真</returns>
     private static bool IsDomain(string? value)
         => !string.IsNullOrWhiteSpace(value) && value.Length <= 253 && Uri.CheckHostName(value) == UriHostNameType.Dns && !value.EndsWith('.');
 
     /// <summary>
     /// 来源规范化为 <c>scheme://host[:port]</c>
     /// </summary>
+    /// <param name="values">选项里写的来源</param>
+    /// <returns>规范化并去重后的来源</returns>
     private static List<string> NormalizeOrigins(IReadOnlyList<string>? values)
     {
+        // 一个来源也没有
         if (values is null || values.Count == 0)
         {
             throw new ArgumentException("At least one origin is required.", nameof(values));
@@ -179,6 +189,7 @@ public sealed record WebAuthnOptions
                 throw new ArgumentException($"The origin '{value}' must be 'scheme://host[:port]' without a path.", nameof(values));
             }
 
+            // 必须是 HTTPS；只有本机调试可以用明文 HTTP
             var secure = uri.Scheme == Uri.UriSchemeHttps;
             var localhost = uri.Scheme == Uri.UriSchemeHttp && string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
             if (!secure && !localhost)
@@ -186,7 +197,9 @@ public sealed record WebAuthnOptions
                 throw new ArgumentException($"The origin '{value}' must use https; plain http is allowed only for localhost.", nameof(values));
             }
 
+            // 转成小写，与浏览器报告的来源逐字相同才比得上
             var origin = uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
+            // 规范化后重复的只留一份
             if (!origins.Contains(origin))
             {
                 origins.Add(origin);

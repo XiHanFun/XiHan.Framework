@@ -108,15 +108,19 @@ public sealed partial record MessagingOptions
     /// <remarks>
     /// 值不合法时抛出 <see cref="ArgumentException"/>，消息带出错的配置键
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Messaging</c> 节读取</param>
+    /// <returns>读出的选项；没有配置的项保持默认值</returns>
     public static MessagingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new MessagingOptions();
+        // 配了才覆盖默认值；不是正整数时读取方法直接抛配置错误
         if (ConfigurationValues.ReadInt32(configuration.GetSection(ConfigurationSection), "MaxAttempts", 1) is { } attempts)
         {
             options = options with { MaxAttempts = attempts };
         }
 
+        // 配了才覆盖默认值；空白或有孤立的代理项由选项自己拒绝
         if (configuration[$"{ConfigurationSection}:DeadLetterSuffix"] is { } suffix)
         {
             options = options with { DeadLetterSuffix = suffix };
@@ -141,10 +145,13 @@ public sealed partial record MessagingOptions
     /// <remarks>
     /// 每项的 <c>Type</c> 与 <c>DataSchema</c> 都要有；值照 <see cref="MessageDataSchemas.Validate"/> 核对。同一个 <c>type</c> 再写同一个值只记一次，另一个值抛出：与代码登记的规则相同（ADR-0332）
     /// </remarks>
+    /// <param name="section">数据模式的配置节，数组形式</param>
+    /// <returns>CloudEvents <c>type</c> 到数据模式；没有配置时为空</returns>
     private static Dictionary<string, string> ReadDataSchemas(IConfigurationSection section)
     {
         var schemas = new Dictionary<string, string>(StringComparer.Ordinal);
         var origins = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 逐项读，并记下每个 type 出自哪一项，冲突时好指出两处
         foreach (var entry in section.GetChildren())
         {
             var type = DataSchemaMember(entry, "Type");
@@ -174,6 +181,9 @@ public sealed partial record MessagingOptions
     /// <remarks>
     /// 没有、空串或只有空白、有孤立的代理项都抛出 <see cref="ArgumentException"/>，消息带这个成员的配置键
     /// </remarks>
+    /// <param name="entry">数组里的一项</param>
+    /// <param name="member">成员名：<c>Type</c> 或 <c>DataSchema</c></param>
+    /// <returns>成员的值，一定非空</returns>
     private static string DataSchemaMember(IConfigurationSection entry, string member)
     {
         var path = $"{entry.Path}:{member}";
@@ -197,6 +207,8 @@ public sealed partial record MessagingOptions
     /// <remarks>
     /// 可直接用作 RabbitMQ 队列名与 Kafka 消费组名的一部分；不含 <c>@</c>，它是名字里实例标识前的分隔符
     /// </remarks>
+    /// <param name="value">要核对的标识</param>
+    /// <returns>合文法为真</returns>
     internal static bool IsValidInstanceId(string value) => InstanceIdPattern().IsMatch(value);
 
     /// <summary>
@@ -205,6 +217,7 @@ public sealed partial record MessagingOptions
     /// <remarks>
     /// 结尾用 <c>\z</c> 而不是 <c>$</c>：<c>$</c> 还匹配结尾换行之前的位置，从文件或环境变量读进来的值带着换行也会被放过
     /// </remarks>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z")]
     private static partial Regex InstanceIdPattern();
 }

@@ -22,6 +22,8 @@ public static class EntityQuery
     /// <summary>
     /// 无条件、默认分页
     /// </summary>
+    /// <typeparam name="T">实体类型</typeparam>
+    /// <returns>该类型共用的无条件查询，可以在它上面派生</returns>
     public static EntityQuery<T> All<T>() => AllOf<T>.Instance;
 
     /// <summary>
@@ -30,6 +32,7 @@ public static class EntityQuery
     /// <remarks>
     /// 查询不可变，共享同一实例是安全的
     /// </remarks>
+    /// <typeparam name="T">实体类型</typeparam>
     private static class AllOf<T>
     {
         /// <summary>

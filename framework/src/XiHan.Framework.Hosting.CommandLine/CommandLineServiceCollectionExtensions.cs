@@ -26,6 +26,8 @@ public static class CommandLineServiceCollectionExtensions
     /// <remarks>
     /// 运行器、内置命令（help、graph、pipeline、operations、invoke）、本包的消息目录，并把日志改为只写 stderr（stdout 只承载命令输出，管道与重定向才安全）。启动 Banner 的选项换成缺省关闭，配置 <c>XiHan:Kernel:Banner:Enabled=true</c> 打开时写 stderr；之后再登记的选项优先。幂等
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <returns>传入的服务集合，供链式调用</returns>
     public static IServiceCollection AddXiHanCommandLine(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -55,6 +57,9 @@ public static class CommandLineServiceCollectionExtensions
     /// <remarks>
     /// 同一类型只注册一次
     /// </remarks>
+    /// <typeparam name="TCommand">命令类型，由容器按公开构造函数创建</typeparam>
+    /// <param name="services">服务集合</param>
+    /// <returns>传入的服务集合，供链式调用</returns>
     public static IServiceCollection AddXiHanCommand<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TCommand>(this IServiceCollection services)
         where TCommand : class, ICommand
     {

@@ -27,6 +27,8 @@ public sealed record JobRetryPolicy
     /// <summary>
     /// 创建固定等待的策略
     /// </summary>
+    /// <param name="maxRetries">失败后最多再运行几次，1 到 <c>MaxRetriesLimit</c></param>
+    /// <param name="delay">每次重试前的等待，大于零、不超过 <c>DelayLimit</c></param>
     public JobRetryPolicy(int maxRetries, TimeSpan delay)
     {
         MaxRetries = maxRetries;
@@ -77,6 +79,9 @@ public sealed record JobRetryPolicy
     /// <summary>
     /// 每次等待相同的策略
     /// </summary>
+    /// <param name="maxRetries">失败后最多再运行几次，1 到 <c>MaxRetriesLimit</c></param>
+    /// <param name="delay">每次重试前的等待，大于零、不超过 <c>DelayLimit</c></param>
+    /// <returns>固定等待的策略</returns>
     public static JobRetryPolicy Fixed(int maxRetries, TimeSpan delay) => new(maxRetries, delay);
 
     /// <summary>
@@ -85,12 +90,19 @@ public sealed record JobRetryPolicy
     /// <remarks>
     /// <c>maxDelay</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="maxRetries">失败后最多再运行几次，1 到 <c>MaxRetriesLimit</c></param>
+    /// <param name="delay">第一次重试前的等待，之后每次加倍；大于零、不超过 <c>DelayLimit</c></param>
+    /// <returns>指数退避的策略，等待只受 <c>DelayLimit</c> 约束</returns>
     public static JobRetryPolicy Exponential(int maxRetries, TimeSpan delay)
         => Exponential(maxRetries, delay, null);
 
     /// <summary>
     /// 指数退避的策略
     /// </summary>
+    /// <param name="maxRetries">失败后最多再运行几次，1 到 <c>MaxRetriesLimit</c></param>
+    /// <param name="delay">第一次重试前的等待，之后每次加倍；大于零、不超过 <c>DelayLimit</c></param>
+    /// <param name="maxDelay">单次等待的上限；为 <see langword="null"/> 时只受 <c>DelayLimit</c> 约束</param>
+    /// <returns>指数退避的策略</returns>
     public static JobRetryPolicy Exponential(int maxRetries, TimeSpan delay, TimeSpan? maxDelay)
         => new(maxRetries, delay) { Backoff = JobRetryBackoff.Exponential, MaxDelay = maxDelay };
 
@@ -100,10 +112,13 @@ public sealed record JobRetryPolicy
     /// <remarks>
     /// <paramref name="retry"/> 从 1 起；结果不超过 <see cref="MaxDelay"/> 与 <see cref="DelayLimit"/>
     /// </remarks>
+    /// <param name="retry">第几次重试，从 1 起</param>
+    /// <returns>这次重试前要等待的时长</returns>
     public TimeSpan DelayFor(int retry)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(retry, 1);
         var limit = MaxDelay ?? DelayLimit;
+        // 固定等待：每次都是 Delay，MaxDelay 只约束指数退避
         if (Backoff == JobRetryBackoff.Fixed)
         {
             return Delay;

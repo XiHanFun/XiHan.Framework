@@ -20,5 +20,9 @@ public interface IRemoteConfigurationClient
     /// <remarks>
     /// <paramref name="knownVersion"/> 为空时总是返回文档；非空且远端未变化时返回无值。命名空间不存在 → <see cref="ConfigurationErrors.NamespaceNotFound"/>；不可达 → <see cref="ConfigurationErrors.RemoteUnavailable"/>
     /// </remarks>
+    /// <param name="namespaceName">命名空间</param>
+    /// <param name="knownVersion">手里已有的文档版本；<see langword="null"/> 表示还没有</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>当前文档；远端没有变化时无值；取不到时返回错误</returns>
     ValueTask<Result<Maybe<ConfigurationDocument>>> FetchAsync(string namespaceName, string? knownVersion, CancellationToken cancellationToken);
 }

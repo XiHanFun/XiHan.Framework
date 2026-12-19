@@ -30,15 +30,19 @@ public static class ConfigurationDirectory
     /// <remarks>
     /// <paramref name="directory"/> 为空时读环境变量；没有目录或目录不存在时为空
     /// </remarks>
+    /// <param name="directory">配置目录；为 <see langword="null"/> 时读环境变量</param>
+    /// <returns>JSON 文件的完整路径，后面的覆盖前面的；没有目录时为空</returns>
     public static IReadOnlyList<string> Resolve(string? directory = null)
     {
         directory ??= Environment.GetEnvironmentVariable(Variable);
+        // 没有配置目录或目录不存在：不是错误，只是没有要追加的文件
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
         {
             return [];
         }
 
         // 只取顶层 *.json；ConfigMap 挂载工具放置的 ..data 之类以点开头的条目不是配置文件
+        // 装载顺序：appsettings.json 总在最前，其余按文件名的序数排序
         return Directory.EnumerateFiles(directory, "*.json", SearchOption.TopDirectoryOnly)
             .Where(static file => !Path.GetFileName(file).StartsWith('.'))
             .OrderBy(static file => string.Equals(Path.GetFileName(file), BaseFileName, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
@@ -52,6 +56,9 @@ public static class ConfigurationDirectory
     /// <remarks>
     /// 文件名（不看目录）是 <c>appsettings.json</c> 或 <c>appsettings.{<paramref name="environmentName"/>}.json</c>，不区分大小写。宿主把目录里的文件紧接最后一个这样的配置源插入
     /// </remarks>
+    /// <param name="path">配置源的文件路径</param>
+    /// <param name="environmentName">宿主环境名，如 <c>Production</c></param>
+    /// <returns>是默认装载的 appsettings 文件为真</returns>
     public static bool IsApplicationSettings(string path, string environmentName)
     {
         ArgumentNullException.ThrowIfNull(path);

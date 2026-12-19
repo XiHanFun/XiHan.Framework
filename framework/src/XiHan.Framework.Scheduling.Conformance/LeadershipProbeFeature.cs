@@ -29,6 +29,8 @@ internal sealed class LeadershipProbeFeature : IHostedFeature
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="onStart">启动时调用，收到宿主的服务</param>
+    /// <param name="onStop">停止时调用</param>
     public LeadershipProbeFeature(Func<IServiceProvider, CancellationToken, Task> onStart, Func<CancellationToken, Task> onStop)
     {
         _onStart = onStart;

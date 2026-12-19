@@ -17,6 +17,8 @@ public interface IEntityCatalog
     /// <summary>
     /// 全部已登记实体的映射
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>每个已登记实体一条映射</returns>
     /// <exception cref="InvalidOperationException">实体的索引声明不合法，或实体不在 Provider 的模型里（装配错误）</exception>
     ValueTask<IReadOnlyList<EntityMapping>> ListAsync(CancellationToken cancellationToken);
 }

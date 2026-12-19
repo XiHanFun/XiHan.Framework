@@ -127,6 +127,11 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="options">队列容量、批大小、刷写间隔与是否另写日志</param>
+    /// <param name="ids">生成审计记录主键的生成器</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public DatabaseAuditTrail(IServiceProvider services, DatabaseAuditingOptions options, IIdGenerator<Guid> ids, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -164,6 +169,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     public ValueTask WriteAsync(AuditEvent auditEvent, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(auditEvent);
+        // 选项要求时另写一条日志：在入队之前写，被丢弃的事件也会留在日志里
         if (_options.LogEvents)
         {
             LogAudit(_logger, auditEvent.Action, auditEvent.Outcome.IsSuccess ? "success" : auditEvent.Outcome.Error!.Code, auditEvent.PrincipalId, auditEvent.TenantId, auditEvent.Resource, auditEvent.TraceId);
@@ -188,12 +194,14 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     {
         ArgumentNullException.ThrowIfNull(query);
         var validation = query.Validate(AuditQuery.Revision);
+        // 查询不合法，或用到了本实现不认识的条件：不查库
         if (validation.IsFailure)
         {
             return validation.Error!;
         }
 
         long after = 0;
+        // 续页令牌是上一页最后一条的序号，不是非负整数就不是这里发出的
         if (query.ContinuationToken is { } token && (!long.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out after) || after < 0))
         {
             return Error.Validation(AuditingErrors.QueryInvalid, AuditingMessages.QueryInvalid, MessageArguments.Of(("reason", "continuation token is not recognized")));
@@ -210,6 +218,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
             {
                 var repository = services.GetRequiredService<IRepository<AuditRecord, Guid>>();
                 var page = await repository.ListAsync(entityQuery, ct).ConfigureAwait(false);
+                // 已经多取过一条，或这一页都没取满：有没有下一页已经清楚，不用再查
                 if (probe || page.Count < query.PageSize)
                 {
                     return Result.Success(page);
@@ -234,6 +243,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
             return new Error(AuditingErrors.TrailUnavailable, AuditingMessages.TrailUnavailable, MessageArguments.Of(("reason", read.Error.Code)), read.Error);
         }
 
+        // 多出来的那一条只说明还有下一页，不返回给调用方
         var more = rows.Count > query.PageSize;
         var count = more ? query.PageSize : rows.Count;
         var events = new AuditEvent[count];
@@ -251,12 +261,14 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <remarks>
     /// 与后台循环互斥，循环正在刷写时等它这一批结束再接着刷剩下的
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task FlushAsync(CancellationToken cancellationToken)
     {
         // 刷写串行：序号按出队顺序分配并按同一顺序提交，续页才不会越过尚未落库的事件
         await _flushing.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 一批一批地取，直到队列取空
             for (var batch = TakeBatch(); batch.Count > 0; batch = TakeBatch())
             {
                 await PersistAsync(batch, cancellationToken).ConfigureAwait(false);
@@ -264,6 +276,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
         }
         finally
         {
+            // 无论成败都放开互斥，否则后台循环与停止流程会一直等下去
             _flushing.Release();
         }
     }
@@ -281,6 +294,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <remarks>
     /// 到刷写间隔或收到批满信号就刷写，直到取消；取消后剩余的事件由停止流程另行刷写
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
         var timer = _timer;
@@ -294,6 +308,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
                 tick ??= timer.WaitForNextTickAsync(cancellationToken).AsTask();
                 wake ??= _wake.Reader.ReadAsync(cancellationToken).AsTask();
                 var completed = await Task.WhenAny(tick, wake).ConfigureAwait(false);
+                // 哪个等待完成就清掉哪个，下一轮只重新发起这一个，另一个继续等
                 if (completed == tick)
                 {
                     tick = null;
@@ -303,6 +318,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
                     wake = null;
                 }
 
+                // 等待是被取消的：正在停止，剩下的事件由停止流程刷写
                 if (completed.IsCanceled)
                 {
                     return;
@@ -331,14 +347,19 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <remarks>
     /// 可空字符串列只写相等比较，空值在 SQL 里本就不相等
     /// </remarks>
+    /// <param name="query">已校验过的查询条件</param>
+    /// <param name="after">只要序号大于它的记录；0 表示从头开始</param>
+    /// <returns>组合好的实体查询，不含排序与分页</returns>
     private static EntityQuery<AuditRecord> Filter(AuditQuery query, long after)
     {
         var filtered = EntityQuery.All<AuditRecord>();
+        // 从上一页最后一条之后接着取
         if (after > 0)
         {
             filtered = filtered.Where(new Specification<AuditRecord>(r => r.Sequence > after));
         }
 
+        // 其余条件都是可选的：没有设置就不加约束，设置了的取交集
         if (query.From is { } from)
         {
             filtered = filtered.Where(new Specification<AuditRecord>(r => r.Timestamp >= from));
@@ -362,6 +383,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
                 : filtered.Where(new Specification<AuditRecord>(r => r.PrincipalId == null));
         }
 
+        // 租户与主体同理：有 ID 按相等比较，「只要全局」比较 null
         if (!query.Tenant.IsAny)
         {
             filtered = query.Tenant.TenantId is { } tenant
@@ -393,9 +415,11 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <remarks>
     /// 队列为空返回空列表
     /// </remarks>
+    /// <returns>取出的事件，按入队顺序</returns>
     private List<AuditEvent> TakeBatch()
     {
         var batch = new List<AuditEvent>(Math.Min(_options.BatchSize, Math.Max(_queue.Reader.Count, 1)));
+        // 取够一批或队列取空就停，不等待新事件
         while (batch.Count < _options.BatchSize && _queue.Reader.TryRead(out var auditEvent))
         {
             batch.Add(auditEvent);
@@ -410,14 +434,18 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <remarks>
     /// 整批异常或逐项被拒都只记日志并计数，这一批不再重试
     /// </remarks>
+    /// <param name="batch">这一批要落库的事件，不为空</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task PersistAsync(List<AuditEvent> batch, CancellationToken cancellationToken)
     {
+        // 第一步：逐条转成存储行，序号按出队顺序分配
         var records = new AuditRecord[batch.Count];
         for (var index = 0; index < batch.Count; index++)
         {
             records[index] = AuditRecordMapping.ToRecord(batch[index], _ids.NewId(), NextSequence());
         }
 
+        // 第二步：在一个独立的工作单元里整批写入并提交
         IReadOnlyList<Result> results;
         try
         {
@@ -445,6 +473,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
 
         var rejected = 0;
         string? firstCode = null;
+        // 第三步：整批已提交，逐项看仓储的结果；个别记录被拒不影响其他记录
         foreach (var result in results)
         {
             if (result.IsFailure)
@@ -454,6 +483,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
             }
         }
 
+        // 被拒的只计数，并连同第一个错误码记一条日志，不重试
         if (rejected > 0)
         {
             Interlocked.Add(ref _failed, rejected);
@@ -469,6 +499,8 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <remarks>
     /// 查询接口把这个错误返回给调用方，存储的异常消息可能带数据库信息：<c>reason</c> 只写类型全名，完整异常只进日志
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>存储不可用的错误，参数里只有异常的类型名</returns>
     private Error QueryFailed(Exception exception)
     {
         LogQueryFailed(_logger, exception);
@@ -482,6 +514,7 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <remarks>
     /// 上一个加一与时钟 UTC 刻度的较大者——同一进程内严格递增，时钟回拨或同一刻度内多次取号时退化为上一个加一
     /// </remarks>
+    /// <returns>比上一个大的序号</returns>
     private long NextSequence()
     {
         _lastSequence = Math.Max(_lastSequence + 1, _clock.GetUtcNow().UtcTicks);
@@ -491,10 +524,13 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <summary>
     /// 按窗口节流的丢弃警告：丢弃通常成片发生，窗口内只记一条
     /// </summary>
+    /// <param name="action">被丢弃的事件的动作</param>
+    /// <param name="dropped">到现在为止累计丢弃的事件数</param>
     private void WarnDropped(string action, long dropped)
     {
         var now = _clock.GetUtcNow().UtcTicks;
         var last = Volatile.Read(ref _lastDropWarningTicks);
+        // 离上一条警告已过一个窗口，并且抢到了这次记录权才写：并发丢弃时只有一个线程写日志
         if (now - last >= _dropWarningInterval.Ticks && Interlocked.CompareExchange(ref _lastDropWarningTicks, now, last) == last)
         {
             LogDropped(_logger, action, dropped);
@@ -504,36 +540,56 @@ public sealed partial class DatabaseAuditTrail : IAuditSink, IAuditTrail, IDispo
     /// <summary>
     /// 一条审计事件
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="action">动作名</param>
+    /// <param name="outcome">成功为 <c>success</c>，失败为错误码</param>
+    /// <param name="principalId">主体 ID；匿名调用为 <see langword="null"/></param>
+    /// <param name="tenantId">租户 ID；没有租户为 <see langword="null"/></param>
+    /// <param name="resource">资源名；没有声明为 <see langword="null"/></param>
+    /// <param name="traceId">所属调用的 trace-id</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Audit {Action} {Outcome} by {PrincipalId} in tenant {TenantId} on {Resource} ({TraceId}).")]
     private static partial void LogAudit(ILogger logger, string action, string outcome, string? principalId, string? tenantId, string? resource, string traceId);
 
     /// <summary>
     /// 事件被丢弃
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="action">被丢弃的事件的动作</param>
+    /// <param name="droppedCount">到现在为止累计丢弃的事件数</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Audit event '{Action}' was dropped because the queue is full or the trail has stopped; {DroppedCount} events dropped so far.")]
     private static partial void LogDropped(ILogger logger, string action, long droppedCount);
 
     /// <summary>
     /// 整批落库失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="count">这一批的事件数</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Persisting a batch of {Count} audit events failed; the batch is dropped.")]
     private static partial void LogBatchFailed(ILogger logger, Exception exception, int count);
 
     /// <summary>
     /// 批内有记录被仓储拒绝
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="count">被拒绝的记录数</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "{Count} audit records were rejected by the repository (first error '{ErrorCode}'); they are dropped.")]
     private static partial void LogRecordsRejected(ILogger logger, int count, string errorCode);
 
     /// <summary>
     /// 查询审计记录失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Querying the audit trail failed.")]
     private static partial void LogQueryFailed(ILogger logger, Exception exception);
 
     /// <summary>
     /// 查询的只读工作单元提交失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Committing the read-only unit of work of an audit query failed with '{ErrorCode}'.")]
     private static partial void LogQueryCommitFailed(ILogger logger, string errorCode);
 }

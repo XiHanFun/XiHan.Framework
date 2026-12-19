@@ -34,6 +34,7 @@ internal sealed class EndpointRequirementGuard
     /// <summary>
     /// <c>UseXiHan()</c> 把端点上的要求写进调用上下文之后标记请求
     /// </summary>
+    /// <param name="httpContext">当前请求</param>
     public static void MarkEvaluated(HttpContext httpContext) => httpContext.Items[_evaluatedKey] = true;
 
     /// <summary>
@@ -42,8 +43,10 @@ internal sealed class EndpointRequirementGuard
     /// <remarks>
     /// 作为最终约定执行（端点的处理委托此时已经生成）；绕过宿主管道的端点要么由处理器自己判定（gRPC），要么已被启动核对拒绝，不包；同一端点只包一次
     /// </remarks>
+    /// <param name="endpoint">正在构建的端点</param>
     public static void Apply(EndpointBuilder endpoint)
     {
+        // 没有处理委托、绕过管道或已经包过的端点不包
         if (endpoint.RequestDelegate is not { } inner
             || endpoint.Metadata.OfType<PipelineBypassMetadata>().Any()
             || endpoint.Metadata.OfType<EndpointRequirementGuard>().Any())
@@ -53,6 +56,7 @@ internal sealed class EndpointRequirementGuard
 
         var name = endpoint.DisplayName ?? endpoint.ToString() ?? string.Empty;
         endpoint.Metadata.Add(Instance);
+        // 请求上没有「已判定」标记说明 UseXiHan() 没有看到这个端点：抛出而不是放行
         endpoint.RequestDelegate = httpContext => httpContext.Items.ContainsKey(_evaluatedKey)
             ? inner(httpContext)
             : throw new InvalidOperationException($"Endpoint '{name}' carries XiHan authorization requirements, but UseXiHan() did not evaluate them. Call app.UseXiHan() after routing (UseRouting) so that it sees the endpoint.");

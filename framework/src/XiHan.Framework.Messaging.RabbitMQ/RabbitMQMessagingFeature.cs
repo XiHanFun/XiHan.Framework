@@ -109,6 +109,7 @@ public sealed class RabbitMQMessagingFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 按依赖倒着停：先停健康探针，再停消费，最后释放代理
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -120,6 +121,7 @@ public sealed class RabbitMQMessagingFeature : IHostedFeature
             await _runtime.StopAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // 停消费不断开连接：到这里才释放发布通道与连接
         if (_broker is not null)
         {
             await _broker.DisposeAsync().ConfigureAwait(false);

@@ -68,6 +68,9 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
     /// <remarks>
     /// 为 <see langword="null"/> 表示该地址族的库不可用
     /// </remarks>
+    /// <param name="v4">IPv4 的查询：地址文本换记录文本；为 <see langword="null"/> 表示没有 IPv4 的库</param>
+    /// <param name="v6">IPv6 的查询：地址文本换记录文本；为 <see langword="null"/> 表示没有 IPv6 的库</param>
+    /// <param name="logger">日志</param>
     internal Ip2RegionResolver(Func<string, string?>? v4, Func<string, string?>? v6, ILogger logger)
     {
         _logger = logger;
@@ -79,18 +82,22 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
     public Maybe<IpRegion> Resolve(IPAddress address)
     {
         ArgumentNullException.ThrowIfNull(address);
+        // 映射成 IPv6 的 IPv4 地址先还原，按 IPv4 的库查
         var normalized = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        // 回环与私有地址没有归属地，不查库
         if (IPAddress.IsLoopback(normalized) || IsPrivate(normalized))
         {
             return Maybe.None<IpRegion>();
         }
 
+        // 按地址族选库；第一次用到这个地址族时才加载
         var search = normalized.AddressFamily switch
         {
             AddressFamily.InterNetwork => _v4.Value,
             AddressFamily.InterNetworkV6 => _v6.Value,
             _ => null,
         };
+        // 这个地址族的库不可用，或不是 IP 地址
         if (search is null)
         {
             return Maybe.None<IpRegion>();
@@ -113,6 +120,7 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
     /// </summary>
     public void Dispose()
     {
+        // 别的线程可能正在登记刚加载的查询器，加锁后再逐个释放
         lock (_loaded)
         {
             foreach (var searcher in _loaded)
@@ -130,13 +138,17 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
     /// <remarks>
     /// IPv4 的 10/8、172.16/12、192.168/16，IPv6 的链路本地、站点本地与组播
     /// </remarks>
+    /// <param name="address">IP 地址，IPv4 映射地址已还原</param>
+    /// <returns>私有、链路本地、站点本地或组播地址为真</returns>
     private static bool IsPrivate(IPAddress address)
     {
+        // IPv6 直接用系统的判断
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
         {
             return address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast;
         }
 
+        // IPv4 按前两个字节比对三个私有网段
         var bytes = address.GetAddressBytes();
         return bytes[0] == 10 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) || (bytes[0] == 192 && bytes[1] == 168);
     }
@@ -147,8 +159,12 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
     /// <remarks>
     /// 文件不存在或加载失败时记警告并返回 <see langword="null"/>
     /// </remarks>
+    /// <param name="family">地址族的名字，只用于日志</param>
+    /// <param name="path">库文件的路径</param>
+    /// <returns>查询方法；库不可用时为 <see langword="null"/></returns>
     private Func<string, string?>? Load(string family, string path)
     {
+        // 没放库文件：记一条警告，这个地址族一律查不到
         if (!File.Exists(path))
         {
             LogDatabaseMissing(_logger, family, path);
@@ -158,6 +174,7 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
         try
         {
             var searcher = new Searcher(CachePolicy.Content, path);
+            // 可释放的查询器记下来，随解析器一起释放
             if (searcher is IDisposable disposable)
             {
                 lock (_loaded)
@@ -170,6 +187,7 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
+            // 库文件读不了或已损坏：同样记警告，不让解析器创建失败
             LogDatabaseUnloadable(_logger, exception, family, path);
             return null;
         }
@@ -178,12 +196,19 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
     /// <summary>
     /// 库文件不存在
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="family">地址族的名字</param>
+    /// <param name="path">库文件的路径</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The ip2region {Family} database {Path} does not exist; addresses of this family will have no region.")]
     private static partial void LogDatabaseMissing(ILogger logger, string family, string path);
 
     /// <summary>
     /// 库文件加载失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="family">地址族的名字</param>
+    /// <param name="path">库文件的路径</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The ip2region {Family} database {Path} could not be loaded; addresses of this family will have no region.")]
     private static partial void LogDatabaseUnloadable(ILogger logger, Exception exception, string family, string path);
 
@@ -193,6 +218,8 @@ public sealed partial class Ip2RegionResolver : IIpRegionResolver, IDisposable
     /// <remarks>
     /// 地址不进日志
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "An ip2region lookup failed; the address is treated as having no region.")]
     private static partial void LogLookupFailed(ILogger logger, Exception exception);
 }

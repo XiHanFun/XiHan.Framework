@@ -44,10 +44,12 @@ public sealed partial class FileSystemBlobStoreProvider(TimeProvider clock, ILog
         FileSystemObjectStorageOptions options;
         try
         {
+            // 先把设置解析成选项，这一步不碰磁盘
             options = FileSystemObjectStorageOptions.FromSettings(definition.Settings);
         }
         catch (ArgumentException exception)
         {
+            // 设置不合法：是定义的问题，把解析的报错作为原因交给调用方
             return BlobStoreFailures.DefinitionInvalid(definition, exception.Message);
         }
 
@@ -70,6 +72,9 @@ public sealed partial class FileSystemBlobStoreProvider(TimeProvider clock, ILog
     /// <summary>
     /// 初始化存储目录失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="store">实例名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Initializing file system blob store '{Store}' failed.")]
     private static partial void LogInitializeFailed(ILogger logger, string store, Exception exception);
 

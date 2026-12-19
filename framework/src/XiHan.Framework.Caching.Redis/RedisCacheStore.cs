@@ -17,6 +17,8 @@ namespace XiHan.Framework.Caching.Redis;
 /// 连接与超时失败抛出携带 <see cref="CachingErrors.StoreUnavailable"/> 的 <see cref="FrameworkException"/>。批量读取用 <c>MGET</c>，批量写入与删除把全部命令放进一个批次、一次往返
 /// 键管理按单个端点的 <c>SCAN</c> 分页；写入与删除后通知本实例的订阅者，并以发后不等的方式向频道 <c>&lt;KeyPrefix&gt;__changes</c> 发布给其他实例（ADR-0055）
 /// </remarks>
+/// <param name="connection">由能力包管理生命周期的 Redis 连接，本存储不关闭它</param>
+/// <param name="options">键前缀、默认存活时间与是否发布变更</param>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCachingOptions options) : ICacheStore, ICacheStoreInspector, ICacheChangeFeed, IDisposable
 {
@@ -90,6 +92,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         {
             var redisKey = Key(key);
             var raw = (byte[]?)await _connection.GetDatabase().StringGetAsync(redisKey).ConfigureAwait(false);
+            // 键不存在或已过期：未命中
             if (raw is null)
             {
                 return default;
@@ -106,6 +109,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连接断开、命令出错或超时：一律按存储不可用抛出，由调用方决定怎么办
             throw Unavailable(exception);
         }
     }
@@ -114,6 +118,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     public async ValueTask<IReadOnlyList<Maybe<ReadOnlyMemory<byte>>>> GetManyAsync(IReadOnlyList<CacheKey> keys, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
+        // 没有要读的键：不发请求
         if (keys.Count == 0)
         {
             return [];
@@ -130,12 +135,14 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             List<Task>? extensions = null;
             for (var index = 0; index < raw.Length; index++)
             {
+                // 这个键未命中：它的位置保持无值
                 if ((byte[]?)raw[index] is not { } bytes)
                 {
                     continue;
                 }
 
                 var (payload, sliding) = RedisValueCodec.Decode(bytes);
+                // 滑动过期的条目先排进批次，等全部解码完再一起延长
                 if (sliding is { } window)
                 {
                     batch ??= database.CreateBatch();
@@ -145,6 +152,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
                 results[index] = Maybe.Some(payload);
             }
 
+            // 命中的条目里有滑动过期的，才需要这第二次往返
             if (batch is not null)
             {
                 batch.Execute();
@@ -155,6 +163,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连接断开、命令出错或超时：按存储不可用抛出
             throw Unavailable(exception);
         }
     }
@@ -170,6 +179,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 没有确认写成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
         }
 
@@ -187,6 +197,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             entry.Options.Validated();
         }
 
+        // 空的一批：不发请求，也不通知
         if (entries.Count == 0)
         {
             return;
@@ -208,6 +219,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 有一项没有确认写成功，整批就按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
         }
 
@@ -226,9 +238,11 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 没有确认写成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
         }
 
+        // 真正写入了才通知；键已存在时什么都没变
         if (added)
         {
             Notify(CacheChange.ForKeys([key]));
@@ -247,9 +261,11 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 没有确认删除成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
         }
 
+        // 真正删掉了才通知；键本来就不存在时什么都没变
         if (removed)
         {
             Notify(CacheChange.ForKeys([key]));
@@ -262,6 +278,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     public async ValueTask<IReadOnlyList<bool>> RemoveManyAsync(IReadOnlyList<CacheKey> keys, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
+        // 没有要删的键：不发请求
         if (keys.Count == 0)
         {
             return [];
@@ -283,10 +300,12 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 有一项没有确认删除成功，整批就按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
         }
 
         var changed = keys.Where((_, index) => removed[index]).ToList();
+        // 只通知真正删掉的那些键
         if (changed.Count > 0)
         {
             Notify(CacheChange.ForKeys(changed));
@@ -307,9 +326,11 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 没有确认删除成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
         }
 
+        // 值相同并且删掉了才通知
         if (removed)
         {
             Notify(CacheChange.ForKeys([key]));
@@ -331,6 +352,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 没有确认续上：按存储不可用抛出，调用方不能当作仍然持有
             throw Unavailable(exception);
         }
     }
@@ -348,6 +370,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             return Result.Failure<CacheKeyPage>(invalid.Error!);
         }
 
+        // 续页标记就是 SCAN 的游标；没有给时从 0 开始，游标回到 0 表示扫完
         var cursor = query.ContinuationToken ?? "0";
         if (!ulong.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out _))
         {
@@ -362,6 +385,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连接断开、命令出错或超时：按存储不可用抛出
             throw Unavailable(exception);
         }
     }
@@ -388,6 +412,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连接断开、命令出错或超时：按存储不可用抛出
             throw Unavailable(exception);
         }
     }
@@ -396,6 +421,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     public async ValueTask<Result<long>> RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken)
     {
         var valid = CacheKeyQuery.ValidateRemovalPrefix(prefix);
+        // 前缀为空（等于删除全部）或不合法：不访问 Redis
         if (!valid.IsSuccess)
         {
             return Result.Failure<long>(valid.Error!);
@@ -410,6 +436,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 (cursor, var keys) = await ScanAsync(cursor, prefix, ScanBatchSize).ConfigureAwait(false);
+                // 一页里可以一个匹配的键都没有，游标没回到 0 就继续扫
                 if (keys.Count > 0)
                 {
                     removed += await _connection.GetDatabase().KeyDeleteAsync([.. keys]).ConfigureAwait(false);
@@ -419,6 +446,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 中途失败：前面几页的键已经删掉，剩下的没有删
             throw Unavailable(exception);
         }
 
@@ -430,6 +458,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     public IDisposable Subscribe(Action<CacheChange> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
+        // 登记订阅者与首次订阅频道在同一把锁内，频道只会订阅一次
         lock (_subscriptions)
         {
             _handlers = [.. _handlers, handler];
@@ -447,8 +476,10 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <inheritdoc />
     public void Dispose()
     {
+        // 翻标记与清空订阅者在同一把锁内，重复释放只有第一次起作用
         lock (_subscriptions)
         {
+            // 从没订阅过频道，或已经释放过：没有要退订的
             if (!_listening)
             {
                 return;
@@ -481,6 +512,10 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <summary>
     /// 按前缀扫一页，返回下一个游标与本页的 Redis 键
     /// </summary>
+    /// <param name="cursor">SCAN 游标；从头开始为 <c>0</c></param>
+    /// <param name="prefix">缓存键的前缀，不含配置的前缀；空字符串表示全部</param>
+    /// <param name="count">每页条数的提示值，实际返回可多可少</param>
+    /// <returns>下一个游标（<c>0</c> 表示扫完）与本页的 Redis 键，键带着配置的前缀</returns>
     private async Task<(string Next, List<RedisKey> Keys)> ScanAsync(string cursor, string prefix, int count)
     {
         var result = await _connection.GetDatabase().ExecuteAsync("SCAN", cursor, "MATCH", Glob(_options.KeyPrefix + prefix) + "*", "COUNT", count).ConfigureAwait(false);
@@ -495,6 +530,8 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <remarks>
     /// 不是本前缀下的为 <see langword="null"/>
     /// </remarks>
+    /// <param name="key">Redis 里的键</param>
+    /// <returns>缓存键的文本；不在配置的前缀下时为 <see langword="null"/></returns>
     private string? StripPrefix(RedisKey key)
     {
         var text = (string?)key;
@@ -504,9 +541,12 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <summary>
     /// 转义 glob 的特殊字符
     /// </summary>
+    /// <param name="literal">要按字面匹配的文本</param>
+    /// <returns>转义后的模式片段</returns>
     private static string Glob(string literal)
     {
         var builder = new StringBuilder(literal.Length + 4);
+        // 逐字符照抄，在 glob 里有特殊含义的前面加反斜杠
         foreach (var ch in literal)
         {
             if (ch is '*' or '?' or '[' or ']' or '\\')
@@ -523,6 +563,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <summary>
     /// 通知本实例的订阅者，并向其他实例发布
     /// </summary>
+    /// <param name="change">已经成功的变更</param>
     private void Notify(CacheChange change)
     {
         foreach (var handler in Volatile.Read(ref _handlers))
@@ -530,6 +571,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             handler(change);
         }
 
+        // 选项关掉了对外发布：只通知本实例
         if (!_options.PublishChanges)
         {
             return;
@@ -548,8 +590,10 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <summary>
     /// 收到频道消息：不是本实例发的就交给订阅者
     /// </summary>
+    /// <param name="message">频道上收到的消息</param>
     private void OnMessage(RedisValue message)
     {
+        // 能解码出变更才交给订阅者；自己发的与格式不对的都忽略
         if (Decode(message, _origin) is { } change)
         {
             foreach (var handler in Volatile.Read(ref _handlers))
@@ -565,6 +609,8 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <remarks>
     /// 键与前缀不含空白，换行即是可靠的分隔符
     /// </remarks>
+    /// <param name="change">要发布的变更</param>
+    /// <returns>消息文本，各部分以换行分隔</returns>
     private string Encode(CacheChange change)
         => change.Prefix is { } prefix
             ? _origin + "\np\n" + prefix
@@ -576,14 +622,19 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <remarks>
     /// 本实例发的或格式不对为 <see langword="null"/>
     /// </remarks>
+    /// <param name="message">频道上收到的消息</param>
+    /// <param name="origin">本实例的标识，用来认出自己发的消息</param>
+    /// <returns>解码出的变更；要忽略的消息为 <see langword="null"/></returns>
     private static CacheChange? Decode(RedisValue message, string origin)
     {
         var lines = ((string?)message ?? string.Empty).Split('\n');
+        // 行数不够说明格式不对；第一行是自己的标识说明是自己发的，写入时已经通知过
         if (lines.Length < 3 || string.Equals(lines[0], origin, StringComparison.Ordinal))
         {
             return null;
         }
 
+        // 按种类还原；内容来自频道，键与前缀重新校验，不合法的丢掉
         return lines[1] switch
         {
             "p" when lines[2].Length > 0 && CacheKey.IsValidPrefix(lines[2]) => CacheChange.ForPrefix(lines[2]),
@@ -598,6 +649,8 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <remarks>
     /// 释放即退订
     /// </remarks>
+    /// <param name="store">订阅所属的存储</param>
+    /// <param name="handler">登记的处理函数，释放时据此退订</param>
     private sealed class Subscription(RedisCacheStore store, Action<CacheChange> handler) : IDisposable
     {
         /// <inheritdoc />
@@ -613,11 +666,15 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <summary>
     /// 给缓存键加上配置的前缀，得到 Redis 键
     /// </summary>
+    /// <param name="key">缓存键</param>
+    /// <returns>带前缀的 Redis 键</returns>
     private RedisKey Key(CacheKey key) => _options.KeyPrefix + key.Value;
 
     /// <summary>
     /// 给每个缓存键加前缀
     /// </summary>
+    /// <param name="keys">缓存键</param>
+    /// <returns>与 <paramref name="keys"/> 一一对应的 Redis 键</returns>
     private RedisKey[] Keys(IReadOnlyList<CacheKey> keys)
     {
         var redisKeys = new RedisKey[keys.Count];
@@ -632,11 +689,15 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <summary>
     /// 条目的初始 TTL：依次取绝对存活、滑动窗口、默认存活中第一个有值的
     /// </summary>
+    /// <param name="options">条目的过期选项</param>
+    /// <returns>写入时设置的 TTL</returns>
     private TimeSpan Expiry(CacheEntryOptions options) => options.TimeToLive ?? options.SlidingExpiration ?? _options.DefaultTimeToLive;
 
     /// <summary>
     /// 把连接或超时异常包装成携带 <see cref="CachingErrors.StoreUnavailable"/> 的框架异常
     /// </summary>
+    /// <param name="exception">异常</param>
+    /// <returns>带着原异常、由调用方抛出的异常</returns>
     private static FrameworkException Unavailable(Exception exception)
         => new(CachingErrors.StoreUnavailable, $"The Redis operation failed: {exception.Message}", exception);
 }

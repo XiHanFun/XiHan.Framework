@@ -21,6 +21,7 @@ public static class TestManifests
     /// <param name="role">角色</param>
     /// <param name="kind">种类</param>
     /// <param name="bindings">绑定</param>
+    /// <returns>新建的清单</returns>
     public static Manifest Create(
         string id,
         IEnumerable<string>? provides = null,

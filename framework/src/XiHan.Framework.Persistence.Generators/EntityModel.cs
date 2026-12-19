@@ -13,6 +13,11 @@ internal sealed class EntityModel
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="type">实体类</param>
+    /// <param name="keyType">标识类型</param>
+    /// <param name="isSoftDeletable">是否支持软删除</param>
+    /// <param name="isMultiTenant">是否多租户</param>
+    /// <param name="generateFilters">是否生成过滤规约类；已有同名类型时为假</param>
     public EntityModel(INamedTypeSymbol type, ITypeSymbol keyType, bool isSoftDeletable, bool isMultiTenant, bool generateFilters)
     {
         Type = type;

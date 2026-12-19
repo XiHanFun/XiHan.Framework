@@ -90,10 +90,13 @@ public sealed record InMemorySecurityOptions
     /// <remarks>
     /// <c>MaxPrincipals</c>、<c>MaxGrants</c>、<c>Principals:&lt;id&gt;:{ApiKey, DisplayName, Roles, Tenant, Claims:*}</c>、<c>Grants:role:&lt;role&gt;</c> 与 <c>Grants:user:&lt;id&gt;</c>（逗号分隔的权限码，平台授予）、<c>AnyTenantGrants:role:&lt;role&gt;</c> 与 <c>AnyTenantGrants:user:&lt;id&gt;</c>（每个租户的授予，ADR-0197）；租户声明类型另从 <see cref="TenantClaimKey"/> 读取
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Security:InMemory</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static InMemorySecurityOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new InMemorySecurityOptions();
+        // 以下各项都是写了才覆盖默认值
         if (ConfigurationValues.ReadInt32(configuration, $"{ConfigurationSection}:MaxPrincipals", 1) is { } maxPrincipals)
         {
             options = options with { MaxPrincipals = maxPrincipals };
@@ -109,6 +112,7 @@ public sealed record InMemorySecurityOptions
             options = options with { TenantClaim = tenantClaim };
         }
 
+        // 每个子节是一个主体，节名就是主体 ID；API Key 必填
         var principals = new List<PrincipalRecord>();
         foreach (var section in configuration.GetSection($"{ConfigurationSection}:Principals").GetChildren())
         {
@@ -130,8 +134,10 @@ public sealed record InMemorySecurityOptions
         var grants = new List<PermissionGrant>();
         foreach (var (section, scope) in new (string Section, string? Scope)[] { ("Grants", null), ("AnyTenantGrants", PermissionGrant.AnyTenant) })
         {
+            // 两种范围各分角色与用户两个配置节
             foreach (var kind in new[] { GrantSubject.Role, GrantSubject.User })
             {
+                // 子节名是角色名或用户 ID，值是逗号分隔的权限码
                 foreach (var subject in configuration.GetSection($"{ConfigurationSection}:{section}:{kind}").GetChildren())
                 {
                     foreach (var permission in Split(subject.Value))
@@ -151,6 +157,8 @@ public sealed record InMemorySecurityOptions
     /// <remarks>
     /// <see langword="null"/> 得到空列表
     /// </remarks>
+    /// <param name="value">逗号分隔的文本；没有时为 <see langword="null"/></param>
+    /// <returns>拆出的各项</returns>
     private static List<string> Split(string? value)
         => value is null ? [] : value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 }

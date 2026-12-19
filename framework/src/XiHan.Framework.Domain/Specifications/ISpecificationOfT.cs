@@ -21,5 +21,7 @@ public interface ISpecification<T>
     /// <summary>
     /// 在内存中判定
     /// </summary>
+    /// <param name="candidate">待判定的对象</param>
+    /// <returns>满足条件为真</returns>
     bool IsSatisfiedBy(T candidate);
 }

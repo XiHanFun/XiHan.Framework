@@ -25,6 +25,8 @@ internal abstract class MigrationFixer
     /// <remarks>
     /// 只看路径，此时文件还没读入
     /// </remarks>
+    /// <param name="file">要判断的文件，换行符在这时还是占位值</param>
+    /// <returns>由本规则处理时为真</returns>
     public abstract bool Handles(MigrationFile file);
 
     /// <summary>
@@ -33,6 +35,9 @@ internal abstract class MigrationFixer
     /// <remarks>
     /// 在改写任何文件之前看一遍原文，收集跨文件事实；默认什么都不做
     /// </remarks>
+    /// <param name="file">正在扫描的文件</param>
+    /// <param name="text">文件的原文</param>
+    /// <param name="session">本次迁移的共享状态，跨文件的事实记在这里</param>
     public virtual void Scan(MigrationFile file, string text, MigrationSession session)
     {
     }
@@ -43,6 +48,7 @@ internal abstract class MigrationFixer
     /// <remarks>
     /// 按跨文件事实做决定；默认什么都不做
     /// </remarks>
+    /// <param name="session">本次迁移的共享状态</param>
     public virtual void Prepare(MigrationSession session)
     {
     }
@@ -53,5 +59,9 @@ internal abstract class MigrationFixer
     /// <remarks>
     /// 没有改动时返回原文本的同一实例
     /// </remarks>
+    /// <param name="file">正在改写的文件</param>
+    /// <param name="text">当前文本，已含前面规则的改动</param>
+    /// <param name="session">本次迁移的共享状态，改动与标记记在这里</param>
+    /// <returns>改写后的文本；没有改动时为 <paramref name="text"/> 本身</returns>
     public abstract string Apply(MigrationFile file, string text, MigrationSession session);
 }

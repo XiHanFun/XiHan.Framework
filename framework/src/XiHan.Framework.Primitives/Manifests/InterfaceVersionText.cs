@@ -16,9 +16,13 @@ internal static class InterfaceVersionText
     /// <summary>
     /// 解析接口版本号
     /// </summary>
+    /// <param name="text">版本文本</param>
+    /// <param name="version">解析出的版本号；不合法时为 0</param>
+    /// <returns>是 32 位范围内的正整数时为真</returns>
     public static bool TryParse(ReadOnlySpan<char> text, out int version)
     {
         version = 0;
+        // 首位必须是 1 到 9：排除空文本、前导零、0 与符号
         if (text.IsEmpty || text[0] is < '1' or > '9')
         {
             return false;
@@ -26,12 +30,14 @@ internal static class InterfaceVersionText
 
         foreach (var c in text)
         {
+            // 其余各位只能是 ASCII 数字
             if (c is < '0' or > '9')
             {
                 return false;
             }
         }
 
+        // 到这里只可能因为超出 32 位范围而失败
         return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out version);
     }
 }

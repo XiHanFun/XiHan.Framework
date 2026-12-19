@@ -44,6 +44,9 @@ public sealed record RetrievedChunk
     /// <summary>
     /// 从记录创建
     /// </summary>
+    /// <param name="record">命中的记录</param>
+    /// <param name="score">相似度得分，越大越相似</param>
+    /// <returns>带得分的检索结果，不含向量</returns>
     public static RetrievedChunk From(KnowledgeRecord record, double score)
     {
         ArgumentNullException.ThrowIfNull(record);

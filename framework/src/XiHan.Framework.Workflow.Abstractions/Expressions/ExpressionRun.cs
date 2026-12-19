@@ -69,6 +69,7 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <summary>
     /// 读一个值：字符串与数字记它的长度，容器记它的规模，别的不记
     /// </summary>
+    /// <param name="node">值</param>
     public void Read(JsonNode? node) => Add(Measure(node, MaxWork - Work, null));
 
     /// <summary>
@@ -99,11 +100,13 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <returns>运算接着用的值：从 JSON 文本读来的字符串换成已取出的文本，别的原样</returns>
     public JsonNode? ReadScalar(JsonNode? node)
     {
+        // null 与容器不读
         if (node is not JsonValue value)
         {
             return node;
         }
 
+        // 数字与布尔：记写法的长度（布尔为零），值原样交回
         if (value.GetValueKind() != JsonValueKind.String)
         {
             Add(MeasureScalar(value));
@@ -153,6 +156,7 @@ internal sealed class ExpressionRun : IValueTextTally
     public bool ReadEmptiness(JsonValue value)
     {
         var empty = IsEmptyString(value);
+        // 不是空串：只看了第一个码元
         if (!empty)
         {
             Add(1);
@@ -179,6 +183,7 @@ internal sealed class ExpressionRun : IValueTextTally
         for (var index = 0; index < items.Length && total <= limit; index++)
         {
             var item = array[index];
+            // 字符串：取出的文本既量长度，又留给接下来的比较
             if (item is JsonValue value && value.GetValueKind() == JsonValueKind.String)
             {
                 var text = WorkflowValues.AsString(value);
@@ -187,6 +192,7 @@ internal sealed class ExpressionRun : IValueTextTally
             }
             else
             {
+                // 别的元素：量它的规模，原样交回
                 MeasureContainer(item, 2, limit, ref total, texts);
                 items[index] = item;
             }
@@ -208,6 +214,7 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <returns>比较时用的值：从 JSON 文本读来的字符串换成已取出的文本，别的原样</returns>
     public JsonNode? ReadTimes(JsonNode? node, int times, ComparedTexts texts)
     {
+        // 数组是空的：一次也不比
         if (times <= 0)
         {
             return node;
@@ -228,6 +235,7 @@ internal sealed class ExpressionRun : IValueTextTally
             amount = Measure(node, share, texts);
         }
 
+        // 一次的读取量已超过平均额度：直接记到超过上限，在这里失败
         if (amount > share)
         {
             Add(MaxWork - Work + 1);
@@ -261,8 +269,10 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <param name="node">值</param>
     /// <param name="limit">还剩的额度</param>
     /// <param name="texts">容器里取出的字符串文本记在这里，接着要逐层比较时给；不比较时为 <see langword="null"/></param>
+    /// <returns>读取量；中途停下时是已累计的量，大于 <paramref name="limit"/></returns>
     private static long Measure(JsonNode? node, long limit, ComparedTexts? texts)
     {
+        // 标量只记内容的长度；容器连同它自己、里面的每个值都要记
         switch (node)
         {
             case null:
@@ -306,6 +316,7 @@ internal sealed class ExpressionRun : IValueTextTally
                 foreach (var item in array)
                 {
                     MeasureContainer(item, depth + 1, limit, ref total, texts);
+                    // 超过额度：剩下的元素不必再看
                     if (total > limit)
                     {
                         return;
@@ -316,8 +327,10 @@ internal sealed class ExpressionRun : IValueTextTally
             case JsonObject obj when depth <= MaxDepth:
                 foreach (var (name, member) in obj)
                 {
+                    // 成员名也是读到的文本
                     total += name.Length;
                     MeasureContainer(member, depth + 1, limit, ref total, texts);
+                    // 超过额度：剩下的成员不必再看
                     if (total > limit)
                     {
                         return;
@@ -326,6 +339,7 @@ internal sealed class ExpressionRun : IValueTextTally
 
                 return;
             default:
+                // null，或超过层数上限的容器：只算上面的一步，不再往里走
                 return;
         }
     }
@@ -333,6 +347,8 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <summary>
     /// 一个标量的读取量：字符串是它的长度，数字是它的写法的长度，布尔是 0
     /// </summary>
+    /// <param name="value">标量</param>
+    /// <returns>读取量（UTF-16 码元）</returns>
     private static long MeasureScalar(JsonValue value) => value.GetValueKind() switch
     {
         JsonValueKind.String => WorkflowValues.AsString(value).Length,
@@ -348,6 +364,7 @@ internal sealed class ExpressionRun : IValueTextTally
     /// </remarks>
     /// <param name="value">JSON 类型是字符串的标量</param>
     /// <param name="text">已取出的文本</param>
+    /// <returns>运算接着用的值</returns>
     private static JsonValue Materialize(JsonValue value, string text)
         => value.TryGetValue<JsonElement>(out _) ? JsonValue.Create(text) : value;
 
@@ -357,13 +374,17 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <remarks>
     /// 不取出整个字符串：由 JSON 文本读来的值取出要先解码全文（四百万个码元约两毫秒），而原文带两侧的引号，空串正好是两个字节
     /// </remarks>
+    /// <param name="value">JSON 类型是字符串的标量</param>
+    /// <returns>是空串为真</returns>
     private static bool IsEmptyString(JsonValue value)
     {
+        // 从 JSON 文本读来：原文只有一对引号就是空串
         if (value.TryGetValue<JsonElement>(out var element))
         {
             return JsonMarshal.GetRawUtf8Value(element).Length == 2;
         }
 
+        // 进程内的字符串：直接看长度
         if (value.TryGetValue<string>(out var text))
         {
             return text.Length == 0;
@@ -379,8 +400,11 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <remarks>
     /// 读一个数字要扫描它的写法（RFC-0021「长度与上限」，ADR-0303）：从 JSON 文本读来的是原文（JSON 的数字只有 ASCII 字符，字节数就是码元数），原文几百万位的数字每读一次都要重新解析；由 CLR 类型构造的数字按它写成 JSON 的文本，与写进存储再读回来的原文相同。表达式得出的数字已经去掉结尾的零（<see cref="WorkflowNumberText.Normalize"/>），写成 JSON 就是数字的文本
     /// </remarks>
+    /// <param name="value">JSON 类型是数字的标量</param>
+    /// <returns>写法的长度（UTF-16 码元）</returns>
     private static long NumberLength(JsonValue value)
     {
+        // 从 JSON 文本读来：原文的字节数
         if (value.TryGetValue<JsonElement>(out var element))
         {
             return JsonMarshal.GetRawUtf8Value(element).Length;
@@ -403,6 +427,7 @@ internal sealed class ExpressionRun : IValueTextTally
             return written;
         }
 
+        // 其余的数字类型（double、float 等）写成 JSON 再量
         return value.ToJsonString().Length;
     }
 
@@ -412,6 +437,7 @@ internal sealed class ExpressionRun : IValueTextTally
     /// <remarks>
     /// 每记一笔就比较（RFC-0021「长度与上限」）：步先于节点的操作数记，读先于运算自己的核对，所以撞上上限的那一刻在各实现上相同
     /// </remarks>
+    /// <param name="amount">工作量</param>
     private void Add(long amount)
     {
         Work += amount;

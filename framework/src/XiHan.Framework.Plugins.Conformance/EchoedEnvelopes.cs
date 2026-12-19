@@ -22,6 +22,7 @@ internal static class EchoedEnvelopes
     /// <returns>信封 ID 到各项 <c>dataSchema</c> 的映射，没有的记为空串；读不出为 <see langword="null"/></returns>
     public static Dictionary<string, List<string>>? Read(ReadOnlySpan<byte> payload, out string? problem)
     {
+        // 先做 JSON 文本的共同检查：重复成员、嵌套层数等
         if (JsonText.FindProblem(payload).HasValue)
         {
             problem = "the payload does not pass the JSON text checks";
@@ -30,6 +31,7 @@ internal static class EchoedEnvelopes
 
         var reader = new Utf8JsonReader(payload, new JsonReaderOptions { MaxDepth = JsonText.MaxDepth });
         using var document = JsonDocument.ParseValue(ref reader);
+        // 根必须是带 envelopes 数组的对象
         if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("envelopes", out var envelopes) || envelopes.ValueKind != JsonValueKind.Array)
         {
             problem = "the payload must be a JSON object with an 'envelopes' array";
@@ -38,8 +40,10 @@ internal static class EchoedEnvelopes
 
         var echoed = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var index = 0;
+        // 逐项读出 ID 与 dataSchema，有一项形态不对就整体判读不出
         foreach (var envelope in envelopes.EnumerateArray())
         {
+            // 每一项必须是对象，并有字符串 id
             if (envelope.ValueKind != JsonValueKind.Object || !envelope.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String)
             {
                 problem = $"item {index} of 'envelopes' must be an object with a string 'id'";
@@ -50,6 +54,7 @@ internal static class EchoedEnvelopes
             var dataSchema = string.Empty;
             if (envelope.TryGetProperty("dataSchema", out var schema) && schema.ValueKind != JsonValueKind.Null)
             {
+                // 写了就必须是字符串
                 if (schema.ValueKind != JsonValueKind.String)
                 {
                     problem = $"item {index} of 'envelopes' must have a string or null 'dataSchema'";
@@ -60,6 +65,7 @@ internal static class EchoedEnvelopes
             }
 
             var key = id.GetString()!;
+            // 同一个 ID 可能投递多次：各次的 dataSchema 按顺序都留下
             if (!echoed.TryGetValue(key, out var schemas))
             {
                 schemas = [];

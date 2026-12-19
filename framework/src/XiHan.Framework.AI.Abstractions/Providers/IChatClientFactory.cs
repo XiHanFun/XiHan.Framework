@@ -26,5 +26,7 @@ public interface IChatClientFactory
     /// <remarks>
     /// 配置缺必填项 → <see cref="AIErrors.RequestInvalid"/>
     /// </remarks>
+    /// <param name="options">Provider 选项</param>
+    /// <returns>新建的聊天客户端；配置缺必填项时为对应的错误</returns>
     Result<IChatClient> Create(AIProviderOptions options);
 }

@@ -39,6 +39,8 @@ public abstract class PermissionGrantStoreConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <param name="grants">存储里预先放好的授予</param>
+    /// <returns>被测存储</returns>
     protected abstract ValueTask<IPermissionGrantStore> CreateStoreAsync(IReadOnlyList<PermissionGrant> grants);
 
     /// <summary>
@@ -47,6 +49,7 @@ public abstract class PermissionGrantStoreConformance
     /// <remarks>
     /// 默认 <see langword="null"/>，用例 5 跳过：只有进程内的存储（读取不会失败）才可以不覆写。访问外部存储的 Provider 必须覆写，证明故障返回 <see cref="SecurityErrors.StoreUnavailable"/> 而不是空集合。在完整的应用宿主上实现时，不要让整个宿主的库不可达（删库、断开默认连接）：宿主里别的子系统的后台循环——工作流轮询与它的领导权、发件箱投递、调度、翻译加载等——在服务状态下会如实报存储不可达（如 <c>WORKFLOW_UNAVAILABLE_001</c>），那是真实的故障信号。只装被测特性的最小宿主（框架 <c>Security.Database</c> 的测试就是这样），或只让被测存储用的连接不可达
     /// </remarks>
+    /// <returns>连不上后端的存储；进程内的存储没有这种情况，为 <see langword="null"/></returns>
     protected virtual ValueTask<IPermissionGrantStore?> CreateUnavailableStoreAsync() => ValueTask.FromResult<IPermissionGrantStore?>(null);
 
     /// <summary>
@@ -139,11 +142,13 @@ public abstract class PermissionGrantStoreConformance
     [Fact]
     public async Task GetMany_IsIndexAligned_HandlesDuplicatesAndKinds_AndEmptyInput()
     {
+        // 五个主体：一个重复，一个是与用户同名的角色，一个没有任何授予
         var store = await CreateStoreAsync(_seed).ConfigureAwait(false);
         GrantSubject[] subjects = [GrantSubject.ForUser("alice"), GrantSubject.ForRole("editor"), GrantSubject.ForRole("alice"), GrantSubject.ForUser("alice"), GrantSubject.ForUser("nobody")];
 
         var read = await store.GetManyAsync(subjects, "acme", CancellationToken.None).ConfigureAwait(false);
 
+        // 等长且逐位对应：重复的各得一份，同名角色与没有授予的都是空集合
         Assert.True(read.IsSuccess, $"Reading the grants of several subjects failed: {read.Error}.");
         var grants = read.ValueOrThrow();
         Assert.Equal(subjects.Length, grants.Count);
@@ -153,6 +158,7 @@ public abstract class PermissionGrantStoreConformance
         Assert.Equal(["reports.export", "reports.read"], Sorted(grants[3]));
         Assert.Empty(grants[4]);
 
+        // 空集合：成功且返回空列表
         var empty = await store.GetManyAsync([], "acme", CancellationToken.None).ConfigureAwait(false);
         Assert.Null(empty.Error);
         Assert.Empty(empty.ValueOrThrow());
@@ -161,6 +167,11 @@ public abstract class PermissionGrantStoreConformance
     /// <summary>
     /// 读取授予并要求成功：前四个用例的存储都可达，失败即不符合套件
     /// </summary>
+    /// <param name="store">被测存储</param>
+    /// <param name="subject">要查的主体</param>
+    /// <param name="tenantId">调用的租户；不带租户时为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>这个主体的权限码</returns>
     private static async Task<IReadOnlyCollection<string>> GrantsAsync(IPermissionGrantStore store, GrantSubject subject, string? tenantId, CancellationToken cancellationToken)
     {
         var read = await store.GetGrantsAsync(subject, tenantId, cancellationToken).ConfigureAwait(false);
@@ -171,5 +182,7 @@ public abstract class PermissionGrantStoreConformance
     /// <summary>
     /// 按序数排序，便于与期望列表逐项比较
     /// </summary>
+    /// <param name="grants">权限码集合</param>
+    /// <returns>排好序的权限码</returns>
     private static List<string> Sorted(IReadOnlyCollection<string> grants) => grants.OrderBy(static g => g, StringComparer.Ordinal).ToList();
 }

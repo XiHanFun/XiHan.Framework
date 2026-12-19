@@ -13,6 +13,8 @@ internal sealed class RunningRun
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="record">运行记录</param>
+    /// <param name="cancellation">取消源，取消它即取消这次运行</param>
     public RunningRun(JobRunRecord record, CancellationTokenSource cancellation)
     {
         Record = record;

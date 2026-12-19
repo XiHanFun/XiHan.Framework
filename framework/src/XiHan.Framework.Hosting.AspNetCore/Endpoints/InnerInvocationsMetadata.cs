@@ -30,6 +30,9 @@ public sealed class InnerInvocationsMetadata
     /// <summary>
     /// 标注端点为请求里的消息另起内层调用
     /// </summary>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static TBuilder HandsIdempotencyToInnerInvocations<TBuilder>(TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {

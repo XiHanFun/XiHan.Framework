@@ -129,8 +129,10 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     /// <remarks>
     /// 重复调用不再起第二个循环
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        // 循环已在运行：不重复探测，也不起第二个循环
         if (_loop.IsRunning)
         {
             return;
@@ -147,6 +149,7 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     /// <remarks>
     /// 只在 <paramref name="cancellationToken"/> 内等进行中的一次探测结束；缓存的最近结果保留
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StopAsync(CancellationToken cancellationToken) => _loop.StopAsync(cancellationToken);
 
     /// <summary>
@@ -155,6 +158,7 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     /// <remarks>
     /// 探针抛出的异常（含超时）不传播，记为 <see cref="LifecycleState.Degraded"/>；只有 <paramref name="cancellationToken"/> 被取消时才抛出
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask ProbeAsync(CancellationToken cancellationToken)
     {
         // 每次探测各有超时：探针卡住不能拖住循环，也不能让首探拖住宿主启动；超时与间隔取同一个值
@@ -206,6 +210,8 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     /// <remarks>
     /// 成功 Ready、失败 Degraded；状态或错误码变化时记日志
     /// </remarks>
+    /// <param name="outcome">探测结果；失败时错误原样写进条目</param>
+    /// <param name="duration">这次探测的耗时</param>
     private void Apply(Result outcome, TimeSpan duration)
     {
         var previous = _status;
@@ -216,6 +222,7 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
             {
                 Error = outcome.Error,
             }) with { Description = Description, CheckedAt = now, Duration = duration };
+        // 先整体替换缓存的状态，读取方从此看到新结果，再决定要不要记日志
         _status = current;
         LastProbedAt = now;
 
@@ -225,6 +232,7 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
             return;
         }
 
+        // 变成不健康记 Warning，恢复记 Information
         if (current.State == LifecycleState.Degraded)
         {
             LogDegraded(_logger, Name, previous.State, current.Error!.Code, current.Error.Message);
@@ -238,24 +246,38 @@ public sealed partial class PeriodicHealthContributor : IHealthContributor, IAsy
     /// <summary>
     /// 条目进入 Degraded
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">条目名</param>
+    /// <param name="previous">变化前的状态</param>
+    /// <param name="code">错误码</param>
+    /// <param name="message">错误消息</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Health item '{Name}' changed from {Previous} to Degraded: {Code} {Message}")]
     private static partial void LogDegraded(ILogger logger, string name, LifecycleState previous, string code, string message);
 
     /// <summary>
     /// 条目回到 Ready
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">条目名</param>
+    /// <param name="previous">变化前的状态</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Health item '{Name}' changed from {Previous} to Ready.")]
     private static partial void LogRecovered(ILogger logger, string name, LifecycleState previous);
 
     /// <summary>
     /// 探针抛出（这一种失败第一次）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">条目名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The health probe of '{Name}' threw.")]
     private static partial void LogProbeThrew(ILogger logger, string name, Exception exception);
 
     /// <summary>
     /// 探针持续抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">条目名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "The health probe of '{Name}' still throws.")]
     private static partial void LogProbeStillThrowing(ILogger logger, string name, Exception exception);
 }

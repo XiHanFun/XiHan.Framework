@@ -69,13 +69,18 @@ public sealed class RecordingJobLog
     /// <summary>
     /// 记录一次运行，唤醒数量已达到的等待者
     /// </summary>
+    /// <param name="run">本次运行</param>
+    /// <param name="correlation">关联 ID；没有为 <see langword="null"/></param>
+    /// <param name="origin">调用来源；没有为 <see langword="null"/></param>
     public void Record(JobRun run, string? correlation, InvocationOrigin? origin)
     {
         ArgumentNullException.ThrowIfNull(run);
         List<TaskCompletionSource> reached = [];
+        // 锁内追加记录，同时摘下数量已经达到的等待者
         lock (_lock)
         {
             _runs.Add((run, correlation, origin));
+            // 从后往前遍历：摘除一项不影响前面还没看的下标
             for (var index = _waiters.Count - 1; index >= 0; index--)
             {
                 if (CountOf(_waiters[index].Name) >= _waiters[index].Count)
@@ -99,11 +104,16 @@ public sealed class RecordingJobLog
     /// <remarks>
     /// 由记录唤醒，不轮询；<paramref name="timeout"/> 只是防止用例挂死的上限，超过抛出 <see cref="TimeoutException"/>
     /// </remarks>
+    /// <param name="name">作业名</param>
+    /// <param name="count">目标次数</param>
+    /// <param name="timeout">等待的上限，超过即抛出</param>
     public async Task WaitAsync(JobName name, int count, TimeSpan timeout)
     {
         TaskCompletionSource reached;
+        // 判断与登记等待者在同一把锁内：中间不会漏掉一次记录
         lock (_lock)
         {
+            // 已经达到：不用等
             if (CountOf(name) >= count)
             {
                 return;
@@ -119,6 +129,7 @@ public sealed class RecordingJobLog
         }
         catch (TimeoutException)
         {
+            // 超时：摘下等待者，并把实际次数写进异常便于定位
             lock (_lock)
             {
                 _waiters.RemoveAll(waiter => waiter.Reached == reached);
@@ -131,5 +142,7 @@ public sealed class RecordingJobLog
     /// <summary>
     /// 某作业已记录的次数（调用方持有锁）
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <returns>次数</returns>
     private int CountOf(JobName name) => _runs.Count(r => r.Run.Name == name);
 }

@@ -23,6 +23,7 @@ public sealed class WorkflowInstanceView
     /// <summary>
     /// 由引擎创建
     /// </summary>
+    /// <param name="instance">流程实例</param>
     internal WorkflowInstanceView(WorkflowInstance instance)
     {
         _instance = instance;

@@ -11,4 +11,6 @@ namespace XiHan.Framework.Workflow.Abstractions.Expressions;
 /// <remarks>
 /// 在一次求值的状态（作用域与累计的工作量）上求值；运行期错误抛 <see cref="ExpressionException"/>
 /// </remarks>
+/// <param name="run">这次求值的状态：作用域与累计的工作量</param>
+/// <returns>求值结果；<see langword="null"/> 是表达式里的 null</returns>
 internal delegate JsonNode? CompiledExpression(ExpressionRun run);

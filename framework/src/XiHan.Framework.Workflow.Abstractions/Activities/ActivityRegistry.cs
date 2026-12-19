@@ -37,11 +37,15 @@ public sealed class ActivityRegistry
     /// <summary>
     /// 按类型名找定义
     /// </summary>
+    /// <param name="type">活动类型名，区分大小写</param>
+    /// <returns>登记的定义；没登记为无值</returns>
     public Maybe<ActivityDefinition> Find(ActivityType type) => _activities.TryGetValue(type.Value, out var definition) ? Maybe.Some(definition) : default;
 
     /// <summary>
     /// 是否已登记
     /// </summary>
+    /// <param name="type">活动类型名，区分大小写</param>
+    /// <returns>已登记为真</returns>
     public bool Contains(ActivityType type) => _activities.ContainsKey(type.Value);
 
     /// <summary>
@@ -50,11 +54,14 @@ public sealed class ActivityRegistry
     /// <remarks>
     /// 同一类型名登记两个不同的类是编程错误，同一个类重复登记忽略
     /// </remarks>
+    /// <param name="definition">要登记的活动定义</param>
+    /// <returns>登记表自身，便于链式调用</returns>
     internal ActivityRegistry Add(ActivityDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
         if (_activities.TryGetValue(definition.Type.Value, out var existing))
         {
+            // 同名不同类：两处登记冲突，登记时就报出来
             if (existing.ActivityClass != definition.ActivityClass)
             {
                 throw new ArgumentException($"Activity type '{definition.Type}' is already registered with '{existing.ActivityClass}'.", nameof(definition));

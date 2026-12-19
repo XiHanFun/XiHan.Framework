@@ -95,6 +95,8 @@ internal static class HealthProbe
     /// <remarks>
     /// 不变区域、可空与隐式 using；AOT 镜像在项目里声明 <c>PublishAot</c>（不在命令行传全局属性）
     /// </remarks>
+    /// <param name="aot">应用镜像是否为 AOT；为真时探针也编译成本机可执行文件</param>
+    /// <returns>探针项目文件的全文</returns>
     public static string Project(bool aot) => $"""
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
@@ -112,10 +114,13 @@ internal static class HealthProbe
     /// <summary>
     /// Compose healthcheck 的 <c>test</c>（YAML 流式序列）
     /// </summary>
+    /// <param name="manifest">已校验的应用清单</param>
+    /// <returns>写在 <c>test:</c> 后面的命令</returns>
     public static string ComposeTest(AppManifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         var port = manifest.Ports.Http.ToString(CultureInfo.InvariantCulture);
+        // AOT 的探针直接执行，否则经 dotnet 运行
         return manifest.Image.Aot
             ? $"[\"CMD\", \"{Directory}/{Name}\", \"{port}\", \"{ReadyPath}\"]"
             : $"[\"CMD\", \"dotnet\", \"{Directory}/{Name}.dll\", \"{port}\", \"{ReadyPath}\"]";

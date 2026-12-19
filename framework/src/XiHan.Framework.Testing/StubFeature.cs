@@ -21,6 +21,7 @@ public sealed class StubFeature : IHostedFeature
     /// <summary>
     /// 创建特性桩
     /// </summary>
+    /// <param name="manifest">特性桩的清单</param>
     public StubFeature(Manifest manifest)
     {
         Manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
@@ -71,6 +72,7 @@ public sealed class StubFeature : IHostedFeature
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _events.Add("stop");
+        // 先记下事件再执行注入的行为，注入的行为抛出时事件已经留下
         if (OnStop is not null)
         {
             await OnStop(cancellationToken).ConfigureAwait(false);

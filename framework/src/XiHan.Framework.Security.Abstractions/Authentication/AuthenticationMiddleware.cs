@@ -14,6 +14,7 @@ namespace XiHan.Framework.Security.Abstractions.Authentication;
 /// <remarks>
 /// 没有凭据则保持匿名；有凭据则交给方案匹配的 <see cref="ICredentialHandler"/>，成功写入主体，失败以结果返回；<see cref="SecurityOptions.RequireAuthentication"/> 为真时拒绝匿名调用
 /// </remarks>
+/// <param name="options">安全选项</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class AuthenticationMiddleware(SecurityOptions options) : IPipelineMiddleware
 {
@@ -35,6 +36,7 @@ public sealed class AuthenticationMiddleware(SecurityOptions options) : IPipelin
         if (context.FindCredential().TryGetValue(out var credential))
         {
             var handler = FindHandler(context, credential.Scheme);
+            // 没有处理器认识这个方案：以错误结束调用，不当成匿名放行
             if (handler is null)
             {
                 context.SetOutcome(Error.Validation(SecurityErrors.UnsupportedScheme, SecurityMessages.UnsupportedScheme, MessageArguments.Of(("scheme", credential.Scheme))));
@@ -42,12 +44,14 @@ public sealed class AuthenticationMiddleware(SecurityOptions options) : IPipelin
             }
 
             var authenticated = await handler.AuthenticateAsync(credential, context).ConfigureAwait(false);
+            // 凭据无效或过期：以处理器的错误结束调用
             if (!authenticated.TryGetValue(out var principal))
             {
                 context.SetOutcome(authenticated.ToResult());
                 return;
             }
 
+            // 认证成功：换上新的主体，已有的租户保留
             context.SetSecurity(new SecurityContext { Principal = principal, Tenant = context.GetSecurity().Tenant });
         }
 
@@ -67,8 +71,12 @@ public sealed class AuthenticationMiddleware(SecurityOptions options) : IPipelin
     /// <remarks>
     /// 没有返回 <see langword="null"/>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="scheme">凭据的方案名</param>
+    /// <returns>匹配的处理器；没有时为 <see langword="null"/></returns>
     private static ICredentialHandler? FindHandler(InvocationContext context, string scheme)
     {
+        // 方案名不分大小写，先注册的优先
         foreach (var handler in context.Services.GetServices<ICredentialHandler>())
         {
             if (string.Equals(handler.Scheme, scheme, StringComparison.OrdinalIgnoreCase))

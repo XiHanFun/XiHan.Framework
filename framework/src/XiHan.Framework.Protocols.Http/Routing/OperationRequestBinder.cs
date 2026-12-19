@@ -37,16 +37,23 @@ public static class OperationRequestBinder
     /// <remarks>
     /// 请求体超过 <see cref="HttpProtocolOptions.MaxRequestBodyBytes"/> 时返回 <see cref="HttpErrors.RequestBodyTooLarge"/>，不是 JSON 类型时返回 <see cref="HttpErrors.RequestBodyNotJson"/>，内容不是 JSON 对象时返回 <see cref="KernelErrors.InvalidOperationPayload"/>（ADR-0176）
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>合并了路由值、请求体与查询串的 JSON 对象；请求体有问题时为对应的校验失败</returns>
     public static async ValueTask<Result<ReadOnlyMemory<byte>>> BindAsync(HttpContext httpContext, OperationDescriptor descriptor, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(descriptor);
         var request = httpContext.Request;
         var properties = PropertiesOf(descriptor.RequestInfo);
+        // 记下写过的字段：路由、请求体、查询串依次写，先写的生效
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var buffer = new ArrayBufferWriter<byte>();
         var maxBody = httpContext.RequestServices.GetService<HttpProtocolOptions>()?.MaxRequestBodyBytes ?? HttpProtocolOptions.DefaultMaxRequestBodyBytes;
+        // 第一步：读请求体，没有请求体也是正常情况
         var body = await ReadBodyAsync(httpContext, descriptor, maxBody, cancellationToken).ConfigureAwait(false);
+        // 请求体超过上限或不是 JSON 类型：原样返回失败
         if (!body.TryGetValue(out var parsed))
         {
             return body.Error!;
@@ -59,24 +66,28 @@ public static class OperationRequestBinder
             return Error.Validation(KernelErrors.InvalidOperationPayload, KernelMessages.InvalidOperationPayload, MessageArguments.Of(("id", descriptor.Id), ("reason", "$")));
         }
 
+        // 第二步：把三个来源合并写成一个 JSON 对象
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
             // 路由值最优先：URL 里的标识就是权威，不让请求体覆盖它
             foreach (var (name, value) in request.RouteValues)
             {
+                // 可选的路由参数没有给值：当作没有这个字段
                 if (value is null)
                 {
                     continue;
                 }
 
                 var property = properties.GetValueOrDefault(name);
+                // 能对上属性时用它的序列化名，大小写不同也算同一个字段
                 if (written.Add(property?.Name ?? name))
                 {
                     WriteValues(writer, property?.Name ?? name, [Convert.ToString(value, CultureInfo.InvariantCulture)], property, descriptor.RequestInfo);
                 }
             }
 
+            // 请求体次之：原样写出，路由里已经给过的字段跳过
             if (document is not null)
             {
                 foreach (var property in document.RootElement.EnumerateObject())
@@ -92,6 +103,7 @@ public static class OperationRequestBinder
             foreach (var (name, values) in request.Query)
             {
                 var property = properties.GetValueOrDefault(name);
+                // 路由或请求体已经给过的字段，查询串不再覆盖
                 if (written.Add(property?.Name ?? name))
                 {
                     WriteValues(writer, property?.Name ?? name, [.. values], property, descriptor.RequestInfo);
@@ -110,9 +122,12 @@ public static class OperationRequestBinder
     /// <remarks>
     /// 没有元数据或不是对象类型时为空表
     /// </remarks>
+    /// <param name="requestInfo">请求类型的序列化元数据；没有时为 <see langword="null"/></param>
+    /// <returns>序列化名到属性的表</returns>
     private static Dictionary<string, JsonPropertyInfo> PropertiesOf(JsonTypeInfo? requestInfo)
     {
         var properties = new Dictionary<string, JsonPropertyInfo>(StringComparer.OrdinalIgnoreCase);
+        // 没有元数据时不知道属性类型，来自 URL 的值一律按字符串写
         if (requestInfo is not { Kind: JsonTypeInfoKind.Object })
         {
             return properties;
@@ -132,10 +147,16 @@ public static class OperationRequestBinder
     /// <remarks>
     /// 集合属性写数组，标量属性写单值（多值且目标不是集合时保留数组，让反序列化报出类型不符）
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="name">写出的字段名</param>
+    /// <param name="values">字段的全部取值</param>
+    /// <param name="property">目标属性；请求类型里没有这个字段时为 <see langword="null"/></param>
+    /// <param name="requestInfo">请求类型的序列化元数据；没有时为 <see langword="null"/></param>
     private static void WriteValues(Utf8JsonWriter writer, string name, string?[] values, JsonPropertyInfo? property, JsonTypeInfo? requestInfo)
     {
         writer.WritePropertyName(name);
         var elementType = property is null ? null : ElementTypeOf(property.PropertyType, requestInfo);
+        // 目标是集合，或者同名参数给了多次：写成数组
         if (elementType is not null || values.Length > 1)
         {
             writer.WriteStartArray();
@@ -157,8 +178,12 @@ public static class OperationRequestBinder
     /// <remarks>
     /// 元数据解析不了时返回 null，按标量处理
     /// </remarks>
+    /// <param name="propertyType">属性类型</param>
+    /// <param name="requestInfo">请求类型的序列化元数据；没有时为 <see langword="null"/></param>
+    /// <returns>元素类型；不是集合时为 <see langword="null"/></returns>
     private static Type? ElementTypeOf(Type propertyType, JsonTypeInfo? requestInfo)
     {
+        // 字符串虽然可枚举但按一个值处理
         if (propertyType == typeof(string) || requestInfo is null)
         {
             return null;
@@ -172,6 +197,7 @@ public static class OperationRequestBinder
         }
         catch (NotSupportedException)
         {
+            // 上下文没有登记这个类型：按标量处理
             return null;
         }
     }
@@ -182,14 +208,19 @@ public static class OperationRequestBinder
     /// <remarks>
     /// 布尔、整数、浮点与数值枚举写 JSON 字面量，解析不了或其他类型写字符串（交给反序列化报错或按字符串处理）
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="value">文本值；没有值时为 <see langword="null"/></param>
+    /// <param name="targetType">目标类型；未知时为 <see langword="null"/>，按字符串写</param>
     private static void WriteScalar(Utf8JsonWriter writer, string? value, Type? targetType)
     {
+        // 没有值：写成 JSON 的 null
         if (value is null)
         {
             writer.WriteNullValue();
             return;
         }
 
+        // 可空类型按它包着的类型判断
         var type = targetType is null ? null : Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (type == typeof(bool) && bool.TryParse(value, out var flag))
         {
@@ -201,6 +232,7 @@ public static class OperationRequestBinder
         }
         else if (IsInteger(type) && ulong.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unsigned))
         {
+            // 超出 long 范围的正整数再按 ulong 试一次
             writer.WriteNumberValue(unsigned);
         }
         else if ((type == typeof(decimal) || type == typeof(double) || type == typeof(float)) && decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
@@ -214,6 +246,7 @@ public static class OperationRequestBinder
         }
         else
         {
+            // 类型未知、本来就是文本，或者解析不了：留给反序列化去判断
             writer.WriteStringValue(value);
         }
     }
@@ -221,6 +254,8 @@ public static class OperationRequestBinder
     /// <summary>
     /// 是否整数类型
     /// </summary>
+    /// <param name="type">目标类型；未知时为 <see langword="null"/></param>
+    /// <returns>整数类型为真</returns>
     private static bool IsInteger(Type? type)
         => type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(byte)
             || type == typeof(uint) || type == typeof(ulong) || type == typeof(ushort) || type == typeof(sbyte);
@@ -231,9 +266,15 @@ public static class OperationRequestBinder
     /// <remarks>
     /// 无请求体的方法或空请求体无值；超过上限、不是 JSON 类型返回失败；内容不是合法 JSON 时交回一个非对象的文档，由调用方统一报载荷不合法
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="maxBody">请求体的上限，单位字节</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>解析出的文档，由调用方释放；没有请求体时无值</returns>
     private static async ValueTask<Result<Maybe<JsonDocument>>> ReadBodyAsync(HttpContext httpContext, OperationDescriptor descriptor, long maxBody, CancellationToken cancellationToken)
     {
         var request = httpContext.Request;
+        // 不带请求体的方法，或声明了长度为 0：没有请求体
         if (!_bodyMethods.Contains(request.Method, StringComparer.OrdinalIgnoreCase) || request.ContentLength == 0)
         {
             return Maybe.None<JsonDocument>();
@@ -252,6 +293,7 @@ public static class OperationRequestBinder
             return TooLarge(descriptor, maxBody);
         }
 
+        // 没有声明长度、读完才知道是空的：同样没有请求体
         if (bytes.Length == 0)
         {
             return Maybe.None<JsonDocument>();
@@ -280,8 +322,11 @@ public static class OperationRequestBinder
     /// <remarks>
     /// <c>application/json</c> 或 <c>+json</c> 结尾的类型（如 <c>application/merge-patch+json</c>），不分大小写，忽略参数
     /// </remarks>
+    /// <param name="contentType">内容类型，可带参数</param>
+    /// <returns>是 JSON 为真</returns>
     private static bool IsJson(string contentType)
     {
+        // 先去掉 charset 这类参数再比较
         var mediaType = contentType.AsSpan();
         var separator = mediaType.IndexOf(';');
         mediaType = (separator >= 0 ? mediaType[..separator] : mediaType).Trim();
@@ -292,12 +337,18 @@ public static class OperationRequestBinder
     /// <summary>
     /// 请求体超过上限
     /// </summary>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="maxBody">请求体的上限，单位字节</param>
+    /// <returns>带操作 ID 与上限的校验失败</returns>
     private static Error TooLarge(OperationDescriptor descriptor, long maxBody)
         => Error.Validation(HttpErrors.RequestBodyTooLarge, HttpMessages.RequestBodyTooLarge, MessageArguments.Of(("id", descriptor.Id), ("max", maxBody)));
 
     /// <summary>
     /// 请求体不是 JSON
     /// </summary>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="contentType">声明的内容类型；没有声明时为空串</param>
+    /// <returns>带操作 ID 与内容类型的校验失败</returns>
     private static Error NotJson(OperationDescriptor descriptor, string contentType)
         => Error.Validation(HttpErrors.RequestBodyNotJson, HttpMessages.RequestBodyNotJson, MessageArguments.Of(("id", descriptor.Id), ("type", contentType)));
 }

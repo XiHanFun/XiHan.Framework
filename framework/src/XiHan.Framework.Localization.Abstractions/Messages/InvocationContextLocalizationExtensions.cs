@@ -21,12 +21,19 @@ public static class InvocationContextLocalizationExtensions
     /// <remarks>
     /// <c>arguments</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="key">消息键</param>
+    /// <returns>调用方语言的文案；没有装配本地化或没有模板时为键的描述</returns>
     public static string Localize(this InvocationContext context, string key)
         => Localize(context, key, null);
 
     /// <summary>
     /// 按上下文里的区域解析消息键
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="key">消息键</param>
+    /// <param name="arguments">占位符的值；没有参数时为 <see langword="null"/></param>
+    /// <returns>调用方语言的文案；没有装配本地化或没有模板时为键与参数的描述</returns>
     public static string Localize(this InvocationContext context, string key, IReadOnlyDictionary<string, object?>? arguments)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -40,6 +47,9 @@ public static class InvocationContextLocalizationExtensions
     /// <summary>
     /// 按上下文里的区域翻译错误
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="failure">要翻译的错误</param>
+    /// <returns>调用方语言的文案；没有装配本地化时为错误自带的消息</returns>
     public static string Localize(this InvocationContext context, Error failure)
     {
         ArgumentNullException.ThrowIfNull(context);

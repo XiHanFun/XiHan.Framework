@@ -8,6 +8,7 @@ namespace XiHan.Framework.Persistence.Conformance.Fixtures;
 /// <summary>
 /// 套件用的可拨动时钟
 /// </summary>
+/// <param name="start">起始时刻</param>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed class ConformanceClock(DateTimeOffset start) : TimeProvider
 {
@@ -25,5 +26,6 @@ public sealed class ConformanceClock(DateTimeOffset start) : TimeProvider
     /// <summary>
     /// 前进
     /// </summary>
+    /// <param name="by">往前拨多少</param>
     public void Advance(TimeSpan by) => _now += by;
 }

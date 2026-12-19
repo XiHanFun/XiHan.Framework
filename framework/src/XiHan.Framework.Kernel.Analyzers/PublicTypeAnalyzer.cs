@@ -50,6 +50,8 @@ public sealed class PublicTypeAnalyzer : DiagnosticAnalyzer
     /// <remarks>
     /// 只看源码里声明的有效公开类型
     /// </remarks>
+    /// <param name="context">符号的分析上下文</param>
+    /// <param name="attribute"><c>[ApiLevel]</c> 特性的类型符号；编译里没有时为 <see langword="null"/>，不查标注</param>
     private static void Analyze(SymbolAnalysisContext context, INamedTypeSymbol? attribute)
     {
         var type = (INamedTypeSymbol)context.Symbol;
@@ -62,11 +64,13 @@ public sealed class PublicTypeAnalyzer : DiagnosticAnalyzer
 
         var location = type.Locations[0];
 
+        // XH0001：公开类型都要标注级别
         if (attribute is not null && !Rules.HasApiLevel(type, attribute))
         {
             context.ReportDiagnostic(Diagnostic.Create(Rules.MissingApiLevel, location, type.Name));
         }
 
+        // XH0002：类型名不带框架前缀
         if (type.Name.StartsWith("XiHan", StringComparison.Ordinal))
         {
             context.ReportDiagnostic(Diagnostic.Create(Rules.XiHanPrefix, location, type.Name));
@@ -81,6 +85,7 @@ public sealed class PublicTypeAnalyzer : DiagnosticAnalyzer
 
         foreach (var suffix in _forbiddenSuffixes)
         {
+            // 后缀之前还有别的字才算，命中一个就报并结束
             if (type.Name.Length > suffix.Length && type.Name.EndsWith(suffix, StringComparison.Ordinal))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.ForbiddenName, location, type.Name, suffix));

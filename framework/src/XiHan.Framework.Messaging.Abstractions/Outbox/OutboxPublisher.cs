@@ -70,11 +70,13 @@ public sealed class OutboxPublisher(IUnitOfWork unitOfWork, IRepository<OutboxMe
     public async ValueTask<Result> PublishAsync(string topic, MessageEnvelope envelope, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(envelope);
+        // 主题不合法：既不写发件箱也不碰代理
         if (!TopicName.IsValid(topic))
         {
             return DirectPublisher.InvalidTopic(topic);
         }
 
+        // 先从当前调用补齐租户、追踪等扩展：投递循环发出时已经不在这次调用里
         envelope = InvocationEnvelopes.Enrich(envelope, _invocation);
         // 没有活动工作单元就没有可依附的事务，直接发布；有则写入发件箱，随业务事务提交或回滚，由投递循环发出
         if (_unitOfWork.State != UnitOfWorkState.Active)
@@ -89,17 +91,20 @@ public sealed class OutboxPublisher(IUnitOfWork unitOfWork, IRepository<OutboxMe
     public async ValueTask<IReadOnlyList<Result>> PublishManyAsync(string topic, IReadOnlyList<MessageEnvelope> envelopes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(envelopes);
+        // 主题不合法：整批每一项都是同一个错误
         if (!TopicName.IsValid(topic))
         {
             return DirectPublisher.Repeat(DirectPublisher.InvalidTopic(topic), envelopes.Count);
         }
 
+        // 空集合：不写发件箱，也不碰代理
         if (envelopes.Count == 0)
         {
             return [];
         }
 
         envelopes = InvocationEnvelopes.Enrich(envelopes, _invocation);
+        // 没有活动工作单元就没有可依附的事务：整批直接发布
         if (_unitOfWork.State != UnitOfWorkState.Active)
         {
             return await _broker.PublishManyAsync(topic, envelopes, cancellationToken).ConfigureAwait(false);
@@ -120,6 +125,10 @@ public sealed class OutboxPublisher(IUnitOfWork unitOfWork, IRepository<OutboxMe
     /// <summary>
     /// 把信封编码成一条发件箱消息
     /// </summary>
+    /// <param name="topic">主题</param>
+    /// <param name="envelope">消息信封</param>
+    /// <param name="now">当前时刻</param>
+    /// <returns>一条立即到期的发件箱行</returns>
     private OutboxMessage Message(string topic, MessageEnvelope envelope, DateTimeOffset now) => new()
     {
         Id = _ids.NewId(),

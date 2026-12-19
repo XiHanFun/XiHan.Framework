@@ -26,6 +26,7 @@ internal sealed class InMemorySchedulingHealthContributor : IHealthContributor
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="engine">调度引擎；没登记引擎时为 <see langword="null"/></param>
     public InMemorySchedulingHealthContributor(JobSchedulerEngine? engine)
     {
         _engine = engine;

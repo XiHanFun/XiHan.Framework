@@ -36,10 +36,13 @@ public sealed record InMemorySchedulingOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Scheduling:InMemory</c> 节读取</param>
+    /// <returns>读出的选项；没配置的项保持默认值</returns>
     public static InMemorySchedulingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new InMemorySchedulingOptions();
+        // 配了才覆盖默认值；值不合法时读取方法直接抛配置错误
         if (ConfigurationValues.ReadInt32(configuration.GetSection(ConfigurationSection), "MaxRuns", 1) is { } max)
         {
             options = options with { MaxRuns = max };

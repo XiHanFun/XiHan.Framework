@@ -79,6 +79,7 @@ public sealed class SpanCapture : IDisposable
         ArgumentNullException.ThrowIfNull(sourceNames);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         _sources = new HashSet<string>(StringComparer.Ordinal);
+        // 先收齐名字，空白的名字当场报出
         foreach (var name in sourceNames)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name, nameof(sourceNames));
@@ -91,6 +92,7 @@ public sealed class SpanCapture : IDisposable
         }
 
         Capacity = capacity;
+        // 按源的名字决定听不听，创建时问采样，开始与结束各记一次
         _listener = new ActivityListener
         {
             ShouldListenTo = source => _sources.Contains(source.Name),
@@ -142,6 +144,7 @@ public sealed class SpanCapture : IDisposable
     /// 一条链路上已经结束的 Span，按结束顺序
     /// </summary>
     /// <param name="traceId">trace-id，32 个小写十六进制字符</param>
+    /// <returns>匹配的 Span；没有时为空集合</returns>
     public IReadOnlyList<Activity> Spans(string traceId)
     {
         ArgumentNullException.ThrowIfNull(traceId);
@@ -153,6 +156,7 @@ public sealed class SpanCapture : IDisposable
     /// </summary>
     /// <param name="traceId">trace-id，32 个小写十六进制字符</param>
     /// <param name="name">Span 的名字（<see cref="Activity.OperationName"/>）</param>
+    /// <returns>匹配的 Span；没有时为空集合</returns>
     public IReadOnlyList<Activity> Spans(string traceId, string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -176,6 +180,8 @@ public sealed class SpanCapture : IDisposable
     /// <summary>
     /// 链路的根一律采样、其余随父级的采样位
     /// </summary>
+    /// <param name="options">正在创建的 Span 的信息</param>
+    /// <returns>采样并记录，或不创建</returns>
     private static ActivitySamplingResult ParentBased(in ActivityCreationOptions<ActivityContext> options)
         => options.Parent.TraceId == default || (options.Parent.TraceFlags & ActivityTraceFlags.Recorded) != 0
             ? ActivitySamplingResult.AllDataAndRecorded
@@ -184,6 +190,8 @@ public sealed class SpanCapture : IDisposable
     /// <summary>
     /// 监听器的采样回调：记下询问，再交给采样器
     /// </summary>
+    /// <param name="options">正在创建的 Span 的信息</param>
+    /// <returns>采样结果</returns>
     private ActivitySamplingResult Sample(ref ActivityCreationOptions<ActivityContext> options)
     {
         Add(_requests, new SpanSamplingRequest
@@ -194,12 +202,16 @@ public sealed class SpanCapture : IDisposable
             TraceId = options.TraceId.ToHexString(),
             Tags = options.Tags is { } tags ? [.. tags] : [],
         });
+        // 测试没有给采样器时按父级的采样位决定
         return Sampler is { } sampler ? sampler(ref options) : ParentBased(options);
     }
 
     /// <summary>
     /// 记下一条
     /// </summary>
+    /// <typeparam name="T">记录的类型</typeparam>
+    /// <param name="queue">要写入的队列</param>
+    /// <param name="item">要记下的内容</param>
     private void Add<T>(Queue<T> queue, T item)
     {
         lock (_lock)
@@ -223,6 +235,9 @@ public sealed class SpanCapture : IDisposable
     /// <summary>
     /// 一个队列的副本
     /// </summary>
+    /// <typeparam name="T">记录的类型</typeparam>
+    /// <param name="queue">要复制的队列</param>
+    /// <returns>当前内容的副本，之后记下的不在里面</returns>
     private IReadOnlyList<T> Snapshot<T>(Queue<T> queue)
     {
         lock (_lock)

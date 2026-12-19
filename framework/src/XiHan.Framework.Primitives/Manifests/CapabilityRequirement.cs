@@ -51,6 +51,8 @@ public sealed record CapabilityRequirement
     /// <summary>
     /// 声明是否满足本依赖：能力 ID 相同且接口版本相同
     /// </summary>
+    /// <param name="declaration">某个包提供的能力</param>
+    /// <returns>能满足本依赖时为真</returns>
     public bool IsSatisfiedBy(CapabilityDeclaration declaration)
     {
         ArgumentNullException.ThrowIfNull(declaration);
@@ -60,6 +62,8 @@ public sealed record CapabilityRequirement
     /// <summary>
     /// 解析 <c>id@version[?]</c> 形式，例如 <c>multitenancy.context@^1?</c>
     /// </summary>
+    /// <param name="text">依赖文本</param>
+    /// <returns>能力依赖；格式不合法时抛出</returns>
     public static CapabilityRequirement Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -71,9 +75,13 @@ public sealed record CapabilityRequirement
     /// <summary>
     /// 尝试解析 <c>id@version[?]</c> 形式
     /// </summary>
+    /// <param name="text">依赖文本；可以为 <see langword="null"/></param>
+    /// <param name="requirement">解析出的能力依赖；不合法时为 <see langword="null"/></param>
+    /// <returns>解析成功时为真</returns>
     public static bool TryParse(string? text, [NotNullWhen(true)] out CapabilityRequirement? requirement)
     {
         requirement = null;
+        // 没有文本，不算合法的依赖
         if (text is null)
         {
             return false;

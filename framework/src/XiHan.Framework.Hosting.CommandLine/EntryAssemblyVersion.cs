@@ -19,9 +19,11 @@ internal static class EntryAssemblyVersion
     /// <remarks>
     /// 优先取 <see cref="AssemblyInformationalVersionAttribute"/> 并去掉 <c>+</c> 之后的源码修订号，没有时取程序集版本；没有入口程序集时为 <see langword="null"/>。两者在 Native AOT 下都可用
     /// </remarks>
+    /// <returns>版本文本；没有入口程序集时为 <see langword="null"/></returns>
     internal static string? Resolve()
     {
         var assembly = Assembly.GetEntryAssembly();
+        // 由非托管宿主加载时没有入口程序集
         if (assembly is null)
         {
             return null;

@@ -67,11 +67,13 @@ internal sealed class DomainEventDispatcher : IDomainEventDispatcher
         {
             foreach (var domainEvent in aggregate.DomainEvents)
             {
+                // 事件类型没有登记：不知道该发到哪个主题，派发失败
                 if (!_registry.Find(domainEvent.GetType()).TryGetValue(out var registration))
                 {
                     return Error.Validation(MessagingErrors.DomainEventUnregistered, MessagingMessages.DomainEventUnregistered, MessageArguments.Of(("event", domainEvent.GetType().FullName ?? domainEvent.GetType().Name)));
                 }
 
+                // 第一次遇到这个主题：建一组，并记下它的先后
                 if (!groups.TryGetValue(registration.Topic, out var envelopes))
                 {
                     envelopes = [];
@@ -90,6 +92,7 @@ internal sealed class DomainEventDispatcher : IDomainEventDispatcher
         foreach (var topic in topics)
         {
             var results = await _publisher.PublishManyAsync(topic, groups[topic], cancellationToken).ConfigureAwait(false);
+            // 批量发布逐项给结果：取第一个失败作为派发结果，后面的主题不再发
             foreach (var result in results)
             {
                 if (result.IsFailure)
@@ -99,6 +102,7 @@ internal sealed class DomainEventDispatcher : IDomainEventDispatcher
             }
         }
 
+        // 全部发布成功才清空各聚合的事件缓冲，同一批事件不会再派发一次
         foreach (var aggregate in aggregates)
         {
             aggregate.ClearDomainEvents();

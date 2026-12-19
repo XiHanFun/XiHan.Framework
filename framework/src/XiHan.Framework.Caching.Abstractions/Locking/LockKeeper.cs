@@ -117,6 +117,7 @@ internal sealed partial class LockKeeper
         _timeToLive = options.TimeToLive;
         _expiresAt = expiresAt;
         _watchdog = clock.CreateTimer(static state => ((LockKeeper)state!).OnWatchdog(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        // 没给续期间隔就不建续期循环，只有看门狗守着本地到期
         if (options.RenewInterval is { } interval)
         {
             _renewal = BackgroundLoop.Periodic("caching.lock.renewal", interval, RenewAsync, clock, loggerFactory);
@@ -161,6 +162,7 @@ internal sealed partial class LockKeeper
     /// <remarks>
     /// 句柄已开始释放或已失锁时什么也不做、返回 <see langword="false"/>；否则关闭本守护者，触发 <see cref="Lost"/>，返回 <see langword="true"/>
     /// </remarks>
+    /// <returns>由这次调用触发了失锁为真；已经失锁或句柄已开始释放为假</returns>
     public bool TrySignalLost()
     {
         // 释放是持有方主动放手，不算失锁
@@ -197,8 +199,10 @@ internal sealed partial class LockKeeper
     /// </remarks>
     public void Start()
     {
+        // 与关闭用同一把锁：关闭之后不会再把计时器启动起来
         lock (_gate)
         {
+            // 已经失锁或释放：不再开始计时
             if (_closed)
             {
                 return;
@@ -216,10 +220,13 @@ internal sealed partial class LockKeeper
     /// <remarks>
     /// 返回本次续约的结束信号，调用方续约结束后必须 <see cref="Exit"/>。等待被取消时抛出，本次的位置在前一次结束时自动让出
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>本次续约的结束信号，续约结束后交给 <c>Exit</c></returns>
     public async Task<TaskCompletionSource> EnterAsync(CancellationToken cancellationToken)
     {
         var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task previous;
+        // 取前一个与把自己排到队尾在同一把锁内，排队的先后不会错乱
         lock (_gate)
         {
             previous = _extending;
@@ -242,6 +249,7 @@ internal sealed partial class LockKeeper
     /// <summary>
     /// 结束本次续约，放行排在后面的一次
     /// </summary>
+    /// <param name="turn"><c>EnterAsync</c> 返回的结束信号</param>
     public static void Exit(TaskCompletionSource turn) => turn.TrySetResult();
 
     /// <summary>
@@ -250,10 +258,13 @@ internal sealed partial class LockKeeper
     /// <remarks>
     /// <paramref name="expiresAt"/> 是这次续约发出请求之前的时刻加它的存活时间；关闭之后忽略
     /// </remarks>
+    /// <param name="expiresAt">新的本地到期时刻</param>
     public void Extended(DateTimeOffset expiresAt)
     {
+        // 改到期时刻与重新计时在同一把锁内，看门狗看到的两者总是一致
         lock (_gate)
         {
+            // 已经失锁或释放：存储里续上了也不再算数
             if (_closed)
             {
                 return;
@@ -272,8 +283,10 @@ internal sealed partial class LockKeeper
     /// </remarks>
     public void Close()
     {
+        // 锁内只翻标记，释放计时器放到锁外
         lock (_gate)
         {
+            // 已经关闭过：只有第一次关闭往下走
             if (_closed)
             {
                 return;
@@ -292,9 +305,11 @@ internal sealed partial class LockKeeper
     /// <remarks>
     /// 释放句柄时调用；只在 <paramref name="cancellationToken"/> 内等进行中的一次续约结束，等不及就返回、不抛出
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         Close();
+        // 没有自动续期：没有循环要等
         if (_renewal is not null)
         {
             await _renewal.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -309,18 +324,23 @@ internal sealed partial class LockKeeper
     /// <summary>
     /// 续约时存储不可达
     /// </summary>
+    /// <param name="exception">异常</param>
     public void LogExtendFailed(Exception exception) => LogLockExtendFailed(_logger, _handle.Resource.Value, exception);
 
     /// <summary>
     /// 失锁通知上登记的回调抛出
     /// </summary>
+    /// <param name="exception">异常</param>
     private void LogCallbackFailed(Exception exception) => LogLostCallbackFailed(_logger, _handle.Resource.Value, exception);
 
     /// <summary>
     /// 距 <paramref name="expiresAt"/> 还有多久，截到计时器的范围内
     /// </summary>
+    /// <param name="expiresAt">本地到期时刻</param>
+    /// <returns>看门狗下一次计时的时长；已到期时为 0，立即响</returns>
     private TimeSpan DueIn(DateTimeOffset expiresAt)
     {
+        // 毫秒向上取整，免得在到期之前一点点就响
         var remaining = expiresAt - _clock.GetUtcNow();
         return remaining <= TimeSpan.Zero
             ? TimeSpan.Zero
@@ -335,8 +355,10 @@ internal sealed partial class LockKeeper
     /// </remarks>
     private void OnWatchdog()
     {
+        // 核对到期与重新计时在同一把锁内，不会与续约的改期交错
         lock (_gate)
         {
+            // 已经失锁或释放：这次响铃作废
             if (_closed)
             {
                 return;
@@ -363,6 +385,7 @@ internal sealed partial class LockKeeper
     /// <remarks>
     /// 续约返回 <see langword="false"/> 或抛出时句柄已经失锁、关掉了本循环并记过日志，这里不再处理；停止引起的取消交给循环
     /// </remarks>
+    /// <param name="stopping">停止令牌</param>
     private async ValueTask RenewAsync(CancellationToken stopping)
     {
         try
@@ -378,24 +401,34 @@ internal sealed partial class LockKeeper
     /// <summary>
     /// 到了本地到期还没续上
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">被锁的资源</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Distributed lock '{Resource}' reached its local expiry before it was renewed; it is treated as lost.")]
     private static partial void LogLockExpired(ILogger logger, string resource);
 
     /// <summary>
     /// 续约发现锁已到期或被他人持有
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">被锁的资源</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Distributed lock '{Resource}' is no longer held: it expired or another holder has it.")]
     private static partial void LogLockNotHeld(ILogger logger, string resource);
 
     /// <summary>
     /// 续约时存储不可达
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">被锁的资源</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Distributed lock '{Resource}' could not be extended; it is treated as lost.")]
     private static partial void LogLockExtendFailed(ILogger logger, string resource, Exception exception);
 
     /// <summary>
     /// 失锁通知上的回调抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">被锁的资源</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "A callback registered on the lost signal of distributed lock '{Resource}' threw.")]
     private static partial void LogLostCallbackFailed(ILogger logger, string resource, Exception exception);
 }

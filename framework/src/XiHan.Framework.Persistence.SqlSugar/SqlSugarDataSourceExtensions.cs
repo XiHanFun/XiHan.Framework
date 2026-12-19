@@ -16,6 +16,8 @@ public static class SqlSugarDataSourceExtensions
     /// <summary>
     /// 数据源的 SqlSugar 客户端（<see cref="SqlSugarDataSource.Client"/>）
     /// </summary>
+    /// <param name="source">SqlSugar 的 Provider 建出的数据源</param>
+    /// <returns>数据源共享的客户端，随数据源释放，调用方不要释放</returns>
     /// <exception cref="ArgumentException">数据源不是 SqlSugar 建的</exception>
     public static ISqlSugarClient GetSqlSugarClient(this IDataSource source)
     {

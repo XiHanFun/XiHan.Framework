@@ -52,10 +52,13 @@ public sealed record InMemoryMessagingOptions
     /// <remarks>
     /// 主题数不另设上限（ADR-0082）：通道只为订阅表里的主题创建，订阅表在装配时定好、之后只读，发布到没人订阅的主题直接丢弃
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Messaging:InMemory</c> 节读取</param>
+    /// <returns>读出的选项；没有配置的项保持默认值</returns>
     public static InMemoryMessagingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new InMemoryMessagingOptions();
+        // 以下逐项读：配了才覆盖默认值，不是正整数时直接抛出配置错误
         if (ConfigurationValues.ReadInt32(configuration.GetSection(ConfigurationSection), "MaxQueuedMessages", 1) is { } queued)
         {
             options = options with { MaxQueuedMessages = queued };

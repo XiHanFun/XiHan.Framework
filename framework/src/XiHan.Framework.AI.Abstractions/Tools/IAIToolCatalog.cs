@@ -21,11 +21,14 @@ public interface IAIToolCatalog
     /// <remarks>
     /// 操作工具是不可调用的声明
     /// </remarks>
+    /// <returns>全部工具的声明</returns>
     IReadOnlyList<AITool> All();
 
     /// <summary>
     /// 按名字查声明
     /// </summary>
+    /// <param name="name">工具名</param>
+    /// <returns>工具的声明；没有这个名字时无值</returns>
     Maybe<AITool> Find(string name);
 
     /// <summary>
@@ -34,5 +37,7 @@ public interface IAIToolCatalog
     /// <remarks>
     /// 操作工具在调用方的 Baggage、截止时间与区域下执行
     /// </remarks>
+    /// <param name="caller">调用方的调用上下文</param>
+    /// <returns>可执行的工具，按名字排序</returns>
     IReadOnlyList<AITool> Bind(InvocationContext caller);
 }

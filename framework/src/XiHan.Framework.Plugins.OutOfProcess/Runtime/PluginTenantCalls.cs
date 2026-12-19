@@ -27,13 +27,17 @@ internal sealed class PluginTenantCalls
     /// <remarks>
     /// 没有租户的调用不登记：它的回调只能不带租户
     /// </remarks>
+    /// <param name="tenant">这次调用的租户；没有时为 <see langword="null"/></param>
+    /// <returns>这次登记，调用结束时释放</returns>
     public Entry Enter(string? tenant)
     {
+        // 没有租户：返回空登记，释放时什么都不做
         if (tenant is null)
         {
             return default;
         }
 
+        // 同一租户可以同时有多个在途调用，按次数计
         lock (_gate)
         {
             _counts[tenant] = _counts.TryGetValue(tenant, out var count) ? count + 1 : 1;
@@ -45,6 +49,8 @@ internal sealed class PluginTenantCalls
     /// <summary>
     /// 是不是某个在途调用的租户
     /// </summary>
+    /// <param name="tenant">租户 ID</param>
+    /// <returns>有这个租户的在途调用为真</returns>
     public bool Contains(string tenant)
     {
         ArgumentNullException.ThrowIfNull(tenant);
@@ -57,6 +63,7 @@ internal sealed class PluginTenantCalls
     /// <summary>
     /// 撤销一次在途调用
     /// </summary>
+    /// <param name="tenant">登记时的租户</param>
     private void Exit(string tenant)
     {
         lock (_gate)
@@ -94,6 +101,8 @@ internal sealed class PluginTenantCalls
         /// <summary>
         /// 创建一次登记
         /// </summary>
+        /// <param name="owner">所属的登记表</param>
+        /// <param name="tenant">登记的租户</param>
         internal Entry(PluginTenantCalls owner, string tenant)
         {
             _owner = owner;
@@ -103,6 +112,7 @@ internal sealed class PluginTenantCalls
         /// <inheritdoc />
         public void Dispose()
         {
+            // 空登记（没有租户的调用）没有可撤销的
             if (_owner is not null && _tenant is not null)
             {
                 _owner.Exit(_tenant);

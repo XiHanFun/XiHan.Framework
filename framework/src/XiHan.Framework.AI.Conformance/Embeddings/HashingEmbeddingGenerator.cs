@@ -35,6 +35,7 @@ public sealed class HashingEmbeddingGenerator : IEmbeddingGenerator<string, Embe
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="dimensions">向量维度，至少为 1</param>
     public HashingEmbeddingGenerator(int dimensions = DefaultDimensions)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(dimensions, 1);
@@ -49,18 +50,23 @@ public sealed class HashingEmbeddingGenerator : IEmbeddingGenerator<string, Embe
     /// <summary>
     /// 一段文本的向量
     /// </summary>
+    /// <param name="text">文本</param>
+    /// <returns>归一化后的向量；文本里没有词时为全零</returns>
     public float[] Embed(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         var vector = new float[_dimensions];
+        // 转小写后按分隔符拆词，重复的词会累加
         foreach (var token in text.ToLowerInvariant().Split(_separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+            // 哈希前 4 字节定维度，第 5 字节的最低位定正负：同一个词总落在同一处
             var index = (int)(BitConverter.ToUInt32(hash, 0) % (uint)_dimensions);
             vector[index] += (hash[4] & 1) == 0 ? 1f : -1f;
         }
 
         var norm = MathF.Sqrt(vector.Sum(static v => v * v));
+        // 归一化成单位长度；没有词时保持全零，避免除以零
         if (norm > 0)
         {
             for (var i = 0; i < vector.Length; i++)

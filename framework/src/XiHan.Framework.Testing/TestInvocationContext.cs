@@ -31,6 +31,8 @@ public static class TestInvocationContext
         /// <summary>
         /// 任何服务类型都返回 <c>null</c>
         /// </summary>
+        /// <param name="serviceType">服务类型</param>
+        /// <returns>恒为 <see langword="null"/></returns>
         public object? GetService(Type serviceType) => null;
     }
 
@@ -40,6 +42,11 @@ public static class TestInvocationContext
     /// <remarks>
     /// 未提供服务提供器时使用空提供器
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="deadline">截止时间；为 <see langword="null"/> 时没有</param>
+    /// <param name="baggage">随调用传播的键值；为 <see langword="null"/> 时没有</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>新建的调用上下文</returns>
     public static InvocationContext Create(
         IServiceProvider? services = null,
         DateTimeOffset? deadline = null,

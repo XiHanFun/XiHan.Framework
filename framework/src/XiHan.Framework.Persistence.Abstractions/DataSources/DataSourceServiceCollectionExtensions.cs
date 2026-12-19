@@ -26,6 +26,10 @@ public static class DataSourceServiceCollectionExtensions
     /// <remarks>
     /// 选项从 <paramref name="configuration"/> 的 <c>XiHan:Persistence:DataSources</c> 读取，值不合法时在这里抛出 <see cref="ArgumentException"/>（装配即失败）；先登记的那份选项为准
     /// </remarks>
+    /// <typeparam name="TProvider">Provider 类型，登记为单例</typeparam>
+    /// <param name="services">服务集合</param>
+    /// <param name="configuration">应用配置</param>
+    /// <returns>同一个服务集合，便于链式调用</returns>
     public static IServiceCollection AddDataSourceProvider<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProvider>(this IServiceCollection services, IConfiguration configuration)
         where TProvider : class, IDataSourceProvider
     {
@@ -42,9 +46,12 @@ public static class DataSourceServiceCollectionExtensions
     /// <remarks>
     /// 不支持运行时数据源的 Provider 只调这个：没有 <see cref="IDataSourceProvider"/> 的注册表取用与测试连接都返回 <see cref="PersistenceErrors.NotSupported"/>。容器里没有 <see cref="DataSourceOptions"/> 时用缺省选项
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <returns>同一个服务集合，便于链式调用</returns>
     public static IServiceCollection AddDataSourceRegistry(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 已经登记过就不再登记：否则同一个注册表会有多份健康项
         if (!services.Any(static d => d.ServiceType == typeof(DataSourceRegistry)))
         {
             services.AddSingleton(static sp => new DataSourceRegistry(
@@ -52,6 +59,7 @@ public static class DataSourceServiceCollectionExtensions
                 sp.GetService<DataSourceOptions>() ?? new DataSourceOptions(),
                 sp.GetRequiredService<TimeProvider>(),
                 sp.GetService<ILoggerFactory>()));
+            // 健康项与注册表是同一个实例
             services.AddSingleton<IHealthContributor>(static sp => sp.GetRequiredService<DataSourceRegistry>());
         }
 

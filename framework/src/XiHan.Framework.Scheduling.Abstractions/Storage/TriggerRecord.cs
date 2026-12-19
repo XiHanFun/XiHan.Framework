@@ -124,11 +124,13 @@ public sealed class TriggerRecord
     /// <summary>
     /// 状态视图
     /// </summary>
+    /// <returns>交给应用的状态快照</returns>
     public JobTriggerStatus ToStatus() => new() { Name = Name, Schedule = Schedule, State = State, NextFireAt = NextFireAt, PreviousFireAt = PreviousFireAt, FireCount = FireCount, Error = Error };
 
     /// <summary>
     /// 深拷贝
     /// </summary>
+    /// <returns>独立的副本，改它不影响原记录</returns>
     public TriggerRecord Clone() => new()
     {
         Job = Job,

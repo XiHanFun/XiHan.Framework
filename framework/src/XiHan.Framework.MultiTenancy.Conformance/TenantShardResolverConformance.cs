@@ -44,6 +44,8 @@ public abstract class TenantShardResolverConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <param name="tenants">解析器能查到的租户</param>
+    /// <returns>被测解析器</returns>
     protected abstract ValueTask<ITenantShardResolver> CreateResolverAsync(IReadOnlyList<TenantInfo> tenants);
 
     /// <summary>

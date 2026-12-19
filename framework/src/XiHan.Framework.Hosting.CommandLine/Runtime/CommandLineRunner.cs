@@ -47,12 +47,15 @@ public sealed class CommandLineRunner
     /// <remarks>
     /// 命令名重复即失败
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="commands">已登记的全部命令，名字不能重复</param>
     public CommandLineRunner(IServiceProvider services, IEnumerable<ICommand> commands)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         ArgumentNullException.ThrowIfNull(commands);
         foreach (var command in commands)
         {
+            // 两个命令同名时不知道该执行哪个，在创建时就报出
             if (!_commands.TryAdd(command.Name, command))
             {
                 throw new ArgumentException($"Command name '{command.Name}' is registered more than once.", nameof(commands));
@@ -68,6 +71,11 @@ public sealed class CommandLineRunner
     /// <summary>
     /// 执行一条命令行
     /// </summary>
+    /// <param name="args">命令行参数，第一个非选项记号是命令名</param>
+    /// <param name="output">标准输出的写入器</param>
+    /// <param name="error">标准错误的写入器</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>进程退出码，0 为成功</returns>
     public async ValueTask<int> RunAsync(IReadOnlyList<string> args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -90,6 +98,7 @@ public sealed class CommandLineRunner
             return parsed.Command is null ? CommandLineExitCodes.Usage : CommandLineExitCodes.Success;
         }
 
+        // 每次执行用独立的服务作用域，命令结束时一起释放
         await using var scope = _services.CreateAsyncScope();
         if (!_commands.TryGetValue(parsed.Command, out var command))
         {
@@ -105,6 +114,7 @@ public sealed class CommandLineRunner
             return await CommandLineFailure.WriteAsync(unknown, Error.NotFound(CommandLineErrors.CommandUnknown, CommandLineMessages.CommandUnknown, MessageArguments.Of(("command", parsed.Command))), CommandLineExitCodes.Usage).ConfigureAwait(false);
         }
 
+        // 认得的命令直接执行
         return await ExecuteAsync(command, new CommandContext(parsed, scope.ServiceProvider, output, error, cancellationToken)).ConfigureAwait(false);
     }
 
@@ -114,14 +124,18 @@ public sealed class CommandLineRunner
     /// <remarks>
     /// 认 <c>invoke &lt;operation-id&gt;</c> 与 <c>&lt;resource&gt; &lt;verb&gt;</c> 简写，判定与 <c>invoke</c> 相同：未登记、没有暴露给命令行或内部的操作都不算。容器里没有登记表时没有值，帮助照常打印
     /// </remarks>
+    /// <param name="parsed">解析后的命令行</param>
+    /// <returns>弃用操作的 ID；不是弃用操作时无值</returns>
     private Maybe<string> FindDeprecatedOperation(ParsedCommandLine parsed)
     {
+        // 没有写命令或位置参数，指不到某个操作
         if (parsed.Command is null || parsed.Arguments.Count == 0)
         {
             return default;
         }
 
         string id;
+        // 写成 invoke <操作 ID>：第一个位置参数就是 ID
         if (string.Equals(parsed.Command, InvokeCommandName, StringComparison.Ordinal))
         {
             id = parsed.Arguments[0];
@@ -133,6 +147,7 @@ public sealed class CommandLineRunner
         }
         else
         {
+            // 是别的命令，与操作无关
             return default;
         }
 
@@ -150,6 +165,9 @@ public sealed class CommandLineRunner
     /// <remarks>
     /// 取消按取消退出码返回，不当作崩溃
     /// </remarks>
+    /// <param name="command">要执行的命令</param>
+    /// <param name="context">命令环境</param>
+    /// <returns>进程退出码</returns>
     private static async ValueTask<int> ExecuteAsync(ICommand command, CommandContext context)
     {
         try
@@ -158,6 +176,7 @@ public sealed class CommandLineRunner
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
+            // 只认命令行自己的取消，命令内部别的取消照常抛出
             return CommandLineExitCodes.Cancelled;
         }
     }

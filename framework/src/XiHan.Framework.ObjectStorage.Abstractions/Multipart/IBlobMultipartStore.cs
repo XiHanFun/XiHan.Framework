@@ -22,6 +22,11 @@ public interface IBlobMultipartStore
     /// <remarks>
     /// 内容类型、自定义元数据与是否覆盖取自 <paramref name="options"/>。不覆盖且对象已存在返回 <see cref="ObjectStorageErrors.BlobExists"/>
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="options">写入选项，完成时按它落成对象</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>上传的句柄，后续各步都凭它进行；不允许覆盖且对象已存在或存储失败时为错误</returns>
     ValueTask<Result<BlobMultipartUpload>> StartAsync(ContainerName container, BlobKey key, BlobPutOptions options, CancellationToken cancellationToken);
 
     /// <summary>
@@ -30,6 +35,11 @@ public interface IBlobMultipartStore
     /// <remarks>
     /// 同一编号再传即覆盖。上传不存在或已结束返回 <see cref="ObjectStorageErrors.UploadNotFound"/>
     /// </remarks>
+    /// <param name="upload">发起时得到的分片上传</param>
+    /// <param name="partNumber">分片编号，1 到 10000</param>
+    /// <param name="content">分片内容流，由调用方释放</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已存下的分片（编号、ETag 与长度），完成时要带上；失败时为错误</returns>
     ValueTask<Result<BlobPart>> UploadPartAsync(BlobMultipartUpload upload, int partNumber, Stream content, CancellationToken cancellationToken);
 
     /// <summary>
@@ -38,6 +48,9 @@ public interface IBlobMultipartStore
     /// <remarks>
     /// 上传不存在或已结束返回 <see cref="ObjectStorageErrors.UploadNotFound"/>
     /// </remarks>
+    /// <param name="upload">发起时得到的分片上传</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已上传的分片；上传不存在或存储失败时为错误</returns>
     ValueTask<Result<IReadOnlyList<BlobPart>>> ListPartsAsync(BlobMultipartUpload upload, CancellationToken cancellationToken);
 
     /// <summary>
@@ -46,6 +59,10 @@ public interface IBlobMultipartStore
     /// <remarks>
     /// 分片清单不合法（为空、乱序、未上传或 ETag 不符、非末片过小）返回 <see cref="ObjectStorageErrors.PartsInvalid"/>，上传保留可再完成；不覆盖且对象已存在返回 <see cref="ObjectStorageErrors.BlobExists"/>
     /// </remarks>
+    /// <param name="upload">发起时得到的分片上传</param>
+    /// <param name="parts">完成清单，按它的次序拼接</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>拼成的对象的元数据；清单不合法、对象已存在或存储失败时为错误</returns>
     ValueTask<Result<BlobMetadata>> CompleteAsync(BlobMultipartUpload upload, IReadOnlyList<BlobPart> parts, CancellationToken cancellationToken);
 
     /// <summary>
@@ -57,6 +74,7 @@ public interface IBlobMultipartStore
     /// </remarks>
     /// <param name="uploads">要放弃的上传，可以分属不同的容器与键</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长同序的逐项结果</returns>
     /// <exception cref="ArgumentException">集合里有 <see langword="null"/></exception>
     ValueTask<IReadOnlyList<Result>> AbortAsync(IReadOnlyList<BlobMultipartUpload> uploads, CancellationToken cancellationToken);
 }

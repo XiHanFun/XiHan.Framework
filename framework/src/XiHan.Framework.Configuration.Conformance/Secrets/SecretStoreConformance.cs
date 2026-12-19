@@ -23,6 +23,7 @@ public abstract class SecretStoreConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <returns>被测密钥库与写入密钥的钩子</returns>
     protected abstract Task<SecretStoreFixture> CreateFixtureAsync();
 
     /// <summary>

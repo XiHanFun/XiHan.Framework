@@ -14,6 +14,7 @@ namespace XiHan.Framework.Persistence.InMemory;
 /// <remarks>
 /// 变更先进覆盖层（读己之写），提交时按涉及的表依次加锁，逐表校验每个写过的标识首次读到的状态（新增的标识已被别人提交即标识重复，更新或删除的行已被删、带戳的行戳已变即并发冲突），全部通过才逐表应用，跨表原子；回滚丢弃覆盖层。只读工作单元里仓储在写入时就拒绝（<see cref="PersistenceErrors.ReadOnly"/>），覆盖层始终为空；拒绝过写入的工作单元提交时回滚并返回同一错误
 /// </remarks>
+/// <param name="store">提交的目标存储</param>
 internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
 {
     /// <summary>
@@ -66,6 +67,7 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
     public ValueTask BeginAsync(UnitOfWorkOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // 一个工作单元只能开始一次：已开始、已提交或已回滚的都不能再开始
         if (State != UnitOfWorkState.NotStarted)
         {
             throw new FrameworkException(PersistenceErrors.InvalidUnitOfWorkState, $"The unit of work is in state '{State}' and cannot be started again.");
@@ -88,6 +90,7 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
     /// </remarks>
     public ValueTask<Result> CommitAsync(CancellationToken cancellationToken)
     {
+        // 没开始、已提交或已回滚：没有可以提交的
         if (State != UnitOfWorkState.Active)
         {
             throw new FrameworkException(PersistenceErrors.InvalidUnitOfWorkState, $"The unit of work is in state '{State}' and cannot be committed.");
@@ -102,6 +105,7 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
             return ValueTask.FromResult<Result>(failure);
         }
 
+        // 校验并应用；不论成败覆盖层都清空，成功转为已提交，失败转为已回滚
         var committed = Commit();
         _pending.Clear();
         HasTransaction = false;
@@ -133,6 +137,7 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
     /// <remarks>
     /// 仓储在只读工作单元里拒绝写入时调用；只记第一次
     /// </remarks>
+    /// <param name="error">要记下的失败，提交时原样返回</param>
     internal void Fail(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -142,10 +147,14 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
     /// <summary>
     /// 取实体的覆盖层
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <returns>该实体的覆盖层，同一工作单元里始终是同一个</returns>
     internal PendingChanges<TEntity, TKey> Changes<TEntity, TKey>()
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
     {
+        // 第一次读写这种实体：建它的覆盖层
         if (!_pending.TryGetValue(typeof(TEntity), out var pending))
         {
             pending = new PendingChanges<TEntity, TKey>();
@@ -161,8 +170,10 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
     /// <remarks>
     /// 涉及的表按 <see cref="IInMemoryTable.Order"/> 依次加锁（各工作单元同一次序，不会互相等死），在全部锁内先逐表校验、再逐表应用，失败时一张表都不改
     /// </remarks>
+    /// <returns>全部应用为成功；校验失败时为对应的错误，所有表都没有改动</returns>
     private Result Commit()
     {
+        // 只取真正写过的表，按固定次序排好再加锁
         var targets = _pending.Values
             .Where(static p => p.HasChanges)
             .Select(p => (Pending: p, Table: p.Table(_store)))
@@ -171,21 +182,25 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         var entered = 0;
         try
         {
+            // 第一步：依次锁住涉及的表，并记下锁了几张
             foreach (var (_, table) in targets)
             {
                 table.Gate.Enter();
                 entered++;
             }
 
+            // 第二步：全部校验
             foreach (var (pending, _) in targets)
             {
                 var validated = pending.Validate(_store);
+                // 有一张表不通过：直接返回，还没有改任何表
                 if (validated.IsFailure)
                 {
                     return validated;
                 }
             }
 
+            // 第三步：全部通过才应用
             foreach (var (pending, _) in targets)
             {
                 pending.Apply(_store);
@@ -195,6 +210,7 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         }
         finally
         {
+            // 只放开已经锁上的，按加锁的相反次序
             for (var index = entered - 1; index >= 0; index--)
             {
                 targets[index].Table.Gate.Exit();
@@ -215,6 +231,8 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         /// <summary>
         /// 提交的目标表
         /// </summary>
+        /// <param name="store">提交的目标存储</param>
+        /// <returns>该实体的表</returns>
         IInMemoryTable Table(InMemoryStore store);
 
         /// <summary>
@@ -223,6 +241,8 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         /// <remarks>
         /// 调用方持有目标表的锁
         /// </remarks>
+        /// <param name="store">提交的目标存储</param>
+        /// <returns>可以应用为成功；否则为对应的错误</returns>
         Result Validate(InMemoryStore store);
 
         /// <summary>
@@ -231,6 +251,7 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         /// <remarks>
         /// 调用方持有目标表的锁，且刚校验通过
         /// </remarks>
+        /// <param name="store">提交的目标存储</param>
         void Apply(InMemoryStore store);
     }
 
@@ -240,6 +261,8 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
     /// <remarks>
     /// 存的是副本：仓储写入时复制调用方实例，读取时再复制一次交出去，覆盖层里的对象只在提交时成为表里的行
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
     internal sealed class PendingChanges<TEntity, TKey> : IPendingChanges
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
@@ -304,8 +327,11 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         /// <remarks>
         /// 返回的是覆盖层自己的对象，调用方不得修改或交出
         /// </remarks>
+        /// <param name="id">实体标识</param>
+        /// <returns>是否在覆盖层里、是否已标记删除、覆盖层里的实体；没写过或已标记删除时实体为 <see langword="null"/></returns>
         public (bool Found, bool Removed, TEntity? Entity) Lookup(TKey id)
         {
+            // 本工作单元里已标记物理删除
             if (_removals.Contains(id))
             {
                 return (true, true, null);
@@ -320,6 +346,8 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         /// <remarks>
         /// 返回的是表与覆盖层自己的对象，调用方不得修改或交出
         /// </remarks>
+        /// <param name="rows">表里已提交的行</param>
+        /// <returns>本工作单元看到的全部行，边枚举边合并</returns>
         public IEnumerable<TEntity> Overlay(IEnumerable<TEntity> rows)
         {
             ArgumentNullException.ThrowIfNull(rows);
@@ -364,7 +392,10 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         /// <summary>
         /// 首次写入一个标识时记下所依据的已提交状态
         /// </summary>
+        /// <param name="id">实体标识</param>
+        /// <param name="committed">首次写入时读到的已提交行；表里没有时为 <see langword="null"/></param>
         private void Track(TKey id, TEntity? committed)
+            // 只记第一次：同一标识再写时依据不变，提交时仍与最初读到的比
             => _bases.TryAdd(id, committed is null ? (false, null) : (true, (committed as IHasConcurrencyStamp)?.ConcurrencyStamp));
     }
 }

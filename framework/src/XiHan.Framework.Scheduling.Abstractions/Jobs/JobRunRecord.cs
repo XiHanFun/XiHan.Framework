@@ -100,11 +100,13 @@ public sealed class JobRunRecord
     /// <summary>
     /// 还原为运行
     /// </summary>
+    /// <returns>交给作业的运行，数据是副本</returns>
     public JobRun ToRun() => new() { Id = Id, Name = Job, TriggerName = TriggerName, ScheduledAt = ScheduledAt, Trigger = Trigger, Data = (JsonObject)Data.DeepClone(), Attempt = Attempt, RetryOf = RetryOf };
 
     /// <summary>
     /// 还原为结果：成功，或按错误码与消息还原的失败（文案按原样还原，不再翻译）
     /// </summary>
+    /// <returns>成功，或带原错误码与消息的失败；没有错误码（含运行中）一律视为成功</returns>
     public Result ToResult() => State == JobRunState.Succeeded || ErrorCode is null
         ? Result.Success()
         : Result.Failure(Error.Literal(ErrorCode, ErrorMessage ?? ErrorCode));
@@ -115,6 +117,7 @@ public sealed class JobRunRecord
     /// <remarks>
     /// 运行中为空
     /// </remarks>
+    /// <returns>运行结果；还没有结束时刻（运行中）为 <see langword="null"/></returns>
     public JobOutcome? ToOutcome() => CompletedAt is { } completed ? new JobOutcome { Run = ToRun(), StartedAt = StartedAt, CompletedAt = completed, Result = ToResult() } : null;
 
     /// <summary>
@@ -123,6 +126,7 @@ public sealed class JobRunRecord
     /// <remarks>
     /// 数据是副本；运行中的结果为 <see langword="null"/>
     /// </remarks>
+    /// <returns>只读视图</returns>
     internal JobRunView ToView() => new()
     {
         Id = Id,
@@ -144,6 +148,7 @@ public sealed class JobRunRecord
     /// <summary>
     /// 深拷贝
     /// </summary>
+    /// <returns>独立的副本，改它不影响原记录</returns>
     public JobRunRecord Clone() => new()
     {
         Id = Id,

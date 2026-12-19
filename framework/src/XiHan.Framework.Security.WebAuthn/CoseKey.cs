@@ -77,6 +77,9 @@ internal sealed class CoseKey
     /// <summary>
     /// 构造
     /// </summary>
+    /// <param name="algorithm">COSE 算法编号</param>
+    /// <param name="ec">EC 公钥参数；RSA 键为 <see langword="null"/></param>
+    /// <param name="rsa">RSA 公钥参数；EC 键为 <see langword="null"/></param>
     private CoseKey(int algorithm, ECParameters? ec, RSAParameters? rsa)
     {
         Algorithm = algorithm;
@@ -119,9 +122,11 @@ internal sealed class CoseKey
                 var label = reader.ReadInt64();
                 switch (label)
                 {
+                    // 标签 1：键类型
                     case 1:
                         keyType = reader.ReadInt64();
                         break;
+                    // 标签 3：算法
                     case 3:
                         algorithm = reader.ReadInt64();
                         break;
@@ -137,9 +142,11 @@ internal sealed class CoseKey
                         }
 
                         break;
+                    // EC 的 -2 是 x 坐标，RSA 的 -2 是指数
                     case -2:
                         minus2 = reader.ReadByteString();
                         break;
+                    // EC 的 -3 是 y 坐标
                     case -3:
                         minus3 = reader.ReadByteString();
                         break;
@@ -150,6 +157,7 @@ internal sealed class CoseKey
             }
 
             reader.ReadEndMap();
+            // 键后面还有多余字节
             if (reader.BytesRemaining != 0)
             {
                 return Malformed();
@@ -157,9 +165,11 @@ internal sealed class CoseKey
         }
         catch (Exception exception) when (exception is CborContentException or InvalidOperationException or OverflowException)
         {
+            // 不是合法的 CBOR、值的类型不对，或整数超出范围
             return Malformed();
         }
 
+        // 缺了算法或键类型
         if (algorithm is not { } alg || keyType is not { } kty)
         {
             return Malformed();
@@ -185,6 +195,7 @@ internal sealed class CoseKey
     {
         try
         {
+            // EC 键：按 ES256 验签
             if (_ec is { } ec)
             {
                 using var ecdsa = ECDsa.Create(ec);
@@ -192,6 +203,7 @@ internal sealed class CoseKey
                 return ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
             }
 
+            // RSA 键：PS256 用 PSS 填充，RS256 用 PKCS#1 v1.5
             if (_rsa is { } parameters)
             {
                 using var rsa = RSA.Create(parameters);
@@ -203,6 +215,7 @@ internal sealed class CoseKey
         }
         catch (CryptographicException)
         {
+            // 签名的格式不对：按验签不通过处理
             return false;
         }
     }
@@ -210,13 +223,19 @@ internal sealed class CoseKey
     /// <summary>
     /// 结构不合法
     /// </summary>
+    /// <returns>公钥不合法的错误</returns>
     private static Error Malformed() => WebAuthnFailures.Malformed(WebAuthnReasons.PublicKey);
 
     /// <summary>
     /// 组出 P-256 公钥，并确认点在曲线上
     /// </summary>
+    /// <param name="curve">曲线编号；缺失时为 <see langword="null"/></param>
+    /// <param name="x">点的 x 坐标；缺失时为 <see langword="null"/></param>
+    /// <param name="y">点的 y 坐标；缺失时为 <see langword="null"/></param>
+    /// <returns>EC 公钥；参数不合法时为公钥不合法的错误</returns>
     private static Result<CoseKey> Ec(long? curve, byte[]? x, byte[]? y)
     {
+        // 只收 P-256，两个坐标都必须正好 32 字节
         if (curve != CurveP256 || x is not { Length: 32 } || y is not { Length: 32 })
         {
             return Malformed();
@@ -230,6 +249,7 @@ internal sealed class CoseKey
         }
         catch (CryptographicException)
         {
+            // 点不在曲线上
             return Malformed();
         }
 
@@ -239,8 +259,13 @@ internal sealed class CoseKey
     /// <summary>
     /// 组出 RSA 公钥
     /// </summary>
+    /// <param name="algorithm">COSE 算法编号</param>
+    /// <param name="modulus">模；缺失时为 <see langword="null"/></param>
+    /// <param name="exponent">指数；缺失时为 <see langword="null"/></param>
+    /// <returns>RSA 公钥；参数不合法时为公钥不合法的错误</returns>
     private static Result<CoseKey> Rsa(int algorithm, byte[]? modulus, byte[]? exponent)
     {
+        // 模长只收 2048 到 4096 位，指数最多 8 字节
         if (modulus is not { Length: >= MinimumRsaModulusLength and <= MaximumRsaModulusLength } || exponent is not { Length: > 0 and <= 8 })
         {
             return Malformed();
@@ -249,10 +274,12 @@ internal sealed class CoseKey
         var parameters = new RSAParameters { Modulus = modulus, Exponent = exponent };
         try
         {
+            // 试着导入一次：参数有问题时在注册就报出来，不留到认证时
             using var probe = RSA.Create(parameters);
         }
         catch (CryptographicException)
         {
+            // 系统不接受这组参数
             return Malformed();
         }
 

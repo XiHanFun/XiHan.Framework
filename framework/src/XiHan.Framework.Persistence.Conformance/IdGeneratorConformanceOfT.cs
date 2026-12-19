@@ -42,6 +42,7 @@ public abstract class IdGeneratorConformance<TKey>
     /// 每个用例调用一次
     /// </remarks>
     /// <param name="clock">生成器应使用的时钟：唯一性用例传系统时钟，顺序用例传可拨动的时钟</param>
+    /// <returns>使用给定时钟的新生成器</returns>
     protected abstract IIdGenerator<TKey> CreateGenerator(TimeProvider clock);
 
     /// <summary>

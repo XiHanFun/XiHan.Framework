@@ -47,11 +47,13 @@ public sealed class HostObservabilityFeature : IHostedFeature
         ArgumentNullException.ThrowIfNull(context);
         var options = HostObservabilityOptions.FromConfiguration(context.Configuration);
         context.Services.AddSingleton(options);
+        // 本节点没被选中提供运行信息：只登记选项，不装配采样器与监视器
         if (!context.Node.IsSelectedFor(ObservabilityCapabilities.Host))
         {
             return;
         }
 
+        // 装配：平台读取路径 → 后台采样器 → 对外的监视器，都是单例
         context.Services.AddSingleton(static _ => HostPlatform.Create());
         context.Services.AddSingleton(static sp => new HostSampler(
             sp.GetRequiredService<HostPlatform>(),
@@ -66,6 +68,7 @@ public sealed class HostObservabilityFeature : IHostedFeature
     public async Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 能力没被选中时没有登记采样器，启动即空操作
         if (services.GetService<HostSampler>() is { } sampler)
         {
             await sampler.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -76,6 +79,7 @@ public sealed class HostObservabilityFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 只停本特性启动过的采样器；停过之后清掉引用，重复停止是空操作
         if (_sampler is not null)
         {
             await _sampler.StopAsync(cancellationToken).ConfigureAwait(false);

@@ -60,6 +60,8 @@ public sealed class KnowledgeVectorRecord
     /// 同一个记录 ID 永远得到同一个键，重写入因此覆盖旧记录
     /// 算法是存储格式的一部分（RFC-0022），改了已有集合的键就对不上：UTF-8 字节的 SHA-256 取前 16 字节，写上版本 8 与变体位（RFC 9562），按大端读成 UUID
     /// </remarks>
+    /// <param name="recordId">记录 ID</param>
+    /// <returns>由记录 ID 决定的向量键</returns>
     public static Guid KeyOf(string recordId)
     {
         ArgumentNullException.ThrowIfNull(recordId);
@@ -74,6 +76,8 @@ public sealed class KnowledgeVectorRecord
     /// <summary>
     /// 集合定义
     /// </summary>
+    /// <param name="dimensions">向量维度，至少为 1</param>
+    /// <returns>集合的列定义：文档 ID 与块序号建索引，向量按余弦相似度比较</returns>
     public static VectorStoreCollectionDefinition Definition(int dimensions)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(dimensions, 1);

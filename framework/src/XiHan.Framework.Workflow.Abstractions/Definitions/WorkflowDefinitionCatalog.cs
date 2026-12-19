@@ -52,6 +52,12 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     /// <summary>
     /// 创建（作用域服务）
     /// </summary>
+    /// <param name="store">定义存储</param>
+    /// <param name="bookmarks">书签存储，保存定时启动书签</param>
+    /// <param name="registry">活动登记表</param>
+    /// <param name="validator">定义校验器</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="services">服务提供者</param>
     public WorkflowDefinitionCatalog(IWorkflowDefinitionStore store, IWorkflowBookmarkStore bookmarks, ActivityRegistry registry, WorkflowDefinitionValidator validator, TimeProvider clock, IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -108,28 +114,34 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
         ArgumentNullException.ThrowIfNull(definition);
         return _scope.RunAsync<IWorkflowDefinitionCatalog, WorkflowDefinition>(true, "workflow.definition.update", async () =>
         {
+            // 先取定义的锁并在锁内重读，之后的核对都按锁内读到的
             var locking = await LockAsync([definition.Id], cancellationToken).ConfigureAwait(false);
+            // 读存储失败：整个操作失败
             if (!locking.TryGetValue(out var locked))
             {
                 return locking.Error!;
             }
 
             await using var held = locked.ConfigureAwait(false);
+            // 拿不到这个定义的锁（别的操作占着）
             if (locked.Failures.TryGetValue(definition.Id, out var failure))
             {
                 return failure;
             }
 
+            // 不存在或在别的分区
             if (!locked.Definitions.TryGetValue(definition.Id, out var stored))
             {
                 return NotFound(definition.Id);
             }
 
+            // 只有草稿能改：已发布的版本可能有实例在跑，要改就建新版本
             if (stored.Status != WorkflowDefinitionStatus.Draft)
             {
                 return StatusConflict(stored);
             }
 
+            // 内容取调用方给的，名字、版本、状态、创建时间与租户沿用存下的
             var updated = definition with
             {
                 Name = stored.Name,
@@ -151,14 +163,17 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
         return _scope.RunBatchAsync<IWorkflowDefinitionCatalog, WorkflowDefinition>(ids.Count, "workflow.definition.publish", async () =>
         {
             var locking = await LockAsync(ids, cancellationToken).ConfigureAwait(false);
+            // 读存储失败：没有一项能处理，逐项报同一个错误
             if (!locking.TryGetValue(out var locked))
             {
                 return ids.Select(_ => Result.Failure<WorkflowDefinition>(locking.Error!)).ToList();
             }
 
             await using var held = locked.ConfigureAwait(false);
+            // Draft → Published：逐项核对状态并校验定义，通过的才迁移并记下发布时间
             var results = await TransitionAsync(ids, locked, definition =>
             {
+                // 只有草稿能发布
                 if (definition.Status != WorkflowDefinitionStatus.Draft)
                 {
                     return StatusConflict(definition);
@@ -174,15 +189,18 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
             var timers = new List<WorkflowBookmark>();
             foreach (var result in results)
             {
+                // 没发布成功，或没有下一次定时启动的，不排书签
                 if (result.TryGetValue(out var published) && WorkflowEngine.DefinitionTimerBookmark(published, _clock.GetUtcNow()) is { } timer)
                 {
                     timers.Add(timer);
                 }
             }
 
+            // 定时书签与定义的状态在同一次操作里写
             if (timers.Count > 0)
             {
                 var saved = await _bookmarks.SaveAsync(Tenant, timers, cancellationToken).ConfigureAwait(false);
+                // 书签写不进去：发布成功的项都改报这个错误，不让调用方以为它会按时启动
                 if (saved.IsFailure)
                 {
                     return results.Select(result => result.IsSuccess ? Result.Failure<WorkflowDefinition>(saved.Error!) : result).ToList();
@@ -206,16 +224,19 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
             }
 
             var found = version == 0 ? Result.Success(Maybe.None<WorkflowDefinition>()) : await _store.FindAsync(tenantId, name, version, cancellationToken).ConfigureAwait(false);
+            // 读最新版本失败
             if (!found.TryGetValue(out var maybe))
             {
                 return found.Error!;
             }
 
+            // 这个名字一个版本也没有（版本号 0）：没有可复制的
             if (!maybe.TryGetValue(out var stored))
             {
                 return Error.NotFound(WorkflowErrors.DefinitionNotFound, WorkflowMessages.DefinitionNotFound, MessageArguments.Of(("name", name.Value)));
             }
 
+            // 以最新版本的深拷贝为底，换新 ID、版本号加一、回到 Draft；最新版本是什么状态都可以
             var latest = WorkflowJson.Clone(stored);
             var draft = latest with
             {
@@ -236,12 +257,14 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
         return _scope.RunBatchAsync<IWorkflowDefinitionCatalog, WorkflowDefinition>(ids.Count, "workflow.definition.disable", async () =>
         {
             var locking = await LockAsync(ids, cancellationToken).ConfigureAwait(false);
+            // 读存储失败：没有一项能处理，逐项报同一个错误
             if (!locking.TryGetValue(out var locked))
             {
                 return ids.Select(_ => Result.Failure<WorkflowDefinition>(locking.Error!)).ToList();
             }
 
             await using var held = locked.ConfigureAwait(false);
+            // Published → Disabled：其他状态按状态冲突返回；停用后不再按时启动，所以删掉定时书签
             var results = await TransitionAsync(ids, locked, static definition => definition.Status == WorkflowDefinitionStatus.Published
                 ? definition with { Status = WorkflowDefinitionStatus.Disabled }
                 : StatusConflict(definition), cancellationToken).ConfigureAwait(false);
@@ -256,12 +279,14 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
         return _scope.RunBatchAsync<IWorkflowDefinitionCatalog, WorkflowDefinition>(ids.Count, "workflow.definition.archive", async () =>
         {
             var locking = await LockAsync(ids, cancellationToken).ConfigureAwait(false);
+            // 读存储失败：没有一项能处理，逐项报同一个错误
             if (!locking.TryGetValue(out var locked))
             {
                 return ids.Select(_ => Result.Failure<WorkflowDefinition>(locking.Error!)).ToList();
             }
 
             await using var held = locked.ConfigureAwait(false);
+            // 任何状态 → Archived；归档后不再按时启动，所以删掉定时书签
             var results = await TransitionAsync(ids, locked, static definition => definition with { Status = WorkflowDefinitionStatus.Archived }, cancellationToken).ConfigureAwait(false);
             return await RemoveTimersAsync(results, cancellationToken).ConfigureAwait(false);
         }, catalog => catalog.ArchiveAsync(ids, cancellationToken), cancellationToken);
@@ -277,6 +302,7 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
         return _scope.RunBatchAsync<IWorkflowDefinitionCatalog>(ids.Count, "workflow.definition.delete", async () =>
         {
             var locking = await LockAsync(ids, cancellationToken).ConfigureAwait(false);
+            // 读存储失败：没有一项能处理，逐项报同一个错误
             if (!locking.TryGetValue(out var locked))
             {
                 return ids.Select(_ => Result.Failure(locking.Error!)).ToList();
@@ -285,18 +311,22 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
             await using var held = locked.ConfigureAwait(false);
             var results = new Result[ids.Count];
             var deletable = new List<string>();
+            // 先逐项判定能不能删，再把能删的一次删掉
             for (var index = 0; index < ids.Count; index++)
             {
+                // 拿不到这个定义的锁
                 if (locked.Failures.TryGetValue(ids[index], out var failure))
                 {
                     results[index] = failure;
                 }
                 else if (!locked.Definitions.TryGetValue(ids[index], out var definition))
                 {
+                    // 不存在或在别的分区
                     results[index] = NotFound(ids[index]);
                 }
                 else if (definition.Status != WorkflowDefinitionStatus.Draft)
                 {
+                    // 只有草稿能删：发布过的版本可能有实例引用，用归档代替
                     results[index] = StatusConflict(definition);
                 }
                 else
@@ -306,10 +336,12 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
                 }
             }
 
+            // 先删定义名下的书签，再删定义
             if (deletable.Count > 0)
             {
                 var timers = await _bookmarks.DeleteByInstanceAsync(Tenant, deletable, cancellationToken).ConfigureAwait(false);
                 var deleted = timers.IsSuccess ? await _store.DeleteAsync(Tenant, deletable, cancellationToken).ConfigureAwait(false) : timers;
+                // 删除失败：原本判定能删的项都改报这个错误，判定不能删的保留各自的原因
                 if (deleted.IsFailure)
                 {
                     for (var index = 0; index < ids.Count; index++)
@@ -363,6 +395,7 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
             }
 
             var counted = await _store.CountAsync(Tenant, query, cancellationToken).ConfigureAwait(false);
+            // 读总数失败
             if (!counted.TryGetValue(out var total))
             {
                 return counted.Error!;
@@ -378,9 +411,13 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     /// <remarks>
     /// 删除失败时成功的项都改报那个错误：调用方据此回滚，定义不会停了用却还在按时启动
     /// </remarks>
+    /// <param name="results">状态迁移的逐项结果</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>书签删除成功时原样返回 <paramref name="results"/>；失败时成功的项换成删除的错误</returns>
     private async ValueTask<IReadOnlyList<Result<WorkflowDefinition>>> RemoveTimersAsync(IReadOnlyList<Result<WorkflowDefinition>> results, CancellationToken cancellationToken)
     {
         var ids = results.Where(static result => result.IsSuccess).Select(static result => result.ValueOrThrow().Id).ToList();
+        // 没有一项成功：没有书签要删
         if (ids.Count == 0)
         {
             return results;
@@ -396,18 +433,26 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     /// <remarks>
     /// <paramref name="transition"/> 给出新状态或错误。拿不到锁的项以取锁的错误失败，看不到的项（不存在或在别的分区）按不存在处理
     /// </remarks>
+    /// <param name="ids">要迁移的定义 ID</param>
+    /// <param name="locked">取得的锁与锁内重读到的定义</param>
+    /// <param name="transition">由当前定义算出新定义，不允许迁移时给出错误；不写存储</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与 <paramref name="ids"/> 逐项对应：迁移后的定义，或这一项的错误</returns>
     private async ValueTask<IReadOnlyList<Result<WorkflowDefinition>>> TransitionAsync(IReadOnlyList<string> ids, LockedDefinitions locked, Func<WorkflowDefinition, Result<WorkflowDefinition>> transition, CancellationToken cancellationToken)
     {
         var results = new Result<WorkflowDefinition>[ids.Count];
         var changed = new List<WorkflowDefinition>();
+        // 先在内存里逐项迁移，攒下成功的
         for (var index = 0; index < ids.Count; index++)
         {
+            // 拿不到这个定义的锁
             if (locked.Failures.TryGetValue(ids[index], out var failure))
             {
                 results[index] = failure;
                 continue;
             }
 
+            // 不存在或在别的分区
             if (!locked.Definitions.TryGetValue(ids[index], out var definition))
             {
                 results[index] = NotFound(ids[index]);
@@ -415,15 +460,18 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
             }
 
             results[index] = transition(definition);
+            // 允许迁移的才写回
             if (results[index].TryGetValue(out var next))
             {
                 changed.Add(next);
             }
         }
 
+        // 成功的项一次写回
         if (changed.Count > 0)
         {
             var saved = await _store.SaveAsync(Tenant, changed, cancellationToken).ConfigureAwait(false);
+            // 写回失败：原本成功的项都改报写入的错误，本来就失败的保留各自的原因
             if (saved.IsFailure)
             {
                 for (var index = 0; index < ids.Count; index++)
@@ -447,6 +495,7 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     /// </remarks>
     /// <param name="ids">要改写的定义 ID</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>取得的锁与锁内读到的定义；读存储失败时为错误</returns>
     private async ValueTask<Result<LockedDefinitions>> LockAsync(IReadOnlyList<string> ids, CancellationToken cancellationToken)
     {
         // 存储只返回调用方分区的定义：别的分区的按不存在处理
@@ -459,10 +508,12 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
         var locked = new LockedDefinitions();
         try
         {
+            // 按 ID 的次序逐个取锁
             var keys = visible.Select(static definition => definition.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
             foreach (var key in keys)
             {
                 var lease = await _scope.LockAsync(key, cancellationToken).ConfigureAwait(false);
+                // 拿到锁的记下句柄，拿不到的记下错误，不影响别的 ID
                 if (lease.TryGetValue(out var handle))
                 {
                     locked.Leases.Add(handle);
@@ -478,6 +529,7 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
             if (held.Count > 0)
             {
                 var reread = await _store.FindManyAsync(Tenant, held, cancellationToken).ConfigureAwait(false);
+                // 重读失败：把已取得的锁标为空闲，整个操作失败
                 if (!reread.TryGetValue(out var current))
                 {
                     await locked.DisposeAsync().ConfigureAwait(false);
@@ -503,11 +555,15 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     /// <summary>
     /// 定义不存在（或不在调用方的分区里）
     /// </summary>
+    /// <param name="id">定义 ID</param>
+    /// <returns>未找到的错误（<c>WORKFLOW_NOTFOUND_001</c>）</returns>
     private static Error NotFound(string id) => Error.NotFound(WorkflowErrors.DefinitionNotFound, WorkflowMessages.DefinitionNotFound, MessageArguments.Of(("name", id)));
 
     /// <summary>
     /// 定义的状态不允许该操作
     /// </summary>
+    /// <param name="definition">流程定义</param>
+    /// <returns>冲突错误，带定义当前的状态</returns>
     private static Error StatusConflict(WorkflowDefinition definition)
         => WorkflowStatusConflicts.Of(definition);
 

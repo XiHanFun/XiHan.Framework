@@ -42,8 +42,10 @@ internal sealed class RegistryChangeToken : IChangeToken
     {
         ArgumentNullException.ThrowIfNull(callback);
         var registration = new Registration(this, callback, state);
+        // 判断是否已触发与登记回调在同一把锁内，不会登记进一张已经作废的表
         lock (_gate)
         {
+            // 还没触发：记下回调，等触发时执行
             if (_registrations is not null)
             {
                 _registrations.Add(registration);
@@ -65,8 +67,10 @@ internal sealed class RegistryChangeToken : IChangeToken
     public void Fire()
     {
         List<Registration> registrations;
+        // 触发只发生一次：在锁内取走整张回调表，并发触发时只有一个拿得到
         lock (_gate)
         {
+            // 已经触发过：回调表已被取走，什么都不做
             if (_registrations is null)
             {
                 return;
@@ -79,6 +83,7 @@ internal sealed class RegistryChangeToken : IChangeToken
         }
 
         List<Exception>? failures = null;
+        // 在锁外逐个执行，一个回调抛出不影响后面的
         foreach (var registration in registrations)
         {
             try
@@ -87,10 +92,12 @@ internal sealed class RegistryChangeToken : IChangeToken
             }
             catch (Exception exception)
             {
+                // 先收集异常，等全部执行完再一起抛出
                 (failures ??= []).Add(exception);
             }
         }
 
+        // 有回调失败：合并成一个异常告诉触发方
         if (failures is not null)
         {
             throw new AggregateException(failures);
@@ -100,6 +107,7 @@ internal sealed class RegistryChangeToken : IChangeToken
     /// <summary>
     /// 从回调表里摘掉一个回调
     /// </summary>
+    /// <param name="registration">要摘掉的回调登记</param>
     private void Remove(Registration registration)
     {
         lock (_gate)
@@ -130,6 +138,7 @@ internal sealed class RegistryChangeToken : IChangeToken
         /// <remarks>
         /// 已注销的不执行
         /// </remarks>
+        // 注销与触发可能同时发生：已注销的就算还在取走的表里也不执行
         public void Invoke()
         {
             if (!_disposed)

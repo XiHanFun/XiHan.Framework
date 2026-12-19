@@ -29,6 +29,7 @@ public sealed record UserTaskQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>修订号</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>

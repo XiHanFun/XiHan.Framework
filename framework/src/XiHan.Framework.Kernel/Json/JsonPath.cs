@@ -27,12 +27,18 @@ internal static class JsonPath
     /// <summary>
     /// 成员的路径
     /// </summary>
+    /// <param name="parent">所在对象的路径</param>
+    /// <param name="name">成员名，未转义</param>
+    /// <returns>该成员的路径</returns>
     public static string Member(string parent, string name)
         => name.AsSpan().ContainsAny(_bracketed) ? $"{parent}['{name}']" : $"{parent}.{name}";
 
     /// <summary>
     /// 数组项的路径
     /// </summary>
+    /// <param name="parent">所在数组的路径</param>
+    /// <param name="index">下标，从 0 开始</param>
+    /// <returns>该项的路径</returns>
     public static string Index(string parent, int index)
         => $"{parent}[{index.ToString(CultureInfo.InvariantCulture)}]";
 }

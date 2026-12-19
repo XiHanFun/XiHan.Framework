@@ -52,6 +52,8 @@ public sealed class InMemoryRateLimitStore : IRateLimitStore
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">内存缓存选项，从中取限流的分区数上限</param>
+    /// <param name="timeProvider">时间源</param>
     public InMemoryRateLimitStore(InMemoryCachingOptions options, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -118,6 +120,7 @@ public sealed class InMemoryRateLimitStore : IRateLimitStore
     /// <summary>
     /// 一个分区的状态
     /// </summary>
+    /// <param name="key">分区键的文本，淘汰时据此从索引里移除</param>
     private sealed class Partition(string key)
     {
         /// <summary>

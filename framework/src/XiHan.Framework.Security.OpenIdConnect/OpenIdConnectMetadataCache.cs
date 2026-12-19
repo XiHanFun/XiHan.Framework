@@ -88,6 +88,10 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// <remarks>
     /// <paramref name="http"/> 的生命周期由调用方掌握
     /// </remarks>
+    /// <param name="options">选项：签发者地址、刷新间隔与超时</param>
+    /// <param name="http">取发现文档与密钥集用的 HTTP 客户端</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public OpenIdConnectMetadataCache(OpenIdConnectOptions options, HttpClient http, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -112,9 +116,12 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// <remarks>
     /// 缓存未到期直接返回；否则取数，失败时有缓存就沿用缓存，没有缓存返回 <c>SECURITY_UNAVAILABLE_003</c>
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>签发者元数据；取不到且没有缓存时为签发者不可用的错误</returns>
     public ValueTask<Result<OpenIdConnectMetadata>> GetAsync(CancellationToken cancellationToken)
     {
         var current = _current;
+        // 还没到下次取数的时间就直接用缓存，不进门
         return current is not null && _clock.GetUtcNow() < _syncAfter
             ? ValueTask.FromResult(Result.Success(current))
             : new ValueTask<Result<OpenIdConnectMetadata>>(FetchAsync(force: false, cancellationToken));
@@ -126,6 +133,8 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// <remarks>
     /// 距上次按需刷新不足 <see cref="OpenIdConnectOptions.MinimumRefreshInterval"/> 时不取数，直接返回当前结果
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>刷新后的元数据；没有取数或取数失败时为缓存的一份，没有缓存时为签发者不可用的错误</returns>
     public ValueTask<Result<OpenIdConnectMetadata>> RefreshAsync(CancellationToken cancellationToken)
     {
         var now = _clock.GetUtcNow();
@@ -150,6 +159,8 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// <summary>
     /// 为选项创建默认 HTTP 客户端：连接池 5 分钟轮换，超时取 <see cref="OpenIdConnectOptions.BackchannelTimeout"/>
     /// </summary>
+    /// <param name="options">选项，取其中的超时</param>
+    /// <returns>由调用方负责释放的 HTTP 客户端</returns>
     internal static HttpClient CreateHttpClient(OpenIdConnectOptions options)
         => new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = options.BackchannelTimeout };
 
@@ -159,6 +170,9 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// <remarks>
     /// <paramref name="force"/> 为假时先复查别的调用方是否已经取好
     /// </remarks>
+    /// <param name="force">是否不看缓存、一定取数；按需刷新时为真</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>元数据；失败时为缓存的一份，没有缓存时为签发者不可用的错误</returns>
     private async Task<Result<OpenIdConnectMetadata>> FetchAsync(bool force, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -166,6 +180,7 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
         {
             var current = _current;
             var now = _clock.GetUtcNow();
+            // 等门的时候别的调用方已经取好：直接用
             if (!force && current is not null && now < _syncAfter)
             {
                 return Result.Success(current);
@@ -179,6 +194,7 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
 
             try
             {
+                // 取到后换上新的一份，并推后下次自动取数的时间
                 var metadata = await RetrieveAsync(cancellationToken).ConfigureAwait(false);
                 _current = metadata;
                 _syncAfter = _clock.GetUtcNow() + _options.RefreshInterval;
@@ -187,6 +203,7 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // 调用方自己取消：原样抛出，不算签发者不可用
                 throw;
             }
             catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException or ArgumentException or InvalidOperationException)
@@ -206,6 +223,7 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
         }
         finally
         {
+            // 成功、失败、取消都要放行下一个等待的
             _gate.Release();
         }
     }
@@ -213,21 +231,27 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// <summary>
     /// 取发现文档，再取其 <c>jwks_uri</c> 指向的密钥集
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>取到的元数据；文档不合要求时抛出，由调用处转成失败</returns>
     private async Task<OpenIdConnectMetadata> RetrieveAsync(CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(await _http.GetStringAsync(_address, cancellationToken).ConfigureAwait(false));
+        // 签发者名必须是非空字符串，校验令牌的 iss 要用
         var issuer = document.RootElement.TryGetProperty("issuer", out var issuerElement) && issuerElement.ValueKind == JsonValueKind.String && issuerElement.GetString() is { Length: > 0 } value
             ? value
             : throw new InvalidOperationException($"The discovery document at '{_address}' has no 'issuer'.");
+        // 密钥集的地址必须是绝对 URI
         var jwksUri = document.RootElement.TryGetProperty("jwks_uri", out var jwksElement) && jwksElement.ValueKind == JsonValueKind.String && Uri.TryCreate(jwksElement.GetString(), UriKind.Absolute, out var uri)
             ? uri
             : throw new InvalidOperationException($"The discovery document at '{_address}' has no absolute 'jwks_uri'.");
+        // 密钥集的地址由发现文档给出，同样要求 HTTPS，免得签名密钥走明文
         if (_options.RequireHttpsMetadata && jwksUri.Scheme != Uri.UriSchemeHttps)
         {
             throw new InvalidOperationException($"The JWKS address '{jwksUri}' must use HTTPS.");
         }
 
         var keys = new JsonWebKeySet(await _http.GetStringAsync(jwksUri, cancellationToken).ConfigureAwait(false)).GetSigningKeys().ToArray<SecurityKey>();
+        // 一把签名密钥都没有时按失败处理，不拿空集合换掉旧密钥
         return keys.Length > 0
             ? new OpenIdConnectMetadata(issuer, jwksUri, keys, _clock.GetUtcNow())
             : throw new InvalidOperationException($"The JWKS at '{jwksUri}' contains no signing keys.");
@@ -236,24 +260,36 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// <summary>
     /// 签发者不可用的失败结果
     /// </summary>
+    /// <returns>签发者不可用的失败结果</returns>
     private Result<OpenIdConnectMetadata> Unavailable()
         => Result.Failure<OpenIdConnectMetadata>(Error.Unavailable(SecurityErrors.IssuerUnavailable, SecurityMessages.IssuerUnavailable, MessageArguments.Of(("authority", _options.Authority))));
 
     /// <summary>
     /// 记录元数据装载成功
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="address">发现文档的地址</param>
+    /// <param name="issuer">签发者名</param>
+    /// <param name="keyCount">签名密钥的个数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Loaded OpenID Connect metadata from '{Address}': issuer '{Issuer}', {KeyCount} signing keys.")]
     private static partial void LogLoaded(ILogger logger, Uri address, string issuer, int keyCount);
 
     /// <summary>
     /// 记录刷新失败但沿用旧密钥
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="address">发现文档的地址</param>
+    /// <param name="retrievedAt">沿用的那一份元数据取得的时刻</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to refresh OpenID Connect metadata from '{Address}'; keeping the signing keys retrieved at {RetrievedAt:O}.")]
     private static partial void LogRefreshFailed(ILogger logger, Exception exception, Uri address, DateTimeOffset retrievedAt);
 
     /// <summary>
     /// 记录首次装载失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="address">发现文档的地址</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to load OpenID Connect metadata from '{Address}'; tokens cannot be validated until the issuer is reachable.")]
     private static partial void LogLoadFailed(ILogger logger, Exception exception, Uri address);
 }

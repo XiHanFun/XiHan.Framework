@@ -53,6 +53,7 @@ internal sealed partial class LeaseFailureLog
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="logger">日志</param>
     public LeaseFailureLog(ILogger logger)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -72,9 +73,11 @@ internal sealed partial class LeaseFailureLog
             bool recovered;
             lock (_lock)
             {
+                // 从失败表里移除：移除成功说明之前在失败
                 recovered = _failing.Remove(lease);
             }
 
+            // 从失败转为恢复：记一条，原本就正常的不记
             if (recovered)
             {
                 LogRecovered(_logger, lease);
@@ -96,6 +99,7 @@ internal sealed partial class LeaseFailureLog
             }
         }
 
+        // 同一原因持续失败降为 Debug；第一次或换了原因才记 Warning
         if (repeated)
         {
             LogStillFailing(_logger, operation, lease, error.Code, reason);
@@ -109,18 +113,30 @@ internal sealed partial class LeaseFailureLog
     /// <summary>
     /// API Server 请求失败（这一种原因第一次）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="operation">操作：获取、续约或释放</param>
+    /// <param name="lease">Lease 名</param>
+    /// <param name="errorCode">错误码</param>
+    /// <param name="reason">失败的原因</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The API Server request to {Operation} Kubernetes lease '{Lease}' failed with '{ErrorCode}' ({Reason}); repeats of this failure are logged at Debug level until the API Server answers again.")]
     private static partial void LogFailed(ILogger logger, string operation, string lease, string errorCode, string reason);
 
     /// <summary>
     /// API Server 请求持续以同一原因失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="operation">操作：获取、续约或释放</param>
+    /// <param name="lease">Lease 名</param>
+    /// <param name="errorCode">错误码</param>
+    /// <param name="reason">失败的原因</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "The API Server request to {Operation} Kubernetes lease '{Lease}' still fails with '{ErrorCode}' ({Reason}).")]
     private static partial void LogStillFailing(ILogger logger, string operation, string lease, string errorCode, string reason);
 
     /// <summary>
     /// API Server 重新作答
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="lease">Lease 名</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "The API Server answers requests for Kubernetes lease '{Lease}' again.")]
     private static partial void LogRecovered(ILogger logger, string lease);
 }

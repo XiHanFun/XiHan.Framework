@@ -36,6 +36,7 @@ internal sealed class McpStdioCommand : ICommand
     /// <summary>
     /// 创建从给定字节流读输入的命令
     /// </summary>
+    /// <param name="openInput">打开输入字节流的函数</param>
     internal McpStdioCommand(Func<Stream> openInput)
     {
         _openInput = openInput ?? throw new ArgumentNullException(nameof(openInput));

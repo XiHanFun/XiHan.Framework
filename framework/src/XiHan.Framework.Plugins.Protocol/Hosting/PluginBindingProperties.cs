@@ -39,9 +39,12 @@ internal static class PluginBindingProperties
     /// <remarks>
     /// 逐字符判断，不用正则：<c>$</c> 会放过结尾的换行，这里要按整串匹配
     /// </remarks>
+    /// <param name="name">属性名</param>
+    /// <returns>合文法为真</returns>
     public static bool IsValidName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
+        // 长度不对或以点开头：直接不合格
         if (name.Length is 0 or > MaxNameLength || name[0] == '.')
         {
             return false;
@@ -49,6 +52,7 @@ internal static class PluginBindingProperties
 
         foreach (var c in name)
         {
+            // 只认 ASCII 字母、数字、点、下划线与连字符
             if (!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))
             {
                 return false;
@@ -66,15 +70,18 @@ internal static class PluginBindingProperties
     /// </remarks>
     /// <param name="binding">清单里的绑定名</param>
     /// <param name="properties">解析出的属性</param>
+    /// <returns>第一处不合的说明；都合规时无值</returns>
     public static Maybe<string> FindViolation(string binding, IReadOnlyDictionary<string, string> properties)
     {
         ArgumentNullException.ThrowIfNull(binding);
         ArgumentNullException.ThrowIfNull(properties);
+        // 属性个数超限
         if (properties.Count > MaxCount)
         {
             return Maybe.Some(string.Create(CultureInfo.InvariantCulture, $"binding '{binding}' has more than {MaxCount} properties"));
         }
 
+        // 只说有不合文法的属性名，不写出是哪一个
         if (properties.Keys.Any(static name => !IsValidName(name)))
         {
             return Maybe.Some($"binding '{binding}' has a property name that is not valid");
@@ -85,6 +92,7 @@ internal static class PluginBindingProperties
         foreach (var (name, value) in properties)
         {
             bytes += name.Length + Encoding.UTF8.GetByteCount(value);
+            // 累计到一半就超限：不用再算完
             if (bytes > MaxBytes)
             {
                 return Maybe.Some(string.Create(CultureInfo.InvariantCulture, $"the properties of binding '{binding}' exceed {MaxBytes} bytes"));

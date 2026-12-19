@@ -111,17 +111,22 @@ public sealed partial record BlobPutOptions
     /// <remarks>
     /// 媒体类型 <c>type/subtype</c>，两段都是 HTTP 的 token 字符，可跟若干个 <c>;</c> 起头的参数，整体 1 到 <see cref="MaxContentTypeLength"/> 个字符。参数照 RFC 9110 的 <c>*( OWS ";" OWS [ parameter ] )</c>：每个 <c>;</c> 两侧可以有空格（只取空格，不收制表符），参数可以为空——<c>text/plain;</c>、结尾多出的 <c>;</c> 与连续的 <c>;</c> 都合法；不为空的参数是不含 <c>;</c> 的可打印 ASCII 与空格，不解析引号（RFC-0012，ADR-0282、ADR-0295）。整串不以空格结尾：HTTP 的字段值不含首尾空白，靠 HTTP 头存内容类型的存储存不住它，<c>text/plain; </c> 与 <c>text/plain; charset=utf-8 </c> 不合法（ADR-0308）
     /// </remarks>
+    /// <param name="contentType">内容类型；为 <see langword="null"/> 时不合法</param>
+    /// <returns>合乎媒体类型文法且长度在范围内为真</returns>
     public static bool IsValidContentType([NotNullWhen(true)] string? contentType)
         => contentType is { Length: > 0 and <= MaxContentTypeLength } && MediaType().IsMatch(contentType);
 
     /// <summary>
     /// 自定义元数据名是否合法
     /// </summary>
+    /// <param name="name">元数据名；为 <see langword="null"/> 时不合法</param>
+    /// <returns>以小写字母或数字开头、只含小写字母、数字与连字符且不超过 64 个字符为真</returns>
     public static bool IsValidMetadataName(string? name) => name is not null && MetadataName().IsMatch(name);
 
     /// <summary>
     /// 元数据名的匹配
     /// </summary>
+    /// <returns>匹配元数据名的正则</returns>
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,63}\\z")]
     private static partial Regex MetadataName();
 
@@ -131,6 +136,7 @@ public sealed partial record BlobPutOptions
     /// <remarks>
     /// token 字符取 RFC 9110。参数可以为空，所以第一个 <c>;</c>（之前可以有空格）之后是任意的可打印 ASCII 与空格：这样一串在每个 <c>;</c> 处都能切成可以为空的参数，与逐段写的文法是同一个集合，也没有嵌套的量词可回溯；参数内部不细分，不解析引号，不含制表与换行。<c>;</c> 之后要么为空，要么最后一个字符不是空格：整串不以空格结尾（ADR-0308）
     /// </remarks>
+    /// <returns>匹配媒体类型的正则</returns>
     [GeneratedRegex(@"^[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;(?:[\x20-\x7E]*[\x21-\x7E])?)?\z")]
     private static partial Regex MediaType();
 }

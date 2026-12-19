@@ -69,11 +69,13 @@ public sealed record AIOptions
     /// <summary>
     /// 按配置推出的默认聊天 Provider 名（框架自带目录的 <see cref="IAIProviderCatalog.DefaultProvider"/>）
     /// </summary>
+    /// <returns>显式配置的默认名；没写时取唯一的那个 Provider；没有或不止一个时为 <see langword="null"/></returns>
     public string? ResolveDefaultProvider() => DefaultProvider ?? (Providers.Count == 1 ? Providers.Keys.First() : null);
 
     /// <summary>
     /// 按配置推出的默认嵌入 Provider 名（框架自带目录的 <see cref="IAIProviderCatalog.DefaultEmbeddingProvider"/>）
     /// </summary>
+    /// <returns>显式配置的默认嵌入名；没写时与默认聊天 Provider 相同；都没有为 <see langword="null"/></returns>
     public string? ResolveDefaultEmbeddingProvider() => DefaultEmbeddingProvider ?? ResolveDefaultProvider();
 
     /// <summary>
@@ -82,9 +84,12 @@ public sealed record AIOptions
     /// <remarks>
     /// Provider 缺 <c>Kind</c>、<c>Endpoint</c> 不是绝对的 http(s) 地址、数值项不是要求的整数或正数、布尔项不是 <c>true</c> / <c>false</c>、提示词缺模板时抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:AI</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static AIOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        // Providers 的每个子节是一个 Provider，子节名就是它的名字
         var section = configuration.GetSection(ConfigurationSection);
         var providers = new Dictionary<string, AIProviderOptions>(StringComparer.Ordinal);
         foreach (var child in section.GetSection("Providers").GetChildren())
@@ -92,6 +97,7 @@ public sealed record AIOptions
             providers[child.Key] = ReadProvider(child);
         }
 
+        // Tools 的键值原样收下，子节点没有值（写成了对象）的跳过
         var tools = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var child in section.GetSection("Tools").GetChildren())
         {
@@ -101,6 +107,7 @@ public sealed record AIOptions
             }
         }
 
+        // Prompts 的每项可以写成对象（Template、Description），也可以直接写一个字符串当模板；两样都没有即报错
         var prompts = new List<AIPromptTemplate>();
         foreach (var child in section.GetSection("Prompts").GetChildren())
         {
@@ -123,8 +130,11 @@ public sealed record AIOptions
     /// <summary>
     /// 读一个 Provider
     /// </summary>
+    /// <param name="section">这个 Provider 的配置节，节名就是 Provider 名</param>
+    /// <returns>读出的 Provider 选项；没写的项保持默认值</returns>
     private static AIProviderOptions ReadProvider(IConfigurationSection section)
     {
+        // Properties 是给具体实现用的扩展项，只收有值的键
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var child in section.GetSection("Properties").GetChildren())
         {
@@ -150,6 +160,7 @@ public sealed record AIOptions
             EmbeddingDimensions = ConfigurationValues.ReadInt32(section, "EmbeddingDimensions", 1),
             Properties = properties,
         };
+        // 写了时限才覆盖默认值
         if (ConfigurationValues.ReadSeconds(section, "TimeoutSeconds") is { } timeout)
         {
             options = options with { Timeout = timeout };
@@ -161,6 +172,8 @@ public sealed record AIOptions
     /// <summary>
     /// 读护栏选项
     /// </summary>
+    /// <param name="section"><c>Guardrails</c> 节</param>
+    /// <returns>读出的护栏选项；没写时护栏关闭，内置注入规则视为开启</returns>
     private static AIGuardrailOptions ReadGuardrails(IConfigurationSection section) => new()
     {
         Enabled = ConfigurationValues.ReadBoolean(section, "Enabled") ?? false,
@@ -172,9 +185,12 @@ public sealed record AIOptions
     /// <summary>
     /// 读知识库选项
     /// </summary>
+    /// <param name="section"><c>Knowledge</c> 节</param>
+    /// <returns>读出的知识库选项；没写的项保持默认值</returns>
     private static KnowledgeOptions ReadKnowledge(IConfigurationSection section)
     {
         var options = new KnowledgeOptions { EmbeddingProvider = section["EmbeddingProvider"], PromptName = section["PromptName"] };
+        // 以下各项都是写了才覆盖默认值；值不合法时读取方法直接抛配置错误
         if (section["Collection"] is { } collection)
         {
             options = options with { Collection = collection };
@@ -210,9 +226,13 @@ public sealed record AIOptions
     /// <remarks>
     /// 缺省或空串返回 <see langword="null"/>，不是绝对的 http 或 https 地址抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="section">键所在的配置节</param>
+    /// <param name="key">相对 <paramref name="section"/> 的键</param>
+    /// <returns>绝对的 http(s) 地址；没写或为空串时为 <see langword="null"/></returns>
     private static Uri? ReadHttpUrl(IConfigurationSection section, string key)
     {
         var raw = section[key];
+        // 没写地址：由具体 Provider 用自己的默认端点
         if (string.IsNullOrEmpty(raw))
         {
             return null;
@@ -226,6 +246,8 @@ public sealed record AIOptions
     /// <summary>
     /// 读字符串数组节（<c>:0</c>、<c>:1</c>…）
     /// </summary>
+    /// <param name="section">数组所在的配置节</param>
+    /// <returns>非空白的各项，按配置顺序；没有时为空列表</returns>
     private static List<string> ReadList(IConfigurationSection section)
         => section.GetChildren().Select(static child => child.Value).Where(static value => !string.IsNullOrWhiteSpace(value)).Select(static value => value!).ToList();
 }

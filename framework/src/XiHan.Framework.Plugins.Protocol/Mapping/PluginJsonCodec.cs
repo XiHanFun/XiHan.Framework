@@ -39,6 +39,8 @@ internal static class PluginJsonCodec
     /// <remarks>
     /// 字段里有孤立的代理项时写出器即抛出 <see cref="ArgumentException"/>，写给客体的字节因此总是合法的 UTF-8
     /// </remarks>
+    /// <param name="message">协议消息</param>
+    /// <returns>消息的 UTF-8 JSON</returns>
     public static byte[] Encode(IMessage message) => _strictUtf8.GetBytes(_formatter.Format(message));
 
     /// <summary>
@@ -47,6 +49,9 @@ internal static class PluginJsonCodec
     /// <remarks>
     /// 不是合法 JSON、与消息不符、有非法的 UTF-8 字节序列或没过 <see cref="JsonText.FindProblem"/>（孤立代理项的转义、任何一层的重复成员、嵌套超过 64 层，未知字段里的也算）返回空
     /// </remarks>
+    /// <typeparam name="TMessage">协议消息的类型</typeparam>
+    /// <param name="utf8">插件交来的字节</param>
+    /// <returns>消息；解析不出时为 <see langword="null"/></returns>
     public static TMessage? Decode<TMessage>(ReadOnlySpan<byte> utf8)
         where TMessage : IMessage<TMessage>, new()
     {
@@ -64,14 +69,17 @@ internal static class PluginJsonCodec
         }
         catch (DecoderFallbackException)
         {
+            // 有非法的 UTF-8 字节序列
             return default;
         }
         catch (InvalidProtocolBufferException)
         {
+            // 是合法的 JSON，但与消息的定义不符
             return default;
         }
         catch (InvalidJsonException)
         {
+            // 不是合法的 JSON
             return default;
         }
     }

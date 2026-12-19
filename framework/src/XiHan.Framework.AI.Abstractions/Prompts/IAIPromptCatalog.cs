@@ -14,10 +14,13 @@ public interface IAIPromptCatalog
     /// <summary>
     /// 按名字查
     /// </summary>
+    /// <param name="name">模板名</param>
+    /// <returns>对应的模板；没有时无值</returns>
     Maybe<AIPromptTemplate> Find(string name);
 
     /// <summary>
     /// 全部模板，按名字排序
     /// </summary>
+    /// <returns>全部模板</returns>
     IReadOnlyList<AIPromptTemplate> All();
 }

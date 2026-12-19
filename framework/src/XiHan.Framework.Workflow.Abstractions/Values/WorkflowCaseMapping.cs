@@ -38,11 +38,15 @@ internal static class WorkflowCaseMapping
     /// <summary>
     /// 逐个码位取简单小写映射
     /// </summary>
+    /// <param name="text">原文</param>
+    /// <returns>小写文本，长度与原文相同</returns>
     public static string ToLower(string text) => Map(text, upper: false);
 
     /// <summary>
     /// 逐个码位取简单大写映射
     /// </summary>
+    /// <param name="text">原文</param>
+    /// <returns>大写文本，长度与原文相同</returns>
     public static string ToUpper(string text) => Map(text, upper: true);
 
     /// <summary>
@@ -50,10 +54,12 @@ internal static class WorkflowCaseMapping
     /// </summary>
     /// <param name="text">原文</param>
     /// <param name="upper">为真取大写映射，否则取小写映射</param>
+    /// <returns>转换后的文本，长度与原文相同</returns>
     private static string Map(string text, bool upper)
     {
         ArgumentNullException.ThrowIfNull(text);
         var mapped = upper ? text.ToUpperInvariant() : text.ToLowerInvariant();
+        // 后面按位置逐个修正，整串转换必须一个码元对一个码元
         if (mapped.Length != text.Length)
         {
             throw new InvalidOperationException("The invariant case mapping changed the length of the text.");
@@ -66,10 +72,12 @@ internal static class WorkflowCaseMapping
             return mapped;
         }
 
+        // 先铺上整串转换的结果，再照原文把需要修正的位置盖掉
         return string.Create(text.Length, (text, mapped, upper), static (span, state) =>
         {
             state.mapped.AsSpan().CopyTo(span);
             var original = state.text;
+            // 逐个看原文，代理对一次走两个码元
             for (var index = 0; index < original.Length; index++)
             {
                 var c = original[index];
@@ -87,12 +95,14 @@ internal static class WorkflowCaseMapping
                     continue;
                 }
 
+                // 小写：带点的大写 I 修正成 i
                 if (!state.upper && c == DottedCapitalI)
                 {
                     span[index] = 'i';
                 }
                 else if (state.upper && c == DotlessSmallI)
                 {
+                    // 大写：无点的小写 i 修正成 I
                     span[index] = 'I';
                 }
             }

@@ -72,6 +72,8 @@ public sealed class AppBuilder
     /// <summary>
     /// 创建构建器
     /// </summary>
+    /// <param name="services">服务集合</param>
+    /// <param name="configuration">应用配置</param>
     public AppBuilder(IServiceCollection services, IConfiguration configuration)
     {
         Services = services ?? throw new ArgumentNullException(nameof(services));
@@ -100,6 +102,8 @@ public sealed class AppBuilder
     /// <summary>
     /// 加入一个特性
     /// </summary>
+    /// <typeparam name="TFeature">特性类型，要有无参构造函数</typeparam>
+    /// <returns>自身，便于连写</returns>
     public AppBuilder UseFeature<TFeature>()
         where TFeature : class, IFeature, new()
         => UseFeature(new TFeature());
@@ -107,6 +111,8 @@ public sealed class AppBuilder
     /// <summary>
     /// 加入一个已创建的特性实例
     /// </summary>
+    /// <param name="feature">特性实例</param>
+    /// <returns>自身，便于连写</returns>
     public AppBuilder UseFeature(IFeature feature)
     {
         ArgumentNullException.ThrowIfNull(feature);
@@ -121,6 +127,9 @@ public sealed class AppBuilder
     /// <remarks>
     /// 优先于配置 <c>XiHan:Providers:&lt;能力ID&gt;</c>
     /// </remarks>
+    /// <param name="capabilityId">能力 ID</param>
+    /// <param name="manifestId">提供者的清单 ID</param>
+    /// <returns>自身，便于连写</returns>
     public AppBuilder UseProvider(string capabilityId, string manifestId)
     {
         EnsureNotBuilt();
@@ -131,6 +140,8 @@ public sealed class AppBuilder
     /// <summary>
     /// 覆盖从配置读取的内核选项
     /// </summary>
+    /// <param name="options">内核选项，整个替换，不与配置合并</param>
+    /// <returns>自身，便于连写</returns>
     public AppBuilder UseOptions(KernelOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -145,6 +156,8 @@ public sealed class AppBuilder
     /// <remarks>
     /// 角色在构建时确定，之后不变；特性、容器与 <see cref="App.NodeRoles"/> 拿到的都是这一个值（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
+    /// <param name="roles">本节点承担的角色</param>
+    /// <returns>自身，便于连写</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public AppBuilder UseNodeRoles(NodeRoles roles)
     {
@@ -160,6 +173,8 @@ public sealed class AppBuilder
     /// <remarks>
     /// 特性经 <see cref="FeatureContext.ServiceBindingRoot"/> 拿到同一个值：装配之后还要解析绑定的特性（插件宿主）据此与内核用同一个根（ADR-0268）
     /// </remarks>
+    /// <param name="directory">根目录；为 <see langword="null"/> 时仍读环境变量</param>
+    /// <returns>自身，便于连写</returns>
     public AppBuilder UseServiceBindingRoot(string? directory)
     {
         EnsureNotBuilt();
@@ -173,6 +188,8 @@ public sealed class AppBuilder
     /// <remarks>
     /// 归属缺省为 <see cref="PipelineBuilder.AppOwner"/>；按类型登记的中间件在 <see cref="Build"/> 时以单例补登记进容器，应用已有的登记不覆盖（RFC-0004「登记入口」）
     /// </remarks>
+    /// <param name="configure">对管道构建器的修改，立即执行</param>
+    /// <returns>自身，便于连写</returns>
     public AppBuilder ConfigurePipeline(Action<PipelineBuilder> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -190,19 +207,23 @@ public sealed class AppBuilder
     /// <returns>已解析图</returns>
     public ResolvedGraph Build()
     {
+        // 第一步：标记已构建，之后的修改一律拒绝
         EnsureNotBuilt();
         _built = true;
 
+        // 第二步：确定内核选项与节点角色，代码给出的优先于配置
         var options = _options ?? KernelOptions.FromConfiguration(Configuration);
         // 节点角色写错在构建时就报出，不等到某个特性启动；之后装配的每个特性看到的是同一个值
         var nodeRoles = _nodeRoles ?? NodeRoles.FromConfiguration(Configuration);
         // 内核清单永远参与求解，它是所有 kernel.* 能力的唯一提供者，也是图谱的根
         var manifests = new List<Manifest> { KernelCapabilities.Manifest };
         var featuresById = new Dictionary<string, IFeature>(StringComparer.Ordinal);
+        // 第三步：收集各特性的清单并逐份校验
         foreach (var feature in _features)
         {
             var manifest = feature.Manifest ?? throw new FrameworkException(ErrorCode.InvalidArgument, $"Feature '{feature.GetType().FullName}' has a null manifest.");
             manifest.Validate().ThrowIfFailure();
+            // 同一份清单 ID 出现两次：多半是同一个特性加了两遍
             if (!featuresById.TryAdd(manifest.Id, feature))
             {
                 throw new FrameworkException(KernelErrors.DuplicateManifest, $"Manifest ID '{manifest.Id}' is used by more than one feature.");
@@ -215,6 +236,7 @@ public sealed class AppBuilder
         var selections = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var section in Configuration.GetSection("XiHan:Providers").GetChildren())
         {
+            // 只有子键、没有值的节不是有效的指定，忽略
             if (section.Value is not null)
             {
                 selections[section.Key] = section.Value;
@@ -226,6 +248,7 @@ public sealed class AppBuilder
             selections[capability] = manifestId;
         }
 
+        // 第四步：求解能力图谱、读取资源绑定，并建好全部特性共用的登记表
         var graph = CapabilityResolver.Resolve(manifests, selections);
         var bindings = BindingResolver.Resolve(Configuration, _serviceBindingRoot);
         var permissions = new PermissionRegistry();
@@ -247,9 +270,11 @@ public sealed class AppBuilder
             Pipeline.UseAt<ValidationMiddleware>(PipelineStage.Validate, Placement.Beginning, KernelCapabilities.Manifest.Id);
         }
 
+        // 第五步：按拓扑顺序装配特性，被依赖的先配置
         var runtimes = new List<FeatureRuntime>();
         foreach (var node in graph.Nodes)
         {
+            // 图里没有对应特性的只有内核清单，它不需要装配
             if (!featuresById.TryGetValue(node.Manifest.Id, out var feature))
             {
                 continue;
@@ -329,6 +354,7 @@ public sealed class AppBuilder
     /// </summary>
     private void EnsureNotBuilt()
     {
+        // 构建完成后图谱与服务已定，再改不会生效，所以直接抛出
         if (_built)
         {
             throw new FrameworkException(KernelErrors.InvalidAppState, "The AppBuilder has already been built and can no longer be modified or built again.");

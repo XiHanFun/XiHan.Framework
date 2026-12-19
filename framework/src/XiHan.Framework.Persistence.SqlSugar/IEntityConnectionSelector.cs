@@ -23,5 +23,6 @@ public interface IEntityConnectionSelector
     /// </remarks>
     /// <param name="entityType">实体类型</param>
     /// <param name="client">当前作用域的客户端（可能带多个连接）</param>
+    /// <returns>该实体读写所用的连接</returns>
     ISqlSugarClient ConnectionFor(Type entityType, ISqlSugarClient client);
 }

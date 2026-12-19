@@ -61,6 +61,8 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <remarks>
     /// 白名单里的名字，或白名单前缀开头的名字，不分大小写（handshake.md §1）
     /// </remarks>
+    /// <param name="name">环境变量名</param>
+    /// <returns>可以传给插件为真</returns>
     internal static bool IsInherited(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -116,6 +118,11 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <summary>
     /// 创建句柄并开始监视退出与 stderr
     /// </summary>
+    /// <param name="process">已启动的进程</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="sessionToken">本次启动的会话令牌</param>
+    /// <param name="logger">日志</param>
+    /// <param name="clock">时钟</param>
     private PluginProcess(Process process, string pluginId, string sessionToken, ILogger logger, TimeProvider clock)
     {
         _process = process;
@@ -124,6 +131,7 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         _clock = clock;
         SessionToken = sessionToken;
         _stdout = new PluginOutputReader(process.StandardOutput, MaxOutputLineChars);
+        // 从现在起在后台监视退出并转发 stderr，构造不等它们
         _ = MonitorExitAsync();
         _ = PumpAsync(new PluginOutputReader(process.StandardError, MaxOutputLineChars));
     }
@@ -167,8 +175,14 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <remarks>
     /// 任一步失败都终止进程并返回错误；握手期间取消同样先终止进程，再抛出 <see cref="OperationCanceledException"/>
     /// </remarks>
+    /// <param name="launch">启动参数</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="logger">日志</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>通道已建好的进程，由调用方释放；失败时是说明原因的错误</returns>
     public static async Task<Result<PluginProcess>> LaunchAsync(PluginLaunch launch, TimeProvider clock, ILogger logger, CancellationToken cancellationToken)
     {
+        // 三个标准流都接管：关闭 stdin 用来通知插件退出，stdout 读握手行，stderr 转成日志
         var info = new ProcessStartInfo(launch.Executable)
         {
             WorkingDirectory = launch.Directory,
@@ -203,6 +217,7 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         try
         {
+            // 没有启动出新进程：按启动失败返回
             if (!process.Start())
             {
                 process.Dispose();
@@ -211,10 +226,12 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         }
         catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or IOException)
         {
+            // 可执行文件打不开等：按启动失败返回，带上系统给的原因
             process.Dispose();
             return Error.Unexpected(PluginErrors.Unexpected, PluginMessages.ProcessFailed, details: MessageArguments.Of(("id", launch.PluginId), ("phase", "launch"), ("reason", exception.Message)));
         }
 
+        // 进程已经在运行：之后任何一步失败都要先终止它
         var handle = new PluginProcess(process, launch.PluginId, launch.SessionToken, logger, clock);
         Result<PluginEndpoint> line;
         try
@@ -228,6 +245,7 @@ internal sealed partial class PluginProcess : IAsyncDisposable
             throw;
         }
 
+        // 没读到合法的握手行：终止进程，把原因原样返回
         if (!line.TryGetValue(out var endpoint))
         {
             await handle.DisposeAsync().ConfigureAwait(false);
@@ -254,6 +272,10 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <remarks>
     /// 返回是否退出；取消与宽限到期一样返回假，由调用方继续终止进程
     /// </remarks>
+    /// <param name="grace">最长等多久</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已退出为真</returns>
     public async Task<bool> WaitForExitAsync(TimeSpan grace, TimeProvider clock, CancellationToken cancellationToken)
     {
         try
@@ -264,6 +286,7 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         }
         catch (TimeoutException)
         {
+            // 宽限到了还没退出
             return false;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -299,6 +322,7 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <remarks>
     /// 终止信号是关闭 stdin，Unix 上同时发 SIGTERM。返回进程是否在信号之后自行退出
     /// </remarks>
+    /// <returns>在信号之后自行退出为真；被强制终止为假</returns>
     public Task<bool> TerminateAsync() => ProcessTermination.TerminateAsync(_process, _exited.Task, CloseInput, _clock);
 
     /// <summary>
@@ -306,8 +330,10 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
+        // 先关 stdin 通知插件退出，再断开通道
         CloseInput();
         _channel?.Dispose();
+        // 这时还在运行：不再等它自行退出，直接终止进程树
         if (!HasExited)
         {
             await KillAsync().ConfigureAwait(false);
@@ -319,6 +345,10 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <summary>
     /// 读 stdout 第一行并解析为端点：超时、进程先退出或行不合法都是失败
     /// </summary>
+    /// <param name="timeout">最长等多久</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>插件公布的端点；失败时是超时、进程退出或握手行不合法的错误</returns>
     private async Task<Result<PluginEndpoint>> ReadHandshakeLineAsync(TimeSpan timeout, TimeProvider clock, CancellationToken cancellationToken)
     {
         // 超过上限即返回：握手行超长就不合法，不等行尾，也不把整行留在内存里
@@ -331,16 +361,20 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         }
         catch (TimeoutException)
         {
+            // 时限内既没写出握手行也没退出
             return new Error(PluginErrors.Timeout, PluginMessages.ProcessTimeout, MessageArguments.Of(("id", _pluginId), ("phase", "handshake")));
         }
 
+        // 先读到了输出：可能是一行，也可能是流已结束
         if (completed == read)
         {
+            // 没写一个字就关闭了 stdout：按崩溃处理
             if (await read.ConfigureAwait(false) is not var (line, truncated))
             {
                 return Error.Unexpected(PluginErrors.Crashed, PluginMessages.ProcessCrashed, details: MessageArguments.Of(("id", _pluginId), ("exitCode", HasExited ? _exited.Task.Result : -1)));
             }
 
+            // 行超过上限：一定不是合法的握手行
             if (truncated)
             {
                 return new Error(PluginErrors.InvalidHandshake, PluginMessages.HandshakeInvalid, MessageArguments.Of(("id", _pluginId), ("reason", $"handshake line longer than {MaxOutputLineChars} characters")));
@@ -367,6 +401,7 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         }
         catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
         {
+            // 拿不到退出码：以 -1 完成，等待退出的地方不会一直挂着
             _exited.TrySetResult(-1);
         }
     }
@@ -377,17 +412,21 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <remarks>
     /// 以 <c>{</c> 开头且能解析的行按结构化日志（<c>level</c>、<c>message</c>）处理，其余按 Information。超过 <see cref="MaxOutputLineChars"/> 的行只记前面的部分，另记一条告警
     /// </remarks>
+    /// <param name="reader">按行读取 stdout 或 stderr</param>
     private async Task PumpAsync(PluginOutputReader reader)
     {
         try
         {
+            // 一直读到流结束
             while (await reader.ReadLineAsync(stopAtLimit: false, CancellationToken.None).ConfigureAwait(false) is var (line, truncated))
             {
+                // 被截断的行照常记，另外提醒一次
                 if (truncated)
                 {
                     LogLineTruncated(_logger, _pluginId, MaxOutputLineChars);
                 }
 
+                // 空行不记日志
                 if (line.Length == 0)
                 {
                     continue;
@@ -406,8 +445,11 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <summary>
     /// 解析一行输出的级别与消息
     /// </summary>
+    /// <param name="line">一行输出，不为空</param>
+    /// <returns>日志级别与消息</returns>
     private static (LogLevel Level, string Message) Parse(string line)
     {
+        // 不像 JSON：整行当作普通文本
         if (line[0] != '{')
         {
             return (LogLevel.Information, line);
@@ -416,11 +458,13 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         try
         {
             using var document = JsonDocument.Parse(line);
+            // 不是对象：整行当作普通文本
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return (LogLevel.Information, line);
             }
 
+            // 没写级别或级别不认识时按 Information，没写消息时用整行
             var level = document.RootElement.TryGetProperty("level", out var levelElement) && levelElement.ValueKind == JsonValueKind.String
                 ? levelElement.GetString() switch
                 {
@@ -439,6 +483,7 @@ internal sealed partial class PluginProcess : IAsyncDisposable
         }
         catch (JsonException)
         {
+            // 看着像 JSON 却解析不了：整行当作普通文本
             return (LogLevel.Information, line);
         }
     }
@@ -446,12 +491,19 @@ internal sealed partial class PluginProcess : IAsyncDisposable
     /// <summary>
     /// 记录插件输出的一行
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="level">日志级别</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="line">输出的内容</param>
     [LoggerMessage(Message = "[plugins.{PluginId}] {Line}")]
     private static partial void LogOutput(ILogger logger, LogLevel level, string pluginId, string line);
 
     /// <summary>
     /// 插件写了超长的一行
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="maxChars">一行最多保留的字符数</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Plugin '{PluginId}' wrote an output line longer than {MaxChars} characters; the rest of the line was dropped.")]
     private static partial void LogLineTruncated(ILogger logger, string pluginId, int maxChars);
 }

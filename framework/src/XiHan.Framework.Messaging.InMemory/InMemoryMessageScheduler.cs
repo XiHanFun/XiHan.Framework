@@ -157,6 +157,7 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
     {
         ArgumentNullException.ThrowIfNull(messages);
         TopicName.Validate(topic);
+        // 空集合：不碰排期
         if (messages.Count == 0)
         {
             return ValueTask.FromResult<IReadOnlyList<Result>>([]);
@@ -168,6 +169,7 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
         }
 
         var results = new Result[messages.Count];
+        // 判定容量、排入与重新定时在同一把锁内：整批要么全排进去，要么一条不排
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -196,8 +198,10 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
     /// </remarks>
     public void Dispose()
     {
+        // 锁内标记释放并清空排期：正在发出的那一轮看到标记就停
         lock (_gate)
         {
+            // 已经释放过：重复释放什么都不做
             if (_disposed)
             {
                 return;
@@ -218,11 +222,13 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
     /// </remarks>
     private void Arm()
     {
+        // 已释放不再定时；正在发出时不定时，由那一轮结束时统一定时
         if (_disposed || _draining)
         {
             return;
         }
 
+        // 排期空了：停掉计时器，等下一次排入再定时
         if (!_queue.TryPeek(out _, out var head))
         {
             _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -265,12 +271,14 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
     {
         try
         {
+            // 一批一批地取，直到没有到期的消息
             while (true)
             {
                 List<(Entry Entry, long Sequence)> due = [];
                 DateTimeOffset now;
                 lock (_gate)
                 {
+                    // 已经释放：排期已清空，不再发出
                     if (_disposed)
                     {
                         return;
@@ -286,12 +294,14 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
                     _inFlight += due.Count;
                 }
 
+                // 此刻没有到期的：结束这一轮
                 if (due.Count == 0)
                 {
                     return;
                 }
 
                 await PublishAsync(due, now).ConfigureAwait(false);
+                // 没有取满一批：到期的已经取完
                 if (due.Count < PublishBatchSize)
                 {
                     return;
@@ -300,6 +310,7 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
         }
         finally
         {
+            // 不论怎么结束都放开「正在发出」的标记并按新的堆顶定时，否则计时器不会再响
             lock (_gate)
             {
                 _draining = false;
@@ -314,8 +325,11 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
     /// <remarks>
     /// 主题按首次出现的顺序，组内保持取出的顺序。代理返回失败的、抛出的那一组放回排期，<see cref="RetryDelay"/> 后再试，不计投递尝试
     /// </remarks>
+    /// <param name="due">已从排期取出的到期消息与各自的排入序号</param>
+    /// <param name="now">当前时刻</param>
     private async Task PublishAsync(List<(Entry Entry, long Sequence)> due, DateTimeOffset now)
     {
+        // 同一主题的一次批量发布，各组的成败互不影响
         foreach (var group in due.GroupBy(static item => item.Entry.Topic, StringComparer.Ordinal))
         {
             var items = group.ToList();
@@ -326,6 +340,7 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
                 var results = await _broker.PublishManyAsync(group.Key, [.. items.Select(static item => item.Entry.Envelope)], CancellationToken.None).ConfigureAwait(false);
                 for (var index = 0; index < items.Count; index++)
                 {
+                    // 被代理拒绝的（如队列已满）留着重排，并记下第一个错误码供日志
                     if (results[index].IsFailure)
                     {
                         failed.Add(items[index]);
@@ -340,14 +355,17 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
                 LogPublishThrew(_logger, exception, items.Count, group.Key);
             }
 
+            // 有被拒绝的才记；整组抛出的上面已经记过
             if (failed.Count > 0 && code is not null)
             {
                 LogPublishFailed(_logger, failed.Count, group.Key, code, RetryDelay);
             }
 
+            // 这一组不再算在途；失败的放回排期，重新占住容量
             lock (_gate)
             {
                 _inFlight -= items.Count;
+                // 期间已经释放：失败的也不再放回
                 if (_disposed)
                 {
                     continue;
@@ -365,22 +383,35 @@ public sealed partial class InMemoryMessageScheduler : IDelayedMessageBroker, ID
     /// <summary>
     /// 构造排期已满的错误
     /// </summary>
+    /// <param name="topic">主题</param>
+    /// <returns>不可用错误，带主题与容量</returns>
     private Error ScheduleFull(string topic) => Error.Unavailable(MessagingErrors.ScheduleFull, MessagingMessages.ScheduleFull, MessageArguments.Of(("topic", topic), ("capacity", _options.MaxScheduledMessages)));
 
     /// <summary>
     /// 记录到期的消息交给代理时被拒
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="count">被拒的条数</param>
+    /// <param name="topic">主题</param>
+    /// <param name="errorCode">错误码</param>
+    /// <param name="delay">多久之后再试</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The in-memory broker rejected {Count} due delayed message(s) for topic '{Topic}' with {ErrorCode}; they stay scheduled and are retried in {Delay}.")]
     private static partial void LogPublishFailed(ILogger logger, int count, string topic, string errorCode, TimeSpan delay);
 
     /// <summary>
     /// 记录到期的消息交给代理时抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="count">这一组的条数</param>
+    /// <param name="topic">主题</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Handing {Count} due delayed message(s) for topic '{Topic}' to the in-memory broker threw; they stay scheduled and are retried.")]
     private static partial void LogPublishThrew(ILogger logger, Exception exception, int count, string topic);
 
     /// <summary>
     /// 排期里的一条：主题与信封
     /// </summary>
+    /// <param name="Topic">到期之后发布到的主题</param>
+    /// <param name="Envelope">要投递的信封</param>
     private sealed record Entry(string Topic, MessageEnvelope Envelope);
 }

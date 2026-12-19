@@ -18,6 +18,10 @@ public readonly record struct SnowflakeId
     /// <summary>
     /// 由分解出的各分量创建
     /// </summary>
+    /// <param name="value">标识</param>
+    /// <param name="timestamp">生成时刻（UTC）</param>
+    /// <param name="workerId">机器位</param>
+    /// <param name="sequence">同一毫秒内的序列</param>
     private SnowflakeId(long value, DateTimeOffset timestamp, int workerId, int sequence)
     {
         Value = value;
@@ -95,6 +99,7 @@ public readonly record struct SnowflakeId
     /// <param name="timestamp">自 epoch 起的毫秒数</param>
     /// <param name="workerId">机器位</param>
     /// <param name="sequence">序列</param>
+    /// <returns>拼好的标识，非负</returns>
     public static long Compose(long timestamp, int workerId, int sequence)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(timestamp);
@@ -103,6 +108,7 @@ public readonly record struct SnowflakeId
         ArgumentOutOfRangeException.ThrowIfGreaterThan(workerId, MaxWorkerId);
         ArgumentOutOfRangeException.ThrowIfNegative(sequence);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(sequence, MaxSequence);
+        // 三段按位拼接：高位是毫秒数，中间是机器位，低位是序列
         return (timestamp << TimestampShift) | ((long)workerId << WorkerIdShift) | (long)sequence;
     }
 
@@ -114,9 +120,11 @@ public readonly record struct SnowflakeId
     /// </remarks>
     /// <param name="value">标识</param>
     /// <param name="epoch">生成它的生成器所用的 epoch</param>
+    /// <returns>分解出的时间戳、机器位与序列</returns>
     public static SnowflakeId Parse(long value, DateTimeOffset epoch)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(value);
+        // 右移去掉低位得到时间戳；机器位与序列用各自的最大值作掩码截出
         var timestamp = value >> TimestampShift;
         var workerId = (int)((value >> WorkerIdShift) & MaxWorkerId);
         var sequence = (int)(value & MaxSequence);

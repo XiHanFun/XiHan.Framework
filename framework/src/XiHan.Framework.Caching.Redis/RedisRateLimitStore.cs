@@ -69,6 +69,8 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="connection">由能力包管理生命周期的 Redis 连接，本存储不关闭它</param>
+    /// <param name="options">Redis 选项，从中取键前缀</param>
     public RedisRateLimitStore(IConnectionMultiplexer connection, RedisCachingOptions options)
         : this(connection, options, null)
     {
@@ -77,6 +79,9 @@ public sealed class RedisRateLimitStore : IRateLimitStore
     /// <summary>
     /// 创建，可以用给定的时钟代替服务端时间
     /// </summary>
+    /// <param name="connection">由能力包管理生命周期的 Redis 连接，本存储不关闭它</param>
+    /// <param name="options">Redis 选项，从中取键前缀</param>
+    /// <param name="clock">时钟</param>
     internal RedisRateLimitStore(IConnectionMultiplexer connection, RedisCachingOptions options, TimeProvider? clock)
     {
         _connection = connection ?? throw new ArgumentNullException(nameof(connection));
@@ -90,6 +95,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         ArgumentNullException.ThrowIfNull(limit);
         limit.ValidatePermits(permits);
         cancellationToken.ThrowIfCancellationRequested();
+        // 没给时钟时由脚本取服务端时间，各实例用同一个钟；给了时钟就把当前的微秒数作为第四个参数
         RedisValue[] arguments = _clock is null
             ? [limit.IntervalMicroseconds, limit.Burst, permits]
             : [limit.IntervalMicroseconds, limit.Burst, permits, (_clock.GetUtcNow().UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMicrosecond];
@@ -100,9 +106,11 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连接断开、命令出错或超时：按存储不可用抛出，由调用方决定放行还是拒绝
             throw new FrameworkException(CachingErrors.StoreUnavailable, $"The Redis operation failed: {exception.Message}", exception);
         }
 
+        // 脚本应当返回四个整数，回的是别的就没法判定：按存储不可用抛出
         if ((long[]?)result is not [var allowed, var remaining, var retryAfter, var resetAfter])
         {
             throw new FrameworkException(CachingErrors.StoreUnavailable, "The Redis rate limit script returned an unexpected reply.");

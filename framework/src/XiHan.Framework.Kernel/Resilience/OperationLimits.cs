@@ -16,6 +16,9 @@ internal sealed class OperationLimits : IDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="rate">固定窗口限流器；不限流为 <see langword="null"/></param>
+    /// <param name="concurrency">并发限流器；不限并发为 <see langword="null"/></param>
+    /// <param name="breaker">熔断器；不熔断为 <see langword="null"/></param>
     private OperationLimits(RateLimiter? rate, RateLimiter? concurrency, CircuitBreaker? breaker)
     {
         Rate = rate;
@@ -58,10 +61,14 @@ internal sealed class OperationLimits : IDisposable
     /// <remarks>
     /// 限流用 <see cref="FixedWindowRateLimiter"/>（自动补充、先到先得），并发用 <see cref="ConcurrencyLimiter"/>
     /// </remarks>
+    /// <param name="policy">生效的策略</param>
+    /// <param name="clock">时钟</param>
+    /// <returns>该操作的限制实例；策略没有任何限制时各项都为空</returns>
     public static OperationLimits Create(ResiliencePolicy policy, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(clock);
+        // 三种限制各自独立：策略里没写上限或阈值的就不创建
         var rate = policy.PermitLimit is { } permits
             ? new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
             {

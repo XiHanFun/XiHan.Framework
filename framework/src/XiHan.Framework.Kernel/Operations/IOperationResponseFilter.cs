@@ -20,5 +20,9 @@ public interface IOperationResponseFilter
     /// <remarks>
     /// 返回值必须是 <see cref="OperationDescriptor.ResponseType"/> 的实例（可以是新实例），否则调用器抛出 <see cref="InvalidOperationException"/>；不需要改动的原样返回 <paramref name="response"/>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="operation">被调用的操作</param>
+    /// <param name="response">操作返回的响应，或前一个过滤器返回的响应</param>
+    /// <returns>过滤后的响应，不能为 <see langword="null"/></returns>
     ValueTask<object> FilterAsync(InvocationContext context, OperationDescriptor operation, object response);
 }

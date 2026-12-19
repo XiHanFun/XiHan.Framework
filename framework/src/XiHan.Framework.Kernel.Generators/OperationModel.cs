@@ -14,6 +14,17 @@ internal sealed class OperationModel
     /// <summary>
     /// 创建模型
     /// </summary>
+    /// <param name="operationType">操作实现类型</param>
+    /// <param name="id">操作 ID</param>
+    /// <param name="stability">稳定性的整数值</param>
+    /// <param name="expose">暴露协议的整数值，按位组合</param>
+    /// <param name="policy">策略名；没有声明时为 <see langword="null"/></param>
+    /// <param name="permission">权限码；没有声明时为 <see langword="null"/></param>
+    /// <param name="readOnly">是否声明为只读</param>
+    /// <param name="stepUpMaxAge">二次验证的有效期（秒），0 表示没有要求</param>
+    /// <param name="httpRoute">声明的 HTTP 路由；为 <see langword="null"/> 表示按操作 ID 推导</param>
+    /// <param name="requestType">请求类型</param>
+    /// <param name="responseType">响应类型</param>
     public OperationModel(INamedTypeSymbol operationType, string id, int stability, int expose, string? policy, string? permission, bool readOnly, int stepUpMaxAge, string? httpRoute, ITypeSymbol requestType, ITypeSymbol responseType)
     {
         OperationType = operationType;

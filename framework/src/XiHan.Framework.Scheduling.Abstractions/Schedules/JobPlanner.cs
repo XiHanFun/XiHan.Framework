@@ -22,23 +22,32 @@ internal static class JobPlanner
     /// <remarks>
     /// 已运行 <paramref name="fireCount"/> 次且计划限次用尽时无值
     /// </remarks>
+    /// <param name="schedule">计划</param>
+    /// <param name="after">从这个时刻之后开始找</param>
+    /// <param name="calendar">排除日历；为 <see langword="null"/> 时不排除</param>
+    /// <param name="fireCount">已运行次数</param>
+    /// <returns>下一次运行时刻；没有为无值</returns>
     public static Maybe<DateTimeOffset> NextFire(JobSchedule schedule, DateTimeOffset after, IJobCalendar? calendar, long fireCount = 0)
     {
         ArgumentNullException.ThrowIfNull(schedule);
+        // 限次计划已经运行够了：不再有下一次
         if (schedule.RepeatCount is { } repeat && fireCount >= repeat)
         {
             return default;
         }
 
         var cursor = after;
+        // 逐个候选往后找，直到有一个没被日历排除
         for (var attempt = 0; attempt < MaxCalendarSkips; attempt++)
         {
             var next = schedule.NextRun(cursor);
+            // 计划本身没有更晚的时刻了
             if (!next.TryGetValue(out var candidate))
             {
                 return default;
             }
 
+            // 没有日历，或日历不排除它：就是下一次
             if (calendar is null || !calendar.IsExcluded(candidate))
             {
                 return candidate;
@@ -53,6 +62,7 @@ internal static class JobPlanner
             cursor = candidate;
         }
 
+        // 连续排除太多次仍没找到：当作没有下一次
         return default;
     }
 }

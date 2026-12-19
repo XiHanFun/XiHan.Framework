@@ -64,8 +64,10 @@ public sealed record JobStatus
         get
         {
             DateTimeOffset? next = null;
+            // 在各触发器里取最早的一个时刻
             foreach (var trigger in Triggers)
             {
+                // 等待、已抢占与被阻塞的触发器还会运行，有下一次时刻才参与比较；暂停、完成与出错的不算
                 if (trigger.State is TriggerState.Waiting or TriggerState.Acquired or TriggerState.Blocked && trigger.NextFireAt is { } fire && (next is null || fire < next))
                 {
                     next = fire;

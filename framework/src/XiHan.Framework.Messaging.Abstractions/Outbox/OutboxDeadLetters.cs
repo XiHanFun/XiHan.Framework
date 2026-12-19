@@ -53,6 +53,9 @@ public sealed partial class OutboxDeadLetters
     /// <remarks>
     /// 发件箱特性把同一个 <see cref="OutboxDatabases"/> 交给投递循环、健康探针与死信重投，三处共用一份分片清单
     /// </remarks>
+    /// <param name="databases">发件箱行所在的库：默认库与租户分片库</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
     internal OutboxDeadLetters(OutboxDatabases databases, TimeProvider timeProvider, ILoggerFactory loggerFactory)
     {
         _databases = databases ?? throw new ArgumentNullException(nameof(databases));
@@ -81,6 +84,7 @@ public sealed partial class OutboxDeadLetters
     public async ValueTask<IReadOnlyList<Result>> RedriveManyAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ids);
+        // 空集合：不读写任何库
         if (ids.Count == 0)
         {
             return [];
@@ -91,6 +95,7 @@ public sealed partial class OutboxDeadLetters
         var remaining = new List<Guid>();
         for (var index = 0; index < ids.Count; index++)
         {
+            // 这个标识第一次出现：建位置表，并列入要找的标识
             if (!positions.TryGetValue(ids[index], out var at))
             {
                 positions[ids[index]] = at = [];
@@ -122,6 +127,7 @@ public sealed partial class OutboxDeadLetters
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // 调用方取消：立即抛出，已经提交的库保持已重投
                 throw;
             }
             catch (Exception exception)
@@ -142,15 +148,18 @@ public sealed partial class OutboxDeadLetters
                     results[at[occurrence]] = repeated;
                 }
 
+                // 只数真正重投了的，日志用
                 if (outcome.IsSuccess)
                 {
                     redriven++;
                 }
 
+                // 这个标识有了着落，后面的库不再找它
                 remaining.Remove(id);
             }
         }
 
+        // 有的库读写失败：看还有没有标识没着落，决定抛出还是只记警告
         if (failures is not null)
         {
             if (remaining.Count > 0)
@@ -164,12 +173,14 @@ public sealed partial class OutboxDeadLetters
                 throw new AggregateException("Redriving outbox dead letters failed on more than one database.", failures);
             }
 
+            // 全部标识都有着落：失败的库不影响结果，只记警告
             foreach (var failure in failures)
             {
                 LogDatabaseSkipped(_logger, failure);
             }
         }
 
+        // 每个库都看过仍没找到：标识对应的行不存在，该标识的每个位置都填同一错误
         foreach (var id in remaining)
         {
             var missing = Error.NotFound(MessagingErrors.OutboxMessageNotFound, MessagingMessages.OutboxMessageNotFound, MessageArguments.Of(("id", id.ToString())));
@@ -189,6 +200,10 @@ public sealed partial class OutboxDeadLetters
     /// <remarks>
     /// 只返回在这个库里找到的行各自的结果；没找到的留给后面的库
     /// </remarks>
+    /// <param name="outbox">这个库的发件箱仓储</param>
+    /// <param name="ids">还没有着落的标识</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>在这个库里找到的行的标识与各自的结果</returns>
     private async ValueTask<Result<IReadOnlyList<(Guid Id, Result Outcome)>>> RedriveAsync(IRepository<OutboxMessage, Guid> outbox, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
     {
         var rows = await outbox.FindManyAsync(ids, cancellationToken).ConfigureAwait(false);
@@ -211,6 +226,7 @@ public sealed partial class OutboxDeadLetters
             updates.Add(row);
         }
 
+        // 一次批量写回，仓储逐项返回的结果就是各行的结果
         if (updates.Count > 0)
         {
             var written = await outbox.UpdateRangeAsync(updates, cancellationToken).ConfigureAwait(false);
@@ -226,12 +242,17 @@ public sealed partial class OutboxDeadLetters
     /// <summary>
     /// 行不在死信里的错误
     /// </summary>
+    /// <param name="id">行的标识</param>
+    /// <returns>冲突错误，带行的标识</returns>
     private static Error NotDeadLettered(Guid id)
         => Error.Conflict(MessagingErrors.OutboxNotDeadLettered, MessagingMessages.OutboxNotDeadLettered, MessageArguments.Of(("id", id.ToString())));
 
     /// <summary>
     /// 记录一次重投的结果
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="count">重新置为待投递的行数</param>
+    /// <param name="requested">请求的标识数，含重复的</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Put {Count} dead-lettered outbox message(s) back for dispatch out of {Requested} requested.")]
     private static partial void LogRedriven(ILogger logger, int count, int requested);
 
@@ -241,6 +262,8 @@ public sealed partial class OutboxDeadLetters
     /// <remarks>
     /// 要重投的行都在别的库里找到了，这个库的失败不影响结果
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Redriving outbox dead letters could not use one database; every requested message was found in another one.")]
     private static partial void LogDatabaseSkipped(ILogger logger, Exception exception);
 }

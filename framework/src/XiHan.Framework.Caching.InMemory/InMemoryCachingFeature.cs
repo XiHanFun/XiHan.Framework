@@ -75,6 +75,7 @@ public sealed class InMemoryCachingFeature : IFeature
         // 健康项看两张表的用量，与哪些能力被选中无关
         context.Services.AddSingleton<IHealthContributor, InMemoryCacheHealthContributor>();
 
+        // 被选中提供进程内缓存时才绑定 ICache；被两级缓存等 Provider 顶替时不占
         if (context.Node.IsSelectedFor(CachingCapabilities.Local))
         {
             context.Services.TryAddSingleton<ICache>(static sp => sp.GetRequiredService<InMemoryObjectCache>());

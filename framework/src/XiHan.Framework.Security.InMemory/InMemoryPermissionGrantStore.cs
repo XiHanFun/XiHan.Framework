@@ -43,10 +43,12 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
     /// <remarks>
     /// 超出容量抛出 <see cref="FrameworkException"/>
     /// </remarks>
+    /// <param name="options">内存安全选项：容量与预先装载的授予</param>
     public InMemoryPermissionGrantStore(InMemorySecurityOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         Capacity = options.MaxGrants;
+        // 加锁装载；有一条放不下就让创建失败
         lock (_gate)
         {
             foreach (var grant in options.Grants)
@@ -111,6 +113,7 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
                 var result = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var scope in scopes)
                 {
+                    // 这个范围里没有授予就跳过
                     if (_grants.TryGetValue((subject.Kind, subject.Id, scope), out var granted))
                     {
                         result.UnionWith(granted);
@@ -171,6 +174,7 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
     public ValueTask<Result<PermissionGrantPage>> ListAsync(PermissionGrantQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
+        // 用到了不认识的条件，或分页越界
         if (query.Validate(PermissionGrantQuery.Revision) is { IsFailure: true } invalid)
         {
             return ValueTask.FromResult(Result.Failure<PermissionGrantPage>(invalid.Error!));
@@ -184,11 +188,13 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
             matched = [];
             foreach (var (key, permissions) in _grants)
             {
+                // 不是要查的主体
                 if (query.Subject is { } subject && (!string.Equals(subject.Kind, key.Kind, StringComparison.Ordinal) || !string.Equals(subject.Id, key.Id, StringComparison.Ordinal)))
                 {
                     continue;
                 }
 
+                // 不是要查的范围
                 if (!query.Tenant.Matches(key.Tenant))
                 {
                     continue;
@@ -219,6 +225,8 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
     /// <remarks>
     /// 已存在返回成功且不计数，超出容量返回 <see cref="SecurityErrors.CapacityExceeded"/>，被拒绝的授予不留下任何条目
     /// </remarks>
+    /// <param name="grant">要授予的权限</param>
+    /// <returns>已授予为成功；容量用尽时为对应的错误</returns>
     private Result GrantLocked(PermissionGrant grant)
     {
         var key = (grant.Subject.Kind, grant.Subject.Id, grant.TenantId);
@@ -236,6 +244,7 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
             return Error.Unavailable(SecurityErrors.CapacityExceeded, SecurityMessages.GrantStoreCapacityExceeded, MessageArguments.Of(("capacity", Capacity)));
         }
 
+        // 这个主体在这个范围里的第一条授予：建一个新集合
         if (!exists)
         {
             set = new HashSet<string>(StringComparer.Ordinal);
@@ -253,9 +262,12 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
     /// <remarks>
     /// 存在返回 <see langword="true"/>；主体在该租户下的最后一条授予被撤销时连同它的键一起移除
     /// </remarks>
+    /// <param name="grant">要撤销的授予</param>
+    /// <returns>撤销了为真；不存在为假</returns>
     private bool RevokeLocked(PermissionGrant grant)
     {
         var key = (grant.Subject.Kind, grant.Subject.Id, grant.TenantId);
+        // 没有这个主体，或没有这条授予
         if (!_grants.TryGetValue(key, out var set) || !set.Remove(grant.Permission))
         {
             return false;
@@ -274,6 +286,7 @@ public sealed class InMemoryPermissionGrantStore : IPermissionGrantStore, IPermi
     /// <summary>
     /// 批量写入前逐项核对：空项与空白租户是编程错误，在改动任何条目之前抛出
     /// </summary>
+    /// <param name="grants">要写入的授予</param>
     private static void Validate(IReadOnlyList<PermissionGrant> grants)
     {
         foreach (var grant in grants)

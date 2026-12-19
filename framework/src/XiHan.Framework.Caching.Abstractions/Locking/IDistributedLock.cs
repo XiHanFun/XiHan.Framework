@@ -21,5 +21,9 @@ public interface IDistributedLock
     /// <remarks>
     /// 被占用时无值
     /// </remarks>
+    /// <param name="resource">被锁的资源</param>
+    /// <param name="timeToLive">锁的存活时间，必须为正；到期没有续约即自动释放</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>锁的句柄，用完必须释放；被占用时无值</returns>
     ValueTask<Maybe<LockHandle>> TryAcquireAsync(CacheKey resource, TimeSpan timeToLive, CancellationToken cancellationToken);
 }

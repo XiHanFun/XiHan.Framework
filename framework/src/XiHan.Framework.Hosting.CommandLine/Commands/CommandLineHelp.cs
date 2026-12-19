@@ -14,6 +14,8 @@ public static class CommandLineHelp
     /// <summary>
     /// 写帮助
     /// </summary>
+    /// <param name="writer">帮助写到的写入器</param>
+    /// <param name="commands">已登记的全部命令</param>
     public static async Task WriteAsync(TextWriter writer, IEnumerable<ICommand> commands)
     {
         ArgumentNullException.ThrowIfNull(writer);
@@ -32,6 +34,7 @@ public static class CommandLineHelp
     /// <summary>
     /// 用法行里的程序名：可执行文件名，取不到时用进程友好名
     /// </summary>
+    /// <returns>程序名，不含扩展名</returns>
     private static string ProgramName()
     {
         var path = Environment.ProcessPath;

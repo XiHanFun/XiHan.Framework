@@ -44,6 +44,11 @@ public sealed partial class DatabaseLeaderElection : ILeaderElection
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="app">应用，读写租约行经它的调用管道</param>
+    /// <param name="options">调度选项，取其中的节点 ID 作为持有者标识</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public DatabaseLeaderElection(IServiceProvider services, App app, SchedulerOptions options, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -67,6 +72,7 @@ public sealed partial class DatabaseLeaderElection : ILeaderElection
             throw new ArgumentOutOfRangeException(nameof(timeToLive), timeToLive, "The time to live must be positive.");
         }
 
+        // 每次获取用新令牌：续约与释放凭令牌认领，同一节点的旧租约动不了新租约
         var token = Guid.NewGuid().ToString("N");
         var attempt = await _rows.TryAcquireAsync(resource.Value, _holder, token, timeToLive, cancellationToken).ConfigureAwait(false);
         if (!attempt.TryGetValue(out var expiresAt))
@@ -75,6 +81,7 @@ public sealed partial class DatabaseLeaderElection : ILeaderElection
             return string.Equals(attempt.Error!.Code, KernelErrors.Unexpected, StringComparison.Ordinal) ? Held(resource) : Unavailable(resource, attempt.Error);
         }
 
+        // 租约还在别人手里，或刚被别人抢先：这次没有拿到
         if (!expiresAt.TryGetValue(out var expires))
         {
             return Held(resource);
@@ -87,18 +94,26 @@ public sealed partial class DatabaseLeaderElection : ILeaderElection
     /// <summary>
     /// 租约被占用
     /// </summary>
+    /// <param name="resource">资源名</param>
+    /// <returns>租约被占用的冲突错误</returns>
     internal static Error Held(JobName resource)
         => Error.Conflict(SchedulingErrors.LeaseHeld, SchedulingMessages.LeaseHeld, MessageArguments.Of(("resource", resource.Value)));
 
     /// <summary>
     /// 领导选举的存储不可达：以原错误码为原因、原错误为内部错误
     /// </summary>
+    /// <param name="resource">资源名</param>
+    /// <param name="cause">原错误</param>
+    /// <returns>领导选举不可用的错误</returns>
     internal static Error Unavailable(JobName resource, Error cause)
         => new(SchedulingErrors.LeaseUnavailable, SchedulingMessages.LeaseUnavailable, MessageArguments.Of(("resource", resource.Value), ("reason", cause.Code)), cause);
 
     /// <summary>
     /// 取得租约
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">资源名</param>
+    /// <param name="holder">持有者标识</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Acquired the leader lease row for '{Resource}' as '{Holder}'.")]
     private static partial void LogAcquired(ILogger logger, string resource, string holder);
 }

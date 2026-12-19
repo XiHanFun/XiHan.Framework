@@ -43,6 +43,10 @@ internal sealed partial class SnowflakeUnavailableMiddleware(ILoggerFactory logg
     /// <summary>
     /// 调用因雪花标识不可用而失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="code">不可用的错误码</param>
+    /// <param name="traceId">调用的追踪标识</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Snowflake ID generation is unavailable ({Code}) in invocation '{TraceId}'; the invocation fails as unavailable and can be retried.")]
     private static partial void LogUnavailable(ILogger logger, Exception exception, string code, string traceId);
 }

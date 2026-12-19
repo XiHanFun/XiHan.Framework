@@ -131,6 +131,8 @@ public sealed record OutOfProcessPluginOptions
     /// <remarks>
     /// 未配置为空授予
     /// </remarks>
+    /// <param name="manifestId">插件的清单 ID</param>
+    /// <returns>宿主授予这个插件的权限</returns>
     public PluginPermissions GrantsFor(string manifestId)
     {
         ArgumentNullException.ThrowIfNull(manifestId);
@@ -143,6 +145,7 @@ public sealed record OutOfProcessPluginOptions
     /// <remarks>
     /// 没有配置时是临时目录下按用户分开的 <c>xihan-plugins-&lt;用户名&gt;</c>，Unix 上必须是私有目录（ADR-0207）
     /// </remarks>
+    /// <returns>工作目录根；这里只算出路径，不创建目录</returns>
     public string ResolveWorkDirectory()
         => WorkDirectory is { } configured ? Path.GetFullPath(configured) : PluginWorkDirectories.DefaultRoot("xihan-plugins");
 
@@ -152,6 +155,8 @@ public sealed record OutOfProcessPluginOptions
     /// <remarks>
     /// 各时长以秒为单位（<c>HandshakeTimeoutSeconds</c>、<c>StartTimeoutSeconds</c>、<c>StopGraceSeconds</c>、<c>HealthIntervalSeconds</c>、<c>RestartWindowSeconds</c>），是正数；<c>HealthFailures</c> 是正整数，<c>RestartLimit</c> 是非负整数。不合规的值以带配置键的 <see cref="ArgumentException"/> 拒绝
     /// </remarks>
+    /// <param name="configuration">宿主配置，不是配置节本身</param>
+    /// <returns>读出的选项；没写的键用缺省值</returns>
     public static OutOfProcessPluginOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -166,6 +171,7 @@ public sealed record OutOfProcessPluginOptions
             WorkDirectory = section["WorkDirectory"],
         };
 
+        // 以下各键写了才覆盖缺省值
         if (ConfigurationValues.ReadSeconds(section,"HandshakeTimeoutSeconds") is { } handshake)
         {
             options = options with { HandshakeTimeout = handshake };

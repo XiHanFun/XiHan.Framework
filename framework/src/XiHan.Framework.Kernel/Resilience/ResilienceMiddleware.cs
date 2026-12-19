@@ -47,6 +47,8 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">弹性选项</param>
+    /// <param name="clock">时钟</param>
     public ResilienceMiddleware(ResilienceOptions options, TimeProvider clock)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -58,13 +60,16 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(nextStep);
+        // 不是操作调用：没有操作 ID 可以对应限制，直接放行
         if (!context.FindOperation().TryGetValue(out var descriptor))
         {
             await nextStep(context).ConfigureAwait(false);
             return;
         }
 
+        // 每个操作首次调用时按策略建一份限制，之后一直共用
         var limits = _limits.GetOrAdd(descriptor.Id, id => OperationLimits.Create(_options.PolicyFor(id), _clock));
+        // 这个操作没有配置任何限制
         if (limits.IsEmpty)
         {
             await nextStep(context).ConfigureAwait(false);
@@ -73,6 +78,7 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
 
         // 判定顺序：先熔断（打开时连许可都不消耗），再限流，再并发；任一拒绝都不进后续阶段
         var breaker = limits.Breaker;
+        // 熔断器打开或试探名额已被占用：快速失败，不再去打不健康的下游
         if (breaker is not null && !breaker.TryEnter(out var retryAfter))
         {
             context.SetOutcome(Error.Unavailable(KernelErrors.CircuitOpen, KernelMessages.CircuitOpen, MessageArguments.Of(("id", descriptor.Id), ("retryAfter", Seconds(retryAfter)))));
@@ -84,6 +90,7 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
         {
             // 排队等待受调用的取消令牌约束：截止时间到了由 DeadlineMiddleware 按超时结束，不会无限等
             using var rateLease = limits.Rate is { } rate ? await rate.AcquireAsync(1, context.CancellationToken).ConfigureAwait(false) : null;
+            // 本窗口的额度与排队位置都用完了：优先取限流器给的等待时长，没有时用窗口长度
             if (rateLease is { IsAcquired: false })
             {
                 var wait = rateLease.TryGetMetadata(MetadataName.RetryAfter, out var hint) ? hint : _options.PolicyFor(descriptor.Id).Window;
@@ -92,12 +99,14 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
             }
 
             using var concurrencyLease = limits.Concurrency is { } concurrency ? await concurrency.AcquireAsync(1, context.CancellationToken).ConfigureAwait(false) : null;
+            // 同时执行的调用已达上限，排队位置也满了
             if (concurrencyLease is { IsAcquired: false })
             {
                 context.SetOutcome(Error.Unavailable(KernelErrors.ConcurrencyExceeded, KernelMessages.ConcurrencyExceeded, MessageArguments.Of(("id", descriptor.Id))));
                 return;
             }
 
+            // 全部许可都拿到了：从这里起由执行的结论决定熔断器的状态
             admitted = true;
             await ExecuteAsync(context, nextStep, breaker).ConfigureAwait(false);
         }
@@ -128,6 +137,9 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     /// <remarks>
     /// 异常与基础设施类失败结果算失败，下游的限流结果不计（ADR-0361），其余算成功
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="nextStep">下一步</param>
+    /// <param name="breaker">熔断器；不熔断为 <see langword="null"/></param>
     private static async ValueTask ExecuteAsync(InvocationContext context, PipelineStep nextStep, CircuitBreaker? breaker)
     {
         try
@@ -141,11 +153,13 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
             throw;
         }
 
+        // 没有熔断器：不需要看结果
         if (breaker is null)
         {
             return;
         }
 
+        // 没有抛出异常，再看管道写下的结果
         var error = context.FindOutcome().TryGetValue(out var outcome) ? outcome.Error : null;
         if (error is not null && string.Equals(error.Code, KernelErrors.RateLimited, StringComparison.Ordinal))
         {
@@ -154,10 +168,12 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
         }
         else if (error is not null && IsInfrastructureFailure(error))
         {
+            // 下游不可用、超时或意外错误：算一次失败
             breaker.RecordFailure();
         }
         else
         {
+            // 成功，或校验、拒绝这类与下游健康无关的失败：都说明下游能正常应答
             breaker.RecordSuccess();
         }
     }
@@ -165,11 +181,15 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     /// <summary>
     /// 错误是否属于熔断器关心的基础设施类失败（按错误码的 KIND 段）
     /// </summary>
+    /// <param name="error">调用结果里的错误</param>
+    /// <returns>说明下游不健康为真</returns>
     private static bool IsInfrastructureFailure(Error error)
         => Array.IndexOf(_failureKinds, ErrorCode.KindOf(error.Code)) >= 0;
 
     /// <summary>
     /// 时长按秒向上取整（至少 1 秒），作为 <c>retryAfter</c> 参数
     /// </summary>
+    /// <param name="duration">等待时长</param>
+    /// <returns>秒数，至少为 1</returns>
     private static int Seconds(TimeSpan duration) => Math.Max(1, (int)Math.Ceiling(duration.TotalSeconds));
 }

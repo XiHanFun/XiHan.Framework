@@ -22,6 +22,10 @@ public sealed class AIProviderHost : IAsyncDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="providerName">被测 Provider 的名字</param>
+    /// <param name="embeddingDimensions">被测 Provider 的嵌入维度，至少为 1</param>
+    /// <param name="host">夹具背后的宿主，随夹具一起释放</param>
     public AIProviderHost(IServiceProvider services, string providerName, int embeddingDimensions, IAsyncDisposable host)
     {
         Services = services ?? throw new ArgumentNullException(nameof(services));

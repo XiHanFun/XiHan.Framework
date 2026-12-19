@@ -118,8 +118,10 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
     {
         get
         {
+            // 读与建在同一把锁内：并发读到的是同一份，建的途中也不会插进新约定
             lock (_gate)
             {
+                // 还没建过、刚加过约定或登记表变过才重建，否则用上次的结果
                 if (_endpoints is null || _built is null || _built.HasChanged)
                 {
                     // 先取令牌再读登记表：读的过程中登记表又变了，令牌已经触发，下次读时再建
@@ -144,9 +146,11 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
     /// <param name="options">HTTP 选项</param>
     /// <param name="existing">已登记的操作</param>
     /// <param name="added">新增的操作</param>
+    /// <returns>冲突的错误，指明路由与两个操作；没有冲突时为 <see langword="null"/></returns>
     public static Error? RouteConflictOf(HttpProtocolOptions options, IReadOnlyList<OperationDescriptor> existing, IReadOnlyList<OperationDescriptor> added)
     {
         var routes = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 先收齐已登记的路由，再逐个放入新增的：放不进去即撞上了
         foreach (var descriptor in existing.Where(IsPublished))
         {
             routes.TryAdd(options.RouteFor(descriptor).MatchKey(), descriptor.Id);
@@ -156,6 +160,7 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
         {
             var route = options.RouteFor(descriptor);
             var key = route.MatchKey();
+            // 与已登记的或同一组里先放入的撞上：整组都不该登记
             if (!routes.TryAdd(key, descriptor.Id))
             {
                 return Error.Conflict(HttpErrors.DuplicateRoute, HttpMessages.RouteDuplicate, MessageArguments.Of(("route", route.ToString()), ("existing", routes[key]), ("id", descriptor.Id)));
@@ -171,6 +176,8 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
     /// <remarks>
     /// 内部稳定性的操作只供进程内调用，不对外发布
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>对外发布为真</returns>
     private static bool IsPublished(OperationDescriptor descriptor)
         => descriptor.Contract.IsExposedTo(Expose.Http) && descriptor.Contract.Stability != Stability.Internal;
 
@@ -180,9 +187,12 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
     /// <remarks>
     /// 已建出的端点作废，下次读时带上它重建
     /// </remarks>
+    /// <param name="convention">对端点构建器的改动</param>
+    /// <param name="isFinally">收尾约定为真，在全部元数据挂好之后执行</param>
     private void AddConvention(Action<EndpointBuilder> convention, bool isFinally)
     {
         ArgumentNullException.ThrowIfNull(convention);
+        // 加约定与建端点互斥，正在建的那一份不会只套上一半
         lock (_gate)
         {
             (isFinally ? _finallyConventions : _conventions).Add(convention);
@@ -196,11 +206,13 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
     /// <remarks>
     /// 只在 <see cref="_gate"/> 内调用。路由冲突已由登记时的整组核对挡住，这里遇到同一条路由是登记表之外的缺陷，照实抛出
     /// </remarks>
+    /// <returns>每个发布的操作一个端点</returns>
     private List<Endpoint> Build()
     {
         var endpoints = new List<Endpoint>();
         foreach (var descriptor in _registry.ExposedTo(Expose.Http))
         {
+            // 内部操作只供进程内调用，不对外发布
             if (descriptor.Contract.Stability == Stability.Internal)
             {
                 continue;
@@ -212,6 +224,7 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
                 DisplayName = $"HTTP: {route}",
                 ApplicationServices = _services,
             };
+            // 普通约定先执行，之后才挂操作自己的元数据
             foreach (var convention in _conventions)
             {
                 convention(builder);
@@ -224,6 +237,7 @@ internal sealed class OperationEndpointDataSource : EndpointDataSource
             builder.Metadata.Add(_writer);
             builder.Metadata.Add(new EndpointNameMetadata(descriptor.Id));
             builder.Metadata.Add(new RouteNameMetadata(descriptor.Id));
+            // 收尾约定最后执行，看得到操作自己的元数据
             foreach (var convention in _finallyConventions)
             {
                 convention(builder);

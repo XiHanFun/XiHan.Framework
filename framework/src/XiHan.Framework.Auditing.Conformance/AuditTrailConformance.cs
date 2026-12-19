@@ -30,6 +30,7 @@ public abstract class AuditTrailConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <returns>被测的接收器与查询</returns>
     protected abstract Task<AuditTrailFixture> CreateFixtureAsync();
 
     /// <summary>
@@ -114,6 +115,7 @@ public abstract class AuditTrailConformance
         var seen = new List<string?>();
         string? token = null;
         var pages = 0;
+        // 带着上一页的令牌一页页往下翻，直到没有令牌；页数上限防止令牌不前进时死循环
         do
         {
             var page = (await fixture.Trail.QueryAsync(new AuditQuery { TraceId = trace, PageSize = 2, ContinuationToken = token }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
@@ -178,6 +180,7 @@ public abstract class AuditTrailConformance
     [Fact]
     public async Task Query_TenantAndPrincipalFilters_DistinguishGlobalAndAnonymous()
     {
+        // 四条事件覆盖租户与主体「有 / 无」的四种组合，再用不同的过滤各查一遍
         var fixture = await CreateFixtureAsync().ConfigureAwait(false);
         var trace = Trace();
         await fixture.Sink.WriteAsync(Event(trace, 0, "orders.create", principal: "alice", tenant: "acme"), CancellationToken.None).ConfigureAwait(false);
@@ -199,11 +202,21 @@ public abstract class AuditTrailConformance
     /// <summary>
     /// 套件内唯一的 trace-id（32 位十六进制）
     /// </summary>
+    /// <returns>每次不同，用它把各用例的事件隔开</returns>
     private static string Trace() => Guid.NewGuid().ToString("N");
 
     /// <summary>
     /// 基准时刻起第 <paramref name="minute"/> 分钟的事件
     /// </summary>
+    /// <param name="trace">事件的 trace-id</param>
+    /// <param name="minute">距基准时刻的分钟数，决定事件的时间先后</param>
+    /// <param name="action">动作名</param>
+    /// <param name="principal">主体 ID；<see langword="null"/> 表示匿名调用</param>
+    /// <param name="tenant">租户 ID；<see langword="null"/> 表示没有租户</param>
+    /// <param name="resource">资源名；<see langword="null"/> 表示没有声明</param>
+    /// <param name="failure">失败的错误码；<see langword="null"/> 表示调用成功</param>
+    /// <param name="details">审计细节；<see langword="null"/> 表示没有</param>
+    /// <returns>按参数拼好的审计事件</returns>
     private static AuditEvent Event(string trace, int minute, string action, string? principal = null, string? tenant = null, string? resource = null, string? failure = null, IReadOnlyDictionary<string, JsonElement>? details = null)
         => new()
         {
@@ -220,6 +233,8 @@ public abstract class AuditTrailConformance
     /// <summary>
     /// 把 JSON 文本解析成脱离文档的值
     /// </summary>
+    /// <param name="raw">合法的 JSON 文本</param>
+    /// <returns>可以在解析文档释放之后继续使用的值</returns>
     private static JsonElement Json(string raw)
     {
         using var document = JsonDocument.Parse(raw);

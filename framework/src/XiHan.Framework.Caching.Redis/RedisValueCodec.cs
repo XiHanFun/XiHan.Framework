@@ -29,8 +29,12 @@ internal static class RedisValueCodec
     /// <remarks>
     /// 给载荷加上头部；<paramref name="sliding"/> 不为 <see langword="null"/> 时一并写入窗口
     /// </remarks>
+    /// <param name="payload">值的字节</param>
+    /// <param name="sliding">滑动窗口；<see langword="null"/> 表示不滑动</param>
+    /// <returns>加好头部的字节，直接写进 Redis</returns>
     public static byte[] Encode(ReadOnlyMemory<byte> payload, TimeSpan? sliding)
     {
+        // 不滑动：1 字节标记加载荷
         if (sliding is null)
         {
             var absolute = new byte[1 + payload.Length];
@@ -39,6 +43,7 @@ internal static class RedisValueCodec
             return absolute;
         }
 
+        // 滑动：1 字节标记、8 字节小端的窗口毫秒数，再加载荷
         var encoded = new byte[1 + sizeof(long) + payload.Length];
         encoded[0] = Sliding;
         BinaryPrimitives.WriteInt64LittleEndian(encoded.AsSpan(1), (long)sliding.Value.TotalMilliseconds);
@@ -52,9 +57,12 @@ internal static class RedisValueCodec
     /// <remarks>
     /// <paramref name="head"/> 至少是值的前 9 个字节（值更短时是整个值）；不是本 Provider 写入的格式抛出 <see cref="InvalidOperationException"/>
     /// </remarks>
+    /// <param name="head">值开头的字节</param>
+    /// <returns>头部占的字节数，以及滑动窗口；不滑动时窗口为 <see langword="null"/></returns>
     public static (int HeaderLength, TimeSpan? Sliding) Header(byte[] head)
     {
         ArgumentNullException.ThrowIfNull(head);
+        // 第一个字节是标记；滑动的还要有完整的 8 字节窗口，其他情况都不是本 Provider 写的
         return head.Length switch
         {
             > 0 when head[0] == Absolute => (1, null),
@@ -69,9 +77,12 @@ internal static class RedisValueCodec
     /// <remarks>
     /// 按头部拆出载荷与滑动窗口；不是本 Provider 写入的格式抛出 <see cref="InvalidOperationException"/>
     /// </remarks>
+    /// <param name="encoded">从 Redis 读出的完整的值</param>
+    /// <returns>去掉头部的载荷，以及滑动窗口；不滑动时窗口为 <see langword="null"/></returns>
     public static (ReadOnlyMemory<byte> Payload, TimeSpan? Sliding) Decode(byte[] encoded)
     {
         ArgumentNullException.ThrowIfNull(encoded);
+        // 本 Provider 写的值至少有 1 字节标记，空值不是它写的
         if (encoded.Length == 0)
         {
             throw new InvalidOperationException("The Redis cache value is empty and was not written in this provider's format.");

@@ -20,6 +20,9 @@ public interface IPermissionGrantAdministration
     /// <remarks>
     /// 已存在的授予返回成功且不重复写，同一批里重复的项同样成功。容量用尽返回 <see cref="SecurityErrors.CapacityExceeded"/>；租户专属授予的租户是空白属于编程错误，抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="grants">要授予的权限授予</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     ValueTask<IReadOnlyList<Result>> GrantAsync(IReadOnlyList<PermissionGrant> grants, CancellationToken cancellationToken);
 
     /// <summary>
@@ -28,6 +31,9 @@ public interface IPermissionGrantAdministration
     /// <remarks>
     /// 不存在返回 <see cref="SecurityErrors.GrantNotFound"/>，同一批里同一授予第二次同样不存在
     /// </remarks>
+    /// <param name="grants">要撤销的权限授予</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     ValueTask<IReadOnlyList<Result>> RevokeAsync(IReadOnlyList<PermissionGrant> grants, CancellationToken cancellationToken);
 
     /// <summary>
@@ -36,5 +42,8 @@ public interface IPermissionGrantAdministration
     /// <remarks>
     /// 按主体种类、主体 ID、权限码、租户（全局在前）的序数顺序；先经 <see cref="PermissionGrantQuery.Validate"/> 核对分页，越界返回 <see cref="SecurityErrors.GrantQueryInvalid"/>、不访问后端
     /// </remarks>
+    /// <param name="query">主体、租户过滤与分页</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>一页授予与总数；查询不合法或存储不可达时为对应的错误</returns>
     ValueTask<Result<PermissionGrantPage>> ListAsync(PermissionGrantQuery query, CancellationToken cancellationToken);
 }

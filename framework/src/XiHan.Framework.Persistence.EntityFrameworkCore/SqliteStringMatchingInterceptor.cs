@@ -44,6 +44,9 @@ internal sealed class SqliteStringMatchingInterceptor : IQueryExpressionIntercep
     /// <remarks>
     /// 不是 SQLite 时原样返回同一个实例。拦截器与测试共用
     /// </remarks>
+    /// <param name="query">查询表达式</param>
+    /// <param name="providerName">数据库 Provider 名</param>
+    /// <returns>改写后的表达式；不是 SQLite 时为原来的实例</returns>
     internal static Expression Rewrite(Expression query, string? providerName)
         => string.Equals(providerName, ModelBuilderExtensions.SqliteProvider, StringComparison.Ordinal) ? new Rewriter().Visit(query) : query;
 
@@ -55,6 +58,7 @@ internal sealed class SqliteStringMatchingInterceptor : IQueryExpressionIntercep
         /// <inheritdoc />
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            // 不是字符串实例上的单参数匹配方法：不改写，只继续往里找
             if (node.Object is null || node.Method.DeclaringType != typeof(string) || node.Arguments.Count != 1 || Marker(node.Method.Name) is not { } marker)
             {
                 return base.VisitMethodCall(node);
@@ -68,9 +72,11 @@ internal sealed class SqliteStringMatchingInterceptor : IQueryExpressionIntercep
             }
             else if (part.Type != typeof(string))
             {
+                // 实参既不是字符串也不是字符：不认识的重载，不改写
                 return base.VisitMethodCall(node);
             }
 
+            // 换成标记方法，被匹配的字符串与实参里的嵌套调用也一并改写
             return Expression.Call(marker, Visit(node.Object), part);
         }
 
@@ -80,6 +86,8 @@ internal sealed class SqliteStringMatchingInterceptor : IQueryExpressionIntercep
         /// <remarks>
         /// 不是这三个方法时为 <see langword="null"/>
         /// </remarks>
+        /// <param name="name">方法名</param>
+        /// <returns>标记方法；不在三个方法之内时为 <see langword="null"/></returns>
         private static MethodInfo? Marker(string name) => name switch
         {
             nameof(string.Contains) => SqliteStringMatching.ContainsMethod,

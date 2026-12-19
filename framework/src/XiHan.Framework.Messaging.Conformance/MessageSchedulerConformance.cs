@@ -115,6 +115,7 @@ public abstract class MessageSchedulerConformance
     /// <remarks>
     /// 每次启动宿主调用一次
     /// </remarks>
+    /// <returns>新建的特性实例</returns>
     protected abstract IFeature CreateFeature();
 
     /// <summary>
@@ -123,6 +124,7 @@ public abstract class MessageSchedulerConformance
     [Fact]
     public async Task ScheduleMany_ReturnsOneResultPerItemInOrder()
     {
+        // 依次核对空集合、不合法的主题与正常批量；到期时刻定得很远，用例期间不会投递
         await using var host = await StartAsync(new DeliveryLog(), null).ConfigureAwait(false);
         var far = TimeProvider.System.GetUtcNow() + FarDelay;
 
@@ -143,6 +145,7 @@ public abstract class MessageSchedulerConformance
     [Fact]
     public async Task ScheduledMessage_ArrivesIntact_NotBeforeItsTime()
     {
+        // 排期一条各种属性都带上的信封，核对到达时刻不早于约定、内容完整
         var log = new DeliveryLog();
         await using var host = await StartAsync(log, null).ConfigureAwait(false);
         var notBefore = TimeProvider.System.GetUtcNow() + Delay;
@@ -235,6 +238,7 @@ public abstract class MessageSchedulerConformance
 
         var second = new DeliveryLog();
         await using var again = await StartAsync(second, null).ConfigureAwait(false);
+        // 停掉第一个宿主之前已经投递的不算丢；没投递的必须由新宿主投递
         if (!first.All.Any(static r => r.Delivery.Envelope.Id == "durable-1"))
         {
             Assert.NotEmpty(await second.WaitAsync(static r => r.Delivery.Envelope.Id == "durable-1", 1, Delay + Delay + DeliveryTimeout).ConfigureAwait(false));
@@ -305,21 +309,25 @@ public abstract class MessageSchedulerConformance
     [Fact]
     public async Task HostClockTurnedBack_DoesNotDeliverEarly()
     {
+        // 由代理自己计时的 Provider 不适用这个用例
         Assert.SkipUnless(UsesHostClock, "The provider under test does not decide due times by the host clock.");
         var clock = new RewindableTimeProvider(_clockStart);
         var log = new DeliveryLog();
         await using var host = await StartAsync(log, clock).ConfigureAwait(false);
 
         (await ScheduleAsync(host, OrdersTopic, Message("rewound-1", _clockStart.AddSeconds(10))).ConfigureAwait(false)).ThrowIfFailure();
+        // 先回拨 1 小时再走 10 秒：计时器到点了，可此刻的时钟离约定还差 1 小时，不能发出
         clock.Rewind(TimeSpan.FromHours(1));
         clock.Advance(TimeSpan.FromSeconds(10));
         await Task.Delay(200).ConfigureAwait(false);
         Assert.DoesNotContain(log.All, static r => r.Delivery.Envelope.Id == "rewound-1");
 
+        // 走到只差 1 秒：仍然不能发出
         clock.Advance(TimeSpan.FromMinutes(59) + TimeSpan.FromSeconds(59));
         await Task.Delay(200).ConfigureAwait(false);
         Assert.DoesNotContain(log.All, static r => r.Delivery.Envelope.Id == "rewound-1");
 
+        // 走过最后 1 秒：到期，投递且只投递一次
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Single(await log.WaitAsync(static r => r.Delivery.Envelope.Id == "rewound-1", 1, DeliveryTimeout).ConfigureAwait(false));
     }
@@ -329,6 +337,7 @@ public abstract class MessageSchedulerConformance
     /// </summary>
     /// <param name="log">到达日志</param>
     /// <param name="clock">宿主时钟；为 <see langword="null"/> 时用缺省的系统时钟</param>
+    /// <returns>已启动的宿主，由调用方释放</returns>
     protected Task<TestHost> StartAsync(DeliveryLog log, TimeProvider? clock) => StartAsync(log, clock, []);
 
     /// <summary>
@@ -337,6 +346,7 @@ public abstract class MessageSchedulerConformance
     /// <param name="log">到达日志</param>
     /// <param name="clock">宿主时钟；为 <see langword="null"/> 时用缺省的系统时钟</param>
     /// <param name="extra">另加的配置，同名的键覆盖 <see cref="Configuration"/></param>
+    /// <returns>已启动的宿主，由调用方释放</returns>
     protected Task<TestHost> StartAsync(DeliveryLog log, TimeProvider? clock, IEnumerable<KeyValuePair<string, string?>> extra)
     {
         ArgumentNullException.ThrowIfNull(log);
@@ -348,6 +358,7 @@ public abstract class MessageSchedulerConformance
             {
                 services.AddSingleton(log);
                 services.AddMessageHandler<RecordingHandler>(OrdersTopic, SubscriptionMode.Competing);
+                // 给了时钟才替换宿主的时间源
                 if (clock is not null)
                 {
                     services.AddSingleton(clock);
@@ -358,6 +369,10 @@ public abstract class MessageSchedulerConformance
     /// <summary>
     /// 在新作用域内排期一条
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="topic">主题</param>
+    /// <param name="message">要排期的消息</param>
+    /// <returns>排期结果</returns>
     protected static async Task<Result> ScheduleAsync(TestHost host, string topic, ScheduledMessage message)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -368,6 +383,10 @@ public abstract class MessageSchedulerConformance
     /// <summary>
     /// 在新作用域内批量排期
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="topic">主题</param>
+    /// <param name="messages">要排期的消息</param>
+    /// <returns>与 <paramref name="messages"/> 同序、等长的逐项结果</returns>
     protected static async Task<IReadOnlyList<Result>> ScheduleManyAsync(TestHost host, string topic, IReadOnlyList<ScheduledMessage> messages)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -381,19 +400,25 @@ public abstract class MessageSchedulerConformance
     /// <remarks>
     /// 至少一次：同一个 ID 到达多次不算多；每 50 毫秒看一次，超时抛出 <see cref="TimeoutException"/>
     /// </remarks>
+    /// <param name="log">到达日志</param>
+    /// <param name="ids">要等的事件 ID</param>
+    /// <param name="timeout">最长等多久</param>
     protected static async Task WaitForIdsAsync(DeliveryLog log, IReadOnlyCollection<string> ids, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(ids);
         var stopwatch = Stopwatch.StartNew();
+        // 反复看已经到达的 ID，直到等齐或超时
         while (true)
         {
             var arrived = log.All.Select(static r => r.Delivery.Envelope.Id).Where(ids.Contains).ToHashSet(StringComparer.Ordinal);
+            // 去重后的个数够了即等齐，重复到达不影响
             if (arrived.Count == ids.Count)
             {
                 return;
             }
 
+            // 超时：抛出并带上到了几个
             if (stopwatch.Elapsed >= timeout)
             {
                 throw new TimeoutException($"Only {arrived.Count} of {ids.Count} scheduled messages arrived within {timeout}.");
@@ -406,10 +431,15 @@ public abstract class MessageSchedulerConformance
     /// <summary>
     /// 套件信封
     /// </summary>
+    /// <param name="id">事件 ID</param>
+    /// <returns>只带必填属性的信封</returns>
     protected static MessageEnvelope Envelope(string id) => new() { Id = id, Source = "/conformance", Type = "conformance.delayed" };
 
     /// <summary>
     /// 套件的排期消息
     /// </summary>
+    /// <param name="id">事件 ID</param>
+    /// <param name="notBefore">最早投递时刻</param>
+    /// <returns>可以直接排期的消息</returns>
     protected static ScheduledMessage Message(string id, DateTimeOffset notBefore) => new(Envelope(id), notBefore);
 }

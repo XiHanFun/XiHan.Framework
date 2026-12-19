@@ -29,6 +29,7 @@ public sealed record WorkflowInstanceQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>修订号</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -165,6 +166,8 @@ public sealed record WorkflowInstanceQuery
     /// <remarks>
     /// 存储实现可用它在内存里复核
     /// </remarks>
+    /// <param name="instance">流程实例</param>
+    /// <returns>全部匹配为真</returns>
     public bool Matches(WorkflowInstance instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
@@ -174,6 +177,7 @@ public sealed record WorkflowInstanceQuery
             || (Status is { } single && instance.Status == single)
             || (Statuses is { Count: > 0 } set && set.Contains(instance.Status));
         var keyword = WorkflowKeyword.Normalize(Keyword);
+        // 各项条件同时成立才匹配，没给的条件不限制；创建时间含下界、不含上界
         return statusMatches
             && (DefinitionName is null || instance.DefinitionName == DefinitionName.Value)
             && (CorrelationIds is null || (instance.CorrelationId is { } correlation && CorrelationIds.Contains(correlation, StringComparer.Ordinal)))
@@ -192,8 +196,10 @@ public sealed record WorkflowInstanceQuery
     /// <remarks>
     /// 按顺序检查、遇到第一个就返回：项数超过上限，某项为空或字段不在白名单，同一字段出现两次（不论方向）。没给或空列表、全部合法时为 <see langword="null"/>
     /// </remarks>
+    /// <returns>第一个不合法之处的校验错误</returns>
     internal Error? SortsError()
     {
+        // 没给排序项：用缺省排序，不必校验
         if (Sorts is not { Count: > 0 } sorts)
         {
             return null;
@@ -205,8 +211,10 @@ public sealed record WorkflowInstanceQuery
             return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.InstanceQuerySortsTooMany, MessageArguments.Of(("count", sorts.Count), ("max", MaxSorts)));
         }
 
+        // 先整体看字段是否合法，再看重复：两类问题并存时先报非法字段
         foreach (var sort in sorts)
         {
+            // 空项，或字段不在白名单
             if (sort is null || !IsSortable(sort.Field))
             {
                 return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.InstanceQuerySortInvalid, MessageArguments.Of(("sort", sort?.Field.ToString() ?? "null")));
@@ -214,8 +222,10 @@ public sealed record WorkflowInstanceQuery
         }
 
         var seen = new HashSet<WorkflowInstanceSortField>();
+        // 同一字段排两次，后一次永远用不上
         foreach (var sort in sorts)
         {
+            // 这个字段前面出现过
             if (!seen.Add(sort.Field))
             {
                 return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.InstanceQuerySortDuplicate, MessageArguments.Of(("sort", sort.Field.ToString())));
@@ -228,5 +238,7 @@ public sealed record WorkflowInstanceQuery
     /// <summary>
     /// 字段是否在白名单里
     /// </summary>
+    /// <param name="field">排序字段</param>
+    /// <returns>可以排序为真</returns>
     private static bool IsSortable(WorkflowInstanceSortField field) => field is WorkflowInstanceSortField.CreatedAt or WorkflowInstanceSortField.EndedAt or WorkflowInstanceSortField.Status or WorkflowInstanceSortField.DefinitionName or WorkflowInstanceSortField.Title;
 }

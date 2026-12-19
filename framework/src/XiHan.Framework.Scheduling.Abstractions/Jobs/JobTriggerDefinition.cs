@@ -32,10 +32,13 @@ public sealed record JobTriggerDefinition
     /// <remarks>
     /// 名字须符合作业名文法，计划不能是手动
     /// </remarks>
+    /// <param name="name">触发器名，作业内唯一，符合作业名文法</param>
+    /// <param name="schedule">计划，不能是手动计划</param>
     public JobTriggerDefinition(string name, JobSchedule schedule)
     {
         Name = JobName.Validate(name);
         Schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
+        // 手动计划永远不到期：不带触发器的作业本来就只能手动触发，建这样的触发器是编程错误
         if (schedule.Kind == JobScheduleKind.Manual)
         {
             throw new ArgumentException($"Trigger '{name}' must not use the manual schedule; a job without triggers is already manual-only.", nameof(schedule));

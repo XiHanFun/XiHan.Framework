@@ -69,6 +69,8 @@ public sealed record HostedBlobUrlOptions
     /// <remarks>
     /// <c>Secret</c> 缺失、太短或有孤立的代理项时抛出：按严格的 UTF-8 编码成密钥字节，宽松的编码把孤立的代理项都换成 U+FFFD，十一个孤立的代理项就按 33 字节过了最小长度，实际的密钥却是公开的十一个 U+FFFD
     /// </remarks>
+    /// <param name="configuration">应用配置</param>
+    /// <returns>校验过的选项</returns>
     public static HostedBlobUrlOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -87,6 +89,7 @@ public sealed record HostedBlobUrlOptions
     /// <summary>
     /// 按严格的 UTF-8 编码密钥文本
     /// </summary>
+    /// <param name="secret">配置里的密钥文本</param>
     /// <returns>密钥字节；有孤立的代理项编码不成时为 <see langword="null"/></returns>
     private static byte[]? Encode(string secret)
     {
@@ -96,6 +99,7 @@ public sealed record HostedBlobUrlOptions
         }
         catch (EncoderFallbackException)
         {
+            // 编码不成：交给调用方与缺失、太短一并报错
             return null;
         }
     }
@@ -106,6 +110,8 @@ public sealed record HostedBlobUrlOptions
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，签名密钥不能明文出现（RFC-0014「选项里的凭据」）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>恒为真，表示写出了成员</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值

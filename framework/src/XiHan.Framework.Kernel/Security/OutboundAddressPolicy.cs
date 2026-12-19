@@ -126,6 +126,9 @@ public sealed partial class OutboundAddressPolicy
     /// <summary>
     /// 创建，主机名由 <paramref name="resolve"/> 解析
     /// </summary>
+    /// <param name="options">放行项</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="resolve">解析主机名，返回它的全部地址</param>
     internal OutboundAddressPolicy(OutboundAddressOptions options, ILoggerFactory loggerFactory, Func<string, CancellationToken, Task<IPAddress[]>> resolve)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -142,6 +145,8 @@ public sealed partial class OutboundAddressPolicy
     /// <remarks>
     /// 不考虑 <see cref="OutboundAddressOptions.AllowedHosts"/>：主机名的放行只在连接时才有主机名可看
     /// </remarks>
+    /// <param name="address">要连接的 IP 地址</param>
+    /// <returns>允许连接为真</returns>
     public bool IsAllowed(IPAddress address)
     {
         ArgumentNullException.ThrowIfNull(address);
@@ -153,16 +158,19 @@ public sealed partial class OutboundAddressPolicy
             return true;
         }
 
+        // 回环地址：由选项决定
         if (Contains(_loopback, target))
         {
             return _options.AllowLoopback;
         }
 
+        // 元数据地址：除非网段被明确放行，否则一律拒绝
         if (Contains(_metadata, target))
         {
             return false;
         }
 
+        // 私网地址：由选项决定
         if (Contains(_private, target))
         {
             return _options.AllowPrivateNetwork;
@@ -179,10 +187,12 @@ public sealed partial class OutboundAddressPolicy
     /// 设置 <see cref="SocketsHttpHandler.ConnectCallback"/>，同时关掉 <see cref="SocketsHttpHandler.UseProxy"/>：经代理时回调看到的是代理的地址，查不到真正的目标。之后再打开代理就绕过了策略，要用代理就在代理上做这层限制
     /// HTTP/3 走 QUIC，不经过连接回调；请求缺省是 HTTP/1.1，把 <see cref="HttpRequestMessage.Version"/> 设成 3.0 的请求不受保护
     /// </remarks>
+    /// <param name="handler">要加上策略的处理器，还没有别的连接回调</param>
     /// <exception cref="InvalidOperationException">处理器已经有别的连接回调：两者只能有一个，覆盖会丢掉应用的回调，保留则策略失效</exception>
     public void Apply(SocketsHttpHandler handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
+        // 已有别的连接回调就拒绝；重复应用同一个策略不算冲突
         if (handler.ConnectCallback is not null && handler.ConnectCallback != _connect)
         {
             throw new InvalidOperationException("The handler already has a connect callback; the outbound address policy cannot replace it.");
@@ -211,6 +221,7 @@ public sealed partial class OutboundAddressPolicy
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, IPEndPoint.MaxPort);
         var resolved = await _resolve(host, cancellationToken).ConfigureAwait(false);
+        // 解析没有报错，但一个地址都没有
         if (resolved.Length == 0)
         {
             throw new SocketException((int)SocketError.HostNotFound);
@@ -224,6 +235,7 @@ public sealed partial class OutboundAddressPolicy
             throw new OutboundAddressDeniedException(host, port);
         }
 
+        // 只拒绝了一部分：记一条调试日志，接着连其余的地址
         if (allowed.Length < resolved.Length)
         {
             var skipped = string.Join(", ", resolved.Except(allowed));
@@ -243,10 +255,12 @@ public sealed partial class OutboundAddressPolicy
             }
             catch (SocketException) when (index < allowed.Length - 1)
             {
+                // 还有下一个地址：释放这个套接字，继续试
                 socket?.Dispose();
             }
             catch
             {
+                // 最后一个地址也失败，或被取消：释放套接字后原样抛出
                 socket?.Dispose();
                 throw;
             }
@@ -259,6 +273,9 @@ public sealed partial class OutboundAddressPolicy
     /// <remarks>
     /// 处理器的每条新连接都走这里，重定向的目标也一样
     /// </remarks>
+    /// <param name="context">连接的目标，主机名来自请求地址</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>连好的网络流，释放时连同套接字一起关闭</returns>
     private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
         var endpoint = context.DnsEndPoint;
@@ -269,8 +286,12 @@ public sealed partial class OutboundAddressPolicy
     /// <summary>
     /// 地址是否落在这些网段里
     /// </summary>
+    /// <param name="networks">网段</param>
+    /// <param name="address">IP 地址</param>
+    /// <returns>落在任何一个网段里为真</returns>
     private static bool Contains(IReadOnlyList<IPNetwork> networks, IPAddress address)
     {
+        // 命中一个网段就不再往后看
         for (var index = 0; index < networks.Count; index++)
         {
             if (networks[index].Contains(address))
@@ -285,8 +306,11 @@ public sealed partial class OutboundAddressPolicy
     /// <summary>
     /// IPv6 地址内嵌的 IPv4 地址
     /// </summary>
+    /// <param name="address">IP 地址</param>
+    /// <returns>内嵌的 IPv4 地址；没有内嵌时为 <see langword="null"/></returns>
     private static IPAddress? EmbeddedIPv4(IPAddress address)
     {
+        // 只有 IPv6 地址才可能内嵌 IPv4 地址
         if (address.AddressFamily != AddressFamily.InterNetworkV6)
         {
             return null;
@@ -294,17 +318,21 @@ public sealed partial class OutboundAddressPolicy
 
         Span<byte> bytes = stackalloc byte[16];
         _ = address.TryWriteBytes(bytes, out _);
+        // 6to4 的 IPv4 地址在第 3～6 字节
         if (_sixToFour.Contains(address))
         {
             return new IPAddress(bytes.Slice(2, 4));
         }
 
+        // NAT64 与 IPv4 兼容地址都放在最后 4 字节
         return _nat64.Contains(address) || _ipv4Compatible.Contains(address) ? new IPAddress(bytes.Slice(12, 4)) : null;
     }
 
     /// <summary>
     /// 是否公网可路由的地址
     /// </summary>
+    /// <param name="address">IP 地址</param>
+    /// <returns>公网可路由为真</returns>
     private static bool IsGlobal(IPAddress address)
         => address.AddressFamily == AddressFamily.InterNetwork
             ? !Contains(_specialIPv4, address)
@@ -313,12 +341,20 @@ public sealed partial class OutboundAddressPolicy
     /// <summary>
     /// 全部地址都被拒绝
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="host">主机名</param>
+    /// <param name="port">端口</param>
+    /// <param name="addresses">解析出的全部地址，逗号分隔</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The outbound address policy denied the connection to '{Host}:{Port}', which resolved to {Addresses}.")]
     private static partial void LogDenied(ILogger logger, string host, int port, string addresses);
 
     /// <summary>
     /// 一部分地址被拒绝
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="host">主机名</param>
+    /// <param name="port">端口</param>
+    /// <param name="addresses">被跳过的地址，逗号分隔</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "The outbound address policy skipped {Addresses} when connecting to '{Host}:{Port}'.")]
     private static partial void LogPartlyDenied(ILogger logger, string host, int port, string addresses);
 }

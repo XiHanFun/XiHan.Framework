@@ -31,6 +31,7 @@ public static partial class UnitOfWorkScope
     /// <summary>
     /// 在新作用域的工作单元里执行并取回值，异常回滚后原样抛出
     /// </summary>
+    /// <typeparam name="T">返回值的类型</typeparam>
     /// <param name="root">服务提供者，每次调用在它上面开新作用域</param>
     /// <param name="options">开始工作单元的选项</param>
     /// <param name="body">在活动的工作单元里执行的动作，参数是新作用域的服务提供者</param>
@@ -52,6 +53,7 @@ public static partial class UnitOfWorkScope
     /// <remarks>
     /// 持久化客户端在作用域里首次取用时建出，此后不能再改它连哪个库：绑定租户分片（<c>TenantShardScope.BindTenantAsync</c> 或 <c>Bind</c>）这类准备只能在取工作单元之前做。<paramref name="prepare"/> 返回失败时不取也不开工作单元，失败原样返回；它抛出时同样没有可回滚的，原样抛出。两种情况作用域都照常释放
     /// </remarks>
+    /// <typeparam name="T">返回值的类型</typeparam>
     /// <param name="root">服务提供者，每次调用在它上面开新作用域</param>
     /// <param name="prepare">在新作用域上、取工作单元之前执行的准备，参数是新作用域的服务提供者与取消令牌</param>
     /// <param name="options">开始工作单元的选项</param>
@@ -90,6 +92,7 @@ public static partial class UnitOfWorkScope
     /// <summary>
     /// 在新作用域的工作单元里执行并取回值，异常回滚后经映射成为失败结果
     /// </summary>
+    /// <typeparam name="T">返回值的类型</typeparam>
     /// <param name="root">服务提供者，每次调用在它上面开新作用域</param>
     /// <param name="options">开始工作单元的选项</param>
     /// <param name="body">在活动的工作单元里执行的动作，参数是新作用域的服务提供者</param>
@@ -133,8 +136,16 @@ public static partial class UnitOfWorkScope
     /// <remarks>
     /// 成功换成一个占位的真值，失败原样带出，收尾规则只写一份
     /// </remarks>
+    /// <param name="root">服务提供者，在它上面开新作用域</param>
+    /// <param name="options">开始工作单元的选项</param>
+    /// <param name="body">在活动的工作单元里执行的动作，参数是新作用域的服务提供者</param>
+    /// <param name="fault">把异常映射成错误；为 <see langword="null"/> 时异常原样抛出</param>
+    /// <param name="logger">日志</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>动作的结果、提交返回的失败，或 <paramref name="fault"/> 给出的错误</returns>
     private static async ValueTask<Result> RunCoreAsync(IServiceProvider root, UnitOfWorkOptions options, Func<IServiceProvider, CancellationToken, ValueTask<Result>> body, Func<Exception, Error>? fault, ILogger logger, CancellationToken cancellationToken)
     {
+        // 包一层：成功换成真值，失败带着原错误，交给带值的那一条路径
         var result = await RunCoreAsync(
             root,
             null,
@@ -156,8 +167,18 @@ public static partial class UnitOfWorkScope
     /// <remarks>
     /// <paramref name="prepare"/> 为 <see langword="null"/> 时不做准备；<paramref name="fault"/> 为 <see langword="null"/> 时异常原样抛出
     /// </remarks>
+    /// <typeparam name="T">返回值的类型</typeparam>
+    /// <param name="root">服务提供者，在它上面开新作用域</param>
+    /// <param name="prepare">取工作单元之前的准备；不需要准备时为 <see langword="null"/></param>
+    /// <param name="options">开始工作单元的选项</param>
+    /// <param name="body">在活动的工作单元里执行的动作，参数是新作用域的服务提供者</param>
+    /// <param name="fault">把异常映射成错误；为 <see langword="null"/> 时异常原样抛出</param>
+    /// <param name="logger">日志</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>动作的结果、准备或提交返回的失败，或 <paramref name="fault"/> 给出的错误</returns>
     private static async ValueTask<Result<T>> RunCoreAsync<T>(IServiceProvider root, Func<IServiceProvider, CancellationToken, ValueTask<Result>>? prepare, UnitOfWorkOptions options, Func<IServiceProvider, CancellationToken, ValueTask<Result<T>>> body, Func<Exception, Error>? fault, ILogger logger, CancellationToken cancellationToken)
     {
+        // 每次执行开一个新作用域：工作单元与持久化客户端都是它独有的
         var scope = root.CreateAsyncScope();
         Result<T> result;
         try
@@ -192,6 +213,15 @@ public static partial class UnitOfWorkScope
     /// <summary>
     /// 开始、执行、按结果提交或回滚
     /// </summary>
+    /// <typeparam name="T">返回值的类型</typeparam>
+    /// <param name="services">服务提供者</param>
+    /// <param name="unitOfWork">本作用域的工作单元，还没有开始</param>
+    /// <param name="options">开始工作单元的选项</param>
+    /// <param name="body">在活动的工作单元里执行的动作</param>
+    /// <param name="fault">把异常映射成错误；为 <see langword="null"/> 时异常原样抛出</param>
+    /// <param name="logger">日志</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>动作的结果、提交返回的失败，或 <paramref name="fault"/> 给出的错误</returns>
     private static async ValueTask<Result<T>> RunInScopeAsync<T>(IServiceProvider services, IUnitOfWork unitOfWork, UnitOfWorkOptions options, Func<IServiceProvider, CancellationToken, ValueTask<Result<T>>> body, Func<Exception, Error>? fault, ILogger logger, CancellationToken cancellationToken)
     {
         try
@@ -206,6 +236,7 @@ public static partial class UnitOfWorkScope
                 return result;
             }
 
+            // 动作成功：提交，提交成功才算真正写入
             var committed = await unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
             if (committed.IsFailure)
             {
@@ -237,6 +268,8 @@ public static partial class UnitOfWorkScope
     /// <remarks>
     /// 用 <see cref="CancellationToken.None"/> 保证取消引发的异常也能完成回滚；回滚本身失败（数据库已断开时常见）只记日志，不覆盖已经确定的结果或异常
     /// </remarks>
+    /// <param name="unitOfWork">要收尾的工作单元</param>
+    /// <param name="logger">日志</param>
     private static async ValueTask RollbackAsync(IUnitOfWork unitOfWork, ILogger logger)
     {
         // 没开起来、提交已经收尾的都不用回滚
@@ -251,6 +284,7 @@ public static partial class UnitOfWorkScope
         }
         catch (Exception exception)
         {
+            // 回滚失败只记日志：原来的失败或异常才是调用方要看到的
             LogRollbackFailed(logger, exception);
         }
     }
@@ -261,6 +295,8 @@ public static partial class UnitOfWorkScope
     /// <remarks>
     /// 释放失败只记日志
     /// </remarks>
+    /// <param name="scope">要释放的作用域</param>
+    /// <param name="logger">日志</param>
     private static async ValueTask DisposeAsync(AsyncServiceScope scope, ILogger logger)
     {
         try
@@ -269,6 +305,7 @@ public static partial class UnitOfWorkScope
         }
         catch (Exception exception)
         {
+            // 释放失败只记日志：执行的结果已经定了，不被它盖掉
             LogDisposeFailed(logger, exception);
         }
     }
@@ -276,12 +313,16 @@ public static partial class UnitOfWorkScope
     /// <summary>
     /// 回滚失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Rolling back a unit of work outside the pipeline failed; the outcome that was already decided is kept.")]
     private static partial void LogRollbackFailed(ILogger logger, Exception exception);
 
     /// <summary>
     /// 释放作用域失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Disposing the service scope of a unit of work outside the pipeline failed; the outcome that was already decided is kept.")]
     private static partial void LogDisposeFailed(ILogger logger, Exception exception);
 }

@@ -21,8 +21,10 @@ public static class WebhooksServiceCollectionExtensions
     /// <remarks>
     /// 类型是路由段 <c>{prefix}/{kind}</c>，也是服务主体的 ID；同一个实现可以按不同类型登记多次，接收方从 <see cref="InboundWebhook.Kind"/> 知道这次是哪一种
     /// </remarks>
+    /// <typeparam name="TReceiver">接收方的实现类型</typeparam>
     /// <param name="services">服务集合</param>
     /// <param name="kind">接收方类型，合 <see cref="WebhookKind"/> 的文法</param>
+    /// <returns>传入的服务集合，便于连写</returns>
     /// <exception cref="ArgumentException"><paramref name="kind"/> 不合文法，或已经登记过</exception>
     public static IServiceCollection AddWebhookReceiver<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TReceiver>(this IServiceCollection services, string kind)
         where TReceiver : class, IWebhookReceiver
@@ -38,6 +40,7 @@ public static class WebhooksServiceCollectionExtensions
             }
         }
 
+        // 同一个实现按不同类型登记多次时，服务只注册一次，登记项各有一条
         services.TryAddScoped<TReceiver>();
         services.AddSingleton(new WebhookReceiverRegistration(kind, typeof(TReceiver)));
         return services;
@@ -49,6 +52,9 @@ public static class WebhooksServiceCollectionExtensions
     /// <remarks>
     /// 可以登记多个，全部放行才继续；同一实现只登记一次
     /// </remarks>
+    /// <typeparam name="TFilter">来源地址钩子的实现类型</typeparam>
+    /// <param name="services">服务集合</param>
+    /// <returns>传入的服务集合，便于连写</returns>
     public static IServiceCollection AddWebhookSourceFilter<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFilter>(this IServiceCollection services)
         where TFilter : class, IWebhookSourceFilter
     {

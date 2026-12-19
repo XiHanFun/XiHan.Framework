@@ -110,11 +110,13 @@ public sealed class FileSystemObjectStorageFeature : IHostedFeature, IShadowAwar
     public Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 没有提供缺省实例：没有要初始化的存储，命名实例在取用时各自初始化
         if (!_providesDefault)
         {
             return Task.CompletedTask;
         }
 
+        // 启动时扫描目录得到已用量，扫描完才算启动完成
         _store = services.GetRequiredService<FileSystemBlobStore>();
         return _store.InitializeAsync(cancellationToken);
     }

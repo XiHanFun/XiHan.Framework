@@ -58,6 +58,7 @@ public static class McpStdioTransport
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(createContext);
         var lines = new LineReader(input, server.Options.MaxStdioLineBytes);
+        // 一行一条消息，依次处理：读一行、核对、交给服务端、写回答复
         while (!cancellationToken.IsCancellationRequested)
         {
             var (message, tooLong) = await lines.ReadLineAsync(cancellationToken).ConfigureAwait(false);
@@ -82,14 +83,17 @@ public static class McpStdioTransport
                 continue;
             }
 
+            // 空白行不是消息，不答复
             if (IsBlank(message))
             {
                 continue;
             }
 
+            // 每条消息一个服务作用域，处理完即释放
             await using var scope = services.CreateAsyncScope();
             var context = createContext(scope.ServiceProvider);
             var reply = await server.HandleAsync(message, context, () => createContext(scope.ServiceProvider)).ConfigureAwait(false);
+            // 通知没有答复，不写任何内容
             if (reply.TryGetValue(out var response))
             {
                 await WriteAsync(output, response, cancellationToken).ConfigureAwait(false);
@@ -103,8 +107,11 @@ public static class McpStdioTransport
     /// <remarks>
     /// 空白照 RFC-0001「空白字符」（与 <see cref="char.IsWhiteSpace(char)"/> 同一集合），与以前按文本读时的 <see cref="string.IsNullOrWhiteSpace"/> 相同；调用方已核对过是合法的 UTF-8
     /// </remarks>
+    /// <param name="line">一行的 UTF-8 字节</param>
+    /// <returns>没有内容或只有空白为真</returns>
     private static bool IsBlank(ReadOnlySpan<byte> line)
     {
+        // 逐个字符解码，遇到第一个非空白字符就有结论
         while (!line.IsEmpty)
         {
             _ = Rune.DecodeFromUtf8(line, out var rune, out var consumed);
@@ -125,6 +132,9 @@ public static class McpStdioTransport
     /// <remarks>
     /// 答复由服务端的写出器写成，总是合法的 UTF-8
     /// </remarks>
+    /// <param name="output">输出（stdout）</param>
+    /// <param name="reply">要写出的答复</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private static async Task WriteAsync(TextWriter output, McpReply reply, CancellationToken cancellationToken)
     {
         await output.WriteLineAsync(Encoding.UTF8.GetString(reply.Body.Span)).ConfigureAwait(false);
@@ -183,13 +193,16 @@ public static class McpStdioTransport
         /// <remarks>
         /// 每读一块之前核对取消：丢弃超长的一行可能要读很多块，不认取消令牌的输入（如控制台的标准输入）也要停得下来
         /// </remarks>
+        /// <param name="cancellationToken">取消令牌</param>
         /// <returns>一行的字节，不含行尾，输入结束时为 <see langword="null"/>；这一行超过上限时字节为 <see langword="null"/>、<c>TooLong</c> 为真</returns>
         public async ValueTask<(byte[]? Line, bool TooLong)> ReadLineAsync(CancellationToken cancellationToken)
         {
             _line.ResetWrittenCount();
             var tooLong = false;
+            // 循环到拼出一行或输入结束：缓冲用完就再读一块，边读边找行尾
             while (true)
             {
+                // 这一块已经用完：先认取消，再读下一块
                 if (_start == _end)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -239,14 +252,17 @@ public static class McpStdioTransport
                     }
                 }
 
+                // 这一块里没有行尾：内容已收下，接着读下一块
                 if (index < 0)
                 {
                     _start = _end;
                     continue;
                 }
 
+                // 行尾是 CR 时记下来，后面紧跟的 LF 不算新的一行
                 _afterCr = available[index] == (byte)'\r';
                 _start += index + 1;
+                // 超长的一行读到了行尾：报告一次，下一次从新的一行开始
                 if (tooLong)
                 {
                     _first = false;
@@ -263,9 +279,11 @@ public static class McpStdioTransport
         /// <remarks>
         /// 复制一份：服务端处理这一行时读取器不会再写，但交出的字节不随下一行变。第一行去掉 BOM 之后仍超过上限的（缓冲时为 BOM 多留了三个字节）同样超长
         /// </remarks>
+        /// <returns>一行的字节；超过上限时字节为 <see langword="null"/>、<c>TooLong</c> 为真</returns>
         private (byte[]? Line, bool TooLong) Take()
         {
             var line = _line.WrittenSpan;
+            // 只有输入的第一行开头可能带 BOM，去掉后再交出
             if (_first)
             {
                 _first = false;

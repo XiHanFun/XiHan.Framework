@@ -20,6 +20,8 @@ public sealed record TimeRange
     /// <remarks>
     /// <paramref name="from"/> 不能晚于 <paramref name="to"/>
     /// </remarks>
+    /// <param name="from">起始时刻（含）</param>
+    /// <param name="to">结束时刻（含）</param>
     public TimeRange(DateTimeOffset from, DateTimeOffset to)
     {
         if (from > to)

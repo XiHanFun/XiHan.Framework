@@ -32,6 +32,8 @@ public sealed class CacheStoreDistributedCache : IDistributedCache
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="store">底层字节存储</param>
+    /// <param name="clock">时钟</param>
     public CacheStoreDistributedCache(ICacheStore store, TimeProvider clock)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -79,16 +81,21 @@ public sealed class CacheStoreDistributedCache : IDistributedCache
     /// <remarks>
     /// 绝对过期（时刻或相对现在，两者都给取较早者）换算成存活时间，已过去的时刻拒绝；没有绝对过期时用滑动过期；都没有时是 <see cref="CacheEntryOptions.Default"/>，即存储的默认存活时间（内存与 Redis 实现缺省 5 分钟，远程插件用自己的默认），不是不过期
     /// </remarks>
+    /// <param name="options">.NET 的过期选项</param>
+    /// <param name="now">当前时刻</param>
+    /// <returns>存储的条目选项</returns>
     internal static CacheEntryOptions Translate(DistributedCacheEntryOptions options, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(options);
         var absolute = options.AbsoluteExpiration;
+        // 相对时长先换成时刻；两种绝对过期都给了就取较早的
         if (options.AbsoluteExpirationRelativeToNow is { } relative)
         {
             var at = now + relative;
             absolute = absolute is { } given && given < at ? given : at;
         }
 
+        // 有绝对过期就换算成存活时间，这时滑动过期不起作用；时刻已过去按参数错误拒绝
         if (absolute is { } expiresAt)
         {
             var timeToLive = expiresAt - now;
@@ -97,6 +104,7 @@ public sealed class CacheStoreDistributedCache : IDistributedCache
                 : throw new ArgumentOutOfRangeException(nameof(options), expiresAt, "The absolute expiration value must be in the future.");
         }
 
+        // 没有绝对过期：有滑动过期用滑动，都没有就用存储的默认
         return options.SlidingExpiration is { } sliding ? CacheEntryOptions.Sliding(sliding) : CacheEntryOptions.Default;
     }
 }

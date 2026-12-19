@@ -27,6 +27,7 @@ public abstract class AIProviderConformance
     /// <remarks>
     /// 被测 Provider <see cref="AIProviderHost.ProviderName"/> 同时是目录的默认聊天与默认嵌入 Provider
     /// </remarks>
+    /// <returns>夹具，由用例负责释放</returns>
     protected abstract Task<AIProviderHost> StartAsync();
 
     /// <summary>
@@ -35,6 +36,7 @@ public abstract class AIProviderConformance
     /// <remarks>
     /// 目录的 <see cref="IAIProviderCatalog.DefaultProvider"/> 与 <see cref="IAIProviderCatalog.DefaultEmbeddingProvider"/> 都应为空；按名字仍解析得出被测 Provider
     /// </remarks>
+    /// <returns>夹具，由用例负责释放</returns>
     protected abstract Task<AIProviderHost> StartWithoutDefaultAsync();
 
     /// <summary>
@@ -44,6 +46,7 @@ public abstract class AIProviderConformance
     /// 默认聊天 Provider 是 <see cref="AIProviderHost.ProviderName"/>，默认嵌入 Provider 是另一个 Provider <see cref="AIProviderHost.EmbeddingProviderName"/>
     /// 只支持一个默认的目录不覆写，返回 <see langword="null"/>，对应用例跳过
     /// </remarks>
+    /// <returns>夹具，由用例负责释放；目录只支持一个默认时为 <see langword="null"/></returns>
     protected virtual Task<AIProviderHost?> StartWithSeparateDefaultsAsync() => Task.FromResult<AIProviderHost?>(null);
 
     /// <summary>
@@ -52,15 +55,18 @@ public abstract class AIProviderConformance
     [Fact]
     public async Task Catalog_ResolvesChatAndEmbedding()
     {
+        // 目录里列得出、查得到被测 Provider
         await using var host = await StartAsync().ConfigureAwait(false);
         var catalog = host.Services.GetRequiredService<IAIProviderCatalog>();
         Assert.Contains(host.ProviderName, catalog.Providers);
         Assert.True(catalog.Find(host.ProviderName).HasValue);
 
+        // 聊天：能应答出非空白文本
         var chat = catalog.ResolveChatClient(host.ProviderName).ValueOrThrow();
         var reply = await chat.GetResponseAsync("ping", cancellationToken: CancellationToken.None).ConfigureAwait(false);
         Assert.False(string.IsNullOrWhiteSpace(reply.Text));
 
+        // 嵌入：一次两条，条数与维度都对得上
         var embeddings = catalog.ResolveEmbeddingGenerator(host.ProviderName).ValueOrThrow();
         var generated = await embeddings.GenerateAsync(["alpha", "beta"], cancellationToken: CancellationToken.None).ConfigureAwait(false);
         Assert.Equal(2, generated.Count);
@@ -76,6 +82,7 @@ public abstract class AIProviderConformance
     [Fact]
     public async Task Catalog_CachesUntilInvalidated_AndRejectsUnknownNames()
     {
+        // 两次解析同一个名字：得到同一个实例
         await using var host = await StartAsync().ConfigureAwait(false);
         var catalog = host.Services.GetRequiredService<IAIProviderCatalog>();
         var first = catalog.ResolveChatClient(host.ProviderName).ValueOrThrow();
@@ -83,12 +90,15 @@ public abstract class AIProviderConformance
         var generator = catalog.ResolveEmbeddingGenerator(host.ProviderName).ValueOrThrow();
         Assert.Same(generator, catalog.ResolveEmbeddingGenerator(host.ProviderName).ValueOrThrow());
 
+        // 丢弃这个名字的缓存：再解析是新建的实例
         catalog.Invalidate([host.ProviderName]);
         Assert.NotSame(first, catalog.ResolveChatClient(host.ProviderName).ValueOrThrow());
         Assert.NotSame(generator, catalog.ResolveEmbeddingGenerator(host.ProviderName).ValueOrThrow());
+        // 丢弃全部缓存之后仍能解析
         catalog.InvalidateAll();
         Assert.Null(catalog.ResolveChatClient(host.ProviderName).Error);
 
+        // 没配置的名字：聊天与嵌入都报未找到
         Assert.Equal(AIErrors.ProviderNotFound, catalog.ResolveChatClient("no-such-provider").Error?.Code);
         Assert.Equal(AIErrors.ProviderNotFound, catalog.ResolveEmbeddingGenerator("no-such-provider").Error?.Code);
     }
@@ -124,15 +134,18 @@ public abstract class AIProviderConformance
     [Fact]
     public async Task Catalog_WithoutADefault_RejectsUnnamedRequests_AndServesNamedOnes()
     {
+        // 目录里有 Provider，但没有任何默认
         await using var host = await StartWithoutDefaultAsync().ConfigureAwait(false);
         var catalog = host.Services.GetRequiredService<IAIProviderCatalog>();
         Assert.Null(catalog.DefaultProvider);
         Assert.Null(catalog.DefaultEmbeddingProvider);
 
+        // 不写名字：两种解析与聊天入口都报没有默认，各用各的消息键
         AssertDefaultMissing(catalog.ResolveChatClient().Error, AIMessages.DefaultProviderMissing);
         AssertDefaultMissing(catalog.ResolveEmbeddingGenerator().Error, AIMessages.DefaultEmbeddingProviderMissing);
         AssertDefaultMissing((await CompleteAsync(host, provider: null).ConfigureAwait(false)).Error, AIMessages.DefaultProviderMissing);
 
+        // 写了名字：不受没有默认的影响
         Assert.Null(catalog.ResolveChatClient(host.ProviderName).Error);
         Assert.Null(catalog.ResolveEmbeddingGenerator(host.ProviderName).Error);
         var named = await CompleteAsync(host, host.ProviderName).ConfigureAwait(false);
@@ -175,6 +188,9 @@ public abstract class AIProviderConformance
     /// <remarks>
     /// 聊天入口是作用域服务：在新作用域里取用。<paramref name="provider"/> 为空表示不写 Provider
     /// </remarks>
+    /// <param name="host">夹具</param>
+    /// <param name="provider">Provider 名；为 <see langword="null"/> 时请求里不写</param>
+    /// <returns>聊天入口的结果</returns>
     private static async Task<Result<ChatResponse>> CompleteAsync(AIProviderHost host, string? provider)
     {
         await using var scope = host.Services.CreateAsyncScope();
@@ -185,6 +201,8 @@ public abstract class AIProviderConformance
     /// <summary>
     /// 没给名字而没有默认：<c>AI_NOTFOUND_001</c> 与给定的消息键
     /// </summary>
+    /// <param name="error">待核对的错误</param>
+    /// <param name="messageKey">应有的消息键</param>
     private static void AssertDefaultMissing(Error? error, string messageKey)
     {
         Assert.NotNull(error);

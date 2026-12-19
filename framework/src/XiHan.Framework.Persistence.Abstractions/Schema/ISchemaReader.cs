@@ -25,6 +25,7 @@ public interface ISchemaReader
     /// <param name="dataSource">运行时数据源；<see langword="null"/> 为应用的缺省连接</param>
     /// <param name="query">过滤与分页</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>一页表与过滤后的总数；分页越界、连不上或不支持时为对应的错误</returns>
     Task<Result<TablePage>> ListTablesAsync(DataSourceDefinition? dataSource, TableListQuery query, CancellationToken cancellationToken);
 
     /// <summary>
@@ -36,5 +37,6 @@ public interface ISchemaReader
     /// <param name="dataSource">运行时数据源；<see langword="null"/> 为应用的缺省连接</param>
     /// <param name="tables">表名（<see cref="ListTablesAsync"/> 返回的名字）</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>整批的结果，成功时内层逐项给出表结构或该项的错误</returns>
     Task<Result<IReadOnlyList<Result<TableSchema>>>> GetTablesAsync(DataSourceDefinition? dataSource, IReadOnlyList<string> tables, CancellationToken cancellationToken);
 }

@@ -21,5 +21,6 @@ public sealed class HeartbeatCounter
     /// <summary>
     /// 加一
     /// </summary>
+    /// <returns>加一之后的计数</returns>
     public long Increment() => Interlocked.Increment(ref _ticks);
 }

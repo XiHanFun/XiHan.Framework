@@ -52,6 +52,8 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="store">密钥库</param>
+    /// <param name="options">键到密钥名的映射、加载超时与重读间隔等选项</param>
     public SecretsConfigurationProvider(ISecretStore store, SecretsConfigurationOptions options)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -75,6 +77,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
+            // 到了加载时限：记成加载超时，后面与其他整体失败一样处理
             reason = "load timeout";
         }
         catch (Exception exception)
@@ -83,10 +86,12 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
             (thrown, reason) = (exception, exception.Message);
         }
 
+        // 整批都没读到（超时、抛出或条数不符）：先报告，再看这个源能不能缺
         if (reason is not null)
         {
             var error = Unavailable(reason);
             Report(error);
+            // 不是可选的源：让配置构建失败，应用不会带着缺失的密钥启动
             if (!_options.Optional)
             {
                 throw new FrameworkException(error.Code, $"Secrets for configuration keys '{string.Join("', '", _keys)}' could not be loaded ({error.Code}: {reason}).", thrown);
@@ -109,6 +114,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
     /// <inheritdoc />
     protected override void Dispose(bool disposing)
     {
+        // 先停重读循环与定时器，再由基类释放重载令牌
         if (disposing)
         {
             _stopping.Cancel();
@@ -125,13 +131,18 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
     /// <remarks>
     /// 调用方已核对条数。首次时失败项按 <see cref="SecretsConfigurationOptions.Optional"/> 决定跳过或抛出；重读时失败项保留旧值
     /// </remarks>
+    /// <param name="lookups">与映射的密钥名一一对应的结果</param>
+    /// <param name="initial">是否为首次读取；重读时为假</param>
     private void Apply(IReadOnlyList<Result<SecretValue>> lookups, bool initial)
     {
+        // 首次从空表开始；重读从现有键值开始，没读到的项自然保留旧值
         var data = initial ? new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) : Snapshot();
         List<string>? failed = null;
         string? firstCode = null;
+        // 逐项处理：读到的写入新值，没读到的先报告
         for (var i = 0; i < _keys.Length; i++)
         {
+            // 读到了：写到它对应的配置键
             if (lookups[i].TryGetValue(out var secret))
             {
                 data[_keys[i]] = secret.Value;
@@ -140,6 +151,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
 
             var error = lookups[i].Error!;
             Report(error);
+            // 首次读取且不是可选的：先记下来，看完全部再一起报错
             if (initial && !_options.Optional)
             {
                 (failed ??= []).Add(_keys[i]);
@@ -147,6 +159,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
             }
         }
 
+        // 有必需的密钥没读到：让配置构建失败，一次列出全部缺的配置键
         if (failed is not null)
         {
             throw new FrameworkException(firstCode!, $"Secrets for configuration keys '{string.Join("', '", failed)}' could not be loaded ({firstCode}).");
@@ -158,12 +171,16 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
     /// <summary>
     /// 条数与请求不一致时的原因
     /// </summary>
+    /// <param name="count">密钥库返回的结果数</param>
+    /// <returns>英文说明，写明返回数与请求数</returns>
     private string Miscounted(int count)
         => string.Create(CultureInfo.InvariantCulture, $"the secret store returned {count} results for {_names.Length} names");
 
     /// <summary>
     /// 密钥库整体不可达的失败，原因写进参数
     /// </summary>
+    /// <param name="reason">读不到的原因，英文，写进错误参数</param>
+    /// <returns>密钥库不可用的错误</returns>
     private static Error Unavailable(string reason)
         => Error.Unavailable(ConfigurationErrors.SecretsUnavailable, ConfigurationMessages.SecretsUnavailable, MessageArguments.Of(("reason", reason)));
 
@@ -173,6 +190,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
     /// <remarks>
     /// 回调是唯一的报告渠道，它自己抛出的异常没有更上一层可报告，丢弃：不改变首次读取的结果，也不终止重读
     /// </remarks>
+    /// <param name="error">要报告的失败</param>
     private void Report(Error error)
     {
         try
@@ -191,10 +209,13 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
     /// <remarks>
     /// 失败只回调，不丢弃已有数据：逐项失败的项保留旧值，整体失败（密钥库抛出、条数不符）保留全部旧值。停止之后的任何异常都不再报告
     /// </remarks>
+    /// <param name="timer">重读定时器，由本 Provider 释放</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task RefreshAsync(PeriodicTimer timer, CancellationToken cancellationToken)
     {
         try
         {
+            // 每到一个重读间隔就整批重读一次，直到停止
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
                 IReadOnlyList<Result<SecretValue>> lookups;
@@ -204,6 +225,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
                 }
                 catch (Exception) when (cancellationToken.IsCancellationRequested)
                 {
+                    // 停止引起的异常：直接结束，不报告
                     return;
                 }
                 catch (Exception exception)
@@ -213,6 +235,7 @@ internal sealed class SecretsConfigurationProvider : KeyValueConfigurationProvid
                     continue;
                 }
 
+                // 读取途中已经停止：结果作废
                 if (cancellationToken.IsCancellationRequested)
                 {
                     return;

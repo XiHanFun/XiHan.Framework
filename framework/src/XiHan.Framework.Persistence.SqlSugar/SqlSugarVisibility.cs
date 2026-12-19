@@ -30,15 +30,18 @@ public static class SqlSugarVisibility
     /// <param name="unitOfWork">本作用域的工作单元</param>
     /// <param name="filters">本作用域的实体过滤器；应用没有登记过滤器时为 <see langword="null"/></param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>只含当前调用可见的行的查询，还没有执行</returns>
     public static async ValueTask<ISugarQueryable<TEntity>> VisibleAsync<TEntity>(this SqlSugarUnitOfWork unitOfWork, EntityFilters? filters, CancellationToken cancellationToken)
         where TEntity : class, new()
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
+        // 查询要在活动的工作单元里：没开始或已收尾都报错
         if (unitOfWork.State != UnitOfWorkState.Active)
         {
             throw new FrameworkException(PersistenceErrors.NoActiveUnitOfWork, $"The unit of work is in state '{unitOfWork.State}'; queries must run within the Transaction stage.");
         }
 
+        // 取过滤器合并后的条件，再与软删除、租户条件一起加到查询上
         var criteria = filters is null ? null : await filters.CriteriaAsync<TEntity>(cancellationToken).ConfigureAwait(false);
         return Apply(unitOfWork.ConnectionFor(typeof(TEntity)).Queryable<TEntity>(), unitOfWork.TenantId, includeDeleted: false, criteria);
     }
@@ -49,14 +52,22 @@ public static class SqlSugarVisibility
     /// <remarks>
     /// 仓储与直查入口共用；过滤器的规约先经 <see cref="NullableComparisonRewriter"/>，可空值类型与 null 的比较按存在性翻译。<paramref name="includeDeleted"/> 只放开软删除，不放开过滤器
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="source">还没有加可见性条件的查询</param>
+    /// <param name="tenantId">当前租户；为 <see langword="null"/> 时看不到任何多租户实体</param>
+    /// <param name="includeDeleted">为真时不排除已软删除的行</param>
+    /// <param name="criteria">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
+    /// <returns>加好条件的查询，还没有执行</returns>
     internal static ISugarQueryable<TEntity> Apply<TEntity>(ISugarQueryable<TEntity> source, string? tenantId, bool includeDeleted, ISpecification<TEntity>? criteria)
         where TEntity : class
     {
+        // 软删除实体且没有要求包含已删除的：排除打了删除标记的行
         if (Protocols<TEntity>.IsSoftDeletable && !includeDeleted)
         {
             source = source.Where(EntityExpressions.NotDeleted<TEntity>());
         }
 
+        // 多租户实体：只看当前租户的行
         if (Protocols<TEntity>.IsMultiTenant)
         {
             // 无租户（null）的调用匹配不到任何多租户实体
@@ -65,12 +76,14 @@ public static class SqlSugarVisibility
                 : source.Where("1 = 0", (object?)null);
         }
 
+        // 最后加上实体过滤器的条件；没有时原样返回
         return criteria is null ? source : source.Where(NullableComparisonRewriter.Rewrite(criteria.Criteria));
     }
 
     /// <summary>
     /// 实体实现的领域协议，按闭合泛型只判断一次
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
     private static class Protocols<TEntity>
     {
         /// <summary>

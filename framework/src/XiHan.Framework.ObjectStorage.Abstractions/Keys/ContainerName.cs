@@ -30,6 +30,7 @@ public readonly partial record struct ContainerName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">容器名文本</param>
     public ContainerName(string value)
     {
         _value = Validate(value);
@@ -49,11 +50,15 @@ public readonly partial record struct ContainerName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>；会抛出的转换不做成隐式（RFC-0001「标识值」）
     /// </remarks>
+    /// <param name="value">容器名文本</param>
+    /// <returns>校验过的容器名</returns>
     public static explicit operator ContainerName(string value) => new(value);
 
     /// <summary>
     /// 是否合法
     /// </summary>
+    /// <param name="value">容器名文本；为 <see langword="null"/> 时不合法</param>
+    /// <returns>3 到 63 个小写字母、数字或连字符，且首尾都是字母或数字为真</returns>
     public static bool IsValid([NotNullWhen(true)] string? value) => value is not null && Pattern().IsMatch(value);
 
     /// <summary>
@@ -62,6 +67,8 @@ public readonly partial record struct ContainerName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">容器名文本</param>
+    /// <returns>原样返回的容器名文本</returns>
     public static string Validate(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -76,6 +83,7 @@ public readonly partial record struct ContainerName
     /// <summary>
     /// 容器名的匹配
     /// </summary>
+    /// <returns>匹配容器名的正则</returns>
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z")]
     private static partial Regex Pattern();
 }

@@ -142,6 +142,9 @@ public sealed partial class InvocationContext
     /// <summary>
     /// 读取 Baggage
     /// </summary>
+    /// <param name="key">Baggage 键</param>
+    /// <param name="value">键的值；没有该键时为 <see langword="null"/></param>
+    /// <returns>有该键时为真</returns>
     public bool TryGetBaggage(string key, [MaybeNullWhen(false)] out string value)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -154,6 +157,9 @@ public sealed partial class InvocationContext
     /// <remarks>
     /// 其余字段与 <see cref="Items"/> 共享。已登记的键（幂等键除外）的值必须通过 <see cref="BaggageKeys.IsAcceptableValue"/>，否则抛出 <see cref="ArgumentException"/>：程序内派生给出不合法的值是编程错误；外部输入要先按 <c>conventions/baggage-keys.md</c> 丢弃不合的成员再派生（ADR-0235）
     /// </remarks>
+    /// <param name="key">Baggage 键，格式为 <c>xihan.&lt;name&gt;</c></param>
+    /// <param name="value">键的值</param>
+    /// <returns>新的上下文，源上下文不变</returns>
     public InvocationContext WithBaggage(string key, string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -182,11 +188,15 @@ public sealed partial class InvocationContext
     /// <remarks>
     /// 其余字段与 <see cref="Items"/> 共享
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>新的上下文，源上下文不变</returns>
     public InvocationContext WithCancellation(CancellationToken cancellationToken) => new(this, Baggage, cancellationToken);
 
     /// <summary>
     /// 在 <paramref name="now"/> 时刻是否已超过截止时间
     /// </summary>
+    /// <param name="now">当前时刻</param>
+    /// <returns>已到或超过截止时间时为真；没有截止时间时为假</returns>
     public bool IsExpired(DateTimeOffset now) => Deadline is { } deadline && now >= deadline;
 
     /// <summary>
@@ -195,8 +205,11 @@ public sealed partial class InvocationContext
     /// <remarks>
     /// 无截止时为 <see langword="null"/>，已超时为零
     /// </remarks>
+    /// <param name="now">当前时刻</param>
+    /// <returns>剩余时长</returns>
     public TimeSpan? RemainingTime(DateTimeOffset now)
     {
+        // 没有截止时间，等多久都可以
         if (Deadline is not { } deadline)
         {
             return null;
@@ -213,9 +226,12 @@ public sealed partial class InvocationContext
     /// <remarks>
     /// 通过时返回一份只读副本：校验之后调用方再改原字典，既不能绕过键格式校验，也改不到已经建好的上下文（ADR-0138）
     /// </remarks>
+    /// <param name="baggage">建上下文时给出的键值</param>
+    /// <returns>只读副本</returns>
     private static FrozenDictionary<string, string> ValidateBaggage(IReadOnlyDictionary<string, string> baggage)
     {
         ArgumentNullException.ThrowIfNull(baggage);
+        // 有一个键不合格式就整体拒绝
         foreach (var key in baggage.Keys)
         {
             if (!BaggageKeys.IsWellFormed(key))
@@ -230,12 +246,14 @@ public sealed partial class InvocationContext
     /// <summary>
     /// trace-id 格式的正则：32 位小写十六进制
     /// </summary>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^[0-9a-f]{32}\\z")]
     private static partial Regex TraceIdPattern();
 
     /// <summary>
     /// parent-id 格式的正则：16 位小写十六进制
     /// </summary>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^[0-9a-f]{16}\\z")]
     private static partial Regex SpanIdPattern();
 }

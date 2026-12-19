@@ -20,6 +20,12 @@ public sealed class CompiledConditionClause
     /// <remarks>
     /// 条件值按运算符解析成标量、集合或区间之一
     /// </remarks>
+    /// <param name="source">原始子句</param>
+    /// <param name="resolution">属性解析结果；属性没登记时为 <see langword="null"/></param>
+    /// <param name="error">编译错误；编译成功时为 <see langword="null"/></param>
+    /// <param name="scalar">标量条件值；运算符不用标量时为 <see langword="null"/></param>
+    /// <param name="items">集合条件值；运算符不用集合时为 <see langword="null"/></param>
+    /// <param name="range">区间条件值，两端都含；运算符不用区间时为 <see langword="null"/></param>
     internal CompiledConditionClause(ConditionClause source, ConditionAttributeResolution? resolution, Error? error, object? scalar = null, IReadOnlyList<object>? items = null, (object Min, object Max)? range = null)
     {
         Source = source;

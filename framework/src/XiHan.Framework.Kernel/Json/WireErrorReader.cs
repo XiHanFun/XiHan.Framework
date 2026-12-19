@@ -23,13 +23,16 @@ internal static class WireErrorReader
     /// </remarks>
     /// <param name="element">错误对象</param>
     /// <param name="path">它的路径，用于报出不合规则的成员</param>
+    /// <returns>还原的错误；不合规则时外层失败并指出成员的路径</returns>
     public static Result<Error> Read(JsonElement element, string path)
     {
+        // 不是对象：不是错误的编码
         if (element.ValueKind != JsonValueKind.Object)
         {
             return Result.Failure<Error>(ResultJson.Invalid(path));
         }
 
+        // 错误码必填，且要合错误码的文法
         if (StringMember(element, "code") is not { } code || !ErrorCode.IsValid(code))
         {
             return Result.Failure<Error>(ResultJson.Invalid(JsonPath.Member(path, "code")));
@@ -41,6 +44,7 @@ internal static class WireErrorReader
             return Result.Failure<Error>(ResultJson.Invalid(JsonPath.Member(path, "message")));
         }
 
+        // messageKey 可选：有它时接收端可以按自己的语言再翻译
         string? key = null;
         if (element.TryGetProperty("messageKey", out var keyMember))
         {
@@ -53,8 +57,10 @@ internal static class WireErrorReader
         }
 
         IReadOnlyDictionary<string, object?>? details = null;
+        // details 可选：有就必须是对象
         if (element.TryGetProperty("details", out var detailsMember))
         {
+            // 细节写成数组或标量不合法，null 也不行
             if (detailsMember.ValueKind != JsonValueKind.Object)
             {
                 return Result.Failure<Error>(ResultJson.Invalid(JsonPath.Member(path, "details")));
@@ -68,9 +74,11 @@ internal static class WireErrorReader
         }
 
         Error? inner = null;
+        // inner 可选：按同样的规则递归读内部错误
         if (element.TryGetProperty("inner", out var innerMember))
         {
             var nested = Read(innerMember, JsonPath.Member(path, "inner"));
+            // 内部错误不合规则时整个错误都不合法，路径指向内层的成员
             if (nested.Error is { } malformed)
             {
                 return Result.Failure<Error>(malformed);
@@ -87,6 +95,8 @@ internal static class WireErrorReader
     /// <summary>
     /// 取对象的字符串成员
     /// </summary>
+    /// <param name="element">对象</param>
+    /// <param name="name">成员名，区分大小写</param>
     /// <returns>成员没有或不是字符串（含 <c>null</c>）时为 <see langword="null"/></returns>
     private static string? StringMember(JsonElement element, string name)
         => element.TryGetProperty(name, out var member) && member.ValueKind == JsonValueKind.String ? member.GetString() : null;

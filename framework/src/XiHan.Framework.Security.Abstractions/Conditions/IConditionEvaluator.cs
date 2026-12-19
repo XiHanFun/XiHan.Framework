@@ -21,5 +21,6 @@ public interface IConditionEvaluator
     /// <param name="source">属性来源（只取被引用到的属性）</param>
     /// <param name="explain">是否输出每组每个子句的说明；为否时短路求值、不分配说明</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>命中、不命中或待定；要求说明时附各组各子句的说明</returns>
     ValueTask<ConditionEvaluationResult> EvaluateAsync(CompiledConditionSet conditions, IConditionAttributeSource source, bool explain, CancellationToken cancellationToken);
 }

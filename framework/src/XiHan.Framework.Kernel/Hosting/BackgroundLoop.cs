@@ -60,6 +60,8 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="name">循环名，只用于日志</param>
+    /// <param name="launch">启动一轮循环的方法：参数是上一轮的循环任务与本轮的停止信号，返回本轮的循环任务</param>
     private BackgroundLoop(string name, Func<Task, CancellationToken, Task> launch)
     {
         Name = name;
@@ -102,6 +104,7 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <param name="cycle">每个周期调用的方法，参数是停止信号</param>
     /// <param name="clock">时钟</param>
     /// <param name="loggerFactory">日志工厂</param>
+    /// <returns>还没启动的循环</returns>
     public static BackgroundLoop Periodic(string name, TimeSpan interval, Func<CancellationToken, ValueTask> cycle, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -133,6 +136,7 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <param name="name">循环名，只用于日志</param>
     /// <param name="body">执行体，参数是停止信号；收到信号后返回</param>
     /// <param name="loggerFactory">日志工厂</param>
+    /// <returns>还没启动的循环</returns>
     public static BackgroundLoop Continuous(string name, Func<CancellationToken, Task> body, ILoggerFactory loggerFactory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -151,9 +155,11 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <exception cref="ObjectDisposedException">已释放</exception>
     public void Start()
     {
+        // 判断与切换在锁内完成，同时调用多次也只启动一轮
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            // 已有一轮在运行：不重复启动
             if (_stopping is not null)
             {
                 return;
@@ -172,6 +178,7 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <remarks>
     /// 取消停止信号，只在 <paramref name="cancellationToken"/> 内等循环退出：等不及就返回、不抛出，循环收到信号后自己退出。没在运行时只等上一轮退出
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StopAsync(CancellationToken cancellationToken)
     {
         var (stopping, loop) = Detach(dispose: false);
@@ -187,6 +194,7 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         var (stopping, loop) = Detach(dispose: true);
+        // 没在运行：没有信号要发，标记已释放即可
         if (stopping is null)
         {
             return;
@@ -215,14 +223,20 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <remarks>
     /// 调用方等不及先返回时，循环还在用这个信号的令牌，不能立即释放
     /// </remarks>
+    /// <param name="exited">循环任务，完成后才释放停止信号</param>
+    /// <param name="stopping">要释放的停止信号</param>
     private static void ReleaseAfter(Task exited, CancellationTokenSource stopping)
         => _ = exited.ContinueWith(static (_, state) => ((CancellationTokenSource)state!).Dispose(), stopping, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     /// <summary>
     /// 取消停止信号并在期限内等循环退出
     /// </summary>
+    /// <param name="stopping">本轮的停止信号；为 <see langword="null"/> 表示没在运行</param>
+    /// <param name="loop">最近一轮的循环任务</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private static async Task CancelAndWaitAsync(CancellationTokenSource? stopping, Task loop, CancellationToken cancellationToken)
     {
+        // 有正在运行的一轮：先发停止信号，信号源等循环退出后再释放
         if (stopping is not null)
         {
             await stopping.CancelAsync().ConfigureAwait(false);
@@ -239,6 +253,12 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <remarks>
     /// 计时器由本方法释放；不抛出
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="name">循环名</param>
+    /// <param name="previous">上一轮的循环任务</param>
+    /// <param name="timer">计时器</param>
+    /// <param name="cycle">每个周期调用的方法，参数是停止信号</param>
+    /// <param name="stopping">停止令牌</param>
     private static async Task RunPeriodicAsync(ILogger logger, string name, Task previous, PeriodicTimer timer, Func<CancellationToken, ValueTask> cycle, CancellationToken stopping)
     {
         using (timer)
@@ -247,6 +267,7 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
             await previous.ConfigureAwait(false);
             try
             {
+                // 每到一个刻度执行一个周期，直到收到停止信号
                 while (await timer.WaitForNextTickAsync(stopping).ConfigureAwait(false))
                 {
                     try
@@ -255,6 +276,7 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
                     }
                     catch (OperationCanceledException) when (stopping.IsCancellationRequested)
                     {
+                        // 周期因停止信号而取消：正常退出，不记错误
                         return;
                     }
                     catch (Exception exception)
@@ -277,6 +299,11 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <remarks>
     /// 不抛出
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="name">循环名</param>
+    /// <param name="previous">上一轮的循环任务</param>
+    /// <param name="body">执行体，参数是停止信号</param>
+    /// <param name="stopping">停止令牌</param>
     private static async Task RunContinuousAsync(ILogger logger, string name, Task previous, Func<CancellationToken, Task> body, CancellationToken stopping)
     {
         // 上一轮停止时调用方没等它退出：等它退出再开始，前后两轮不重叠
@@ -289,6 +316,7 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
         try
         {
             await body(stopping).ConfigureAwait(false);
+            // 没收到停止信号就返回：常驻循环不该自己结束，记一条警告
             if (!stopping.IsCancellationRequested)
             {
                 LogEndedEarly(logger, name);
@@ -311,8 +339,11 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <remarks>
     /// 返回摘下的信号（没在运行时为空）与最近一轮的循环任务；<paramref name="dispose"/> 为真时同时标记为已释放
     /// </remarks>
+    /// <param name="dispose">是否同时标记为已释放，之后不能再启动</param>
+    /// <returns>本轮的停止信号（没在运行时为 <see langword="null"/>）与最近一轮的循环任务</returns>
     private (CancellationTokenSource? Stopping, Task Loop) Detach(bool dispose)
     {
+        // 在锁内取走停止信号，并发停止时只有一个调用方拿到它
         lock (_gate)
         {
             _disposed |= dispose;
@@ -325,18 +356,26 @@ public sealed partial class BackgroundLoop : IDisposable, IAsyncDisposable
     /// <summary>
     /// 一个周期抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">循环名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Background loop '{Name}' threw in a cycle; the next cycle continues.")]
     private static partial void LogCycleThrew(ILogger logger, string name, Exception exception);
 
     /// <summary>
     /// 常驻执行体抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">循环名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Background loop '{Name}' threw and has ended; it is not restarted.")]
     private static partial void LogBodyThrew(ILogger logger, string name, Exception exception);
 
     /// <summary>
     /// 常驻执行体没收到停止信号就返回
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">循环名</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Background loop '{Name}' ended before it was stopped.")]
     private static partial void LogEndedEarly(ILogger logger, string name);
 }

@@ -26,6 +26,7 @@ public sealed class CronCalendar : IJobCalendar
     /// <remarks>
     /// <c>timeZone</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="expression">匹配即排除的 cron 表达式</param>
     public CronCalendar(CronExpression expression)
         : this(expression, null)
     {
@@ -34,6 +35,8 @@ public sealed class CronCalendar : IJobCalendar
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="expression">匹配即排除的 cron 表达式</param>
+    /// <param name="timeZone">判断用的时区；为 <see langword="null"/> 时按 UTC</param>
     public CronCalendar(CronExpression expression, TimeZoneInfo? timeZone)
     {
         Expression = expression ?? throw new ArgumentNullException(nameof(expression));

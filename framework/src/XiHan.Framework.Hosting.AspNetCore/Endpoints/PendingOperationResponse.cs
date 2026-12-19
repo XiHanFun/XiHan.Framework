@@ -23,10 +23,14 @@ internal static class PendingOperationResponse
     /// <summary>
     /// 放下编码好的响应正文
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="payload">编码好的响应正文</param>
     public static void Hold(InvocationContext context, ReadOnlyMemory<byte> payload) => context.Set(_key, payload);
 
     /// <summary>
     /// 查找端点放下的响应正文
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>响应正文；端点没有放下时无值</returns>
     public static Maybe<ReadOnlyMemory<byte>> Find(InvocationContext context) => context.Find(_key);
 }

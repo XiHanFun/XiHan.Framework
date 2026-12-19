@@ -21,5 +21,7 @@ public interface ICacheChangeFeed
     /// <remarks>
     /// 释放返回值即退订
     /// </remarks>
+    /// <param name="handler">收到变更时调用的处理函数</param>
+    /// <returns>这次订阅；释放它即退订</returns>
     IDisposable Subscribe(Action<CacheChange> handler);
 }

@@ -44,6 +44,9 @@ public sealed class MessageScope : IDisposable
     /// <summary>
     /// 创建作用域
     /// </summary>
+    /// <param name="resolver">解析器；为 <see langword="null"/> 时只能给出键与参数的描述</param>
+    /// <param name="locale">区域名；为 <see langword="null"/> 时用解析器的默认区域</param>
+    /// <param name="previous">安装前的作用域；没有时为 <see langword="null"/></param>
     private MessageScope(IMessageResolver? resolver, string? locale, MessageScope? previous)
     {
         Resolver = resolver;
@@ -89,6 +92,8 @@ public sealed class MessageScope : IDisposable
     /// <remarks>
     /// 传 <see langword="null"/> 清除
     /// </remarks>
+    /// <param name="resolver">解析器</param>
+    /// <param name="locale">区域名</param>
     public static void SetDefault(IMessageResolver? resolver, string? locale)
         => _default = resolver is null && locale is null ? null : new MessageScope(resolver, locale, null);
 
@@ -98,8 +103,12 @@ public sealed class MessageScope : IDisposable
     /// <remarks>
     /// <paramref name="resolver"/> 为 <see langword="null"/> 时沿用当前作用域的解析器，<paramref name="locale"/> 为 <see langword="null"/> 时沿用当前区域。释放时恢复先前作用域；嵌套安装按栈顺序释放
     /// </remarks>
+    /// <param name="resolver">解析器</param>
+    /// <param name="locale">区域名</param>
+    /// <returns>已安装的作用域，释放它即恢复先前的作用域</returns>
     public static MessageScope Use(IMessageResolver? resolver, string? locale)
     {
+        // 没有给出的部分沿用外层：只换区域时解析器不变
         var current = Current;
         var scope = new MessageScope(resolver ?? current?.Resolver, locale ?? current?.Locale, _current.Value);
         _current.Value = scope;
@@ -113,6 +122,8 @@ public sealed class MessageScope : IDisposable
     /// 没有解析器、找不到键或占位符缺值时退回键与参数的描述
     /// <c>arguments</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="key">消息键</param>
+    /// <returns>文案，或键与参数的描述</returns>
     public string Resolve(string key)
         => Resolve(key, null);
 
@@ -122,6 +133,9 @@ public sealed class MessageScope : IDisposable
     /// <remarks>
     /// 没有解析器、找不到键或占位符缺值时退回键与参数的描述
     /// </remarks>
+    /// <param name="key">消息键</param>
+    /// <param name="arguments">模板参数；模板没有占位符时可以为 <see langword="null"/></param>
+    /// <returns>文案，或键与参数的描述</returns>
     public string Resolve(string key, IReadOnlyDictionary<string, object?>? arguments)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -133,6 +147,7 @@ public sealed class MessageScope : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        // 重复释放什么都不做
         if (_disposed)
         {
             return;

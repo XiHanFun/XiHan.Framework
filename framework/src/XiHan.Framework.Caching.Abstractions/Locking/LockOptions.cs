@@ -105,6 +105,9 @@ public sealed record LockOptions
     /// <summary>
     /// 核对间隔在 1 毫秒到 4294967294 毫秒之间
     /// </summary>
+    /// <param name="value">要核对的间隔</param>
+    /// <param name="name">属性名，写进异常</param>
+    /// <returns>原样返回 <paramref name="value"/>；越界时抛出</returns>
     private static TimeSpan ValidateInterval(TimeSpan value, string name)
     {
         var milliseconds = (long)value.TotalMilliseconds;

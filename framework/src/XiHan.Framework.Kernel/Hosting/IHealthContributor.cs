@@ -20,5 +20,6 @@ public interface IHealthContributor
     /// <remarks>
     /// 必须快速返回且不抛出
     /// </remarks>
+    /// <returns>各条目的状态，没有条目时为空</returns>
     IReadOnlyList<ContributorStatus> Check();
 }

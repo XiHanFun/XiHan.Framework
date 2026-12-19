@@ -17,6 +17,10 @@ internal static class EntityExpressions
     /// <summary>
     /// <c>entity => entity.Id == id</c>
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <param name="id">要匹配的标识</param>
+    /// <returns>标识相等的条件表达式</returns>
     public static Expression<Func<TEntity, bool>> IdEquals<TEntity, TKey>(TKey id)
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
@@ -28,6 +32,9 @@ internal static class EntityExpressions
     /// <summary>
     /// <c>entity => entity.Id</c>
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <returns>取标识的表达式</returns>
     public static Expression<Func<TEntity, TKey>> Id<TEntity, TKey>()
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
@@ -42,6 +49,8 @@ internal static class EntityExpressions
     /// <remarks>
     /// 用相等而不是取反，翻译成参数化的比较在各数据库上一致
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型，须实现软删除接口</typeparam>
+    /// <returns>未删除的条件表达式</returns>
     public static Expression<Func<TEntity, bool>> NotDeleted<TEntity>()
         where TEntity : class
     {
@@ -52,6 +61,9 @@ internal static class EntityExpressions
     /// <summary>
     /// <c>entity => entity.TenantId == tenantId</c>
     /// </summary>
+    /// <typeparam name="TEntity">实体类型，须实现多租户接口</typeparam>
+    /// <param name="tenantId">租户标识</param>
+    /// <returns>属于该租户的条件表达式</returns>
     public static Expression<Func<TEntity, bool>> TenantIs<TEntity>(string tenantId)
         where TEntity : class
     {

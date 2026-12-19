@@ -131,6 +131,7 @@ public sealed class CronExpression
     /// 不合法抛出 <see cref="ArgumentException"/>，消息说明具体原因（段数、段名、越界值或未知标记）
     /// </remarks>
     /// <param name="expression">5、6 或 7 段的 cron 表达式</param>
+    /// <returns>解析好的表达式</returns>
     public static CronExpression Parse(string expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -147,6 +148,7 @@ public sealed class CronExpression
     /// </remarks>
     /// <param name="expression">5、6 或 7 段的 cron 表达式</param>
     /// <param name="parsed">解析结果；失败时为 <see langword="null"/></param>
+    /// <returns>合法为真</returns>
     public static bool TryParse([NotNullWhen(true)] string? expression, [NotNullWhen(true)] out CronExpression? parsed)
     {
         return TryParseCore(expression, out parsed, out _);
@@ -159,6 +161,7 @@ public sealed class CronExpression
     /// 搜索上限（1830 天）之内没有匹配为无值
     /// </remarks>
     /// <param name="after">起点，不含</param>
+    /// <returns>下一次匹配时刻；搜索上限内没有为无值</returns>
     public Maybe<DateTimeOffset> Next(DateTimeOffset after)
     {
         return Next(after, TimeZoneInfo.Utc);
@@ -172,6 +175,7 @@ public sealed class CronExpression
     /// </remarks>
     /// <param name="after">起点，不含</param>
     /// <param name="timeZone">匹配墙上时间所用的时区</param>
+    /// <returns>下一次匹配时刻；搜索上限内没有为无值</returns>
     public Maybe<DateTimeOffset> Next(DateTimeOffset after, TimeZoneInfo timeZone)
     {
         ArgumentNullException.ThrowIfNull(timeZone);
@@ -187,8 +191,10 @@ public sealed class CronExpression
         var start = new DateTime(startTicks, DateTimeKind.Unspecified);
         var limit = startTicks > DateTime.MaxValue.Ticks - _searchLimit.Ticks ? DateTime.MaxValue : start + _searchLimit;
         var cursor = new Cursor(start);
+        // 先定日期再定当天的时刻：两步都找到才是一个候选
         while (TryAdvanceDate(cursor, limit))
         {
+            // 这一天剩下的时间没有匹配：游标已推到更晚的起点，回头重新定日期
             if (!TryAdvanceTime(cursor))
             {
                 continue;
@@ -234,11 +240,13 @@ public sealed class CronExpression
     /// <param name="expression">表达式文本</param>
     /// <param name="parsed">解析结果；失败时为 <see langword="null"/></param>
     /// <param name="reason">失败原因（英文、不含句号）；成功时为 <see langword="null"/></param>
+    /// <returns>合法为真</returns>
     private static bool TryParseCore(string? expression, [NotNullWhen(true)] out CronExpression? parsed, [NotNullWhen(false)] out string? reason)
     {
         parsed = null;
         // 只按空格与制表符分段，不裁各段两侧的其他空白：结尾的换行、夹在空格之间的不换行空格都不是表达式的一部分，照收的话同一个表达式换一种实现就读不出来
         var fields = expression is null ? [] : expression.Split(_separators, StringSplitOptions.RemoveEmptyEntries);
+        // 段数只有三种：5 段不带秒，6 段带秒，7 段再带年
         if (fields.Length is < 5 or > 7)
         {
             reason = fields.Length == 0 ? "the expression is empty" : $"expected 5, 6 or 7 fields but found {fields.Length}";
@@ -247,6 +255,7 @@ public sealed class CronExpression
 
         var parser = new Parser(fields);
         reason = parser.Parse();
+        // 某一段不合法：原因已由解析器给出
         if (reason is not null)
         {
             return false;
@@ -262,17 +271,22 @@ public sealed class CronExpression
     /// <remarks>
     /// 到搜索上限或年段用尽仍没有就返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="cursor">搜索中的游标，原地推进</param>
+    /// <param name="limit">搜索上限，不含</param>
+    /// <returns>找到匹配的日期为真</returns>
     private bool TryAdvanceDate(Cursor cursor, DateTime limit)
     {
         // 逐级跳过：年不匹配跳到下一个匹配年的 1 月 1 日，月不匹配跳到下一个匹配月的 1 日，日不匹配跳到当月下一个匹配日；永不逐秒遍历
         while (cursor.IsBefore(limit))
         {
             var year = NextMatchingYear(cursor.Year);
+            // 年段用尽：以后都不会再匹配
             if (year < 0)
             {
                 return false;
             }
 
+            // 今年不匹配：跳到匹配年的 1 月 1 日，再从头核对月与日
             if (year != cursor.Year)
             {
                 cursor.MoveToYear(year);
@@ -280,12 +294,14 @@ public sealed class CronExpression
             }
 
             var month = NextSet(_months, cursor.Month - 1) + 1;
+            // 今年剩下的月份都不匹配：进到下一年
             if (month == 0)
             {
                 cursor.MoveToYear(cursor.Year + 1);
                 continue;
             }
 
+            // 本月不匹配：跳到匹配月的 1 日，再核对日
             if (month != cursor.Month)
             {
                 cursor.MoveToMonth(month);
@@ -293,12 +309,14 @@ public sealed class CronExpression
             }
 
             var day = NextDay(DayMask(cursor.Year, cursor.Month), cursor.Day);
+            // 本月剩下的日都不匹配：进到下个月
             if (day < 0)
             {
                 cursor.MoveToNextMonth();
                 continue;
             }
 
+            // 跳到后面的日时，时分秒归零；就在当天则保持原来的时刻
             if (day != cursor.Day)
             {
                 cursor.MoveToDay(day);
@@ -316,33 +334,40 @@ public sealed class CronExpression
     /// <remarks>
     /// 当天剩余时间没有匹配就把游标推到下一个小时、分钟或天的起点并返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="cursor">搜索中的游标，原地推进</param>
+    /// <returns>当天找到匹配的时刻为真</returns>
     private bool TryAdvanceTime(Cursor cursor)
     {
         var hour = NextSet(_hours, cursor.Hour);
+        // 今天剩下的小时都不匹配：推到明天，由调用方重新定日期
         if (hour < 0)
         {
             cursor.MoveToNextDay();
             return false;
         }
 
+        // 跳到后面的小时，分秒归零后再往下找
         if (hour != cursor.Hour)
         {
             cursor.MoveToHour(hour);
         }
 
         var minute = NextSet(_minutes, cursor.Minute);
+        // 这个小时剩下的分钟都不匹配：推到下一个小时
         if (minute < 0)
         {
             cursor.MoveToNextHour();
             return false;
         }
 
+        // 跳到后面的分钟，秒归零后再往下找
         if (minute != cursor.Minute)
         {
             cursor.MoveToMinute(minute);
         }
 
         var second = NextSet(_seconds, cursor.Second);
+        // 这一分钟剩下的秒都不匹配：推到下一分钟
         if (second < 0)
         {
             cursor.MoveToNextMinute();
@@ -359,13 +384,17 @@ public sealed class CronExpression
     /// <remarks>
     /// 没有年段时就是 <paramref name="from"/> 本身，年段用尽为 −1
     /// </remarks>
+    /// <param name="from">起始年份，含</param>
+    /// <returns>匹配的年份；年段用尽为 −1</returns>
     private int NextMatchingYear(int from)
     {
+        // 没有年段：任何年都匹配
         if (_years is null)
         {
             return from;
         }
 
+        // 年段从 1970 年登记起：更早的起点从 1970 年开始找
         for (var year = Math.Max(from, MinYear); year <= MaxYear; year++)
         {
             if (_years[year - MinYear])
@@ -383,6 +412,9 @@ public sealed class CronExpression
     /// <remarks>
     /// 日与周都限定时取并集（标准 cron），只限定一个时只看它，都不限定时整月都匹配
     /// </remarks>
+    /// <param name="year">年份</param>
+    /// <param name="month">月份，1 到 12</param>
+    /// <returns>位掩码，第 n 位为 1 表示 n 日匹配</returns>
     private uint DayMask(int year, int month)
     {
         return (_monthDays.Restricted, _weekdays.Restricted) switch
@@ -390,6 +422,7 @@ public sealed class CronExpression
             (true, true) => _monthDays.Resolve(year, month) | _weekdays.Resolve(year, month),
             (true, false) => _monthDays.Resolve(year, month),
             (false, true) => _weekdays.Resolve(year, month),
+            // 都不限定：第 1 位到月末那一位全部置 1，第 0 位不用
             _ => (uint)((1UL << (DateTime.DaysInMonth(year, month) + 1)) - 2),
         };
     }
@@ -400,6 +433,9 @@ public sealed class CronExpression
     /// <remarks>
     /// 没有为 −1
     /// </remarks>
+    /// <param name="set">匹配表</param>
+    /// <param name="from">起始下标，含</param>
+    /// <returns>匹配的下标；没有为 −1</returns>
     private static int NextSet(bool[] set, int from)
     {
         for (var index = from; index < set.Length; index++)
@@ -419,6 +455,9 @@ public sealed class CronExpression
     /// <remarks>
     /// 没有为 −1
     /// </remarks>
+    /// <param name="mask">位掩码，第 n 位表示 n 日</param>
+    /// <param name="from">起始日，含</param>
+    /// <returns>匹配的日；没有为 −1</returns>
     private static int NextDay(uint mask, int from)
     {
         for (var day = from; day <= 31; day++)
@@ -438,8 +477,12 @@ public sealed class CronExpression
     /// <remarks>
     /// 秋季回拨造成的重复墙上时间取偏移较大的那次，即第一次出现
     /// </remarks>
+    /// <param name="wall">墙上时间，必须是该时区存在的时间</param>
+    /// <param name="timeZone">时区</param>
+    /// <returns>这个墙上时间的 UTC 偏移；重复的取第一次出现的</returns>
     private static TimeSpan ResolveOffset(DateTime wall, TimeZoneInfo timeZone)
     {
+        // 不在回拨造成的重复段里：只有一个偏移
         if (!timeZone.IsAmbiguousTime(wall))
         {
             return timeZone.GetUtcOffset(wall);
@@ -447,6 +490,7 @@ public sealed class CronExpression
 
         var offsets = timeZone.GetAmbiguousTimeOffsets(wall);
         var first = offsets[0];
+        // 重复的墙上时间对应几个偏移：偏移最大的换算成的时刻最早，即第一次出现
         foreach (var offset in offsets)
         {
             if (offset > first)
@@ -529,10 +573,14 @@ public sealed class CronExpression
         /// <remarks>
         /// 不存在的日（如 4 月 31 日）不计入
         /// </remarks>
+        /// <param name="year">年份</param>
+        /// <param name="month">月份，1 到 12</param>
+        /// <returns>位掩码，第 n 位为 1 表示 n 日匹配</returns>
         public uint Resolve(int year, int month)
         {
             var daysInMonth = DateTime.DaysInMonth(year, month);
             uint mask = 0;
+            // 按日写的规则：写明的日直接并入，nW 换算成离它最近的工作日再并入
             for (var day = 1; day <= daysInMonth; day++)
             {
                 if (Days[day - 1])
@@ -540,12 +588,14 @@ public sealed class CronExpression
                     mask |= 1u << day;
                 }
 
+                // nW 换算后的日可能与写明的日相同，位或并入不会重复
                 if (NearestWeekdays[day - 1])
                 {
                     mask |= 1u << NearestWeekday(year, month, day, daysInMonth);
                 }
             }
 
+            // 从月末往前数的规则：back 为 0 是最后一天
             for (var back = 0; back < daysInMonth; back++)
             {
                 if (LastDayOffsets[back])
@@ -554,6 +604,7 @@ public sealed class CronExpression
                 }
             }
 
+            // LW：离月末最近的工作日，也就是当月最后一个工作日
             if (LastWeekday)
             {
                 mask |= 1u << NearestWeekday(year, month, daysInMonth, daysInMonth);
@@ -568,8 +619,14 @@ public sealed class CronExpression
         /// <remarks>
         /// 周六取前一天的周五（1 日除外，取 3 日周一），周日取后一天的周一（月末除外，取前两天的周五）
         /// </remarks>
+        /// <param name="year">年份</param>
+        /// <param name="month">月份，1 到 12</param>
+        /// <param name="day">日，1 到 <paramref name="daysInMonth"/></param>
+        /// <param name="daysInMonth">当月天数</param>
+        /// <returns>工作日的日</returns>
         private static int NearestWeekday(int year, int month, int day, int daysInMonth)
         {
+            // 落在周末才要挪，工作日就是当天
             return new DateTime(year, month, day).DayOfWeek switch
             {
                 DayOfWeek.Saturday => day == 1 ? 3 : day - 1,
@@ -610,15 +667,20 @@ public sealed class CronExpression
         /// <summary>
         /// 某年某月匹配的日的位掩码（第 n 位表示 n 日）
         /// </summary>
+        /// <param name="year">年份</param>
+        /// <param name="month">月份，1 到 12</param>
+        /// <returns>位掩码，第 n 位为 1 表示 n 日匹配</returns>
         public uint Resolve(int year, int month)
         {
             var daysInMonth = DateTime.DaysInMonth(year, month);
             var firstWeekday = (int)new DateTime(year, month, 1).DayOfWeek;
             uint mask = 0;
+            // 逐日算出是星期几、是当月第几个同名星期，再核对三种写法
             for (var day = 1; day <= daysInMonth; day++)
             {
                 var weekday = (firstWeekday + day - 1) % 7;
                 var ordinal = (day - 1) / 7;
+                // 依次是：普通星期、当月最后一个（再过 7 天就出月）、当月第 k 个，任一命中即匹配
                 if (Days[weekday] || (LastDays[weekday] && day + 7 > daysInMonth) || NthDays[(ordinal * 7) + weekday])
                 {
                     mask |= 1u << day;
@@ -640,6 +702,7 @@ public sealed class CronExpression
         /// <summary>
         /// 从起点创建
         /// </summary>
+        /// <param name="start">起点的墙上时间</param>
         public Cursor(DateTime start)
         {
             Year = start.Year;
@@ -683,14 +746,18 @@ public sealed class CronExpression
         /// <summary>
         /// 游标是否仍在日历范围内且早于 <paramref name="limit"/>
         /// </summary>
+        /// <param name="limit">搜索上限，不含</param>
+        /// <returns>还能继续搜索为真</returns>
         public bool IsBefore(DateTime limit)
         {
+            // 先核对年份：越过 9999 年就构造不出 DateTime
             return Year <= MaxCalendarYear && ToDateTime() < limit;
         }
 
         /// <summary>
         /// 游标对应的墙上时间（<see cref="DateTimeKind.Unspecified"/>）
         /// </summary>
+        /// <returns>游标各字段组成的墙上时间</returns>
         public DateTime ToDateTime()
         {
             return new DateTime(Year, Month, Day, Hour, Minute, Second, DateTimeKind.Unspecified);
@@ -699,6 +766,7 @@ public sealed class CronExpression
         /// <summary>
         /// 跳到某年 1 月 1 日 00:00:00
         /// </summary>
+        /// <param name="year">年份</param>
         public void MoveToYear(int year)
         {
             Year = year;
@@ -708,6 +776,7 @@ public sealed class CronExpression
         /// <summary>
         /// 跳到当年某月 1 日 00:00:00
         /// </summary>
+        /// <param name="month">月份，1 到 12</param>
         public void MoveToMonth(int month)
         {
             Month = month;
@@ -719,6 +788,7 @@ public sealed class CronExpression
         /// </summary>
         public void MoveToNextMonth()
         {
+            // 已是 12 月：进到下一年
             if (Month == 12)
             {
                 MoveToYear(Year + 1);
@@ -732,6 +802,7 @@ public sealed class CronExpression
         /// <summary>
         /// 跳到当月某日 00:00:00
         /// </summary>
+        /// <param name="day">日</param>
         public void MoveToDay(int day)
         {
             Day = day;
@@ -743,6 +814,7 @@ public sealed class CronExpression
         /// </summary>
         public void MoveToNextDay()
         {
+            // 已是月末：进到下个月
             if (Day == DateTime.DaysInMonth(Year, Month))
             {
                 MoveToNextMonth();
@@ -756,6 +828,7 @@ public sealed class CronExpression
         /// <summary>
         /// 跳到当天某小时的 00:00
         /// </summary>
+        /// <param name="hour">小时，0 到 23</param>
         public void MoveToHour(int hour)
         {
             Hour = hour;
@@ -767,6 +840,7 @@ public sealed class CronExpression
         /// </summary>
         public void MoveToNextHour()
         {
+            // 已是 23 时：进到下一天
             if (Hour == 23)
             {
                 MoveToNextDay();
@@ -780,6 +854,7 @@ public sealed class CronExpression
         /// <summary>
         /// 跳到当前小时某分钟的第 0 秒
         /// </summary>
+        /// <param name="minute">分钟，0 到 59</param>
         public void MoveToMinute(int minute)
         {
             Minute = minute;
@@ -791,6 +866,7 @@ public sealed class CronExpression
         /// </summary>
         public void MoveToNextMinute()
         {
+            // 已是 59 分：进到下一个小时
             if (Minute == 59)
             {
                 MoveToNextHour();
@@ -804,6 +880,7 @@ public sealed class CronExpression
         /// <summary>
         /// 跳到当前分钟的某秒
         /// </summary>
+        /// <param name="second">秒，0 到 59</param>
         public void MoveToSecond(int second)
         {
             Second = second;
@@ -814,6 +891,7 @@ public sealed class CronExpression
         /// </summary>
         public void MoveToNextSecond()
         {
+            // 已是 59 秒：进到下一分钟
             if (Second == 59)
             {
                 MoveToNextMinute();
@@ -894,10 +972,12 @@ public sealed class CronExpression
         /// <summary>
         /// 由分好的 5、6 或 7 段创建
         /// </summary>
+        /// <param name="fields">分好的 5、6 或 7 段</param>
         public Parser(string[] fields)
         {
             _fields = fields;
             Expression = string.Join(' ', fields);
+            // 段数决定写法：6 段起开头多一个秒段，7 段末尾再多一个年段；带秒段时其余各段后移一位
             HasSeconds = fields.Length >= 6;
             IncludesYears = fields.Length == 7;
             _offset = HasSeconds ? 1 : 0;
@@ -968,8 +1048,10 @@ public sealed class CronExpression
         /// <remarks>
         /// 全部成功为 <see langword="null"/>
         /// </remarks>
+        /// <returns>第一个失败原因；全部成功为 <see langword="null"/></returns>
         public string? Parse()
         {
+            // 按段的次序解析，有一段给出原因就不再往下
             return (HasSeconds ? ParseSimple(_fields[0], _secondField, Seconds) : null)
                 ?? ParseSimple(_fields[_offset], _minuteField, Minutes)
                 ?? ParseSimple(_fields[_offset + 1], _hourField, Hours)
@@ -982,13 +1064,19 @@ public sealed class CronExpression
         /// <summary>
         /// 解析没有特殊写法的段（秒、分、时、月、年）
         /// </summary>
+        /// <param name="text">段的文本</param>
+        /// <param name="field">段名与取值范围</param>
+        /// <param name="set">匹配表，命中的下标置为真</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private static string? ParseSimple(string text, Field field, bool[] set)
         {
+            // 问号表示「不限定」，只有互相配合的日段与周段才能用
             if (text == "?")
             {
                 return "'?' is only allowed in the day-of-month and day-of-week fields";
             }
 
+            // 逗号分开的各项都并进同一张匹配表，有一项不合法就返回它的原因
             foreach (var item in text.Split(','))
             {
                 var reason = ParseItem(item, field, set);
@@ -1004,14 +1092,18 @@ public sealed class CronExpression
         /// <summary>
         /// 解析日段：<c>*</c> 与 <c>?</c> 不限定，其余按逗号分项
         /// </summary>
+        /// <param name="text">日段的文本</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private string? ParseMonthDays(string text)
         {
             MonthDays.Restricted = text is not ("*" or "?");
+            // 整段不限定：不用填匹配表，由周段决定哪些日匹配
             if (!MonthDays.Restricted)
             {
                 return null;
             }
 
+            // 逗号分开的各项都并进日段规则，有一项不合法就返回它的原因
             foreach (var item in text.Split(','))
             {
                 var reason = ParseMonthDayItem(item);
@@ -1027,23 +1119,29 @@ public sealed class CronExpression
         /// <summary>
         /// 解析日段的一项：<c>L</c>、<c>LW</c>、<c>L-n</c>、<c>nW</c> 或普通项
         /// </summary>
+        /// <param name="item">日段的一项</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private string? ParseMonthDayItem(ReadOnlySpan<char> item)
         {
+            // L：当月最后一天，即从月末往前 0 天
             if (item.Equals("L", StringComparison.OrdinalIgnoreCase))
             {
                 MonthDays.LastDayOffsets[0] = true;
                 return null;
             }
 
+            // LW：当月最后一个工作日
             if (item.Equals("LW", StringComparison.OrdinalIgnoreCase))
             {
                 MonthDays.LastWeekday = true;
                 return null;
             }
 
+            // L-n：从月末往前 n 天
             if (item.StartsWith("L-", StringComparison.OrdinalIgnoreCase))
             {
                 var offset = item[2..];
+                // 偏移不是数字或超过 30：没有哪个月有这么多天可退
                 if (!TryParseNumber(offset, out var back) || back > 30)
                 {
                     return $"offset '{offset}' after 'L-' in field '{_dayOfMonthField.Name}' must be 0-30";
@@ -1053,9 +1151,11 @@ public sealed class CronExpression
                 return null;
             }
 
+            // nW：离 n 日最近的工作日；W 前面必须是合法的日
             if (item.Length > 1 && char.ToUpperInvariant(item[^1]) == 'W')
             {
                 var reason = ParseValue(item[..^1], _dayOfMonthField, out var day);
+                // W 前面的日合法才记下这条规则
                 if (reason is null)
                 {
                     MonthDays.NearestWeekdays[day - 1] = true;
@@ -1064,20 +1164,25 @@ public sealed class CronExpression
                 return reason;
             }
 
+            // 不是特殊写法：按普通项解析
             return ParseItem(item, _dayOfMonthField, MonthDays.Days);
         }
 
         /// <summary>
         /// 解析周段：<c>*</c> 与 <c>?</c> 不限定，其余按逗号分项，最后把 7 折叠到 0
         /// </summary>
+        /// <param name="text">周段的文本</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private string? ParseWeekdays(string text)
         {
             Weekdays.Restricted = text is not ("*" or "?");
+            // 整段不限定：不用填匹配表，由日段决定哪些日匹配
             if (!Weekdays.Restricted)
             {
                 return null;
             }
 
+            // 周日可以写成 0 或 7：普通项先写进 0 到 7 的临时表，最后再折叠
             var raw = new bool[_dayOfWeekField.Count];
             foreach (var item in text.Split(','))
             {
@@ -1101,30 +1206,39 @@ public sealed class CronExpression
         /// <summary>
         /// 解析周段的一项：<c>n#k</c>、<c>nL</c> 或普通项（写入 <paramref name="raw"/>，下标 0 到 7）
         /// </summary>
+        /// <param name="item">周段的一项</param>
+        /// <param name="raw">普通项的临时匹配表，下标 0 到 7</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private string? ParseWeekdayItem(ReadOnlySpan<char> item, bool[] raw)
         {
             var hash = item.IndexOf('#');
+            // n#k：当月第 k 个周 n
             if (hash >= 0)
             {
                 var reason = ParseValue(item[..hash], _dayOfWeekField, out var weekday);
+                // 井号前面的星期不合法
                 if (reason is not null)
                 {
                     return reason;
                 }
 
                 var ordinalText = item[(hash + 1)..];
+                // 一个月里同一星期最多出现 5 次
                 if (!TryParseNumber(ordinalText, out var ordinal) || ordinal is < 1 or > 5)
                 {
                     return $"ordinal '{ordinalText}' after '#' in field '{_dayOfWeekField.Name}' must be 1-5";
                 }
 
+                // 下标按「第几个 × 7 + 星期」排；% 7 把写成 7 的周日折叠到 0
                 Weekdays.NthDays[((ordinal - 1) * 7) + (weekday % 7)] = true;
                 return null;
             }
 
+            // nL：当月最后一个周 n；L 前面必须是合法的星期
             if (item.Length > 1 && char.ToUpperInvariant(item[^1]) == 'L')
             {
                 var reason = ParseValue(item[..^1], _dayOfWeekField, out var weekday);
+                // L 前面的星期合法才记下这条规则
                 if (reason is null)
                 {
                     Weekdays.LastDays[weekday % 7] = true;
@@ -1133,6 +1247,7 @@ public sealed class CronExpression
                 return reason;
             }
 
+            // 不是特殊写法：按普通项解析
             return ParseItem(item, _dayOfWeekField, raw);
         }
 
@@ -1142,9 +1257,14 @@ public sealed class CronExpression
         /// <remarks>
         /// <c>*</c>、<c>*/n</c>、<c>a</c>、<c>a-b</c>、<c>a/n</c>（a 到上限每 n）或 <c>a-b/n</c>；命中的值写入 <paramref name="set"/>（下标 = 值 − 下限）
         /// </remarks>
+        /// <param name="item">项的文本</param>
+        /// <param name="field">段名与取值范围</param>
+        /// <param name="set">匹配表，命中的下标置为真</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private static string? ParseItem(ReadOnlySpan<char> item, Field field, bool[] set)
         {
             var step = 1;
+            // 先切下斜杠后面的步长，剩下的是范围部分
             var slash = item.IndexOf('/');
             if (slash >= 0)
             {
@@ -1159,11 +1279,13 @@ public sealed class CronExpression
             }
 
             var reason = ParseRange(item, field, slash >= 0, out var start, out var end);
+            // 范围部分不合法：不动匹配表
             if (reason is not null)
             {
                 return reason;
             }
 
+            // 从起点到终点，每隔一个步长标记一个值
             for (var value = start; value <= end; value += step)
             {
                 set[value - field.Min] = true;
@@ -1178,8 +1300,15 @@ public sealed class CronExpression
         /// <remarks>
         /// <c>*</c> 为全段，<c>a-b</c> 为范围，单值带步长时为 a 到上限，否则就是 a
         /// </remarks>
+        /// <param name="text">项中步长之前的部分</param>
+        /// <param name="field">段名与取值范围</param>
+        /// <param name="hasStep">这一项带步长为真</param>
+        /// <param name="start">起始值，含</param>
+        /// <param name="end">结束值，含</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private static string? ParseRange(ReadOnlySpan<char> text, Field field, bool hasStep, out int start, out int end)
         {
+            // 星号：整段
             if (text.Equals("*", StringComparison.Ordinal))
             {
                 start = field.Min;
@@ -1188,10 +1317,12 @@ public sealed class CronExpression
             }
 
             var dash = text.IndexOf('-');
+            // 没有连字符：单个值；带步长时一直到该段上限，否则终点就是它自己
             if (dash < 0)
             {
                 end = field.Max;
                 var single = ParseValue(text, field, out start);
+                // 没有步长的单个值：终点就是它自己
                 if (single is null && !hasStep)
                 {
                     end = start;
@@ -1201,6 +1332,7 @@ public sealed class CronExpression
             }
 
             var reason = ParseValue(text[..dash], field, out start);
+            // 起点不合法：不再看终点
             if (reason is not null)
             {
                 end = field.Max;
@@ -1208,6 +1340,7 @@ public sealed class CronExpression
             }
 
             reason = ParseValue(text[(dash + 1)..], field, out end);
+            // 起点大于终点：范围不回绕，按不合法处理
             if (reason is null && start > end)
             {
                 return $"range '{text}' in field '{field.Name}' has its start after its end";
@@ -1219,14 +1352,20 @@ public sealed class CronExpression
         /// <summary>
         /// 解析一个值：十进制数字或该段允许的名称（不区分大小写），并检查范围
         /// </summary>
+        /// <param name="text">值的文本</param>
+        /// <param name="field">段名、取值范围与可用的名称</param>
+        /// <param name="value">解析出的值；失败时不要使用</param>
+        /// <returns>失败原因；合法为 <see langword="null"/></returns>
         private static string? ParseValue(ReadOnlySpan<char> text, Field field, out int value)
         {
+            // 空文本：分隔符旁边漏写了值
             if (text.IsEmpty)
             {
                 value = 0;
                 return $"missing value in field '{field.Name}'";
             }
 
+            // 是数字：核对有没有超出该段的范围
             if (TryParseNumber(text, out value))
             {
                 return value < field.Min || value > field.Max
@@ -1234,10 +1373,12 @@ public sealed class CronExpression
                     : null;
             }
 
+            // 月与周还可以写名称：名称按值的次序排列，下标加下限就是值
             if (field.Names is not null)
             {
                 for (var index = 0; index < field.Names.Length; index++)
                 {
+                    // 名称不区分大小写
                     if (text.Equals(field.Names[index], StringComparison.OrdinalIgnoreCase))
                     {
                         value = field.Min + index;
@@ -1252,6 +1393,9 @@ public sealed class CronExpression
         /// <summary>
         /// 解析只含十进制数字的非负整数
         /// </summary>
+        /// <param name="text">数字文本</param>
+        /// <param name="value">解析出的值；失败时为 0</param>
+        /// <returns>只含数字且没有溢出为真</returns>
         private static bool TryParseNumber(ReadOnlySpan<char> text, out int value)
         {
             return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);

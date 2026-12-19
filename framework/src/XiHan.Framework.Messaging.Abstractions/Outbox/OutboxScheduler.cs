@@ -78,11 +78,13 @@ public sealed class OutboxScheduler(IUnitOfWork unitOfWork, IRepository<OutboxMe
     public async ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(messages);
+        // 主题不合法：整批每一项都是同一个错误
         if (!TopicName.IsValid(topic))
         {
             return DirectPublisher.Repeat(DirectPublisher.InvalidTopic(topic), messages.Count);
         }
 
+        // 空集合：不写发件箱，也不碰代理
         if (messages.Count == 0)
         {
             return [];
@@ -97,6 +99,7 @@ public sealed class OutboxScheduler(IUnitOfWork unitOfWork, IRepository<OutboxMe
 
         var now = _timeProvider.GetUtcNow();
         var rows = new OutboxMessage[messages.Count];
+        // 逐条编码成发件箱行，最后整批一次写入
         for (var index = 0; index < messages.Count; index++)
         {
             ArgumentNullException.ThrowIfNull(messages[index]);

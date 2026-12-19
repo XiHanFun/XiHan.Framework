@@ -106,14 +106,15 @@ public sealed record SqlSugarPersistenceOptions
     /// </summary>
     /// <remarks>
     /// <c>InitTables</c>、<c>HealthProbeIntervalSeconds</c>、<c>CommandTimeoutSeconds</c>、<c>Connections:&lt;name&gt;</c>，以及 <c>Replicas</c> 下的 <c>DefaultHitRate</c>、<c>HealthCheck</c>、<c>HealthCheckIntervalSeconds</c>、<c>FailureCooldownSeconds</c>
-    /// </remarks>
-    /// <remarks>
     /// 值不合法抛出 <see cref="ArgumentException"/>（消息带配置键，不带连接串），不按缺省处理
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Persistence:SqlSugar</c> 节读取</param>
+    /// <returns>读出的选项；没配置的项保持默认值</returns>
     public static SqlSugarPersistenceOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new SqlSugarPersistenceOptions();
+        // 配了才覆盖默认值；值不合法时读取方法直接抛配置错误
         if (ConfigurationValues.ReadBoolean(configuration, $"{ConfigurationSection}:InitTables") is { } initTables)
         {
             options = options with { InitTables = initTables };
@@ -130,7 +131,9 @@ public sealed record SqlSugarPersistenceOptions
             options = options with { CommandTimeout = TimeSpan.FromSeconds(commandTimeout) };
         }
 
+        // 命名连接：每个子键是一个连接名，值是它的连接串
         var named = configuration.GetSection($"{ConfigurationSection}:Connections").GetChildren().ToList();
+        // 一个都没配时保持默认的空集合
         if (named.Count > 0)
         {
             var connections = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -149,10 +152,13 @@ public sealed record SqlSugarPersistenceOptions
     /// <summary>
     /// 读从库的权重与健康探测选项
     /// </summary>
+    /// <param name="configuration">应用配置</param>
+    /// <returns>读出的选项；没配置的项保持默认值</returns>
     private static SqlSugarReplicaOptions ReadReplicas(IConfiguration configuration)
     {
         var replicas = new SqlSugarReplicaOptions();
         var section = configuration.GetSection($"{ConfigurationSection}:Replicas");
+        // 配了才覆盖默认值；值不合法时读取方法直接抛配置错误
         if (ConfigurationValues.ReadInt32(section, "DefaultHitRate", 1) is { } hitRate)
         {
             replicas = replicas with { DefaultHitRate = hitRate };
@@ -168,6 +174,7 @@ public sealed record SqlSugarPersistenceOptions
             replicas = replicas with { HealthCheckInterval = interval };
         }
 
+        // 冷却时间允许为 0：探通即恢复，不冷却
         if (ConfigurationValues.ReadSeconds(section, "FailureCooldownSeconds", allowZero: true) is { } cooldown)
         {
             replicas = replicas with { FailureCooldown = cooldown };
@@ -182,6 +189,8 @@ public sealed record SqlSugarPersistenceOptions
     /// <remarks>
     /// 名字不合文法、与约定连接同名、连接串空白都抛出 <see cref="ArgumentException"/>；消息只带名字。返回一份副本
     /// </remarks>
+    /// <param name="connections">连接名到连接串</param>
+    /// <returns>核对通过的副本，之后改动入参不影响选项</returns>
     private static Dictionary<string, string> ValidateConnections(IReadOnlyDictionary<string, string> connections)
     {
         ArgumentNullException.ThrowIfNull(connections);
@@ -194,6 +203,7 @@ public sealed record SqlSugarPersistenceOptions
                 throw new ArgumentException($"'{ConfigurationSection}:Connections:{name}' is not a valid connection name: it must match '^[a-z0-9][a-z0-9-]{{0,63}}$' and must not be '{SqlSugarConnections.Default}' or '{SqlSugarConnections.Shard}'.", nameof(connections));
             }
 
+            // 名字合法后再核对连接串；报错只带名字，不把连接串写进消息
             copy[name] = !string.IsNullOrWhiteSpace(connectionString)
                 ? connectionString
                 : throw new ArgumentException($"'{ConfigurationSection}:Connections:{name}' must not be blank.", nameof(connections));

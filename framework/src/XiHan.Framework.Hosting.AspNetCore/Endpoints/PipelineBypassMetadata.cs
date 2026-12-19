@@ -21,6 +21,7 @@ public sealed class PipelineBypassMetadata
     /// <remarks>
     /// 只有两种：<see cref="Instance"/> 与 <see cref="SelfInvoking"/>
     /// </remarks>
+    /// <param name="evaluatesEndpointRequirements">端点的处理器是否自己判定端点上的授权要求</param>
     private PipelineBypassMetadata(bool evaluatesEndpointRequirements)
     {
         EvaluatesEndpointRequirements = evaluatesEndpointRequirements;
@@ -47,6 +48,9 @@ public sealed class PipelineBypassMetadata
     /// <summary>
     /// 让端点绕过内核管道
     /// </summary>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static TBuilder BypassXiHanPipeline<TBuilder>(TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {

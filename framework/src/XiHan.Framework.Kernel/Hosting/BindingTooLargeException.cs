@@ -31,6 +31,10 @@ internal sealed class BindingTooLargeException(string binding, string file, Bind
     /// <summary>
     /// 异常消息
     /// </summary>
+    /// <param name="binding">绑定名</param>
+    /// <param name="file">读到上限时的文件名</param>
+    /// <param name="limit">超过的是哪一项上限</param>
+    /// <returns>写明绑定名与上限的英文消息</returns>
     private static string MessageOf(string binding, string file, BindingLimit limit) => limit switch
     {
         BindingLimit.FileBytes => string.Create(CultureInfo.InvariantCulture, $"File '{file}' of binding '{binding}' is larger than {BindingResolver.MaxFileBytes} bytes."),

@@ -22,6 +22,10 @@ public static class NacosConfigurationBuilderExtensions
     /// <remarks>
     /// 每个 Provider 自建一个 <see cref="NacosConfigurationClient"/>（自带 <see cref="HttpClient"/>），配置根释放时一并释放
     /// </remarks>
+    /// <param name="builder">配置构建器</param>
+    /// <param name="options">Nacos 的地址、凭据与格式等选项</param>
+    /// <param name="remote">命名空间、加载超时与轮询间隔等选项</param>
+    /// <returns>传入的 <paramref name="builder"/>，便于链式调用</returns>
     public static IConfigurationBuilder AddXiHanNacos(this IConfigurationBuilder builder, NacosOptions options, RemoteConfigurationOptions remote)
         => AddXiHanNacosCore(builder, options, remote, handlerFactory: null);
 
@@ -31,6 +35,11 @@ public static class NacosConfigurationBuilderExtensions
     /// <remarks>
     /// <paramref name="handlerFactory"/> 为空时用缺省处理器；给出时每个自建的客户端各取一个，随客户端释放
     /// </remarks>
+    /// <param name="builder">配置构建器</param>
+    /// <param name="options">Nacos 的地址、凭据与格式等选项</param>
+    /// <param name="remote">命名空间、加载超时与轮询间隔等选项</param>
+    /// <param name="handlerFactory">HTTP 处理器的工厂；<see langword="null"/> 表示用缺省处理器</param>
+    /// <returns>传入的 <paramref name="builder"/>，便于链式调用</returns>
     internal static IConfigurationBuilder AddXiHanNacosCore(this IConfigurationBuilder builder, NacosOptions options, RemoteConfigurationOptions remote, Func<HttpMessageHandler>? handlerFactory)
     {
         ArgumentNullException.ThrowIfNull(builder);

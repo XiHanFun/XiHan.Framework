@@ -21,6 +21,9 @@ public interface ICacheStoreInspector
     /// <remarks>
     /// 已过期的键不列出；分页的顺序与续页标记的含义由实现决定（见各实现）。先经 <see cref="CacheKeyQuery.Validate"/> 核对前缀与每页条数，不合法返回 <see cref="CachingErrors.PrefixInvalid"/> 或 <see cref="CachingErrors.ListPageSizeInvalid"/>、不访问后端
     /// </remarks>
+    /// <param name="query">前缀、每页条数与续页标记</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>一页键；查询不合法时返回错误</returns>
     ValueTask<Result<CacheKeyPage>> ListKeysAsync(CacheKeyQuery query, CancellationToken cancellationToken);
 
     /// <summary>
@@ -29,6 +32,9 @@ public interface ICacheStoreInspector
     /// <remarks>
     /// 不存在或已过期为无值；读取不延长滑动过期
     /// </remarks>
+    /// <param name="key">缓存键</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>大小与剩余存活时间；不存在或已过期时无值</returns>
     ValueTask<Maybe<CacheEntryInfo>> InspectAsync(CacheKey key, CancellationToken cancellationToken);
 
     /// <summary>
@@ -37,5 +43,8 @@ public interface ICacheStoreInspector
     /// <remarks>
     /// 先经 <see cref="CacheKeyQuery.ValidateRemovalPrefix"/> 核对：前缀为空（防误删全部）或不合法返回 <see cref="CachingErrors.PrefixInvalid"/>、不访问后端。基础设施失败仍抛出
     /// </remarks>
+    /// <param name="prefix">要删除的键的前缀，不能为空</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>删除的键数；前缀为空或不合法时返回错误</returns>
     ValueTask<Result<long>> RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken);
 }

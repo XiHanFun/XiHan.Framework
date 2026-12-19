@@ -60,11 +60,14 @@ public sealed record InMemoryCachingOptions
     /// <summary>
     /// 从配置读取：<c>MaxEntries</c>、<c>DefaultTimeToLiveSeconds</c>、<c>RateLimitPartitions</c>
     /// </summary>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>内存缓存选项；没有配置的项保持默认值</returns>
     public static InMemoryCachingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new InMemoryCachingOptions();
+        // 以下各项都是配了才覆盖默认值；写了值却不合法由读取方法抛出
         if (ConfigurationValues.ReadInt32(section, "MaxEntries", 1) is { } maxEntries)
         {
             options = options with { MaxEntries = maxEntries };

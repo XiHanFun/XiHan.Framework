@@ -22,6 +22,8 @@ public static class AuditingFeatureContextExtensions
     /// <remarks>
     /// 并把 <see cref="AuditMiddleware"/> 挂到 Observe 阶段末尾。被选中提供 <c>auditing.trail</c> 的 Provider 在注册接收器后调用一次
     /// </remarks>
+    /// <param name="context">当前特性的配置上下文</param>
+    /// <returns>传入的 <paramref name="context"/>，便于链式调用</returns>
     public static FeatureContext AddAuditing(this FeatureContext context)
     {
         ArgumentNullException.ThrowIfNull(context);

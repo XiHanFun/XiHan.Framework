@@ -36,6 +36,8 @@ public sealed class KubernetesLeaseClient
     /// <remarks>
     /// <paramref name="http"/> 的 <see cref="HttpClient.BaseAddress"/> 为 API Server
     /// </remarks>
+    /// <param name="http">HTTP 客户端，已指向 API Server</param>
+    /// <param name="options">Kubernetes 选项，取其中的命名空间与令牌</param>
     public KubernetesLeaseClient(HttpClient http, KubernetesSchedulingOptions options)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
@@ -59,6 +61,8 @@ public sealed class KubernetesLeaseClient
     /// <remarks>
     /// API Server 地址、ServiceAccount 的 CA（存在时作为唯一信任根）与令牌。证书照常校验主机名，链要通到这个 CA、叶证书要有服务端认证用途（ADR-0201）
     /// </remarks>
+    /// <param name="options">Kubernetes 选项</param>
+    /// <returns>指向 API Server 的客户端</returns>
     public static KubernetesLeaseClient CreateInCluster(KubernetesSchedulingOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -87,10 +91,14 @@ public sealed class KubernetesLeaseClient
     /// <remarks>
     /// 不存在为无值
     /// </remarks>
+    /// <param name="name">Lease 名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>Lease；不存在为无值，API Server 不可达时为失败</returns>
     internal async ValueTask<Result<Maybe<LeaseDocument>>> GetAsync(string name, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Path(name));
         var response = await SendAsync(request, name, cancellationToken).ConfigureAwait(false);
+        // 请求没有得到应答：不可达
         if (!response.TryGetValue(out var message))
         {
             return response.Error!;
@@ -98,6 +106,7 @@ public sealed class KubernetesLeaseClient
 
         using (message)
         {
+            // 还没有这个 Lease：是正常结果，不算失败
             if (message.StatusCode == HttpStatusCode.NotFound)
             {
                 return Result.Success<Maybe<LeaseDocument>>(default);
@@ -114,11 +123,15 @@ public sealed class KubernetesLeaseClient
     /// <remarks>
     /// 已存在 → <see cref="SchedulingErrors.LeaseHeld"/>
     /// </remarks>
+    /// <param name="lease">要创建的 Lease</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>创建后的 Lease，带服务端给的版本；已存在时为被占用，其余失败为不可达</returns>
     internal async ValueTask<Result<LeaseDocument>> CreateAsync(LeaseDocument lease, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(lease);
         using var request = new HttpRequestMessage(HttpMethod.Post, Path(null)) { Content = JsonContent.Create(lease, KubernetesJsonContext.Default.LeaseDocument) };
         var response = await SendAsync(request, lease.Metadata.Name, cancellationToken).ConfigureAwait(false);
+        // 请求没有得到应答：不可达
         if (!response.TryGetValue(out var message))
         {
             return response.Error!;
@@ -136,11 +149,15 @@ public sealed class KubernetesLeaseClient
     /// <remarks>
     /// 版本过期或不存在 → <see cref="SchedulingErrors.LeaseHeld"/>
     /// </remarks>
+    /// <param name="lease">要写入的 Lease，带上次读到的版本</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写入后的 Lease，带新的版本；版本过期或不存在时为被占用，其余失败为不可达</returns>
     internal async ValueTask<Result<LeaseDocument>> ReplaceAsync(LeaseDocument lease, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(lease);
         using var request = new HttpRequestMessage(HttpMethod.Put, Path(lease.Metadata.Name)) { Content = JsonContent.Create(lease, KubernetesJsonContext.Default.LeaseDocument) };
         var response = await SendAsync(request, lease.Metadata.Name, cancellationToken).ConfigureAwait(false);
+        // 请求没有得到应答：不可达
         if (!response.TryGetValue(out var message))
         {
             return response.Error!;
@@ -148,6 +165,7 @@ public sealed class KubernetesLeaseClient
 
         using (message)
         {
+            // 对象已被删掉：租约不再是自己的，归为被占用
             if (message.StatusCode == HttpStatusCode.NotFound)
             {
                 return Held(lease.Metadata.Name);
@@ -160,13 +178,20 @@ public sealed class KubernetesLeaseClient
     /// <summary>
     /// 资源路径
     /// </summary>
+    /// <param name="name">Lease 名；为 <see langword="null"/> 时是创建用的集合路径</param>
+    /// <returns>请求路径</returns>
     private string Path(string? name) => $"/apis/coordination.k8s.io/v1/namespaces/{Uri.EscapeDataString(Namespace)}/leases" + (name is null ? string.Empty : "/" + Uri.EscapeDataString(name));
 
     /// <summary>
     /// 发送：加上令牌，连不上或超时翻译为不可达
     /// </summary>
+    /// <param name="request">请求</param>
+    /// <param name="name">Lease 名，写进错误</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>收到的应答，状态码由调用方判断；连不上或超时为不可达</returns>
     private async ValueTask<Result<HttpResponseMessage>> SendAsync(HttpRequestMessage request, string name, CancellationToken cancellationToken)
     {
+        // 有令牌才带授权头；没有时交给 API Server 拒绝
         if (Token() is { } token)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -178,10 +203,12 @@ public sealed class KubernetesLeaseClient
         }
         catch (HttpRequestException exception)
         {
+            // 连不上 API Server
             return Unavailable(name, exception.Message);
         }
         catch (TaskCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
+            // 不是调用方取消，而是客户端自己的超时：归为不可达
             return Unavailable(name, exception.Message);
         }
     }
@@ -192,18 +219,25 @@ public sealed class KubernetesLeaseClient
     /// <remarks>
     /// 成功解析 Lease；409 为被占用；其余为不可达并带上 Status 的消息
     /// </remarks>
+    /// <param name="message">应答</param>
+    /// <param name="name">Lease 名，写进错误</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>Lease；失败的应答为对应的错误</returns>
     private static async ValueTask<Result<LeaseDocument>> ReadAsync(HttpResponseMessage message, string name, CancellationToken cancellationToken)
     {
+        // 版本过期或已经存在：别人抢先了，归为被占用
         if (message.StatusCode == HttpStatusCode.Conflict)
         {
             return Held(name);
         }
 
+        // 其余失败的状态码：归为不可达，原因先写状态码
         if (!message.IsSuccessStatusCode)
         {
             string reason = $"HTTP {(int)message.StatusCode}";
             try
             {
+                // 应答体是 Status 对象时，把它的消息接在状态码后面
                 if (await message.Content.ReadFromJsonAsync(KubernetesJsonContext.Default.StatusDocument, cancellationToken).ConfigureAwait(false) is { Message: { Length: > 0 } detail })
                 {
                     reason += ": " + detail;
@@ -218,14 +252,17 @@ public sealed class KubernetesLeaseClient
         }
 
         var lease = await message.Content.ReadFromJsonAsync(KubernetesJsonContext.Default.LeaseDocument, cancellationToken).ConfigureAwait(false);
+        // 成功的应答却没有内容：同样归为不可达
         return lease is null ? Unavailable(name, "empty response") : Result.Success(lease);
     }
 
     /// <summary>
     /// 当前令牌：显式给定的，否则每次从文件读（投射令牌会轮换）
     /// </summary>
+    /// <returns>令牌；没有给出也没有文件时为 <see langword="null"/></returns>
     private string? Token()
     {
+        // 直接给出了令牌：不读文件
         if (_options.Token is not null)
         {
             return _options.Token;
@@ -237,10 +274,15 @@ public sealed class KubernetesLeaseClient
     /// <summary>
     /// 被占用
     /// </summary>
+    /// <param name="name">Lease 名</param>
+    /// <returns>租约被占用的冲突错误</returns>
     private static Error Held(string name) => Error.Conflict(SchedulingErrors.LeaseHeld, SchedulingMessages.LeaseHeld, MessageArguments.Of(("resource", name)));
 
     /// <summary>
     /// 不可达
     /// </summary>
+    /// <param name="name">Lease 名</param>
+    /// <param name="reason">不可达的原因：状态码与消息，或连接异常的消息</param>
+    /// <returns>租约不可达的错误</returns>
     private static Error Unavailable(string name, string reason) => Error.Unavailable(SchedulingErrors.LeaseUnavailable, SchedulingMessages.LeaseUnavailable, MessageArguments.Of(("resource", name), ("reason", reason)));
 }

@@ -38,6 +38,7 @@ internal sealed class McpCommand : ICommand
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="input">输入流；为 <see langword="null"/> 时读标准输入</param>
     public McpCommand(Stream? input)
     {
         _input = input;
@@ -88,16 +89,22 @@ internal sealed class McpCommand : ICommand
     /// <remarks>
     /// 用空的宿主构建器：不读当前目录的 appsettings 与环境变量里的 <c>XiHan</c> 配置，不注册控制台日志，不打印启动 Banner（stdout 只留给协议消息）
     /// </remarks>
+    /// <param name="knowledge">已载入的知识库</param>
+    /// <param name="locale">默认区域，tool 的标题与描述按它给出</param>
+    /// <param name="instructions">发给 MCP 客户端的服务端说明</param>
+    /// <returns>已构建、尚未启动的宿主；由调用方释放</returns>
     internal static IHost CreateHost(FrameworkKnowledge knowledge, string locale, string instructions)
     {
         ArgumentNullException.ThrowIfNull(knowledge);
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { ApplicationName = KnowledgeFeature.ServerName });
+        // 服务端名、说明与默认区域以内存配置给出，不依赖外部配置文件
         var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             [McpProtocolOptions.ConfigurationSection + ":ServerName"] = KnowledgeFeature.ServerName,
             [McpProtocolOptions.ConfigurationSection + ":Instructions"] = instructions,
             [LocalizationOptions.ConfigurationSection + ":DefaultLocale"] = locale,
         };
+        // 把各操作发布成固定的 tool 名，不用按操作 ID 推出的名字
         foreach (var (operation, tool) in KnowledgeFeature.Tools)
         {
             settings[McpProtocolOptions.ConfigurationSection + ":Tools:" + operation] = tool;
@@ -108,6 +115,7 @@ internal sealed class McpCommand : ICommand
         // 内核缺省把 Banner 写到 stdout，会排在 JSON-RPC 消息前面；也不改写 stderr，MCP 客户端把 stderr 当日志收，与命令行宿主缺省关闭同理
         // 内核以 TryAddSingleton 登记缺省选项，在 AddXiHan 之前登记的这一份不被覆盖
         builder.Services.AddSingleton(new StartupBannerOptions { Enabled = false });
+        // 只启用三项特性：内存本地化、MCP 协议与知识库操作
         builder.AddXiHan(static xihan => xihan
             .UseFeature<InMemoryLocalizationFeature>()
             .UseFeature<McpProtocolFeature>()

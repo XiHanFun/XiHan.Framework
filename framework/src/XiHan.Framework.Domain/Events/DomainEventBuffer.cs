@@ -55,6 +55,7 @@ public sealed class DomainEventBuffer
     /// <summary>
     /// 记录一个事件
     /// </summary>
+    /// <param name="domainEvent">要记录的领域事件</param>
     public void Add(IDomainEvent domainEvent)
     {
         ArgumentNullException.ThrowIfNull(domainEvent);

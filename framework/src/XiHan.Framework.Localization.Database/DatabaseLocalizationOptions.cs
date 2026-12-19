@@ -61,6 +61,8 @@ public sealed record DatabaseLocalizationOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>数据库本地化选项；没有配置的项保持默认值</returns>
     public static DatabaseLocalizationOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -77,6 +79,7 @@ public sealed record DatabaseLocalizationOptions
             options = options with { ChangeCheckInterval = check == TimeSpan.Zero ? null : check };
         }
 
+        // 给出了条数上限：至少为 1
         if (ConfigurationValues.ReadInt32(section, "MaxTranslations", 1) is { } max)
         {
             options = options with { MaxTranslations = max };

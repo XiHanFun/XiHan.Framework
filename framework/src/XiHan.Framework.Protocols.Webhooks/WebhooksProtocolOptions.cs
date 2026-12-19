@@ -63,6 +63,8 @@ public sealed record WebhooksProtocolOptions
     /// <remarks>
     /// 写了值（含空串）而不是不小于 1 的整数时抛出 <see cref="ArgumentException"/>，消息带完整的配置键；没写取缺省值
     /// </remarks>
+    /// <param name="configuration">应用的根配置</param>
+    /// <returns>配置覆盖后的选项；没写的用缺省值</returns>
     public static WebhooksProtocolOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);

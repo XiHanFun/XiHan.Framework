@@ -193,6 +193,13 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="client">S3 客户端</param>
+    /// <param name="options">存储选项</param>
+    /// <param name="multipart">是否也探测分片上传的条件完成</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="logger">日志</param>
+    /// <param name="store">存储名，只用在日志里</param>
+    /// <param name="state">初始状态；不是尚未确认的不会再变</param>
     private S3ConditionalWriteGate(IAmazonS3 client, S3ObjectStorageOptions options, bool multipart, TimeProvider clock, ILogger logger, string store, GateState state)
     {
         _client = client;
@@ -202,7 +209,9 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
         _logger = logger;
         _store = store;
         _state = state;
+        // 第一次重试的延迟不超过健康探测间隔
         _firstDelay = InitialRetryDelay < options.HealthProbeInterval ? InitialRetryDelay : options.HealthProbeInterval;
+        // 关闭或已确认的状态不必探测，一开始就是终态
         if (state is not GateState.Unconfirmed)
         {
             _settled.SetResult();
@@ -289,6 +298,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <param name="clock">时钟</param>
     /// <param name="logger">日志</param>
     /// <param name="store">存储名（日志用）</param>
+    /// <returns>尚未确认或关闭的状态；还没有开始探测</returns>
     internal static S3ConditionalWriteGate Create(IAmazonS3 client, S3ObjectStorageOptions options, bool multipart, TimeProvider clock, ILogger logger, string store)
         => new(client, options, multipart, clock, logger, store, options.ConditionalWrites ? GateState.Unconfirmed : GateState.Disabled);
 
@@ -298,6 +308,10 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 给 <see cref="S3BlobStore"/> 不探测的内部构造用（只在包内与测试里，ADR-0266）。条件写入开启时视作已确认，关闭时为关闭状态
     /// </remarks>
+    /// <param name="client">S3 客户端</param>
+    /// <param name="options">存储选项</param>
+    /// <param name="clock">时钟</param>
+    /// <returns>已确认或关闭的状态，不会再变</returns>
     internal static S3ConditionalWriteGate Unprobed(IAmazonS3 client, S3ObjectStorageOptions options, TimeProvider clock)
         => new(client, options, multipart: false, clock, NullLogger.Instance, "unprobed", options.ConditionalWrites ? GateState.Confirmed : GateState.Disabled);
 
@@ -307,10 +321,14 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 探明服务不认条件写入（<see cref="ObjectStorageErrors.ConditionalWriteUnavailable"/>）、探测被拒绝（<see cref="ObjectStorageErrors.ProbeDenied"/>）或探测桶不存在（<see cref="ObjectStorageErrors.BlobNotFound"/>）时返回该失败，调用方据此启动失败或不建实例，不起后台重试；只有连不上（<see cref="ObjectStorageErrors.StoreUnavailable"/>，含服务的应答不合规，ADR-0313）返回成功，状态是尚未确认（ADR-0093）。调用方的取消原样抛出。重复调用不再起第二个后台重试
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>可以启动为成功（含暂时连不上）；不认、被拒绝或缺桶时为对应的错误</returns>
     internal async ValueTask<Result> StartAsync(CancellationToken cancellationToken)
     {
+        // 不需要探测的状态直接放行
         lock (_sync)
         {
+            // 已确认、不认或关闭：这里不探测，也不起后台重试
             if (_state is not GateState.Unconfirmed)
             {
                 _started = true;
@@ -318,9 +336,12 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
             }
         }
 
+        // 探一次并等结论；调用方取消只是不再等，探测本身继续
         await ProbeShared().WaitAsync(cancellationToken).ConfigureAwait(false);
+        // 按结论决定放行、失败还是转入后台重试，判断与起重试在同一把锁内
         lock (_sync)
         {
+            // 探明服务不认条件写入：由调用方启动失败或不建实例
             if (_state is GateState.Unsupported && _error is { } unsupported)
             {
                 return Result.Failure(unsupported);
@@ -350,11 +371,17 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 已确认放行；关闭返回 <see cref="ObjectStorageErrors.ConditionalWriteUnavailable"/>（消息键 <see cref="ObjectStorageMessages.ConditionalWriteDisabled"/>）；不认返回探明时的 <see cref="ObjectStorageErrors.ConditionalWriteUnavailable"/>。尚未确认时有探测在进行就等它；没有而距上一次探测结束已满最小间隔、发起的应答也没有连续缺上传标识（ADR-0317）时就地探一次；否则不探测。之后仍未确认返回 <see cref="ObjectStorageErrors.ConditionalWriteUnconfirmed"/>（参数 <c>reason</c> 是最近一次探测失败的错误码）。调用方的取消原样抛出；共用的探测不因某个写入方取消而中止
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>放行为 <see langword="null"/>；否则为拒绝的错误</returns>
     internal async ValueTask<Error?> RefuseAsync(ContainerName container, BlobKey key, CancellationToken cancellationToken)
     {
         Task<Result>? probe = null;
+        // 第一步：锁内看状态，决定要不要等一次探测
         lock (_sync)
         {
+            // 已经有结论：按状态直接放行或拒绝，不发请求
             if (_state is not GateState.Unconfirmed)
             {
                 return Refusal(container, key);
@@ -368,15 +395,18 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
             }
             else if (!_stopped && !_abandoned && _uploadIdMissingStreak == 0 && (_lastAttemptEnded is not { } ended || _clock.GetUtcNow() - ended >= _firstDelay))
             {
+                // 没有探测在跑，且没停止、没放弃、没在等缺标识的退避，又过了最小间隔：就地探一次
                 probe = StartProbeLocked();
             }
         }
 
+        // 第二步：在锁外等探测结束；调用方取消只是不再等
         if (probe is not null)
         {
             await probe.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // 第三步：按探测之后的状态再判一次
         lock (_sync)
         {
             return Refusal(container, key);
@@ -389,12 +419,15 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 数据 <c>conditionalWrites</c> 为 <c>confirmed</c> / <c>unconfirmed</c> / <c>unsupported</c> / <c>disabled</c>。尚未确认时错误是最近一次探测失败（连通性探测成功也一样）：连不上 Degraded，被拒绝或探测桶不存在 Failed，发起的应答缺上传标识到了次数上限、不再探测时 Failed（ADR-0317）；不认时 Failed，错误是不认的错误；其余照连通性的状态
     /// </remarks>
+    /// <param name="status">连通性探测得到的健康条目</param>
+    /// <returns>并入条件写入状态之后的健康条目</returns>
     internal ContributorStatus Annotate(ContributorStatus status)
     {
         ArgumentNullException.ThrowIfNull(status);
         GateState state;
         Error? error;
         bool abandoned;
+        // 锁内一次取齐，三个值属于同一刻
         lock (_sync)
         {
             state = _state;
@@ -422,10 +455,12 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 已确认与关闭为成功；尚未确认与不认为失败，错误同 <see cref="Annotate"/>（注册表对 Provider 的探测失败一律记为 Degraded，被拒绝与缺桶也是）
     /// </remarks>
+    /// <returns>已确认或关闭为成功；尚未确认或不认时为对应的错误</returns>
     internal Result Health()
     {
         lock (_sync)
         {
+            // 还没探过时没有错误可报，按成功返回
             return _state is GateState.Unconfirmed or GateState.Unsupported && _error is { } error ? Result.Failure(error) : Result.Success();
         }
     }
@@ -436,10 +471,13 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 测试钩子：推进假时钟之前先等计时器排定，否则推进可能落在排定之前、被错过
     /// </remarks>
+    /// <param name="count">要等到第几次排定，从 1 起</param>
     internal Task WhenRetryScheduledAsync(int count)
     {
+        // 判断与登记在同一把锁内，不会漏掉刚好排定的那一次
         lock (_sync)
         {
+            // 已经排定到这一次：不用等
             if (_scheduledDelays.Count >= count)
             {
                 return Task.CompletedTask;
@@ -457,11 +495,13 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 状态保留；停止后写入不再触发探测
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     internal async Task StopAsync(CancellationToken cancellationToken)
     {
         Task? retrying;
         Task? inflight;
         bool first;
+        // 锁内标记停止并取出正在跑的任务：此后不会再起新的探测
         lock (_sync)
         {
             first = !_stopped;
@@ -501,12 +541,14 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     internal void Cancel()
     {
         bool first;
+        // 锁内标记停止：此后不会再起新的探测
         lock (_sync)
         {
             first = !_stopped;
             _stopped = true;
         }
 
+        // 停止信号只发一次，避免重复调用时碰到已释放的令牌源
         if (first)
         {
             _stopping.Cancel();
@@ -516,6 +558,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
+        // 释放只做一次，重复调用直接返回
         lock (_sync)
         {
             if (_disposed)
@@ -526,6 +569,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
             _disposed = true;
         }
 
+        // 等后台重试与探测都停下，再释放它们用着的令牌源
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
         _stopping.Dispose();
     }
@@ -536,35 +580,48 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 启动或建实例时遇到即失败；启动之后遇到时健康项 Failed、记 Error 日志，仍照常重试。其余的尚未确认（连不上、超时、服务端错误）是暂时的
     /// </remarks>
+    /// <param name="error">探测失败的错误</param>
+    /// <returns>是配置错误为真</returns>
     private static bool IsConfigurationError(Error error) => error.Code is ObjectStorageErrors.ProbeDenied or ObjectStorageErrors.BlobNotFound;
 
     /// <summary>
     /// 状态名
     /// </summary>
+    /// <param name="state">条件写入的状态</param>
+    /// <returns>健康条目里用的英文状态名</returns>
     private static string Describe(GateState state) => state switch
     {
         GateState.Confirmed => "confirmed",
         GateState.Unsupported => "unsupported",
         GateState.Disabled => "disabled",
+        // 尚未确认
         _ => "unconfirmed",
     };
 
     /// <summary>
     /// 按当前状态拒绝或放行（在锁内调用）
     /// </summary>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>放行为 <see langword="null"/>；否则为拒绝的错误</returns>
     private Error? Refusal(ContainerName container, BlobKey key) => _state switch
     {
         GateState.Confirmed => null,
+        // 选项关掉了条件写入：没有原子保证，一律拒绝
         GateState.Disabled => Error.Unavailable(ObjectStorageErrors.ConditionalWriteUnavailable, ObjectStorageMessages.ConditionalWriteDisabled, MessageArguments.Of(("container", container.Value), ("key", key.Value))),
+        // 服务不认条件写入：返回探明时记下的错误
         GateState.Unsupported => _error,
+        // 尚未确认：拒绝并带上最近一次探测失败的错误码，等探明之后再写
         _ => Error.Unavailable(ObjectStorageErrors.ConditionalWriteUnconfirmed, ObjectStorageMessages.ConditionalWriteUnconfirmed, MessageArguments.Of(("container", container.Value), ("key", key.Value), ("reason", _error?.Code ?? "not probed yet"))),
     };
 
     /// <summary>
     /// 共用的探测：有正在进行的就返回它，没有就起一个
     /// </summary>
+    /// <returns>探测的任务，结果就是这次的结论</returns>
     private Task<Result> ProbeShared()
     {
+        // 查与起在同一把锁内，同一时刻只有一个探测
         lock (_sync)
         {
             return _inflight ?? StartProbeLocked();
@@ -577,6 +634,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 在线程池上执行：探测结束时要回到锁里记结论，不能在持锁的线程上同步跑完
     /// </remarks>
+    /// <returns>刚起的探测任务，同时记为正在进行的探测</returns>
     private Task<Result> StartProbeLocked()
     {
         var probe = Task.Run(ProbeAndRecordAsync, CancellationToken.None);
@@ -587,6 +645,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <summary>
     /// 探一次并记下结论，不抛出
     /// </summary>
+    /// <returns>探测的结论；正在停止时为存储不可用的错误</returns>
     private async Task<Result> ProbeAndRecordAsync()
     {
         Result outcome;
@@ -594,7 +653,9 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
         bool? uploadIdUsable = null;
         try
         {
+            // 探测用停止信号作取消令牌，超时由探测自己计
             outcome = await S3ConditionalWriteProbe.RunAsync(_client, _options, _multipart, _clock, ReportProbeFailure, usable => uploadIdUsable = usable, _stopping.Token).ConfigureAwait(false);
+            // 探测成功：下次再抛出同一种异常时重新记 Warning
             if (outcome.IsSuccess)
             {
                 _lastProbeFailure = null;
@@ -628,15 +689,19 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 后台按周期重试：同一种失败只记一次 Warning，持续时记 Debug，否则每次重试一条带堆栈的 Warning 会淹没日志
     /// </remarks>
+    /// <param name="operation">抛出异常的是哪一步请求</param>
+    /// <param name="exception">异常</param>
     private void ReportProbeFailure(string operation, Exception exception)
     {
         var failure = exception.GetType();
+        // 与上一次是同一种失败：只记 Debug
         if (failure == _lastProbeFailure)
         {
             LogProbeStillFailing(_logger, exception, _store, operation);
         }
         else
         {
+            // 换了一种失败：记一次 Warning
             LogProbeFailed(_logger, exception, _store, operation);
         }
 
@@ -649,6 +714,8 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 只在尚未确认时改变状态：通过 → 已确认，不认 → 不认，其余仍是尚未确认、记下错误；状态或错误码变化时记日志（启动或建实例那次探测的配置错误除外，调用方以失败报告它）。<paramref name="uploadIdUsable"/> 为假时缺上传标识的连续与累计次数各加一，累计到上限即不再探测、记一条 Error 日志；为真时连续次数清零；为 <see langword="null"/>（没走到发起）不动（ADR-0317）
     /// </remarks>
+    /// <param name="outcome">这次探测的结论</param>
+    /// <param name="uploadIdUsable">发起的应答里上传标识是否可用；没走到发起为 <see langword="null"/></param>
     private void Record(Result outcome, bool? uploadIdUsable)
     {
         GateState previous;
@@ -657,6 +724,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
         Error? error;
         bool started;
         var abandonedNow = false;
+        // 第一步：锁内记下结论并改状态，同时留下改之前的样子供后面比较
         lock (_sync)
         {
             previous = _state;
@@ -669,16 +737,19 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
                 // 状态机：已确认与不认是终态（服务的能力不会在运行中改变），只从尚未确认迁出
                 if (outcome.Error is not { } failure)
                 {
+                    // 探测通过：尚未确认 → 已确认，清掉之前的错误
                     _state = GateState.Confirmed;
                     _error = null;
                 }
                 else if (failure.Code == ObjectStorageErrors.ConditionalWriteUnavailable)
                 {
+                    // 服务不认条件写入：尚未确认 → 不认
                     _state = GateState.Unsupported;
                     _error = failure;
                 }
                 else
                 {
+                    // 其余失败：停在尚未确认，只更新错误
                     _error = failure;
                 }
             }
@@ -691,8 +762,10 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
             }
             else if (uploadIdUsable is false)
             {
+                // 又一次缺上传标识：连续与累计都加一
                 _uploadIdMissingStreak++;
                 _uploadIdMissingTotal++;
+                // 累计到上限且仍未确认：不再探测，只在这一次记下要报告
                 if (_uploadIdMissingTotal >= UploadIdMissingLimit && _state is GateState.Unconfirmed && !_abandoned)
                 {
                     _abandoned = true;
@@ -704,6 +777,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
             error = _error;
         }
 
+        // 第二步：在锁外按变化记日志；第一次探测就通过的不记，没有变化的也不记
         switch (current)
         {
             case GateState.Confirmed when previous is GateState.Unconfirmed && previousCode is not null:
@@ -721,12 +795,14 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
                 }
                 else if (started)
                 {
+                    // 启动放行之后才出现的配置错误：要人处理，记 Error
                     LogMisconfigured(_logger, _store, error.Code, error.Message);
                 }
 
                 break;
         }
 
+        // 刚刚到达次数上限：记一次 Error，之后不会再有
         if (abandonedNow)
         {
             LogAbandoned(_logger, _store, UploadIdMissingLimit, _options.HealthBucket);
@@ -745,19 +821,24 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 连不上时每次探测之后间隔加倍，上限是健康探测间隔；发起的应答缺上传标识时改按 <see cref="UploadIdMissingDelay"/>，从上一次探测结束起算（ADR-0317）
     /// </remarks>
+    /// <param name="stopping">停止令牌</param>
     private async Task RetryAsync(CancellationToken stopping)
     {
         var delay = _firstDelay;
+        // 每一轮：算间隔、等待、再探一次，直到有结论或停止
         while (true)
         {
             TimeSpan next;
+            // 锁内判断还要不要继续，并取这一轮的间隔
             lock (_sync)
             {
+                // 有了终态、已停止或不再探测：后台重试到此结束
                 if (_state is not GateState.Unconfirmed || _stopped || _abandoned)
                 {
                     return;
                 }
 
+                // 缺上传标识时按它自己的退避等剩下的时间，其余情况按连不上的退避
                 next = _uploadIdMissingStreak > 0 ? UploadIdMissingRemainingLocked() : delay;
             }
 
@@ -770,6 +851,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
             }
             catch (OperationCanceledException)
             {
+                // 等待期间收到停止信号
                 return;
             }
 
@@ -789,12 +871,15 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
                     continue;
                 }
 
+                // 已有写入触发的探测就一起等它，没有才起一个
                 probe = _inflight ?? StartProbeLocked();
             }
 
             await probe.ConfigureAwait(false);
+            // 探完再看状态，决定是否还要下一轮
             lock (_sync)
             {
+                // 有了终态、已停止或不再探测：后台重试到此结束
                 if (_state is not GateState.Unconfirmed || _stopped || _abandoned)
                 {
                     return;
@@ -813,9 +898,12 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 健康探测间隔 × 2^(<paramref name="streak"/> − 1)，最长 <see cref="UploadIdMissingRetryDelayLimit"/>；健康探测间隔比它长时每次都取健康探测间隔。起点是连不上时退避的上限，不比连不上时重试得快（ADR-0317）
     /// </remarks>
+    /// <param name="streak">连续缺上传标识的次数，从 1 起</param>
+    /// <returns>下一次探测之前的间隔</returns>
     private TimeSpan UploadIdMissingDelay(int streak)
     {
         var interval = _options.HealthProbeInterval;
+        // 健康探测间隔本来就比上限长：不再加倍，直接用它
         if (interval >= UploadIdMissingRetryDelayLimit)
         {
             return interval;
@@ -837,13 +925,16 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 从上一次探测结束起算；连续次数为 0、还没探过或已经等满时为 0
     /// </remarks>
+    /// <returns>还要等的时间；不必等时为 0</returns>
     private TimeSpan UploadIdMissingRemainingLocked()
     {
+        // 没有缺上传标识，或还没探过：不用等
         if (_uploadIdMissingStreak == 0 || _lastAttemptEnded is not { } ended)
         {
             return TimeSpan.Zero;
         }
 
+        // 该等的总时间减去上次探测结束到现在过去的时间
         var remaining = UploadIdMissingDelay(_uploadIdMissingStreak) - (_clock.GetUtcNow() - ended);
         return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
@@ -851,14 +942,18 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <summary>
     /// 记下又排定了一次后台重试，唤醒等到这一次的测试钩子
     /// </summary>
+    /// <param name="delay">这次排定的间隔</param>
     private void MarkScheduled(TimeSpan delay)
     {
         List<TaskCompletionSource> ready = [];
+        // 锁内记下间隔并挑出已满足的等待者，到锁外再唤醒它们
         lock (_sync)
         {
             _scheduledDelays.Add(delay);
+            // 从后往前找，边找边删不会漏掉
             for (var index = _scheduledWaiters.Count - 1; index >= 0; index--)
             {
+                // 等的次数已经到了
                 if (_scheduledWaiters[index].Count <= _scheduledDelays.Count)
                 {
                     ready.Add(_scheduledWaiters[index].Signal);
@@ -876,24 +971,39 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <summary>
     /// 条件写入尚未确认（或原因变了）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="store">存储名</param>
+    /// <param name="code">失败的错误码</param>
+    /// <param name="message">失败的说明</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Conditional writes of S3 store '{Store}' are not confirmed yet ({Code}: {Message}); writes without overwrite are refused until a probe succeeds, retrying in the background.")]
     private static partial void LogUnconfirmed(ILogger logger, string store, string code, string message);
 
     /// <summary>
     /// 启动之后的探测被拒绝或探测桶不存在（或原因变了）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="store">存储名</param>
+    /// <param name="code">失败的错误码</param>
+    /// <param name="message">失败的说明</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The conditional write probe of S3 store '{Store}' failed because of its configuration ({Code}: {Message}); writes without overwrite are refused. Grant the credentials access to the probe key or create the probe bucket; the probe keeps retrying in the background.")]
     private static partial void LogMisconfigured(ILogger logger, string store, string code, string message);
 
     /// <summary>
     /// 重试后确认了条件写入
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="store">存储名</param>
+    /// <param name="bucket">探测用的桶</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Conditional writes of S3 store '{Store}' are confirmed in bucket '{Bucket}'; writes without overwrite are accepted.")]
     private static partial void LogConfirmed(ILogger logger, string store, string? bucket);
 
     /// <summary>
     /// 启动之后才探明服务不认条件写入
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="store">存储名</param>
+    /// <param name="code">失败的错误码</param>
+    /// <param name="message">失败的说明</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The service behind S3 store '{Store}' ignores conditional writes ({Code}: {Message}); writes without overwrite are refused. Use a service that honours 'If-None-Match: *', or set 'ConditionalWrites' to 'false' and restart.")]
     private static partial void LogUnsupported(ILogger logger, string store, string code, string message);
 
@@ -903,24 +1013,40 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     /// <remarks>
     /// 只记一次：之后不再探测，不会再有这条
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="store">存储名</param>
+    /// <param name="count">缺上传标识的应答累计次数</param>
+    /// <param name="bucket">探测用的桶</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The conditional write probe of S3 store '{Store}' got {Count} answers to CreateMultipartUpload without a usable upload ID and stops probing; writes without overwrite are refused until the store is restarted. Each of those answers may have left an incomplete multipart upload in bucket '{Bucket}' that cannot be aborted: fix the service or the proxy in front of it, and let a lifecycle rule abort incomplete multipart uploads.")]
     private static partial void LogAbandoned(ILogger logger, string store, int count, string? bucket);
 
     /// <summary>
     /// 探测抛出了没有归类的异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="store">存储名</param>
+    /// <param name="bucket">探测用的桶</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The conditional write probe of S3 store '{Store}' in bucket '{Bucket}' failed unexpectedly.")]
     private static partial void LogProbeCrashed(ILogger logger, Exception exception, string store, string? bucket);
 
     /// <summary>
     /// 探测抛出（这一种失败第一次）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="store">存储名</param>
+    /// <param name="operation">失败的是哪一步请求</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The conditional write probe of store '{Store}' failed at {Operation}.")]
     private static partial void LogProbeFailed(ILogger logger, Exception exception, string store, string operation);
 
     /// <summary>
     /// 探测持续抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="store">存储名</param>
+    /// <param name="operation">失败的是哪一步请求</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "The conditional write probe of store '{Store}' still fails at {Operation}.")]
     private static partial void LogProbeStillFailing(ILogger logger, Exception exception, string store, string operation);
 }

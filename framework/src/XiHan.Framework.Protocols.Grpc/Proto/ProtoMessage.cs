@@ -31,6 +31,7 @@ public sealed class ProtoMessage
     /// <remarks>
     /// 字段由 <see cref="Complete"/> 填入（递归引用需要先有消息再填字段）
     /// </remarks>
+    /// <param name="name">消息名，不能为空白</param>
     internal ProtoMessage(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -50,11 +51,17 @@ public sealed class ProtoMessage
     /// <summary>
     /// 按字段号找字段
     /// </summary>
+    /// <param name="number">字段号</param>
+    /// <param name="field">找到的字段；没有时为 <see langword="null"/></param>
+    /// <returns>有这个字段为真</returns>
     public bool TryGetField(int number, [MaybeNullWhen(false)] out ProtoField field) => _byNumber.TryGetValue(number, out field);
 
     /// <summary>
     /// 按 JSON 名找字段
     /// </summary>
+    /// <param name="jsonName">JSON 属性名，大小写敏感</param>
+    /// <param name="field">找到的字段；没有时为 <see langword="null"/></param>
+    /// <returns>有这个字段为真</returns>
     public bool TryGetField(string jsonName, [MaybeNullWhen(false)] out ProtoField field)
     {
         ArgumentNullException.ThrowIfNull(jsonName);
@@ -70,13 +77,16 @@ public sealed class ProtoMessage
     /// <remarks>
     /// 字段号与 JSON 名都必须唯一，只能填一次
     /// </remarks>
+    /// <param name="fields">全部字段，次序不限</param>
     internal void Complete(IReadOnlyList<ProtoField> fields)
     {
+        // 已经填过：再填会让引用它的消息看到两种形状
         if (Fields.Count > 0 || _byNumber.Count > 0)
         {
             throw new InvalidOperationException($"Message '{Name}' already has fields.");
         }
 
+        // 两张索引同时建：解码按字段号查，编码按 JSON 名查
         foreach (var field in fields)
         {
             if (field.Number <= 0 || !_byNumber.TryAdd(field.Number, field))

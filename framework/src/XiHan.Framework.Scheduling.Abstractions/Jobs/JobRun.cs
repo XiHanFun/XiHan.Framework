@@ -89,6 +89,7 @@ public sealed record JobRun
     /// <summary>
     /// 生成新的运行 ID
     /// </summary>
+    /// <returns>32 位小写十六进制的运行 ID，按生成时间大致有序</returns>
     public static string NewId() => Guid.CreateVersion7().ToString("N");
 
     /// <summary>
@@ -97,6 +98,10 @@ public sealed record JobRun
     /// <remarks>
     /// <c>triggerName</c> 取 <c>null</c>、<c>data</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="name">作业名</param>
+    /// <param name="scheduledAt">计划的运行时刻；手动触发为触发时刻</param>
+    /// <param name="trigger">触发来源</param>
+    /// <returns>首次尝试的运行，带新的运行 ID</returns>
     public static JobRun Create(JobName name, DateTimeOffset scheduledAt, JobTrigger trigger)
         => Create(name, scheduledAt, trigger, null, null);
 
@@ -106,12 +111,23 @@ public sealed record JobRun
     /// <remarks>
     /// <c>data</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="name">作业名</param>
+    /// <param name="scheduledAt">计划的运行时刻；手动触发为触发时刻</param>
+    /// <param name="trigger">触发来源</param>
+    /// <param name="triggerName">触发器名；手动触发为 <see langword="null"/></param>
+    /// <returns>首次尝试的运行，带新的运行 ID</returns>
     public static JobRun Create(JobName name, DateTimeOffset scheduledAt, JobTrigger trigger, string? triggerName)
         => Create(name, scheduledAt, trigger, triggerName, null);
 
     /// <summary>
     /// 创建一次新运行
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <param name="scheduledAt">计划的运行时刻；手动触发为触发时刻</param>
+    /// <param name="trigger">触发来源</param>
+    /// <param name="triggerName">触发器名；手动触发为 <see langword="null"/></param>
+    /// <param name="data">传给作业的数据，会拷贝一份；为 <see langword="null"/> 时是空对象</param>
+    /// <returns>首次尝试的运行，带新的运行 ID</returns>
     public static JobRun Create(JobName name, DateTimeOffset scheduledAt, JobTrigger trigger, string? triggerName, JsonObject? data)
         => new() { Id = NewId(), Name = name, TriggerName = triggerName, ScheduledAt = scheduledAt, Trigger = trigger, Data = data is null ? [] : (JsonObject)data.DeepClone() };
 }

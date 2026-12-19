@@ -30,6 +30,8 @@ public static class AIToolNameConvention
     /// <summary>
     /// 推导
     /// </summary>
+    /// <param name="contract">操作契约</param>
+    /// <returns>工具名，不超过 64 个字符</returns>
     public static string Derive(OperationContract contract)
     {
         ArgumentNullException.ThrowIfNull(contract);
@@ -43,6 +45,8 @@ public static class AIToolNameConvention
     /// <remarks>
     /// <c>&lt;操作 ID&gt;.description</c>（ID 里的 <c>-</c> 换成 <c>_</c>），与 MCP 的 tool 描述同一个键
     /// </remarks>
+    /// <param name="operationId">操作 ID</param>
+    /// <returns>描述的消息键</returns>
     public static string DescriptionKeyOf(string operationId)
     {
         ArgumentNullException.ThrowIfNull(operationId);
@@ -55,6 +59,8 @@ public static class AIToolNameConvention
     /// <remarks>
     /// 前缀 + <c>_</c> + 全名哈希的前 8 位；哈希取自全名，前缀相同的不同操作不会撞名
     /// </remarks>
+    /// <param name="name">超过长度上限的名字</param>
+    /// <returns>截短后的名字</returns>
     private static string Shorten(string name)
     {
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..8];

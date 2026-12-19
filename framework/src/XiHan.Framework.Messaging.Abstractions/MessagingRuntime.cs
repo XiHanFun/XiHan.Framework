@@ -14,6 +14,9 @@ namespace XiHan.Framework.Messaging.Abstractions;
 /// <remarks>
 /// 启动时让代理消费全部订阅（主题加方式）并把投递交给 <see cref="MessageDispatcher"/>，停止时等待进行中的投递结束。本节点没有 <see cref="NodeRoles.Worker"/> 角色时代理照常启动（发布要用它），只是不交给它任何订阅，本节点不消费消息（RFC-0009「投递」，ADR-0370）
 /// </remarks>
+/// <param name="broker">消息代理，执行消费的启动与停止</param>
+/// <param name="dispatcher">派发器，代理的每次投递交给它</param>
+/// <param name="subscriptions">订阅表，创建运行时即冻结</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class MessagingRuntime(IMessageBroker broker, MessageDispatcher dispatcher, MessageSubscriptions subscriptions)
 {
@@ -75,8 +78,10 @@ public sealed class MessagingRuntime(IMessageBroker broker, MessageDispatcher di
     /// <remarks>
     /// 本节点没有 <see cref="NodeRoles.Worker"/> 角色时交给代理的订阅为空：代理照常连接、可以发布，不消费任何主题
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        // 已经在消费：重复启动什么都不做
         if (IsRunning)
         {
             return;
@@ -91,8 +96,10 @@ public sealed class MessagingRuntime(IMessageBroker broker, MessageDispatcher di
     /// <summary>
     /// 停止消费
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 没有启动过或已经停止：不再停一次
         if (!IsRunning)
         {
             return;

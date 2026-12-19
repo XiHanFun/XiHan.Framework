@@ -54,6 +54,8 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// <remarks>
     /// 同 <see cref="MapXiHanWebhooks(IEndpointRouteBuilder, string)"/>
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <returns>端点约定构建器，可继续加主机名、限流等约定</returns>
     public static IEndpointConventionBuilder MapXiHanWebhooks(this IEndpointRouteBuilder endpoints)
         => MapXiHanWebhooks(endpoints, DefaultPrefix);
 
@@ -66,6 +68,7 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// </remarks>
     /// <param name="endpoints">路由构建器</param>
     /// <param name="prefix">路由前缀，以 <c>/</c> 开头、不以 <c>/</c> 结尾</param>
+    /// <returns>端点约定构建器，可继续加主机名、限流等约定</returns>
     public static IEndpointConventionBuilder MapXiHanWebhooks(this IEndpointRouteBuilder endpoints, string prefix)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -83,6 +86,7 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
             return endpoints.MapGroup(string.Empty);
         }
 
+        // 类型之后的任意子路径也收下，原样记进报文
         var pattern = prefix.TrimEnd('/') + "/{kind}/{**subpath}";
         var builder = endpoints.MapMethods(pattern, [HttpMethods.Get, HttpMethods.Post], httpContext => HandleAsync(httpContext, processor)).WithName(EndpointName);
         return PipelineBypassMetadata.BypassXiHanPipeline(builder);
@@ -94,9 +98,12 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// <remarks>
     /// 判定顺序：服务状态 → 接收方 → 来源地址 → 请求体上限 → 写进存储 → 验签 → 处理。前四步与写不下的拒绝不知道报文真伪，写成 Problem Details；之后交给接收方应答
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="processor">验签、派发与调用的共用流程</param>
     private static async Task HandleAsync(HttpContext httpContext, WebhookProcessor processor)
     {
         var cancellationToken = httpContext.RequestAborted;
+        // 应用还没就绪或正在停止：请发送方稍后重试
         if (!processor.App.State.IsServing())
         {
             await WriteProblemAsync(httpContext, Error.Unavailable(KernelErrors.NotServing, KernelMessages.NotServing, MessageArguments.Of(("state", processor.App.State.ToString())))).ConfigureAwait(false);
@@ -104,6 +111,7 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
         }
 
         var kind = httpContext.Request.RouteValues["kind"] as string ?? string.Empty;
+        // 没有这个类型的接收方：地址写错了，或者没有登记
         if (!processor.Receivers.Find(kind).TryGetValue(out var registration))
         {
             await WriteProblemAsync(httpContext, Error.NotFound(WebhooksErrors.ReceiverUnknown, WebhooksMessages.ReceiverUnknown, MessageArguments.Of(("kind", kind)))).ConfigureAwait(false);
@@ -113,6 +121,7 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
         // 来源地址在读请求体之前判定：不放行的来源连请求体都不让宿主缓冲
         var services = httpContext.RequestServices;
         var address = RemoteAddressOf(httpContext);
+        // 全部钩子都放行才继续，任何一个不放行即拒绝
         foreach (var filter in services.GetServices<IWebhookSourceFilter>())
         {
             if (!await filter.AllowsAsync(kind, address, cancellationToken).ConfigureAwait(false))
@@ -122,8 +131,10 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
             }
         }
 
+        // 上限由接收方自己定，所以先解析出接收方再读请求体
         var receiver = registration.Resolve(services);
         var body = await HttpInvocation.ReadBodyAsync(httpContext, receiver.MaxBodyBytes, cancellationToken).ConfigureAwait(false);
+        // 请求体超过这个接收方的上限：没有写进存储
         if (!body.TryGetValue(out var bytes))
         {
             await WriteProblemAsync(httpContext, Error.Validation(WebhooksErrors.BodyTooLarge, WebhooksMessages.BodyTooLarge, MessageArguments.Of(("kind", kind), ("max", receiver.MaxBodyBytes)))).ConfigureAwait(false);
@@ -139,20 +150,25 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // 存储写不下：报文没有留底，答复失败请发送方重试
             LogSaveFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(WebhooksEndpointRouteBuilderExtensions)), exception, kind, webhook.Id);
             await WriteProblemAsync(httpContext, Error.Unavailable(WebhooksErrors.StoreUnavailable, WebhooksMessages.StoreUnavailable, MessageArguments.Of(("kind", kind)))).ConfigureAwait(false);
             return;
         }
 
+        // 验签的结果由共用流程写回存储，这里只管怎么应答
         var verified = await processor.VerifyAsync(services, receiver, webhook, cancellationToken).ConfigureAwait(false);
+        // 验签不过：交给接收方按对方的约定应答，不派发
         if (verified.IsFailure)
         {
             await receiver.WriteAckAsync(httpContext.Response, new WebhookAck { Webhook = webhook, Verified = false, Outcome = verified }, cancellationToken).ConfigureAwait(false);
             return;
         }
 
+        // 先存后应答：放进后台队列就答复成功，处理在后台进行
         if (receiver.Processing == WebhookProcessing.Defer)
         {
+            // 放进了队列：报文已经接受，马上应答
             if (processor.TryDefer(registration, webhook))
             {
                 await receiver.WriteAckAsync(httpContext.Response, new WebhookAck { Webhook = webhook, Verified = true, Deferred = true, Outcome = Result.Success() }, cancellationToken).ConfigureAwait(false);
@@ -166,6 +182,7 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
             return;
         }
 
+        // 先处理后应答：在请求内处理完，把处理结果与操作的响应交给接收方应答
         var processed = await processor.ProcessAsync(services, receiver, webhook, attempt: 1, live: true, cancellationToken).ConfigureAwait(false);
         await receiver.WriteAckAsync(httpContext.Response, new WebhookAck { Webhook = webhook, Verified = true, Outcome = processed.Result.Outcome, Response = processed.Response }, cancellationToken).ConfigureAwait(false);
     }
@@ -176,12 +193,19 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// <remarks>
     /// 标识是按接收时刻有序的 UUID v7；头按每个值一项记下，<c>Cookie</c> 不记
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="kind">接收方类型</param>
+    /// <param name="body">请求体的原始字节</param>
+    /// <param name="address">对端地址；没有时为 <see langword="null"/></param>
+    /// <param name="receivedAt">收到报文的时刻，标识也按它生成</param>
+    /// <returns>原始报文</returns>
     private static InboundWebhook Capture(HttpContext httpContext, string kind, byte[] body, IPAddress? address, DateTimeOffset receivedAt)
     {
         var request = httpContext.Request;
         var headers = new List<KeyValuePair<string, string>>();
         foreach (var (name, values) in request.Headers)
         {
+            // Cookie 与第三方回调无关，不把它留进存储
             if (string.Equals(name, CookieHeader, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -193,6 +217,7 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
             }
         }
 
+        // 把宿主的路径前缀也算上：有的发送方按完整路径签名
         var path = request.PathBase.Add(request.Path).Value;
         return new InboundWebhook
         {
@@ -215,6 +240,8 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// <remarks>
     /// 宿主在端点之前启用转发头处理时为改写后的客户端地址；IPv4 映射的 IPv6 还原为 IPv4
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <returns>对端地址；没有时为 <see langword="null"/></returns>
     private static IPAddress? RemoteAddressOf(HttpContext httpContext)
     {
         var address = httpContext.Connection.RemoteIpAddress;
@@ -227,12 +254,16 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// <remarks>
     /// 状态由错误码的 KIND 映射；装配了本地化时 <c>detail</c> 按 <c>Accept-Language</c> 协商的区域翻译并带 <c>Content-Language</c>。端点不经内核管道，没有调用上下文：trace-id 取宿主当前的 Activity
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="error">拒绝的原因</param>
     private static async Task WriteProblemAsync(HttpContext httpContext, Error error)
     {
         string? detail = null;
+        // 没有装配本地化时没有翻译过的说明
         if (httpContext.RequestServices.GetService<IMessageLocalizer>() is { } localizer)
         {
             var locale = localizer.Options.Negotiate(HttpInvocation.AcceptedLocales(httpContext));
+            // 消息目录里有这条文案才翻译，并报出实际用的区域
             if (localizer.Resolve(error, locale).TryGetValue(out var localized))
             {
                 detail = localized.Text;
@@ -244,6 +275,7 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
         var problem = ProblemResponse.FromError(error, httpContext.Request.Path.ToString(), traceId, detail);
         httpContext.Response.StatusCode = problem.Status;
         httpContext.Response.ContentType = "application/problem+json";
+        // 先写进缓冲区再一次写出，序列化不在响应流上同步写
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -256,6 +288,10 @@ public static partial class WebhooksEndpointRouteBuilderExtensions
     /// <summary>
     /// 记录存储写不下收到的报文
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="kind">接收方类型</param>
+    /// <param name="id">报文标识</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The inbound webhook '{Id}' of kind '{Kind}' could not be saved to the store; it was not verified or processed.")]
     private static partial void LogSaveFailed(ILogger logger, Exception exception, string kind, string id);
 }

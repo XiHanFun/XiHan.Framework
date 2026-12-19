@@ -18,6 +18,8 @@ public sealed record CacheEntry
     /// 不给选项时用 Provider 的默认存活时间
     /// <c>options</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="key">缓存键</param>
+    /// <param name="value">值的字节</param>
     public CacheEntry(CacheKey key, ReadOnlyMemory<byte> value)
         : this(key, value, null)
     {
@@ -29,6 +31,9 @@ public sealed record CacheEntry
     /// <remarks>
     /// 不给选项时用 Provider 的默认存活时间
     /// </remarks>
+    /// <param name="key">缓存键</param>
+    /// <param name="value">值的字节</param>
+    /// <param name="options">过期选项；<see langword="null"/> 表示用默认存活时间</param>
     public CacheEntry(CacheKey key, ReadOnlyMemory<byte> value, CacheEntryOptions? options)
     {
         Key = key;

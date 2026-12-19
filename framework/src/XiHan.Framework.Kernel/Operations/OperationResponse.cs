@@ -43,6 +43,8 @@ public sealed record OperationResponse
     /// <summary>
     /// 由失败结果创建响应（载荷为空）
     /// </summary>
+    /// <param name="error">调用失败的错误</param>
+    /// <returns>失败的响应，没有载荷</returns>
     public static OperationResponse Failure(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);

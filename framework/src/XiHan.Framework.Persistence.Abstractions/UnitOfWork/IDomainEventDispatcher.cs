@@ -21,5 +21,6 @@ public interface IDomainEventDispatcher
     /// <param name="aggregates">带有未派发事件的聚合，按首次写入顺序</param>
     /// <param name="tenantId">当前工作单元的租户；无租户为 <see langword="null"/></param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功；失败时工作单元不提交</returns>
     ValueTask<Result> DispatchAsync(IReadOnlyList<IHasDomainEvents> aggregates, string? tenantId, CancellationToken cancellationToken);
 }

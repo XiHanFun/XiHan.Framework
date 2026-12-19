@@ -38,6 +38,7 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(nextStep);
+        // 不是操作调用：没有契约可以校验，直接放行
         if (!context.FindOperation().TryGetValue(out var descriptor))
         {
             await nextStep(context).ConfigureAwait(false);
@@ -46,6 +47,7 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
 
         // 宿主延迟读取的载荷在这里读：Validate 排在 Authorize 之后，没有认证、没有权限的调用不读请求体（ADR-0176）
         var resolved = await context.ResolveOperationPayloadAsync().ConfigureAwait(false);
+        // 载荷读取失败：以这个错误结束调用，不进入下一步
         if (resolved.IsFailure)
         {
             context.SetOutcome(resolved.Error!);
@@ -62,6 +64,7 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
         }
         else if (request is not null && descriptor.RequestInfo is { } info && descriptor.Schema is not null)
         {
+            // 类型化调用：把请求对象编码成 JSON，再走同一套 Schema 校验
             try
             {
                 // 与写出响应同一种先快后慢的写法：64 层、最里层有值的请求编得出，与原始调用里同样的 64 层读得进一致（ADR-0329、ADR-0342）；
@@ -77,9 +80,11 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
             }
         }
 
+        // 有载荷也有 Schema：先按契约校验，通过了才解码
         if (payload is { } bytes && descriptor.Schema is { } schema)
         {
             var outcome = ValidateSchema(descriptor, schema, bytes);
+            // 有违规：以校验失败结束调用
             if (outcome is not null)
             {
                 context.SetOutcome(outcome);
@@ -91,6 +96,7 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
         if (request is null && payload is { } undecoded)
         {
             var decoded = descriptor.DecodeRequest(undecoded);
+            // 解不出请求对象：以解码的错误结束调用
             if (!decoded.TryGetValue(out request))
             {
                 context.SetOutcome(decoded.Error!);
@@ -100,6 +106,7 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
             context.SetOperationRequest(request);
         }
 
+        // 请求对象带有自校验：Schema 管不到的规则在这里执行
         if (request is IValidatableObject validatable && SelfValidate(descriptor, validatable, context) is { } invalid)
         {
             context.SetOutcome(invalid);
@@ -115,6 +122,10 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
     /// <remarks>
     /// 不是 JSON 返回 <see cref="KernelErrors.InvalidOperationPayload"/>，有违规返回 <see cref="KernelErrors.SchemaViolation"/>，通过返回 <see langword="null"/>
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="schema">操作的 Schema</param>
+    /// <param name="payload">请求载荷，JSON 的 UTF-8 字节</param>
+    /// <returns>校验失败的错误；通过时为 <see langword="null"/></returns>
     private Error? ValidateSchema(OperationDescriptor descriptor, OperationSchema schema, ReadOnlyMemory<byte> payload)
     {
         // 与解码同一套读取检查：语法错误写 $，重复成员写它的路径（RFC-0011 规则 2，ADR-0236）；通过后解析不会再失败
@@ -141,12 +152,18 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
     /// <remarks>
     /// 上下文带请求类型名与调用作用域的服务提供器，不经反射
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="request">实现了自校验的请求对象</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>校验失败的错误；通过时为 <see langword="null"/></returns>
     private static Error? SelfValidate(OperationDescriptor descriptor, IValidatableObject request, InvocationContext context)
     {
         var violations = new List<SchemaViolation>();
         var validation = new ValidationContext(request, descriptor.RequestType.Name, context.Services, items: null);
+        // 逐条收集应用给出的校验结果
         foreach (var result in request.Validate(validation))
         {
+            // 空结果与成功结果都不是违规
             if (result is null || result == ValidationResult.Success)
             {
                 continue;
@@ -168,6 +185,7 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
                 violations.Add(new SchemaViolation($"$.{JsonNamingPolicy.CamelCase.ConvertName(member)}", reason) { MessageKey = messageKey });
             }
 
+            // 违规已达上限，后面的不再收集
             if (violations.Count >= JsonSchemaValidator.MaxViolations)
             {
                 break;
@@ -183,6 +201,9 @@ public sealed class ValidationMiddleware : IPipelineMiddleware
     /// <remarks>
     /// <c>id</c> 是操作，<c>reason</c> 是第一条违规，<c>violations</c> 是全部的 <c>路径: 原因</c> 文本，<c>errors</c> 是全部违规对象（宿主据此写字段级错误）
     /// </remarks>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="violations">违规，至少一条</param>
+    /// <returns>错误的细节参数</returns>
     private static IReadOnlyDictionary<string, object?> Details(string operationId, IReadOnlyList<SchemaViolation> violations)
         => MessageArguments.Of(("id", operationId), ("reason", violations[0].ToString()), ("violations", violations.Select(static v => v.ToString()).ToList()), ("errors", violations));
 }

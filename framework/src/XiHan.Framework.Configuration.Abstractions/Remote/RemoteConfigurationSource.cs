@@ -18,6 +18,8 @@ public sealed class RemoteConfigurationSource : IConfigurationSource
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="client">远程配置客户端，由调用方释放</param>
+    /// <param name="options">命名空间、加载超时与轮询间隔等选项</param>
     public RemoteConfigurationSource(IRemoteConfigurationClient client, RemoteConfigurationOptions options)
     {
         Client = client ?? throw new ArgumentNullException(nameof(client));

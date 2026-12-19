@@ -31,6 +31,9 @@ public sealed class JobSchedulerHost : IAsyncDisposable
     /// <remarks>
     /// <paramref name="poll"/> 执行一个轮询周期，并在本周期起的运行连同收尾结束后才完成（<see cref="JobSchedulerEngine.PollOnceAsync"/> 即是）
     /// </remarks>
+    /// <param name="scheduler">被测调度器</param>
+    /// <param name="poll">执行一个轮询周期</param>
+    /// <param name="host">宿主，由本句柄释放</param>
     public JobSchedulerHost(IJobScheduler scheduler, Func<CancellationToken, ValueTask> poll, IAsyncDisposable host)
     {
         Scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
@@ -46,6 +49,7 @@ public sealed class JobSchedulerHost : IAsyncDisposable
     /// <summary>
     /// 轮询一次，等本周期起的运行连同收尾结束
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public ValueTask PollAsync(CancellationToken cancellationToken = default) => _poll(cancellationToken);
 
     /// <inheritdoc />

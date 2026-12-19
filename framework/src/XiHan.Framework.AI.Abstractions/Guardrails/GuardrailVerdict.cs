@@ -17,6 +17,9 @@ public sealed record GuardrailVerdict
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="blocked">是否拦截</param>
+    /// <param name="reasonKey">拦截原因的消息键；放行时为 <see langword="null"/></param>
+    /// <param name="reasonArguments">拦截原因的参数；没有时为 <see langword="null"/></param>
     private GuardrailVerdict(bool blocked, string? reasonKey, IReadOnlyDictionary<string, object?>? reasonArguments)
     {
         Blocked = blocked;
@@ -42,11 +45,15 @@ public sealed record GuardrailVerdict
     /// <summary>
     /// 放行
     /// </summary>
+    /// <returns>放行的判定，不带原因</returns>
     public static GuardrailVerdict Allow() => new(false, null, null);
 
     /// <summary>
     /// 拦截
     /// </summary>
+    /// <param name="reasonKey">拦截原因的消息键，不能为空白</param>
+    /// <param name="reasonArguments">消息模板用到的参数；没有时为 <see langword="null"/></param>
+    /// <returns>带原因的拦截判定</returns>
     public static GuardrailVerdict Block(string reasonKey, IReadOnlyDictionary<string, object?>? reasonArguments = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reasonKey);

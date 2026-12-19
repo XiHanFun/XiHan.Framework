@@ -54,6 +54,12 @@ internal sealed partial class ActivityExecutor
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="scope">执行范围，从中取引擎所在的调用</param>
+    /// <param name="services">服务提供者</param>
+    /// <param name="registry">活动登记表</param>
+    /// <param name="evaluator">表达式求值器</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="logger">日志</param>
     public ActivityExecutor(WorkflowScope scope, IServiceProvider services, ActivityRegistry registry, IWorkflowExpressionEvaluator evaluator, TimeProvider clock, ILogger logger)
     {
         _logger = logger;
@@ -70,25 +76,36 @@ internal sealed partial class ActivityExecutor
     /// <remarks>
     /// 不实现 <see cref="IResumableActivity"/> 的活动：超时书签即故障，其他书签以输入作输出完成
     /// </remarks>
+    /// <param name="session">工作流会话</param>
+    /// <param name="node">流程节点</param>
+    /// <param name="nodeInstance">节点实例</param>
+    /// <param name="bookmark">书签</param>
+    /// <param name="inputs">恢复输入；为 <see langword="null"/> 时按空对象处理，首次执行与重试不使用它</param>
+    /// <returns>活动的结果；活动没登记、返回失败或抛出异常时为错误，引擎按节点故障处理</returns>
     public ValueTask<Result<ActivityOutcome>> RunAsync(WorkflowSession session, WorkflowNode node, WorkflowNodeInstance nodeInstance, WorkflowBookmark? bookmark, JsonObject? inputs)
         => InvokeAsync(session, node, nodeInstance, async (activity, context) =>
         {
+            // 没有书签：首次执行或重试，走活动的 ExecuteAsync
             if (bookmark is null)
             {
                 return await activity.ExecuteAsync(context, context.Invocation.CancellationToken).ConfigureAwait(false);
             }
 
+            // 恢复：上下文比执行时多了被消费的书签与恢复输入
             var resume = new ActivityResumeContext(context.Definition, context.InstanceRecord, context.Node, context.NodeInstanceRecord, context.Variables, context.Services, context.Invocation, context.Evaluator, context.Clock, bookmark, inputs ?? []);
+            // 活动自己实现了恢复：由它解读书签与输入
             if (activity is IResumableActivity resumable)
             {
                 return await resumable.ResumeAsync(resume, context.Invocation.CancellationToken).ConfigureAwait(false);
             }
 
+            // 活动不会恢复而等来的是节点超时：按超时故障
             if (resume.IsTimeout)
             {
                 return ActivityFailures.TimedOut(node);
             }
 
+            // 其余书签：恢复输入就是节点的输出，节点完成
             return ActivityOutcome.Complete(WorkflowJson.CloneObject(resume.Inputs));
         });
 
@@ -98,16 +115,22 @@ internal sealed partial class ActivityExecutor
     /// <remarks>
     /// 活动不可补偿时返回成功（不做事）
     /// </remarks>
+    /// <param name="session">工作流会话</param>
+    /// <param name="node">流程节点</param>
+    /// <param name="nodeInstance">节点实例</param>
+    /// <returns>补偿成功或活动不可补偿为成功；活动没登记、补偿失败或抛出时为错误</returns>
     public async ValueTask<Result> CompensateAsync(WorkflowSession session, WorkflowNode node, WorkflowNodeInstance nodeInstance)
     {
         var result = await InvokeAsync(session, node, nodeInstance, async (activity, context) =>
         {
+            // 活动可补偿：执行补偿，失败时原样返回它的错误
             if (activity is ICompensableActivity compensable)
             {
                 var compensated = await compensable.CompensateAsync(context, context.Invocation.CancellationToken).ConfigureAwait(false);
                 return compensated.IsSuccess ? ActivityOutcome.Complete() : compensated.Error!;
             }
 
+            // 活动没实现补偿：没有要撤销的，视为成功
             return ActivityOutcome.Complete();
         }).ConfigureAwait(false);
         return result.ToResult();
@@ -116,8 +139,14 @@ internal sealed partial class ActivityExecutor
     /// <summary>
     /// 解析活动、建上下文、调用 <paramref name="body"/>
     /// </summary>
+    /// <param name="session">工作流会话</param>
+    /// <param name="node">流程节点</param>
+    /// <param name="nodeInstance">节点实例</param>
+    /// <param name="body">拿到活动与上下文后要做的事：执行、恢复或补偿</param>
+    /// <returns><paramref name="body"/> 的结果；活动没登记、不在调用里或抛出异常时为错误</returns>
     private async ValueTask<Result<ActivityOutcome>> InvokeAsync(WorkflowSession session, WorkflowNode node, WorkflowNodeInstance nodeInstance, Func<IActivity, ActivityContext, ValueTask<Result<ActivityOutcome>>> body)
     {
+        // 登记表里没有这个活动类型：没有实现可执行
         if (!_registry.Find(node.ActivityType).TryGetValue(out var definition))
         {
             return Error.NotFound(WorkflowErrors.TypeNotRegistered, WorkflowMessages.ActivityNotRegistered, MessageArguments.Of(("type", node.ActivityType.Value)));
@@ -131,6 +160,7 @@ internal sealed partial class ActivityExecutor
 
         try
         {
+            // 活动从引擎所在的作用域解析，与引擎共用同一批作用域服务
             var activity = (IActivity)_services.GetRequiredService(definition.ActivityClass);
             var context = new ActivityContext(session.Definition, session.Instance, node, nodeInstance, session.Variables, _services, invocation, _evaluator, _clock);
             return await body(activity, context).ConfigureAwait(false);
@@ -153,6 +183,9 @@ internal sealed partial class ActivityExecutor
     /// <summary>
     /// 活动抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="activityType">抛出异常的活动类型名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Activity '{ActivityType}' threw.")]
     private static partial void LogActivityThrew(ILogger logger, string activityType, Exception exception);
 }

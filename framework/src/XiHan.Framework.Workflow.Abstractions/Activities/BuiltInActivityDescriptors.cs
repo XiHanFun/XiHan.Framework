@@ -152,16 +152,30 @@ public static class BuiltInActivityDescriptors
     /// <summary>
     /// 描述：显示名、说明与分类的显示名都是消息键，没有本地化时显示名回退到活动类型名
     /// </summary>
+    /// <param name="type">活动类型名</param>
+    /// <param name="category">分类与它显示名的消息键</param>
+    /// <param name="nameKey">显示名的消息键</param>
+    /// <param name="descriptionKey">说明的消息键</param>
+    /// <param name="inputs">输入属性的描述；为 <see langword="null"/> 时没有输入</param>
+    /// <returns>只带消息键的描述符</returns>
     private static ActivityDescriptor Describe(string type, (string Category, string Key) category, string nameKey, string descriptionKey, IReadOnlyList<ActivityInputDescriptor>? inputs = null)
         => new(type, category: category.Category, inputs: inputs) { DisplayNameKey = nameKey, DescriptionKey = descriptionKey, CategoryKey = category.Key };
 
     /// <summary>
     /// 分类与它显示名的消息键
     /// </summary>
+    /// <param name="category">分类</param>
+    /// <param name="key">分类显示名的消息键</param>
+    /// <returns>两者组成的元组</returns>
     private static (string Category, string Key) Category(string category, string key) => (category, key);
 
     /// <summary>
     /// 输入描述
     /// </summary>
+    /// <param name="name">节点属性名</param>
+    /// <param name="kind">值的种类，如 <c>string</c>、<c>number</c>、<c>expression</c>、<c>template</c></param>
+    /// <param name="required">是否必填</param>
+    /// <param name="descriptionKey">说明的消息键；为 <see langword="null"/> 时没有说明</param>
+    /// <returns>输入属性的描述</returns>
     private static ActivityInputDescriptor Input(string name, string kind, bool required = false, string? descriptionKey = null) => new(name, kind, required) { DescriptionKey = descriptionKey };
 }

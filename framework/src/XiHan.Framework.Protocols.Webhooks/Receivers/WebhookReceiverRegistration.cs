@@ -16,6 +16,8 @@ internal sealed record WebhookReceiverRegistration(string Kind, Type ReceiverTyp
     /// <summary>
     /// 在作用域里解析接收方
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <returns>接收方实例，归作用域释放</returns>
     public IWebhookReceiver Resolve(IServiceProvider services)
         => (IWebhookReceiver)(services.GetService(ReceiverType) ?? throw new InvalidOperationException($"The webhook receiver '{ReceiverType.FullName}' for kind '{Kind}' is not registered in the container."));
 }

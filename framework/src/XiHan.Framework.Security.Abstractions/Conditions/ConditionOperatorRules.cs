@@ -17,9 +17,13 @@ public static class ConditionOperatorRules
     /// <summary>
     /// 运算符能否用于该属性
     /// </summary>
+    /// <param name="operator">运算符</param>
+    /// <param name="descriptor">属性登记项</param>
+    /// <returns>能用为真</returns>
     public static bool IsAllowed(ConditionOperator @operator, ConditionAttributeDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
+        // 相等、集合与为空对任何种类都适用；比大小要有序；包含要多值或字符串；前后缀只给字符串
         return @operator switch
         {
             ConditionOperator.Equals or ConditionOperator.NotEquals or ConditionOperator.In or ConditionOperator.NotIn or ConditionOperator.IsNull or ConditionOperator.IsNotNull => true,
@@ -33,6 +37,8 @@ public static class ConditionOperatorRules
     /// <summary>
     /// 该属性能用的全部运算符，按枚举值排序
     /// </summary>
+    /// <param name="descriptor">属性登记项</param>
+    /// <returns>能用的运算符</returns>
     public static IReadOnlyList<ConditionOperator> AllowedFor(ConditionAttributeDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);

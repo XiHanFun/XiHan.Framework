@@ -48,6 +48,10 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="sink">审计事件的接收器，由选中的审计 Provider 提供</param>
+    /// <param name="options">选择规则、是否记成功的调用与排除项</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public AuditMiddleware(IAuditSink sink, AuditingOptions options, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -63,6 +67,7 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(nextStep);
+        // 先执行后面的整条管道，结束后再记审计：这时结果、主体与租户都已确定
         Error? thrown = null;
         try
         {
@@ -76,11 +81,13 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
         }
         catch (Exception exception)
         {
+            // 其他异常也只记住再抛出；框架异常带着自己的错误码，作为内部错误一并记下
             thrown = Error.Unexpected(KernelErrors.Unexpected, KernelMessages.UnhandledException, null, exception is FrameworkException framework ? framework.ToError() : null);
             throw;
         }
         finally
         {
+            // 成功、失败、取消都走到这里，一次调用只记一次
             await RecordAsync(context, thrown).ConfigureAwait(false);
         }
     }
@@ -88,9 +95,13 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
     /// <summary>
     /// 决定并写入审计事件
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="thrown">管道抛出的异常换成的错误；正常返回时为 <see langword="null"/></param>
     private async ValueTask RecordAsync(InvocationContext context, Error? thrown)
     {
+        // 先确定动作名，它同时决定这次调用要不要记
         var action = ResolveAction(context);
+        // 没有动作：既没有显式声明，也没有被选择规则挑中，这次调用不记
         if (action is null)
         {
             return;
@@ -104,6 +115,7 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
         }
         else if (thrown is not null)
         {
+            // 管道抛出了异常又没写结果：按异常记失败
             outcome = thrown;
         }
         else
@@ -111,6 +123,7 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
             outcome = Result.Success();
         }
 
+        // 选项关掉了成功调用的审计，只留失败的
         if (outcome.IsSuccess && !_options.IncludeSuccesses)
         {
             return;
@@ -140,6 +153,7 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
         }
         catch (Exception exception)
         {
+            // 丢掉的只是这一条审计：记日志后正常结束，调用方照常拿到业务结果
             LogWriteFailed(_logger, exception, action, context.TraceId);
         }
     }
@@ -150,6 +164,8 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
     /// <remarks>
     /// 显式声明优先；否则按选择规则看当前操作，再去掉按操作排除的
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>动作名；这次调用不该记时为 <see langword="null"/></returns>
     private string? ResolveAction(InvocationContext context)
     {
         // 显式动作是代码要求必须留痕的调用（登录、导出），按操作排除只针对按规则挑出的操作，不压掉它
@@ -158,11 +174,13 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
             return explicitAction;
         }
 
+        // 没有匹配到操作，也没有显式声明动作：没有可记的对象
         if (!context.FindOperation().TryGetValue(out var operation))
         {
             return null;
         }
 
+        // 按选择规则判断这个操作要不要记：全部都记，或只记受保护的
         var selected = _options.Selection switch
         {
             AuditSelection.All => true,
@@ -177,6 +195,10 @@ public sealed partial class AuditMiddleware : IPipelineMiddleware
     /// <summary>
     /// 接收器写入失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="action">没写成的事件的动作</param>
+    /// <param name="traceId">所属调用的 trace-id</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The audit sink failed to record '{Action}' for invocation '{TraceId}'.")]
     private static partial void LogWriteFailed(ILogger logger, Exception exception, string action, string traceId);
 }

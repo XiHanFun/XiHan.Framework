@@ -39,6 +39,9 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// 没有需要改写的节点时原样返回（同一实例）
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="criteria">规约的条件表达式</param>
+    /// <returns>改写后的等价表达式；没有要改的为原来的实例</returns>
     public static Expression<Func<TEntity, bool>> Rewrite<TEntity>(Expression<Func<TEntity, bool>> criteria)
     {
         ArgumentNullException.ThrowIfNull(criteria);
@@ -48,6 +51,7 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <inheritdoc />
     protected override Expression VisitBinary(BinaryExpression node)
     {
+        // 只有相等与不等可能是判空；null 写在哪一边都认，两个方向各试一次
         if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
         {
             if (TryRewrite(node.Left, node.Right, node.NodeType == ExpressionType.Equal, out var rewritten)
@@ -75,8 +79,11 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// <c>(DateTimeOffset?)x.CreatedAt</c> 之类的显式转换也一并去掉，它们不改变空值语义
     /// </remarks>
+    /// <param name="expression">比较的一侧</param>
+    /// <returns>去掉外层可空转换后的表达式；没有这种转换时为原表达式</returns>
     private static Expression StripConvert(Expression expression)
     {
+        // 可能套了几层转换，一层层剥掉
         while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary && Nullable.GetUnderlyingType(unary.Type) is not null)
         {
             expression = unary.Operand;
@@ -91,6 +98,9 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// 相等与不等互反，小于与大于等于互反，大于与小于等于互反；其他运算没有
     /// </remarks>
+    /// <param name="comparison">比较运算</param>
+    /// <param name="inverted">反运算；没有反运算时为原运算</param>
+    /// <returns>有反运算为真</returns>
     private static bool TryInvert(ExpressionType comparison, out ExpressionType inverted)
     {
         inverted = comparison switch
@@ -112,6 +122,11 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// 运算符方法重新解析（DateTimeOffset 的 op_LessThan 换成 op_GreaterThanOrEqual，可空时提升）。自定义类型只定义了一半比较运算符时构造不出来，返回 <see langword="false"/>，调用方保留取反
     /// </remarks>
+    /// <param name="type">比较运算</param>
+    /// <param name="left">左操作数</param>
+    /// <param name="right">右操作数</param>
+    /// <param name="binary">构造出的比较；返回假时为 <see langword="null"/></param>
+    /// <returns>构造成功为真</returns>
     private static bool TryMakeBinary(ExpressionType type, Expression left, Expression right, out Expression binary)
     {
         try
@@ -121,6 +136,7 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
         }
         catch (InvalidOperationException)
         {
+            // 类型没有定义这个运算符：告诉调用方反运算用不了
             binary = null!;
             return false;
         }
@@ -132,8 +148,12 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// 是的话给出被判空的值表达式
     /// </remarks>
+    /// <param name="expression">要检查的表达式</param>
+    /// <param name="value">被判空的值表达式；返回假时为 <see langword="null"/></param>
+    /// <returns>是可空值类型的 <c>HasValue</c> 为真</returns>
     private static bool IsHasValue(Expression expression, out Expression value)
     {
+        // 还要确认宿主是可空值类型，别的类型上同名的属性不算
         if (expression is MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } target } && Nullable.GetUnderlyingType(target.Type) is not null)
         {
             value = target;
@@ -147,6 +167,8 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <summary>
     /// 判空：<c>SqlFunc.EqualsNull(value, null)</c>
     /// </summary>
+    /// <param name="value">被判空的值表达式</param>
+    /// <returns>判空的方法调用，按对象类型传参</returns>
     private static MethodCallExpression IsNullCall(Expression value)
         => Expression.Call(_equalsNull, Expression.Convert(value, typeof(object)), Expression.Constant(null, typeof(object)));
 
@@ -156,6 +178,8 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// 字面量，或不依赖参数、能静态求值（常量、闭包字段、静态成员、转换）且求出 null 的表达式
     /// </remarks>
+    /// <param name="expression">要检查的表达式</param>
+    /// <returns>能静态求值且值是 null 为真；求不出值时为假</returns>
     private static bool IsNull(Expression expression) => TryEvaluate(expression, out var value) && value is null;
 
     /// <summary>
@@ -164,6 +188,9 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// 常量直接取，成员访问沿链取值，转换透传；其他形态（方法调用、参数）不求值
     /// </remarks>
+    /// <param name="expression">要求值的表达式</param>
+    /// <param name="value">求出的值，可以是 null；返回假时没有意义</param>
+    /// <returns>求出了值为真</returns>
     private static bool TryEvaluate(Expression expression, out object? value)
     {
         switch (expression)
@@ -175,6 +202,7 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
                 return TryEvaluate(unary.Operand, out value);
             case MemberExpression member:
                 object? target = null;
+                // 先求宿主（如闭包对象）的值，宿主求不出来就整条链都求不出来
                 if (member.Expression is not null && !TryEvaluate(member.Expression, out target))
                 {
                     value = null;
@@ -188,6 +216,7 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
                     return false;
                 }
 
+                // 宿主有了，再取字段或属性的值；静态成员没有宿主
                 switch (member.Member)
                 {
                     case FieldInfo field:
@@ -210,15 +239,22 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <summary>
     /// <paramref name="candidate"/> 是可空值类型、<paramref name="other"/> 求值为 null 时，改写成判空或 <c>HasValue</c>
     /// </summary>
+    /// <param name="candidate">可能是可空列的一侧</param>
+    /// <param name="other">可能是 null 的一侧</param>
+    /// <param name="equal">为真时是相等，为假时是不等</param>
+    /// <param name="rewritten">改写后的表达式；返回假时为 <see langword="null"/></param>
+    /// <returns>已改写为真</returns>
     private bool TryRewrite(Expression candidate, Expression other, bool equal, out Expression rewritten)
     {
         rewritten = null!;
         var operand = StripConvert(candidate);
+        // 不是可空值类型与 null 的比较：不归这里改写
         if (Nullable.GetUnderlyingType(operand.Type) is null || !IsNull(other))
         {
             return false;
         }
 
+        // 相等改成判空，不等改成 HasValue；操作数自身也先改写一遍
         var visited = Visit(operand);
         rewritten = equal ? IsNullCall(visited) : Expression.Property(visited, nameof(Nullable<int>.HasValue));
         return true;
@@ -230,8 +266,11 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     /// <remarks>
     /// 双重否定消去，与 / 或按德摩根律展开，比较换成反运算，<c>HasValue</c> 换成判空；别的叶子（布尔字段、方法调用）保留取反
     /// </remarks>
+    /// <param name="operand">被取反的表达式</param>
+    /// <returns>等价的表达式，取反只留在叶子上</returns>
     private Expression Negate(Expression operand)
     {
+        // 按操作数的形态逐层下推：双重否定、与、或、比较，其余当作叶子
         switch (operand)
         {
             case UnaryExpression { NodeType: ExpressionType.Not, Method: null } inner when inner.Type == typeof(bool):

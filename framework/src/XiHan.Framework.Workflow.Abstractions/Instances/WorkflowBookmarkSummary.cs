@@ -68,6 +68,8 @@ public sealed record WorkflowBookmarkSummary
     /// <summary>
     /// 从书签取摘要
     /// </summary>
+    /// <param name="bookmark">书签</param>
+    /// <returns>摘要，不含书签的载荷</returns>
     public static WorkflowBookmarkSummary From(WorkflowBookmark bookmark)
     {
         ArgumentNullException.ThrowIfNull(bookmark);

@@ -23,6 +23,10 @@ internal static class AuditRecordMapping
     /// <summary>
     /// 事件 → 存储行
     /// </summary>
+    /// <param name="auditEvent">要落库的审计事件</param>
+    /// <param name="id">新记录的主键</param>
+    /// <param name="sequence">写入序号，查询按它排序与续页</param>
+    /// <returns>可以直接写入仓储的存储行</returns>
     public static AuditRecord ToRecord(AuditEvent auditEvent, Guid id, long sequence)
     {
         var error = auditEvent.Outcome.Error;
@@ -49,6 +53,8 @@ internal static class AuditRecordMapping
     /// <summary>
     /// 存储行 → 事件
     /// </summary>
+    /// <param name="record">从库里读出的存储行</param>
+    /// <returns>还原出的审计事件</returns>
     public static AuditEvent ToEvent(AuditRecord record)
         => new()
         {
@@ -65,6 +71,8 @@ internal static class AuditRecordMapping
     /// <summary>
     /// 把审计细节写成 JSON 对象文本
     /// </summary>
+    /// <param name="values">细节的名字到值</param>
+    /// <returns>JSON 对象文本</returns>
     public static string WriteDetails(IReadOnlyDictionary<string, JsonElement> values)
     {
         var buffer = new ArrayBufferWriter<byte>();
@@ -89,10 +97,13 @@ internal static class AuditRecordMapping
     /// <remarks>
     /// 每个值是脱离文档的 <see cref="JsonElement"/>，不是对象时为空字典
     /// </remarks>
+    /// <param name="json">存储行里的细节文本</param>
+    /// <returns>细节的名字到值；文本的根不是 JSON 对象时为空字典</returns>
     public static IReadOnlyDictionary<string, JsonElement> ReadDetails(string json)
     {
         using var document = JsonDocument.Parse(json);
         var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        // 只认对象形状，其他形状的文本没有名字可取，读成空字典
         if (document.RootElement.ValueKind == JsonValueKind.Object)
         {
             foreach (var property in document.RootElement.EnumerateObject())
@@ -108,6 +119,8 @@ internal static class AuditRecordMapping
     /// <summary>
     /// 把错误细节写成 JSON 对象文本
     /// </summary>
+    /// <param name="values">错误细节的名字到值</param>
+    /// <returns>JSON 对象文本</returns>
     public static string WriteJson(IReadOnlyDictionary<string, object?> values)
     {
         var buffer = new ArrayBufferWriter<byte>();
@@ -132,10 +145,13 @@ internal static class AuditRecordMapping
     /// <remarks>
     /// 每个值是脱离文档的 <see cref="JsonElement"/>，不是对象时为空字典
     /// </remarks>
+    /// <param name="json">存储行里的错误细节文本</param>
+    /// <returns>错误细节的名字到值；文本的根不是 JSON 对象时为空字典</returns>
     public static IReadOnlyDictionary<string, object?> ReadJson(string json)
     {
         using var document = JsonDocument.Parse(json);
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        // 只认对象形状，其他形状的文本没有名字可取，读成空字典
         if (document.RootElement.ValueKind == JsonValueKind.Object)
         {
             foreach (var property in document.RootElement.EnumerateObject())
@@ -151,8 +167,11 @@ internal static class AuditRecordMapping
     /// <summary>
     /// 还原结果：成功，或按错误码与消息键（没有键时按文本）还原的失败
     /// </summary>
+    /// <param name="record">从库里读出的存储行</param>
+    /// <returns>成功，或带着原错误码与细节的失败</returns>
     private static Result ToOutcome(AuditRecord record)
     {
+        // 成功的记录没有错误可还原；没有错误码的行也构不成失败
         if (record.Succeeded || record.ErrorCode is null)
         {
             return Result.Success();
@@ -168,8 +187,11 @@ internal static class AuditRecordMapping
     /// <summary>
     /// 写一个细节值
     /// </summary>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="value">要写的值；<see langword="null"/> 写成 JSON null</param>
     private static void WriteValue(Utf8JsonWriter writer, object? value)
     {
+        // 按运行时类型选写法：字典写成对象，集合写成数组，里面的值递归再写；认不出的当作标量
         switch (value)
         {
             case null:
@@ -228,8 +250,11 @@ internal static class AuditRecordMapping
     /// <remarks>
     /// 非有限的浮点数 JSON 表示不了，退回字符串；其余类型按不变文化的 <see cref="object.ToString"/>
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="value">不是字典也不是集合的单个值</param>
     private static void WriteScalar(Utf8JsonWriter writer, object value)
     {
+        // 各种整数与有限的浮点数写成 JSON 数值，其余写成字符串
         switch (value)
         {
             case int number:

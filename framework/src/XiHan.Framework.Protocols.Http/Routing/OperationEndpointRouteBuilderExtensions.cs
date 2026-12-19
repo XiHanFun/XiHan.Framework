@@ -31,6 +31,7 @@ public static class OperationEndpointRouteBuilderExtensions
     /// 映射时同时挂上路由的整组核对：此后登记的一组与已登记的、组内各项之间得到同一条路由，整组不登记，登记返回 <see cref="HttpErrors.DuplicateRoute"/>
     /// 本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射任何操作端点，返回不含端点的路由组；路由的整组核对照样挂上（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
     /// <returns>这组操作端点的约定构建器</returns>
     /// <exception cref="FrameworkException">映射时已登记的两个操作得到同一条路由（<see cref="HttpErrors.DuplicateRoute"/>）</exception>
     public static IEndpointConventionBuilder MapXiHanOperations(this IEndpointRouteBuilder endpoints)
@@ -62,6 +63,8 @@ public static class OperationEndpointRouteBuilderExtensions
     /// <remarks>
     /// 挂在端点元数据上：<c>UseXiHan()</c> 把它包成载荷来源，Validate 阶段（Authorize 之后）才读请求体（ADR-0176）
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>从请求读出操作载荷的委托</returns>
     private static OperationPayloadBinder BinderOf(OperationDescriptor descriptor)
         => (httpContext, cancellationToken) => OperationRequestBinder.BindAsync(httpContext, descriptor, cancellationToken);
 
@@ -72,8 +75,11 @@ public static class OperationEndpointRouteBuilderExtensions
     /// 用 Validate 阶段读好的载荷在当前调用里执行操作（已解码时直接执行）；关掉内置中间件、没有 Validate 阶段时在这里读。
     /// 成功时只把编码好的响应交给宿主，由 <c>UseXiHan()</c> 在 Transaction 阶段提交之后写出；失败把结果留给宿主（ADR-0375）
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="descriptor">操作描述符</param>
     private static async Task HandleAsync(HttpContext httpContext, OperationDescriptor descriptor)
     {
+        // 没有调用上下文说明 UseXiHan() 没有先执行：宿主装配错误，不是调用方的错
         if (!httpContext.FindXiHanContext().TryGetValue(out var context))
         {
             throw new FrameworkException(KernelErrors.InvalidAppState, "Operation endpoints require UseXiHan() to run after routing and before the endpoint executes; the invocation context is missing.");
@@ -88,11 +94,13 @@ public static class OperationEndpointRouteBuilderExtensions
             return;
         }
 
+        // 没有失败却也没有载荷：绑定委托没被挂上，同样是宿主装配错误
         if (!found.TryGetValue(out var bytes))
         {
             throw new FrameworkException(KernelErrors.InvalidAppState, $"Operation endpoint '{descriptor.Id}' has no payload source; UseXiHan() must run after routing and before the endpoint executes, so the payload binder is attached to the invocation.");
         }
 
+        // 载荷已备好，在当前调用里执行操作
         var invoker = httpContext.RequestServices.GetRequiredService<IOperationInvoker>();
         var response = await invoker.ExecuteAsync(context, new OperationRequest(descriptor.Id, bytes)).ConfigureAwait(false);
         if (!response.IsSuccess)
@@ -112,6 +120,10 @@ public static class OperationEndpointRouteBuilderExtensions
     /// <remarks>
     /// 状态码按约定（<c>create</c> 为 201，其余 200），正文是响应的 JSON
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="payload">响应的 JSON 字节</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private static async Task WriteResponseAsync(HttpContext httpContext, OperationDescriptor descriptor, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
         httpContext.Response.StatusCode = HttpRouteConvention.SuccessStatusCode(descriptor.Contract);

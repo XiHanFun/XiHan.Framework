@@ -49,6 +49,7 @@ public sealed class DatabaseWorkflowInstanceStore : IWorkflowInstanceStore
     /// <summary>
     /// 创建（作用域服务）
     /// </summary>
+    /// <param name="services">服务提供者</param>
     public DatabaseWorkflowInstanceStore(IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -56,6 +57,7 @@ public sealed class DatabaseWorkflowInstanceStore : IWorkflowInstanceStore
         var sequence = services.GetRequiredService<WriteSequence>();
         var platformInstances = services.GetRequiredService<IRepository<PlatformWorkflowInstanceRecord, string>>();
         var tenantInstances = services.GetRequiredService<IRepository<WorkflowInstanceRecord, string>>();
+        // 两个分区各有一套实例表与节点实例表，由方法按租户选用
         _platform = new InstanceRows<PlatformWorkflowInstanceRecord, PlatformWorkflowNodeInstanceRecord>(
             platformInstances,
             services.GetRequiredService<IRepository<PlatformWorkflowNodeInstanceRecord, string>>(),
@@ -64,6 +66,7 @@ public sealed class DatabaseWorkflowInstanceStore : IWorkflowInstanceStore
             tenantInstances,
             services.GetRequiredService<IRepository<WorkflowNodeInstanceRecord, string>>(),
             sequence);
+        // 书签表共用同一份实例仓储与写入序号，写书签时读得到刚写的实例
         _platformBookmarks = new BookmarkRows<PlatformWorkflowBookmarkRecord, PlatformWorkflowInstanceRecord>(services.GetRequiredService<IRepository<PlatformWorkflowBookmarkRecord, string>>(), platformInstances, sequence);
         _tenantBookmarks = new BookmarkRows<WorkflowBookmarkRecord, WorkflowInstanceRecord>(services.GetRequiredService<IRepository<WorkflowBookmarkRecord, string>>(), tenantInstances, sequence);
     }
@@ -165,6 +168,14 @@ public sealed class DatabaseWorkflowInstanceStore : IWorkflowInstanceStore
     /// <remarks>
     /// 两步在调用方的同一事务里，任一步失败随调用回滚
     /// </remarks>
+    /// <typeparam name="TInstance">实例行类型</typeparam>
+    /// <typeparam name="TNode">节点实例行类型</typeparam>
+    /// <typeparam name="TBookmark">书签行类型</typeparam>
+    /// <param name="rows">这个分区的实例表</param>
+    /// <param name="bookmarks">同一分区的书签表</param>
+    /// <param name="instances">要写入的实例</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写入并同步成功；任一步失败时为对应的错误</returns>
     private static async ValueTask<Result> SaveAndSyncAsync<TInstance, TNode, TBookmark>(InstanceRows<TInstance, TNode> rows, BookmarkRows<TBookmark, TInstance> bookmarks, IReadOnlyList<WorkflowInstance> instances, CancellationToken cancellationToken)
         where TInstance : WorkflowInstanceRow, new()
         where TNode : WorkflowNodeInstanceRow, new()
@@ -177,5 +188,6 @@ public sealed class DatabaseWorkflowInstanceStore : IWorkflowInstanceStore
     /// <summary>
     /// 核对分区与工作单元的租户一致
     /// </summary>
+    /// <param name="tenantId">分区的租户 ID；平台为 <see langword="null"/></param>
     private void Enter(string? tenantId) => StorePartition.Ensure(_unitOfWork, tenantId);
 }

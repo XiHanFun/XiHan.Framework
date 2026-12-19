@@ -20,5 +20,8 @@ public interface ISecretStore
     /// <remarks>
     /// 不存在 → <see cref="ConfigurationErrors.SecretNotFound"/>；无权限 → <see cref="ConfigurationErrors.SecretDenied"/>；不可达 → <see cref="ConfigurationErrors.SecretsUnavailable"/>
     /// </remarks>
+    /// <param name="names">要读取的密钥名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与 <paramref name="names"/> 一一对应的结果；读不到的项带着各自的错误</returns>
     ValueTask<IReadOnlyList<Result<SecretValue>>> GetAsync(IReadOnlyList<SecretName> names, CancellationToken cancellationToken);
 }

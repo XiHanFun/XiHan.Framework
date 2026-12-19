@@ -96,16 +96,20 @@ public sealed record InMemoryWorkflowOptions
     /// <remarks>
     /// <c>MaxDefinitions</c>、<c>MaxInstances</c>、<c>MaxNodeInstances</c>、<c>MaxBookmarks</c>、<c>PollIntervalSeconds</c>、<c>BatchSize</c>。值不合法抛出 <see cref="ArgumentException"/>（消息带配置键与原值），不按缺省处理
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Workflow:InMemory</c> 节读取</param>
+    /// <returns>内存工作流选项；没有配置的键取默认值</returns>
     public static InMemoryWorkflowOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new InMemoryWorkflowOptions();
+        // 逐键读取：没写的键保留默认值，写了但不合法的当场抛出
         if (ConfigurationValues.ReadInt32(section, "MaxDefinitions", 1) is { } definitions)
         {
             options = options with { MaxDefinitions = definitions };
         }
 
+        // 各表的容量都是条数，至少为 1
         if (ConfigurationValues.ReadInt32(section, "MaxInstances", 1) is { } instances)
         {
             options = options with { MaxInstances = instances };
@@ -121,6 +125,7 @@ public sealed record InMemoryWorkflowOptions
             options = options with { MaxBookmarks = bookmarks };
         }
 
+        // 轮询周期是秒数，可以带小数，必须大于零
         if (ConfigurationValues.ReadSeconds(section, "PollIntervalSeconds") is { } poll)
         {
             options = options with { PollInterval = poll };

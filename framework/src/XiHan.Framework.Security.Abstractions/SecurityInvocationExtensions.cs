@@ -31,11 +31,15 @@ public static class SecurityInvocationExtensions
     /// <summary>
     /// 宿主在 Ingress 阶段放入凭据
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="credential">协议层提取的凭据</param>
     public static void SetCredential(this InvocationContext context, AuthenticationCredential credential) => context.Set(_credentialKey, credential);
 
     /// <summary>
     /// 读取凭据
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>凭据；调用没有带凭据时无值</returns>
     public static Maybe<AuthenticationCredential> FindCredential(this InvocationContext context) => context.Find(_credentialKey);
 
     /// <summary>
@@ -44,6 +48,8 @@ public static class SecurityInvocationExtensions
     /// <remarks>
     /// 由宿主按端点元数据写入，也可以由 Authorize 之前的中间件写入；可以调用多次。写入的要求与操作契约推导出的要求叠加判定，全部满足才放行，任何一条都不顶替另一条（ADR-0174）
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="requirement">必须满足的授权要求</param>
     public static void RequireAuthorization(this InvocationContext context, AuthorizationRequirement requirement)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -64,6 +70,8 @@ public static class SecurityInvocationExtensions
     /// <remarks>
     /// 按写入顺序，没有时为空；不含操作契约推导出的要求，那一条由 Authorize 阶段自己推导
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>已写入的授权要求</returns>
     public static IReadOnlyList<AuthorizationRequirement> GetAuthorizationRequirements(this InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);

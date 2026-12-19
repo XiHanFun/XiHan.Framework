@@ -13,6 +13,8 @@ namespace XiHan.Framework.Workflow.Conformance.Engine;
 /// <remarks>
 /// 其余调用原样转给 Provider 的存储
 /// </remarks>
+/// <param name="inner">Provider 的实例存储</param>
+/// <param name="probe">固定两个启动先后的探针</param>
 internal sealed class GatedInstanceStore(IWorkflowInstanceStore inner, StartRaceProbe probe) : IWorkflowInstanceStore
 {
     /// <inheritdoc />

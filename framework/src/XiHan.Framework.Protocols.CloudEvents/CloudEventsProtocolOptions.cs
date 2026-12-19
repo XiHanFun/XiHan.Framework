@@ -140,11 +140,14 @@ public sealed record CloudEventsProtocolOptions
     /// <remarks>
     /// 枚举值、布尔值或上限写了值（含空串）而不合法时抛出 <see cref="ArgumentException"/>，消息带完整的配置键；枚举按成员名写，不收数字
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Protocols:CloudEvents</c> 节读取</param>
+    /// <returns>读出的选项；没有配置的项取缺省值</returns>
     public static CloudEventsProtocolOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var topics = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 事件类型到主题的映射，没有值的子节跳过
         foreach (var child in section.GetSection("Topics").GetChildren())
         {
             if (child.Value is { } topic)
@@ -154,6 +157,7 @@ public sealed record CloudEventsProtocolOptions
         }
 
         var webhooks = new Dictionary<string, Uri>(StringComparer.Ordinal);
+        // 主题到出站 Webhook 地址，不是绝对 URL 时直接抛出
         foreach (var child in section.GetSection("Webhooks").GetChildren())
         {
             if (child.Value is { } url)
@@ -182,9 +186,12 @@ public sealed record CloudEventsProtocolOptions
     /// <remarks>
     /// 显式映射优先；没有映射时只在 <see cref="AcceptUnmappedTypes"/> 打开、类型本身是合法主题时以类型为主题，否则无值（ADR-0200）
     /// </remarks>
+    /// <param name="type">CloudEvents <c>type</c></param>
+    /// <returns>主题；这个类型进不来时为无值</returns>
     public Maybe<string> TopicFor(string type)
     {
         ArgumentNullException.ThrowIfNull(type);
+        // 映射过的类型以映射为准，不看它本身是不是合法主题
         if (Topics.TryGetValue(type, out var topic))
         {
             return topic;

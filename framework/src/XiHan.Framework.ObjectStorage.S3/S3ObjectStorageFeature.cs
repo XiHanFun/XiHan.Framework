@@ -111,6 +111,7 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
             return;
         }
 
+        // 读选项：配置节打底，部署环境给的绑定逐项覆盖
         var options = S3ObjectStorageOptions.FromConfiguration(context.Configuration, context.FindBinding(ConnectionBinding));
         // 条件写入要在启动时探测，探测要有桶：没配就是装配错误，不等到启动再发现
         S3ConditionalWriteProbe.RequireBucket(options, S3ObjectStorageOptions.ConfigurationSection + ":");
@@ -129,6 +130,7 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
             context.Services.TryAddSingleton<IBlobMultipartStore>(static sp => sp.GetRequiredService<S3BlobStore>());
         }
 
+        // 被选为预签名的提供者才注册签名器；由别的包提供时不抢
         if (context.Node.IsSelectedFor(ObjectStorageCapabilities.Presign))
         {
             context.Services.TryAddSingleton<IBlobUrlSigner>(static sp => sp.GetRequiredService<S3BlobStore>());
@@ -155,6 +157,7 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
     public async Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 没有提供缺省实例：没有要探测的，命名实例在取用时各自探测
         if (!_providesDefault)
         {
             return;
@@ -180,12 +183,14 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 先停健康探测循环；启动没走到或已失败时没有循环要停
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
             _health = null;
         }
 
+        // 再停条件写入的后台重试，等正在跑的探测放下客户端
         if (_conditionalWrites is not null)
         {
             await _conditionalWrites.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -200,6 +205,8 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
     /// 有端点时指向兼容服务并只在服务端要求时计算 / 校验校验和（多数兼容服务不支持分块尾部校验和），没有端点时按区域访问 Amazon S3；两项密钥都没有时走 SDK 默认凭据链，带会话令牌时是临时凭据；超时、尝试次数与代理只在选项里给了才设（ADR-0281）
     /// 缺省实例用它，端点与代理都是运维配的，不过出站地址策略（ADR-0117）
     /// </remarks>
+    /// <param name="options">存储选项</param>
+    /// <returns>按选项建好的客户端，由调用方释放</returns>
     internal static AmazonS3Client CreateClient(S3ObjectStorageOptions options) => CreateClient(options, null);
 
     /// <summary>
@@ -208,9 +215,13 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
     /// <remarks>
     /// 空时用 SDK 自己的工厂
     /// </remarks>
+    /// <param name="options">存储选项</param>
+    /// <param name="httpClients">建 HTTP 客户端的工厂；为 <see langword="null"/> 时用 SDK 自己的</param>
+    /// <returns>按选项建好的客户端，由调用方释放</returns>
     internal static AmazonS3Client CreateClient(S3ObjectStorageOptions options, HttpClientFactory? httpClients)
     {
         var config = CreateClientConfig(options, httpClients);
+        // 给了密钥就用它，没给就不传凭据，由 SDK 走默认凭据链
         return CreateCredentials(options) is { } credentials ? new AmazonS3Client(credentials, config) : new AmazonS3Client(config);
     }
 
@@ -220,11 +231,15 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
     /// <remarks>
     /// 端点或区域、路径风格，以及超时、尝试次数与代理（ADR-0281）。后三样只在选项里给了才写进配置：没给时一个字段都不碰，建出的客户端与没有这些选项时相同。选项是手工构造的也在这里核对成组的设置
     /// </remarks>
+    /// <param name="options">存储选项</param>
+    /// <param name="httpClients">建 HTTP 客户端的工厂；为 <see langword="null"/> 时用 SDK 自己的</param>
+    /// <returns>建客户端用的配置</returns>
     internal static AmazonS3Config CreateClientConfig(S3ObjectStorageOptions options, HttpClientFactory? httpClients)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.RequireComplete(string.Empty);
         var config = new AmazonS3Config { ForcePathStyle = options.ForcePathStyle, HttpClientFactory = httpClients };
+        // 给了端点：指向兼容服务，签名用的区域单独给，校验和只在服务端要求时才算
         if (options.ServiceUrl is { } url)
         {
             config.ServiceURL = url;
@@ -234,9 +249,11 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
         }
         else
         {
+            // 没给端点：按区域访问 Amazon S3
             config.RegionEndpoint = RegionEndpoint.GetBySystemName(options.Region);
         }
 
+        // 单次请求的超时：没给就留着 SDK 的缺省
         if (options.RequestTimeout is { } timeout)
         {
             config.Timeout = timeout;
@@ -268,15 +285,19 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
     /// <remarks>
     /// 带会话令牌的是临时凭据（ADR-0281）；两项密钥都没有时为 <see langword="null"/>，客户端走 SDK 的默认凭据链。只有一项密钥（ADR-0294）、只有令牌没有密钥在读取选项时已经拒绝，手工构造的选项在这里同样拒绝
     /// </remarks>
+    /// <param name="options">存储选项</param>
+    /// <returns>固定密钥或临时凭据；两项密钥都没有时为 <see langword="null"/></returns>
     internal static AWSCredentials? CreateCredentials(S3ObjectStorageOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.RequireComplete(string.Empty);
+        // 没有密钥：交给 SDK 的默认凭据链
         if (options.AccessKey is not { } accessKey || options.SecretKey is not { } secretKey)
         {
             return null;
         }
 
+        // 带会话令牌的是临时凭据，不带的是长期密钥
         return options.SessionToken is { } sessionToken
             ? new SessionAWSCredentials(accessKey, secretKey, sessionToken)
             : new BasicAWSCredentials(accessKey, secretKey);
@@ -288,14 +309,20 @@ public sealed class S3ObjectStorageFeature : IHostedFeature, IShadowAwareFeature
     /// <remarks>
     /// 配了健康桶就 HEAD 它（桶不存在、无权限或服务不可达都抛出）；没配就列桶，是最轻的通用管理调用。异常由探针宿主记成 Degraded 并带异常消息
     /// </remarks>
+    /// <param name="client">S3 客户端</param>
+    /// <param name="bucket">健康探测用的桶；为 <see langword="null"/> 时改为列桶</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>连得上为成功；连不上时抛出 SDK 的异常</returns>
     internal static async ValueTask<Result> ProbeAsync(IAmazonS3 client, string? bucket, CancellationToken cancellationToken)
     {
+        // 指定了桶：只看这个桶，凭据不必有列桶的权限
         if (bucket is not null)
         {
             await client.HeadBucketAsync(new HeadBucketRequest { BucketName = bucket }, cancellationToken).ConfigureAwait(false);
         }
         else
         {
+            // 没指定桶：列一次桶，能应答就算连得上
             await client.ListBucketsAsync(cancellationToken).ConfigureAwait(false);
         }
 

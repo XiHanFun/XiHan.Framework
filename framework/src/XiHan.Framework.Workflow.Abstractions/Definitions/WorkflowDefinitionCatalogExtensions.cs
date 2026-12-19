@@ -14,6 +14,10 @@ public static class WorkflowDefinitionCatalogExtensions
     /// <summary>
     /// 发布一个定义
     /// </summary>
+    /// <param name="catalog">定义目录</param>
+    /// <param name="id">定义 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>发布后的定义；不存在、不是 Draft 或校验不通过时为错误</returns>
     public static async ValueTask<Result<WorkflowDefinition>> PublishAsync(this IWorkflowDefinitionCatalog catalog, string id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(catalog);
@@ -23,6 +27,10 @@ public static class WorkflowDefinitionCatalogExtensions
     /// <summary>
     /// 停用一个定义
     /// </summary>
+    /// <param name="catalog">定义目录</param>
+    /// <param name="id">定义 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>停用后的定义；不存在或不是 Published 时为错误</returns>
     public static async ValueTask<Result<WorkflowDefinition>> DisableAsync(this IWorkflowDefinitionCatalog catalog, string id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(catalog);
@@ -32,6 +40,10 @@ public static class WorkflowDefinitionCatalogExtensions
     /// <summary>
     /// 归档一个定义
     /// </summary>
+    /// <param name="catalog">定义目录</param>
+    /// <param name="id">定义 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>归档后的定义；不存在时为错误</returns>
     public static async ValueTask<Result<WorkflowDefinition>> ArchiveAsync(this IWorkflowDefinitionCatalog catalog, string id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(catalog);
@@ -41,6 +53,10 @@ public static class WorkflowDefinitionCatalogExtensions
     /// <summary>
     /// 删除一个定义
     /// </summary>
+    /// <param name="catalog">定义目录</param>
+    /// <param name="id">定义 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>删除成功为成功；不存在或不是 Draft 时为错误</returns>
     public static async ValueTask<Result> DeleteAsync(this IWorkflowDefinitionCatalog catalog, string id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(catalog);

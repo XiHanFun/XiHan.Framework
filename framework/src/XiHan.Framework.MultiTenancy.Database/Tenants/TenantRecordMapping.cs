@@ -30,6 +30,8 @@ internal static class TenantRecordMapping
     /// <remarks>
     /// 属性列不是 JSON 对象时抛出 <see cref="JsonException"/>（数据损坏不伪装成没有属性）
     /// </remarks>
+    /// <param name="record">存储行</param>
+    /// <returns>租户信息</returns>
     public static TenantInfo ToTenantInfo(TenantRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -48,6 +50,8 @@ internal static class TenantRecordMapping
     /// <remarks>
     /// 创建时间与并发戳由持久化子系统在新增时写入
     /// </remarks>
+    /// <param name="tenant">租户信息</param>
+    /// <returns>待新增的存储行</returns>
     public static TenantRecord ToRecord(TenantInfo tenant)
     {
         ArgumentNullException.ThrowIfNull(tenant);
@@ -66,6 +70,8 @@ internal static class TenantRecordMapping
     /// <remarks>
     /// 修改时间与并发戳由持久化子系统在更新时刷新
     /// </remarks>
+    /// <param name="record">要更新的存储行，就地修改</param>
+    /// <param name="tenant">新的租户信息</param>
     public static void Apply(TenantRecord record, TenantInfo tenant)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -81,9 +87,12 @@ internal static class TenantRecordMapping
     /// <remarks>
     /// 键原样写出、区分大小写
     /// </remarks>
+    /// <param name="properties">租户属性</param>
+    /// <returns>JSON 对象文本；没有属性时为空对象</returns>
     public static string SerializeProperties(IReadOnlyDictionary<string, string> properties)
     {
         ArgumentNullException.ThrowIfNull(properties);
+        // 没有属性：写固定的空对象，不必序列化
         if (properties.Count == 0)
         {
             return EmptyProperties;
@@ -100,8 +109,11 @@ internal static class TenantRecordMapping
     /// <remarks>
     /// 空列视为没有属性，不是对象（含字面量 <c>null</c>）抛出 <see cref="JsonException"/>
     /// </remarks>
+    /// <param name="json">属性列的内容；没有时为 <see langword="null"/></param>
+    /// <returns>租户属性；列为空时是空表</returns>
     public static IReadOnlyDictionary<string, string> DeserializeProperties(string? json)
     {
+        // 空列：没有属性
         if (string.IsNullOrWhiteSpace(json))
         {
             return _noProperties;

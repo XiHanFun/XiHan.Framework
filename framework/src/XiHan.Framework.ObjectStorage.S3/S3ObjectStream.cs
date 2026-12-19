@@ -83,6 +83,7 @@ internal sealed class S3ObjectStream : Stream
         }
         catch (AmazonClientException exception)
         {
+            // SDK 核对出内容对不上：换成对象存储的异常，已读出的字节不可信
             throw _translate(exception);
         }
     }
@@ -96,6 +97,7 @@ internal sealed class S3ObjectStream : Stream
         }
         catch (AmazonClientException exception)
         {
+            // SDK 核对出内容对不上：换成对象存储的异常，已读出的字节不可信
             throw _translate(exception);
         }
     }
@@ -109,6 +111,7 @@ internal sealed class S3ObjectStream : Stream
         }
         catch (AmazonClientException exception)
         {
+            // SDK 核对出内容对不上：换成对象存储的异常，已读出的字节不可信
             throw _translate(exception);
         }
     }
@@ -122,6 +125,7 @@ internal sealed class S3ObjectStream : Stream
         }
         catch (AmazonClientException exception)
         {
+            // SDK 核对出内容对不上：换成对象存储的异常，已读出的字节不可信
             throw _translate(exception);
         }
     }
@@ -129,8 +133,12 @@ internal sealed class S3ObjectStream : Stream
     /// <summary>
     /// 记下这次读是否读到了末尾，原样交出读到的字节数
     /// </summary>
+    /// <param name="read">这次读到的字节数</param>
+    /// <param name="requested">这次请求的字节数</param>
+    /// <returns>就是 <paramref name="read"/></returns>
     private int Track(int read, int requested)
     {
+        // 要了字节却一个没给：到末尾了，之后释放时按已读完处理
         if (read == 0 && requested > 0)
         {
             _ended = true;
@@ -158,6 +166,7 @@ internal sealed class S3ObjectStream : Stream
     {
         try
         {
+            // 连同响应一起释放，把 HTTP 连接还回去
             if (disposing)
             {
                 _response.Dispose();
@@ -177,6 +186,7 @@ internal sealed class S3ObjectStream : Stream
         }
         finally
         {
+            // 不管上面有没有抛出，基类的释放都要走到
             base.Dispose(disposing);
         }
     }

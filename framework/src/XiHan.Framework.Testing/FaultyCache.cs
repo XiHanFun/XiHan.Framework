@@ -97,6 +97,7 @@ public sealed class FaultyCache(ICache inner) : ICache
     /// </summary>
     private void ThrowIfFailing()
     {
+        // 测试打开了故障开关：与真实的缓存后端不可达时抛同一个错误码
         if (_failing)
         {
             throw new FrameworkException(CachingErrors.StoreUnavailable, "The cache is unavailable (simulated by FaultyCache).");

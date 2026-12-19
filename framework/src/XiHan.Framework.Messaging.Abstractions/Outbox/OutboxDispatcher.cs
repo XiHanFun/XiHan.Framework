@@ -73,6 +73,11 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 发件箱特性把同一个 <see cref="OutboxDatabases"/> 交给投递循环、健康探针与死信重投，三处共用一份分片清单
     /// </remarks>
+    /// <param name="databases">发件箱行所在的库：默认库与租户分片库</param>
+    /// <param name="broker">消息发往的代理</param>
+    /// <param name="options">发件箱选项：轮询间隔、批大小、尝试上限、退避与保留期</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
     internal OutboxDispatcher(OutboxDatabases databases, IMessageBroker broker, OutboxOptions options, TimeProvider timeProvider, ILoggerFactory loggerFactory)
     {
         _databases = databases ?? throw new ArgumentNullException(nameof(databases));
@@ -88,6 +93,8 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 返回各库成功投递的条数之和。代理抛出与返回失败一样计一次尝试，本轮照常提交；只有调用方取消（<see cref="OperationCanceledException"/> 且 <paramref name="cancellationToken"/> 已取消）与存储失败让那个库的这一轮回滚，回滚的一轮不计尝试，已发出的消息下一轮再发一次（至少一次）。调用方取消立即抛出；一个库的存储失败不挡其他库，全部库轮完之后再抛出（一个库失败抛出它的异常，多个库失败抛出 <see cref="AggregateException"/>）
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>各库成功投递的条数之和</returns>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
     {
         // 默认库在前：没有装配分片、或关掉了 IncludeShards 时只有它
@@ -102,6 +109,7 @@ public sealed partial class OutboxDispatcher
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // 调用方取消：立即抛出，余下的库不再投递
                 throw;
             }
             catch (Exception exception)
@@ -111,11 +119,13 @@ public sealed partial class OutboxDispatcher
             }
         }
 
+        // 每个库都轮完且没有失败：返回总条数
         if (failures is null)
         {
             return dispatched;
         }
 
+        // 只有一个库失败：抛出它原来的异常，保留堆栈
         if (failures.Count == 1)
         {
             ExceptionDispatchInfo.Throw(failures[0]);
@@ -130,6 +140,9 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// <paramref name="shard"/> 为空是默认库；否则工作单元开在这个分片库上，租户是分片的租户（<see cref="OutboxDatabases.RunAsync"/>）。回滚与释放作用域自身的失败只记日志，抛出的仍是让这一轮回滚的那个异常（ADR-0259）
     /// </remarks>
+    /// <param name="shard">分片；默认库为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>这个库成功投递的条数</returns>
     private async Task<int> RunOnDatabaseAsync(TenantShard? shard, CancellationToken cancellationToken)
     {
         // 一轮一个工作单元，只覆盖发件箱行的状态写回与保留期清理：代理不在事务里，发出去的收不回来
@@ -143,6 +156,7 @@ public sealed partial class OutboxDispatcher
                 // 只取到期的：退避中的与死信的不占批次，永久失败的消息不会挡住后面的消息
                 var due = new Specification<OutboxMessage>(m => m.DispatchedAt == null && m.DeadLetteredAt == null && (m.NextAttemptAt == null || m.NextAttemptAt <= now));
                 var pending = await outbox.ListAsync(EntityQuery.All<OutboxMessage>().Where(due).OrderBy(static m => m.CreatedAt).Page(0, _options.BatchSize), ct).ConfigureAwait(false);
+                // 先发布并写回结果，再清理超过保留期的行，随同一个工作单元提交
                 var dispatched = pending.Count == 0 ? 0 : await DispatchAsync(pending, outbox, now, ct).ConfigureAwait(false);
                 await PurgeAsync(outbox, now, ct).ConfigureAwait(false);
                 return Result.Success(dispatched);
@@ -160,8 +174,10 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 单轮异常记录后继续
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
+        // 一轮投递加一次等待为一圈，收到停止信号才退出
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -170,6 +186,7 @@ public sealed partial class OutboxDispatcher
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // 投递途中收到停止信号：正常退出
                 return;
             }
             // 单轮异常只记录，循环继续；只有取消才退出
@@ -184,6 +201,7 @@ public sealed partial class OutboxDispatcher
             }
             catch (OperationCanceledException)
             {
+                // 等待期间收到停止信号：正常退出
                 return;
             }
         }
@@ -195,6 +213,11 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 解码每条消息，排成发布单元（见 <see cref="Plan"/>）按序发布：一个单元抛出时它的每条记一次失败，本轮余下的单元不再发布。再把发布过的与无法解码的消息的结果一次批量写回：成功的更新或删除，失败的推后或进死信；没发布的不写回、不计尝试
     /// </remarks>
+    /// <param name="pending">本轮取到的到期消息，按创建时间排序</param>
+    /// <param name="outbox">这个库的发件箱仓储</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功投递的条数</returns>
     private async Task<int> DispatchAsync(IReadOnlyList<OutboxMessage> pending, IRepository<OutboxMessage, Guid> outbox, DateTimeOffset now, CancellationToken cancellationToken)
     {
         // 为空表示本轮没有发布它：排在抛出的单元之后，不计尝试，下一轮照常取到
@@ -239,6 +262,7 @@ public sealed partial class OutboxDispatcher
         var removals = new List<OutboxMessage>();
         for (var index = 0; index < pending.Count; index++)
         {
+            // 本轮没有发布它：不写回，下一轮照常取到
             if (outcomes[index] is not { } outcome)
             {
                 continue;
@@ -249,6 +273,7 @@ public sealed partial class OutboxDispatcher
             if (outcome.IsSuccess)
             {
                 dispatched++;
+                // 不留存已投递的行：攒到最后一次批量删除
                 if (_options.DispatchedRetention == TimeSpan.Zero)
                 {
                     removals.Add(message);
@@ -262,6 +287,7 @@ public sealed partial class OutboxDispatcher
             {
                 message.LastError = outcome.Error?.ToString();
                 var code = outcome.Error?.Code ?? "?";
+                // 解不开的载荷重试也没用，次数用尽的不再试：进死信
                 if (undecodable[index] || message.Attempts >= _options.MaxAttempts)
                 {
                     message.DeadLetteredAt = now;
@@ -277,6 +303,7 @@ public sealed partial class OutboxDispatcher
             updates.Add(message);
         }
 
+        // 成功与失败的行一次批量写回；任一项写回失败即抛出，这个库的这一轮回滚
         if (updates.Count > 0)
         {
             foreach (var updated in await outbox.UpdateRangeAsync(updates, cancellationToken).ConfigureAwait(false))
@@ -285,6 +312,7 @@ public sealed partial class OutboxDispatcher
             }
         }
 
+        // 不留存的行一次批量删除，失败同样整轮回滚
         if (removals.Count > 0)
         {
             foreach (var removed in await outbox.RemoveRangeAsync(removals, cancellationToken).ConfigureAwait(false))
@@ -302,13 +330,19 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 按创建时间的顺序：首次投递的按主题合成一个单元（批量优先；单元排在该主题第一条的位置，组内保持创建顺序），重试的（尝试过至少一次）各自一个单元。解不开的载荷不进单元，直接记失败并标记无法解码
     /// </remarks>
+    /// <param name="pending">本轮取到的到期消息，按创建时间排序</param>
+    /// <param name="outcomes">与 <paramref name="pending"/> 同序的结果，解不开的在这里记上失败</param>
+    /// <param name="undecodable">与 <paramref name="pending"/> 同序的标记，解不开的置为真</param>
+    /// <returns>按发布顺序排好的单元：主题、各条在 <paramref name="pending"/> 里的下标与信封</returns>
     private static List<(string Topic, List<int> Indexes, List<MessageEnvelope> Envelopes)> Plan(IReadOnlyList<OutboxMessage> pending, Result?[] outcomes, bool[] undecodable)
     {
         var units = new List<(string Topic, List<int> Indexes, List<MessageEnvelope> Envelopes)>();
+        // 主题到它的首次投递单元在 units 里的下标
         var fresh = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var index = 0; index < pending.Count; index++)
         {
             var decoded = CloudEventsFormat.Decode(pending[index].Payload);
+            // 载荷解不开：直接记失败并标记，不参与发布
             if (!decoded.TryGetValue(out var envelope))
             {
                 outcomes[index] = decoded.ToResult();
@@ -325,6 +359,7 @@ public sealed partial class OutboxDispatcher
                 continue;
             }
 
+            // 这个主题本轮第一条首次投递的消息：在这里开一个单元，同主题后面的并进来
             if (!fresh.TryGetValue(topic, out var position))
             {
                 position = units.Count;
@@ -345,6 +380,8 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 与代理返回的失败同形：<see cref="MessagingErrors.BrokerUnavailable"/>，原因写进 <c>reason</c>。框架异常（代理契约里的基础设施失败）的消息是框架自己写的，照常记下；别的异常的消息可能带连接串、主机名等，不进发件箱行，原因只写异常类型名，异常本身只进告警日志
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>代理不可用错误，带原因</returns>
     private static Error Thrown(Exception exception)
         => Error.Unavailable(MessagingErrors.BrokerUnavailable, MessagingMessages.BrokerUnavailable, MessageArguments.Of(("reason", exception is FrameworkException ? exception.Message : exception.GetType().FullName ?? exception.GetType().Name)));
 
@@ -354,11 +391,15 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 每轮最多 <see cref="OutboxOptions.BatchSize"/> 行，与投递同一工作单元；死信行不删
     /// </remarks>
+    /// <param name="outbox">这个库的发件箱仓储</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task PurgeAsync(IRepository<OutboxMessage, Guid> outbox, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var cutoff = now - _options.DispatchedRetention;
         var expired = new Specification<OutboxMessage>(m => m.DispatchedAt != null && m.DispatchedAt <= cutoff);
         var rows = await outbox.ListAsync(EntityQuery.All<OutboxMessage>().Where(expired).OrderBy(static m => m.CreatedAt).Page(0, _options.BatchSize), cancellationToken).ConfigureAwait(false);
+        // 没有超过保留期的行：不发空的批量删除
         if (rows.Count == 0)
         {
             return;
@@ -373,12 +414,23 @@ public sealed partial class OutboxDispatcher
     /// <summary>
     /// 记录一条发件箱消息本次投递失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="messageId">发件箱行的标识</param>
+    /// <param name="topic">主题</param>
+    /// <param name="attempts">已经尝试的次数，含这一次</param>
+    /// <param name="errorCode">错误码</param>
+    /// <param name="nextAttemptAt">下一次尝试的时刻</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Outbox message {MessageId} on topic {Topic} failed to dispatch on attempt {Attempts}: {ErrorCode}; the next attempt is due at {NextAttemptAt}")]
     private static partial void LogDispatchFailed(ILogger logger, Guid messageId, string topic, int attempts, string errorCode, DateTimeOffset nextAttemptAt);
 
     /// <summary>
     /// 记录一条发件箱消息进入死信
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="messageId">发件箱行的标识</param>
+    /// <param name="topic">主题</param>
+    /// <param name="attempts">已经尝试的次数，含这一次</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Outbox message {MessageId} on topic {Topic} was dead-lettered after {Attempts} attempts and will not be dispatched again: {ErrorCode}")]
     private static partial void LogDeadLettered(ILogger logger, Guid messageId, string topic, int attempts, string errorCode);
 
@@ -388,12 +440,18 @@ public sealed partial class OutboxDispatcher
     /// <remarks>
     /// 每次抛出的调用一条（不是每条消息一条），带异常；这些消息各自的失败与死信另有日志
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="count">这次调用发布的条数</param>
+    /// <param name="topic">主题</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Publishing {Count} outbox message(s) on topic {Topic} threw; each counts as a failed attempt, and the rest of this round is left for the next round.")]
     private static partial void LogPublishThrew(ILogger logger, Exception exception, int count, string topic);
 
     /// <summary>
     /// 记录一轮投递因异常整体失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "An outbox dispatch round failed; the next round will continue.")]
     private static partial void LogRoundFailed(ILogger logger, Exception exception);
 }

@@ -28,6 +28,7 @@ public static class BlobStoreSelection
     public static bool ProvidesDefaultInstance(ResolvedNode node)
     {
         ArgumentNullException.ThrowIfNull(node);
+        // 被选为缺省的对象存储：由它提供缺省实例
         if (node.IsSelectedFor(ObjectStorageCapabilities.Blob))
         {
             return true;

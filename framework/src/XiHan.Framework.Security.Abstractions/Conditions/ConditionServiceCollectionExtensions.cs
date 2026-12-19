@@ -19,6 +19,9 @@ public static class ConditionServiceCollectionExtensions
     /// <remarks>
     /// 并确保 <see cref="IConditionAttributeRegistry"/>、<see cref="IConditionCompiler"/>、<see cref="IConditionEvaluator"/> 已登记。各模块可各自调用；登记表在首次解析时一次建好，重名、别名冲突即抛出。不带参数时只登记三项服务
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <param name="attributes">要登记的条件属性</param>
+    /// <returns>同一个服务集合</returns>
     public static IServiceCollection AddConditionAttributes(this IServiceCollection services, params ConditionAttributeDescriptor[] attributes)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -28,6 +31,7 @@ public static class ConditionServiceCollectionExtensions
             services.AddSingleton(attribute ?? throw new ArgumentException("Condition attributes must not contain null.", nameof(attributes)));
         }
 
+        // 登记表推迟到首次解析时才建：此时各模块登记的属性都已经在容器里
         services.TryAddSingleton<IConditionAttributeRegistry>(static sp => new ConditionAttributeRegistry(sp.GetServices<ConditionAttributeDescriptor>()));
         services.TryAddSingleton<IConditionCompiler, ConditionCompiler>();
         services.TryAddSingleton<IConditionEvaluator, ConditionEvaluator>();

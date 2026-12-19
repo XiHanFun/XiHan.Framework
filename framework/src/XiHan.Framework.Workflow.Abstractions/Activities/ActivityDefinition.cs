@@ -17,10 +17,15 @@ public sealed record ActivityDefinition
     /// <remarks>
     /// <paramref name="activityClass"/> 必须实现 <see cref="IActivity"/>
     /// </remarks>
+    /// <param name="type">活动类型名</param>
+    /// <param name="activityClass">活动的实现类，执行节点时从服务作用域解析</param>
+    /// <param name="outgoing">节点完成后如何选出边，缺省走全部成立的出边</param>
+    /// <param name="descriptor">面向设计器的描述；为 <see langword="null"/> 时只带类型名</param>
     public ActivityDefinition(ActivityType type, Type activityClass, ActivityOutgoing outgoing = ActivityOutgoing.AllMatched, ActivityDescriptor? descriptor = null)
     {
         Type = type;
         ActivityClass = activityClass ?? throw new ArgumentNullException(nameof(activityClass));
+        // 登记时就拦下没实现 IActivity 的类，不等到执行节点才失败
         if (!typeof(IActivity).IsAssignableFrom(activityClass))
         {
             throw new ArgumentException($"Activity class '{activityClass}' must implement {nameof(IActivity)}.", nameof(activityClass));

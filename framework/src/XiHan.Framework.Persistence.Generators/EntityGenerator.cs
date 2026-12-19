@@ -78,6 +78,8 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <summary>
     /// 类是否（直接或经 <c>IAggregateRoot&lt;TKey&gt;</c>）实现了 <c>IEntity&lt;TKey&gt;</c>
     /// </summary>
+    /// <param name="symbol">候选的类</param>
+    /// <returns>是实体为真</returns>
     private static bool ImplementsEntity(INamedTypeSymbol symbol)
     {
         foreach (var implemented in symbol.AllInterfaces)
@@ -94,9 +96,15 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <summary>
     /// 校验每个实体并输出源文件
     /// </summary>
+    /// <param name="context">源文件输出与诊断上报的上下文</param>
+    /// <param name="candidates">实现了实体接口的类</param>
+    /// <param name="compilation">当前编译，用来查引用了哪些类型</param>
+    /// <param name="rootNamespace">项目的根命名空间；没有配置时为 <see langword="null"/>，改用程序集名</param>
     private static void Emit(SourceProductionContext context, ImmutableArray<INamedTypeSymbol> candidates, Compilation compilation, string? rootNamespace)
     {
+        // 第一步：确认引用了实体接口，并查出软删除与多租户接口
         var entityInterface = compilation.GetTypeByMetadataName(EntityInterfaceName);
+        // 没有引用实体接口或没有实体：不生成任何文件
         if (entityInterface is null || candidates.IsDefaultOrEmpty)
         {
             return;
@@ -107,25 +115,30 @@ public sealed class EntityGenerator : IIncrementalGenerator
         var models = new List<EntityModel>();
         // partial 类的每个声明都会命中一次，按显示名去重
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // 第二步：按名字排序逐个校验，输出顺序稳定，重复编译得到同样的源文件
         foreach (var symbol in candidates.OrderBy(static c => c.ToDisplayString(), StringComparer.Ordinal))
         {
+            // 同一个类已经处理过：跳过
             if (!seen.Add(symbol.ToDisplayString()))
             {
                 continue;
             }
 
             var model = CreateModel(context, symbol, entityInterface, softDeletable, multiTenant, compilation);
+            // 有问题的实体已经报过诊断，不进入生成清单
             if (model is not null)
             {
                 models.Add(model);
             }
         }
 
+        // 没有一个可用的实体：不生成文件
         if (models.Count == 0)
         {
             return;
         }
 
+        // 第三步：看引用了哪些包，没有引用 EF Core 就不生成依赖它的方法
         var hasModelBuilder = compilation.GetTypeByMetadataName(ModelBuilderName) is not null;
         var hasConventions = hasModelBuilder && compilation.GetTypeByMetadataName(ConventionsName) is not null;
         var ns = Sanitize(rootNamespace ?? compilation.AssemblyName ?? "Generated");
@@ -138,6 +151,13 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <remarks>
     /// 有问题的实体报诊断并跳过
     /// </remarks>
+    /// <param name="context">诊断上报的上下文</param>
+    /// <param name="symbol">实体类</param>
+    /// <param name="entityInterface">开放泛型的实体接口</param>
+    /// <param name="softDeletable">软删除接口；没有引用时为 <see langword="null"/></param>
+    /// <param name="multiTenant">多租户接口；没有引用时为 <see langword="null"/></param>
+    /// <param name="compilation">当前编译，用来查重名类型</param>
+    /// <returns>待生成的实体；有问题时为 <see langword="null"/>，原因已作为诊断报出</returns>
     private static EntityModel? CreateModel(SourceProductionContext context, INamedTypeSymbol symbol, INamedTypeSymbol entityInterface, INamedTypeSymbol? softDeletable, INamedTypeSymbol? multiTenant, Compilation compilation)
     {
         var location = symbol.Locations.FirstOrDefault() ?? Location.None;
@@ -148,6 +168,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
             return null;
         }
 
+        // 收集它实现的全部实体接口的键类型，相同的只算一次
         var keys = new List<ITypeSymbol>();
         foreach (var implemented in symbol.AllInterfaces)
         {
@@ -158,18 +179,21 @@ public sealed class EntityGenerator : IIncrementalGenerator
             }
         }
 
+        // 实现了多个键类型不同的实体接口：不知道仓储该用哪个键
         if (keys.Count != 1)
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.AmbiguousKey, location, symbol.Name));
             return null;
         }
 
+        // 嵌套类型或不够可见的类型：生成的代码在别处引用不到它
         if (symbol.ContainingType is not null || symbol.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.InaccessibleEntity, location, symbol.Name));
             return null;
         }
 
+        // 实现了软删除或多租户才有过滤规约可生成
         var isSoftDeletable = softDeletable is not null && symbol.AllInterfaces.Contains(softDeletable, SymbolEqualityComparer.Default);
         var isMultiTenant = multiTenant is not null && symbol.AllInterfaces.Contains(multiTenant, SymbolEqualityComparer.Default);
         var generateFilters = isSoftDeletable || isMultiTenant;
@@ -191,8 +215,14 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <summary>
     /// 渲染源文件
     /// </summary>
+    /// <param name="ns">生成的登记类所在的命名空间</param>
+    /// <param name="models">通过校验的实体</param>
+    /// <param name="hasModelBuilder">引用了 EF Core 为真，才生成模型登记方法</param>
+    /// <param name="hasConventions">引用了本框架的 EF Core 约定为真，才在模型登记里应用约定</param>
+    /// <returns>完整的源文件文本</returns>
     private static string Render(string ns, List<EntityModel> models, bool hasModelBuilder, bool hasConventions)
     {
+        // 第一段：文件头与登记类的开头
         var builder = new StringBuilder();
         builder.AppendLine("// <auto-generated/>");
         builder.AppendLine("// 由 XiHan.Framework.Persistence.Generators 从实现 IEntity<TKey> 的实体类生成：仓储登记、EF Core 实体登记与软删除 / 租户过滤规约。");
@@ -212,6 +242,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
         builder.AppendLine("        /// </summary>");
         builder.AppendLine("        public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection AddGeneratedRepositories(this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         builder.AppendLine("        {");
+        // 第二段：每个实体一行仓储登记
         foreach (var model in models)
         {
             builder.Append("            global::XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryServiceCollectionExtensions.AddRepository<").Append(Display(model.Type)).Append(", ").Append(Display(model.KeyType)).AppendLine(">(services);");
@@ -220,6 +251,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
         builder.AppendLine("            return services;");
         builder.AppendLine("        }");
 
+        // 第三段：引用了 EF Core 才生成模型登记方法
         if (hasModelBuilder)
         {
             builder.AppendLine();
@@ -245,6 +277,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
         builder.AppendLine("    }");
         builder.AppendLine("}");
 
+        // 第四段：为需要的实体各生成一个过滤规约类
         foreach (var model in models.Where(static m => m.GenerateFilters))
         {
             RenderFilters(builder, model);
@@ -256,6 +289,8 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <summary>
     /// 渲染一个实体的过滤规约类，放在实体的命名空间里，可访问性与实体一致
     /// </summary>
+    /// <param name="builder">输出</param>
+    /// <param name="model">要渲染的实体</param>
     private static void RenderFilters(StringBuilder builder, EntityModel model)
     {
         var type = Display(model.Type);
@@ -264,6 +299,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
         var global = model.Type.ContainingNamespace.IsGlobalNamespace;
         var indent = global ? string.Empty : "    ";
         builder.AppendLine();
+        // 实体在全局命名空间时不写命名空间声明，也少缩进一层
         if (!global)
         {
             builder.Append("namespace ").AppendLine(NamespaceName(model.Type.ContainingNamespace));
@@ -277,6 +313,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
         builder.Append(indent).AppendLine("[global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]");
         builder.Append(indent).Append(accessibility).Append(" static class ").AppendLine(model.FiltersName);
         builder.Append(indent).AppendLine("{");
+        // 支持软删除：生成「未软删除」规约
         if (model.IsSoftDeletable)
         {
             builder.Append(indent).AppendLine("    /// <summary>");
@@ -285,8 +322,10 @@ public sealed class EntityGenerator : IIncrementalGenerator
             builder.Append(indent).Append("    public static ").Append(specification).Append(" NotDeleted { get; } = new ").Append(specification).AppendLine("(static entity => !entity.IsDeleted);");
         }
 
+        // 多租户：生成「属于指定租户」规约
         if (model.IsMultiTenant)
         {
+            // 前面已经有一个成员：用空行隔开
             if (model.IsSoftDeletable)
             {
                 builder.AppendLine();
@@ -298,6 +337,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
             builder.Append(indent).Append("    public static ").Append(specification).Append(" ForTenant(string tenantId) => new ").Append(specification).AppendLine("(entity => entity.TenantId == tenantId);");
         }
 
+        // 两个协议都实现：再生成一个合并的规约
         if (model.IsSoftDeletable && model.IsMultiTenant)
         {
             builder.AppendLine();
@@ -308,6 +348,7 @@ public sealed class EntityGenerator : IIncrementalGenerator
         }
 
         builder.Append(indent).AppendLine("}");
+        // 前面写了命名空间声明才需要收尾的括号
         if (!global)
         {
             builder.AppendLine("}");
@@ -320,6 +361,8 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <remarks>
     /// 特殊类型仍用关键字（<c>int</c>、<c>string</c>）
     /// </remarks>
+    /// <param name="type">类型</param>
+    /// <returns>可以直接写进生成代码的类型名，带可空标注</returns>
     private static string Display(ITypeSymbol type)
         => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
 
@@ -329,6 +372,8 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <remarks>
     /// 不带 <c>global::</c>，关键字段加 <c>@</c>（<c>Demo.@event</c>）；默认显示格式不转义关键字，生成的命名空间声明会编不过
     /// </remarks>
+    /// <param name="ns">命名空间</param>
+    /// <returns>可以直接写进命名空间声明的名字</returns>
     private static string NamespaceName(INamespaceSymbol ns)
         => ns.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
 
@@ -338,11 +383,15 @@ public sealed class EntityGenerator : IIncrementalGenerator
     /// <remarks>
     /// 去掉不能出现在标识符里的字符，数字开头或空段补 <c>_</c>，C# 关键字段加 <c>@</c>（<c>Demo.event</c> → <c>Demo.@event</c>）
     /// </remarks>
+    /// <param name="value">原始的命名空间名</param>
+    /// <returns>合法的命名空间名</returns>
     private static string Sanitize(string value)
     {
+        // 按点分段，逐段去掉非法字符
         var parts = value.Split('.').Select(static part =>
         {
             var cleaned = new string(part.Where(static c => char.IsLetterOrDigit(c) || c == '_').ToArray());
+            // 清理后为空或以数字开头：补下划线才是合法标识符
             if (cleaned.Length == 0 || char.IsDigit(cleaned[0]))
             {
                 return "_" + cleaned;

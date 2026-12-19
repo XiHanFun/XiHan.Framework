@@ -33,5 +33,7 @@ public interface ICommand
     /// <summary>
     /// 执行并返回退出码（见 <see cref="CommandLineExitCodes"/>）
     /// </summary>
+    /// <param name="context">命令环境</param>
+    /// <returns>进程退出码，0 为成功</returns>
     ValueTask<int> ExecuteAsync(CommandContext context);
 }

@@ -77,10 +77,13 @@ public sealed record EntityFrameworkCorePersistenceOptions
     /// <remarks>
     /// 读 <c>EnsureCreated</c>、<c>HealthProbeIntervalSeconds</c>、<c>VerifiedShardCapacity</c>、<c>Connections:&lt;name&gt;</c>。值不合法抛出 <see cref="ArgumentException"/>（消息带配置键，不带连接串），不按缺省处理
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Persistence:EntityFrameworkCore</c> 节读取</param>
+    /// <returns>读出的选项；没配置的项保持默认值</returns>
     public static EntityFrameworkCorePersistenceOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new EntityFrameworkCorePersistenceOptions();
+        // 配了才覆盖默认值；值不合法时读取方法直接抛配置错误
         if (ConfigurationValues.ReadBoolean(configuration, $"{ConfigurationSection}:EnsureCreated") is { } ensureCreated)
         {
             options = options with { EnsureCreated = ensureCreated };
@@ -96,7 +99,9 @@ public sealed record EntityFrameworkCorePersistenceOptions
             options = options with { VerifiedShardCapacity = capacity };
         }
 
+        // 命名连接：每个子键是一个连接名，值是它的连接串
         var named = configuration.GetSection($"{ConfigurationSection}:Connections").GetChildren().ToList();
+        // 一个都没配时保持默认的空集合
         if (named.Count > 0)
         {
             var connections = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -118,6 +123,8 @@ public sealed record EntityFrameworkCorePersistenceOptions
     /// <remarks>
     /// 名字不合文法、是 <c>default</c> 或 <c>shard</c>、连接串空白都抛出 <see cref="ArgumentException"/>；消息只带名字。返回一份副本
     /// </remarks>
+    /// <param name="connections">连接名到连接串</param>
+    /// <returns>核对通过的副本，之后改动入参不影响选项</returns>
     private static Dictionary<string, string> ValidateConnections(IReadOnlyDictionary<string, string> connections)
     {
         ArgumentNullException.ThrowIfNull(connections);
@@ -130,6 +137,7 @@ public sealed record EntityFrameworkCorePersistenceOptions
                 throw new ArgumentException($"'{ConfigurationSection}:Connections:{name}' is not a valid connection name: it must match '^[a-z0-9][a-z0-9-]{{0,63}}$' and must not be 'default' or '{ShardName}'.", nameof(connections));
             }
 
+            // 名字合法后再核对连接串；报错只带名字，不把连接串写进消息
             copy[name] = !string.IsNullOrWhiteSpace(connectionString)
                 ? connectionString
                 : throw new ArgumentException($"'{ConfigurationSection}:Connections:{name}' must not be blank.", nameof(connections));

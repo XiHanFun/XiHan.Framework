@@ -102,6 +102,12 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 创建运行时
     /// </summary>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="directory">插件目录</param>
+    /// <param name="executable">可执行文件的完整路径；发现时被拒的插件为空串</param>
+    /// <param name="permissions">宿主授予的权限</param>
+    /// <param name="host">各插件共用的宿主环境</param>
+    /// <param name="logger">日志</param>
     public PluginRuntime(Manifest manifest, string directory, string executable, PluginPermissions permissions, PluginHostContext host, ILogger logger)
     {
         Manifest = manifest;
@@ -197,6 +203,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 诊断快照
     /// </summary>
+    /// <returns>此刻的诊断快照</returns>
     public OutOfProcessPluginStatus Describe()
         => new()
         {
@@ -210,10 +217,12 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 以发现时被拒登记：进入 Failed，之后不启动也不重启
     /// </summary>
+    /// <param name="error">拒绝的原因</param>
     public void Reject(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
         IsRejected = true;
+        // 当作已经停止：之后的启动与重启都被挡在外面
         _stopping = true;
         _lifecycle.Fail(error);
     }
@@ -232,12 +241,16 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 启动进程并握手；懒激活的插件随即停止进程，其余保持运行等待 <see cref="StartAsync"/>
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>握手结果；失败时是说明原因的错误</returns>
     public async Task<Result<HandshakeInfo>> DiscoverAsync(CancellationToken cancellationToken)
     {
+        // 与启动、停止、重启互斥，同一时刻只有一方操作进程
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var launched = await LaunchAndHandshakeAsync(cancellationToken).ConfigureAwait(false);
+            // 没启动起来或握手不合格：进程已丢弃，状态已记为 Failed
             if (!launched.TryGetValue(out var info))
             {
                 return launched.Error!;
@@ -253,6 +266,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
         finally
         {
+            // 成败都让出互斥量
             _gate.Release();
         }
     }
@@ -263,19 +277,25 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 懒激活的插件什么都不做
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已可服务，或是懒激活的插件为成功；失败时是说明原因的错误</returns>
     public Task<Result> StartAsync(CancellationToken cancellationToken)
         => IsLazy ? Task.FromResult(Result.Success()) : EnsureRunningAsync(cancellationToken);
 
     /// <summary>
     /// 显式停止：不再重启，发 <c>Stop</c> 并在宽限内等待退出，超时终止
     /// </summary>
+    /// <param name="reason">停止的原因，随 <c>Stop</c> 告诉插件</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StopAsync(string reason, CancellationToken cancellationToken)
     {
+        // 已经释放：没有进程可停
         if (_disposed)
         {
             return;
         }
 
+        // 先置停止标志并取消退避中的重启，再排队拿锁：排在前面的启动完成后紧接着就停
         _stopping = true;
         await _lifetime.CancelAsync().ConfigureAwait(false);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -285,6 +305,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
         finally
         {
+            // 成败都让出互斥量
             _gate.Release();
         }
     }
@@ -292,9 +313,14 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 调用插件的一个操作
     /// </summary>
+    /// <param name="operation">操作 ID</param>
+    /// <param name="payload">请求载荷</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>插件返回的载荷；失败时是宿主或插件给出的错误</returns>
     public async ValueTask<Result<object>> InvokeAsync(string operation, ReadOnlyMemory<byte> payload, InvocationContext context)
     {
         var acquired = await AcquireAsync(context.CancellationToken).ConfigureAwait(false);
+        // 没有可服务的进程：返回启动失败的原因或不可用
         if (!acquired.TryGetValue(out var process))
         {
             return acquired.Error!;
@@ -311,11 +337,13 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         try
         {
             var response = await process.Client.InvokeAsync(request, PluginMetadata.CallOptionsFor(context)).ConfigureAwait(false);
+            // 插件答成功：载荷原样交回
             if (response.Status is { Ok: true })
             {
                 return Result.Success<object>(new PluginPayload(response.Payload.Memory));
             }
 
+            // 插件报失败：还原成宿主的错误
             return PluginErrorMapper.FromStatus(response.Status, Manifest.Id, operation).Error!;
         }
         catch (RpcException exception)
@@ -330,9 +358,13 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 把一条消息投递给插件
     /// </summary>
+    /// <param name="delivery">收到的投递</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>插件确认为成功；失败时是宿主或插件给出的错误</returns>
     public async ValueTask<Result> DeliverAsync(MessageDelivery delivery, InvocationContext context)
     {
         var acquired = await AcquireAsync(context.CancellationToken).ConfigureAwait(false);
+        // 没有可服务的进程：这次投递失败
         if (!acquired.TryGetValue(out var process))
         {
             return acquired.Error!;
@@ -365,6 +397,8 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 回调与发布据此限定插件能带的租户（<c>spec/plugin/invocation.md</c> §5，ADR-0195）
     /// </remarks>
+    /// <param name="tenant">租户 ID</param>
+    /// <returns>有这个租户的在途调用为真</returns>
     public bool IsHandlingTenant(string tenant) => _tenants.Contains(tenant);
 
     /// <summary>
@@ -375,6 +409,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// </remarks>
     public void Dispose()
     {
+        // 重复释放：什么都不做
         if (_disposed)
         {
             return;
@@ -392,8 +427,11 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 没有在运行就按需启动（懒激活、停止后的首次调用）；退避中的重启不被绕过，重启次数用完之后不再启动，直到卸载再加载（<c>lifecycle.md</c> §6）
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>可服务的进程；没有时是说明原因的错误</returns>
     private async Task<Result<PluginProcess>> AcquireAsync(CancellationToken cancellationToken)
     {
+        // 正在服务：直接用当前进程，不用排队拿锁
         if (IsServing)
         {
             return _process!;
@@ -406,27 +444,33 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
 
         var running = await EnsureRunningAsync(cancellationToken).ConfigureAwait(false);
+        // 按需启动没成功：把原因返回给这次调用
         if (running.IsFailure)
         {
             return running.Error!;
         }
 
+        // 启动之后再看一眼：这期间可能又退出或被停止
         return IsServing ? _process! : _lifecycle.Unavailable();
     }
 
     /// <summary>
     /// 保证进程在运行并已 <c>Start</c>：必要时启动、握手、配置、启动并开始监视
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已可服务为成功；失败时是说明原因的错误</returns>
     private async Task<Result> EnsureRunningAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 等锁期间已被显式停止：不再启动
             if (_stopping)
             {
                 return _lifecycle.Unavailable();
             }
 
+            // 等锁期间别的调用已经启动好了
             if (IsServing)
             {
                 return Result.Success();
@@ -438,14 +482,17 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
                 return _lifecycle.Unavailable();
             }
 
+            // 没有活着的进程才重新启动并握手；发现阶段留着的进程直接往下配置
             if (_process is null || _process.HasExited)
             {
+                // 旧进程已退出：先作废它的会话并清理
                 if (_process is { } stale)
                 {
                     await DiscardAsync(stale).ConfigureAwait(false);
                 }
 
                 var launched = await LaunchAndHandshakeAsync(cancellationToken).ConfigureAwait(false);
+                // 没启动起来或握手不合格：状态已记为 Failed
                 if (launched.IsFailure)
                 {
                     return launched.Error!;
@@ -463,13 +510,16 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             }
 
             var configured = await StepAsync(process, "configure", () => process.Client.ConfigureAsync(configure, deadline: DateTime.UtcNow + _host.Options.StartTimeout, cancellationToken: cancellationToken).ResponseAsync, static r => r.Status, cancellationToken).ConfigureAwait(false);
+            // 配置没成功：进程已丢弃，状态已记为 Failed
             if (configured.IsFailure)
             {
                 return configured;
             }
 
+            // Resolved → Configured，接着启动
             _lifecycle.Enter(LifecycleState.Configured, null);
             var started = await StepAsync(process, "start", () => process.Client.StartAsync(new StartRequest(), deadline: DateTime.UtcNow + _host.Options.StartTimeout, cancellationToken: cancellationToken).ResponseAsync, static r => r.Status, cancellationToken).ConfigureAwait(false);
+            // 启动没成功：进程已丢弃，状态已记为 Failed
             if (started.IsFailure)
             {
                 return started;
@@ -483,6 +533,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
         finally
         {
+            // 成败都让出互斥量
             _gate.Release();
         }
     }
@@ -493,12 +544,16 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 成功后进程保持运行、状态为 Resolved
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>握手结果；失败时是说明原因的错误</returns>
     private async Task<Result<HandshakeInfo>> LaunchAndHandshakeAsync(CancellationToken cancellationToken)
     {
+        // 每次启动都换新的会话令牌与实例 ID
         var token = _host.Sessions.Issue(this);
         var instance = $"{Manifest.Id}#{Interlocked.Increment(ref _instance).ToString(CultureInfo.InvariantCulture)}";
         var launch = new PluginLaunch(Manifest.Id, Executable, Directory, token, _host.HostEndpoints, instance, _host.Primitives, _host.DefaultLocale, _host.Options.HandshakeTimeout);
         var launched = await PluginProcess.LaunchAsync(launch, _host.Clock, Logger, cancellationToken).ConfigureAwait(false);
+        // 进程没起来或没写出合法的握手行：作废令牌，记为 Failed
         if (!launched.TryGetValue(out var process))
         {
             _host.Sessions.Revoke(token);
@@ -523,6 +578,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
         catch (RpcException exception)
         {
+            // 握手调用失败：丢弃进程，超时与其他原因分开报
             await DiscardAsync(process).ConfigureAwait(false);
             var error = exception.StatusCode == StatusCode.DeadlineExceeded
                 ? Timeout("handshake")
@@ -532,6 +588,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
 
         var validated = HandshakeValidator.Validate(Manifest, response, _host.Primitives, PluginIsolation.OutOfProcess);
+        // 握手内容与清单对不上：丢弃进程，记为 Failed
         if (!validated.TryGetValue(out var info))
         {
             await DiscardAsync(process).ConfigureAwait(false);
@@ -548,6 +605,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             return error;
         }
 
+        // 声明只留首次握手的；进程就位，状态进入 Resolved
         _handshake ??= info;
         _process = process;
         _lifecycle.Enter(LifecycleState.Resolved, null);
@@ -561,6 +619,13 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// gRPC 失败或插件报失败都丢弃进程并记为 Failed
     /// </remarks>
+    /// <typeparam name="TResponse">应答的类型</typeparam>
+    /// <param name="process">要调用的进程</param>
+    /// <param name="phase">阶段名，写进错误</param>
+    /// <param name="call">发出这一步的调用</param>
+    /// <param name="status">从应答里取状态</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功；失败时进程已丢弃、状态已是 Failed</returns>
     private async Task<Result> StepAsync<TResponse>(PluginProcess process, string phase, Func<Task<TResponse>> call, Func<TResponse, Status?> status, CancellationToken cancellationToken)
     {
         Error error;
@@ -568,18 +633,22 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         {
             var response = await call().ConfigureAwait(false);
             var result = PluginErrorMapper.FromStatus(status(response), Manifest.Id, phase);
+            // 插件答成功：可以进入下一步
             if (result.IsSuccess)
             {
                 return result;
             }
 
+            // 插件报失败：它给的错误作为原因带上
             error = Error.Unexpected(PluginErrors.Unexpected, PluginMessages.ProcessFailed, MessageArguments.Of(("id", Manifest.Id), ("phase", phase), ("reason", result.Error!.Code)), result.Error);
         }
         catch (RpcException exception)
         {
+            // gRPC 失败：超时单独报，其余按状态码归类
             error = exception.StatusCode == StatusCode.DeadlineExceeded ? Timeout(phase) : PluginErrorMapper.FromRpc(exception, Manifest.Id, phase, State, processExited: process.HasExited, callerCancelled: cancellationToken.IsCancellationRequested);
         }
 
+        // 失败一律丢弃进程并记为 Failed
         await DiscardAsync(process).ConfigureAwait(false);
         _lifecycle.Fail(error);
         return error;
@@ -591,8 +660,12 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 取消监视、发 <c>Stop</c>、等宽限、必要时终止；最后进入 <paramref name="finalState"/>
     /// </remarks>
+    /// <param name="reason">停止的原因，随 <c>Stop</c> 告诉插件</param>
+    /// <param name="finalState">停止完成后进入的状态</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task ShutdownProcessAsync(string reason, LifecycleState finalState, CancellationToken cancellationToken)
     {
+        // 先取消监视：接下来的退出是有意的，不能当成崩溃
         if (_monitor is { } monitor)
         {
             _monitor = null;
@@ -602,12 +675,14 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
 
         var process = _process;
         _process = null;
+        // 没有进程：直接进入目标状态
         if (process is null)
         {
             _lifecycle.Enter(finalState, null);
             return;
         }
 
+        // 进程还在：先进入 Draining，再请插件自行停止
         if (!process.HasExited)
         {
             _lifecycle.Enter(LifecycleState.Draining, null);
@@ -618,6 +693,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             }
             catch (RpcException exception)
             {
+                // Stop 调用失败只记日志，照样等进程退出
                 LogStopFailed(Logger, Manifest.Id, exception.StatusCode);
             }
 
@@ -628,6 +704,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
                 var exited = await process.TerminateAsync().ConfigureAwait(false);
                 LogTerminated(Logger, Manifest.Id, exited ? "exited after the termination signal" : "was killed");
                 await DiscardAsync(process).ConfigureAwait(false);
+                // 被迫终止算停止失败：状态记为 Failed，不进入目标状态
                 _lifecycle.Fail(Timeout("stop"));
                 return;
             }
@@ -640,10 +717,12 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 作废会话并释放进程（仍在运行则终止）
     /// </summary>
+    /// <param name="process">要丢弃的进程</param>
     private async Task DiscardAsync(PluginProcess process)
     {
         _host.Sessions.Revoke(process.SessionToken);
         await process.DisposeAsync().ConfigureAwait(false);
+        // 丢弃的正是当前进程才清空，不误清别的
         if (ReferenceEquals(_process, process))
         {
             _process = null;
@@ -653,6 +732,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 开始监视进程：健康推送 / 轮询与退出
     /// </summary>
+    /// <param name="process">要监视的进程</param>
     private void StartMonitoring(PluginProcess process)
     {
         var monitor = new CancellationTokenSource();
@@ -664,9 +744,12 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 等待进程退出：监视未取消即为崩溃，记为 Failed 并按退避重启
     /// </summary>
+    /// <param name="process">要等待的进程</param>
+    /// <param name="monitor">这个进程的监视，停止时取消</param>
     private async Task WatchExitAsync(PluginProcess process, CancellationTokenSource monitor)
     {
         var exitCode = await process.Exited.ConfigureAwait(false);
+        // 监视已取消或已显式停止：是有意的退出，不重启
         if (monitor.IsCancellationRequested || _stopping)
         {
             return;
@@ -676,11 +759,13 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            // 等锁期间当前进程已经换掉：这次退出不用再处理
             if (!ReferenceEquals(_process, process))
             {
                 return;
             }
 
+            // 丢弃进程、记为 Failed，并标记有重启在退避中，退避期间的调用直接得到不可用
             await DiscardAsync(process).ConfigureAwait(false);
             _lifecycle.Fail(Error.Unexpected(PluginErrors.Crashed, PluginMessages.ProcessCrashed, details: MessageArguments.Of(("id", Manifest.Id), ("exitCode", exitCode))));
             LogCrashed(Logger, Manifest.Id, exitCode);
@@ -688,6 +773,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
         finally
         {
+            // 让出互斥量：接下来的重启自己要拿这把锁
             _gate.Release();
         }
 
@@ -715,9 +801,11 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// </remarks>
     async Task<Result> IPluginCarrier.RecoverAsync(CancellationToken cancellationToken)
     {
+        // 从没握手成功过：重新探测启动，成功后补登记声明
         if (_handshake is null)
         {
             var discovered = await DiscoverAsync(cancellationToken).ConfigureAwait(false);
+            // 这次仍没握手成功：交给重启策略再试
             if (discovered.IsFailure)
             {
                 return discovered.Error!;
@@ -733,6 +821,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
                 }
                 finally
                 {
+                    // 成败都让出互斥量
                     _gate.Release();
                 }
 
@@ -747,6 +836,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             }
         }
 
+        // 配置并启动，回到可服务
         return await EnsureRunningAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -756,13 +846,17 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 先订阅推送，推送断开后回退为轮询；连续失败达到阈值即终止进程交给退出监视处理
     /// </remarks>
+    /// <param name="process">要监视的进程</param>
+    /// <param name="token">停止监视时取消</param>
     private async Task WatchHealthAsync(PluginProcess process, CancellationToken token)
     {
         try
         {
             using var call = process.Client.WatchHealth(new HealthRequest(), cancellationToken: token);
+            // 插件推一条就采纳一条；推送正常结束也转为轮询
             await foreach (var health in call.ResponseStream.ReadAllAsync(token).ConfigureAwait(false))
             {
+                // 插件自报 Failed 或已显式停止：不再监视
                 if (!Apply(process, health))
                 {
                     return;
@@ -771,13 +865,16 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
         catch (RpcException exception) when (!token.IsCancellationRequested)
         {
+            // 推送断开：记日志，改用轮询
             LogHealthStreamLost(Logger, Manifest.Id, exception.StatusCode);
         }
         catch (OperationCanceledException)
         {
+            // 停止监视：直接结束
             return;
         }
 
+        // 轮询：连续失败才算失联，成功一次就重新计数
         var failures = 0;
         while (!token.IsCancellationRequested)
         {
@@ -786,6 +883,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
                 await Task.Delay(_host.Options.HealthInterval, _host.Clock, token).ConfigureAwait(false);
                 var health = await process.Client.HealthAsync(new HealthRequest(), deadline: DateTime.UtcNow + _host.Options.HealthInterval, cancellationToken: token).ConfigureAwait(false);
                 failures = 0;
+                // 插件自报 Failed 或已显式停止：不再监视
                 if (!Apply(process, health))
                 {
                     return;
@@ -793,6 +891,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             }
             catch (RpcException) when (!token.IsCancellationRequested)
             {
+                // 连续失败达到阈值：终止进程，退出监视会按崩溃处理
                 if (++failures >= _host.Options.HealthFailures)
                 {
                     LogHealthLost(Logger, Manifest.Id, failures);
@@ -802,6 +901,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             }
             catch (OperationCanceledException)
             {
+                // 停止监视：直接结束
                 return;
             }
         }
@@ -813,8 +913,12 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 插件自报 Failed 时终止进程（退出监视随后按崩溃重启）。返回进程是否仍可继续监视
     /// </remarks>
+    /// <param name="process">给出这次应答的进程</param>
+    /// <param name="health">健康应答</param>
+    /// <returns>可以继续监视为真</returns>
     private bool Apply(PluginProcess process, HealthResponse health)
     {
+        // 已显式停止：健康结果不再改变状态
         if (_stopping)
         {
             return false;
@@ -829,6 +933,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             return false;
         }
 
+        // 报的是插件能自报的状态才采纳，否则状态不变
         if (state is { } reported)
         {
             _lifecycle.Enter(reported, error);
@@ -843,84 +948,128 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 缺省的工作目录根要先核对是私有的，子目录只给本用户（ADR-0207）
     /// </remarks>
+    /// <returns>配置请求；配置节或绑定不合格时是说明原因的错误</returns>
     private Result<ConfigureRequest> BuildConfigure()
         => PluginConfigureRequests.Build(Manifest, _host.Configuration, _host.ServiceBindingRoot, PluginWorkDirectories.Prepare(_host.WorkRoot, Manifest.Id, _host.Options.WorkDirectory is null), Logger);
 
     /// <summary>
     /// 某阶段超时
     /// </summary>
+    /// <param name="phase">阶段名，写进错误</param>
+    /// <returns>超时的错误</returns>
     private Error Timeout(string phase)
         => new(PluginErrors.Timeout, PluginMessages.ProcessTimeout, MessageArguments.Of(("id", Manifest.Id), ("phase", phase)));
 
     /// <summary>
     /// 记录握手完成
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="protocolVersion">协商出的协议版本</param>
+    /// <param name="operations">声明的操作数</param>
+    /// <param name="subscriptions">声明的订阅数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Plugin {PluginId} completed the handshake with protocol v{ProtocolVersion}: {Operations} operations, {Subscriptions} subscriptions.")]
     private static partial void LogHandshake(ILogger logger, string pluginId, uint protocolVersion, int operations, int subscriptions);
 
     /// <summary>
     /// 记录启动完成
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="processId">进程 ID</param>
+    /// <param name="sdk">插件的 SDK 说明；插件没写时为空串</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Plugin {PluginId} started (pid {ProcessId}, sdk {Sdk}).")]
     private static partial void LogStarted(ILogger logger, string pluginId, int processId, string sdk);
 
     /// <summary>
     /// 记录状态变化
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="state">进入的状态</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Plugin {PluginId} entered {State}.")]
     private static partial void LogState(ILogger logger, string pluginId, LifecycleState state);
 
     /// <summary>
     /// 记录崩溃
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exitCode">退出码；拿不到时为 -1</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Plugin {PluginId} exited unexpectedly with code {ExitCode}.")]
     private static partial void LogCrashed(ILogger logger, string pluginId, int exitCode);
 
     /// <summary>
     /// 记录重启排期
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="delay">多久之后重启</param>
+    /// <param name="attempt">时间窗内的第几次重启</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Plugin {PluginId} will be restarted in {Delay} (attempt {Attempt}).")]
     private static partial void LogRestartScheduled(ILogger logger, string pluginId, TimeSpan delay, int attempt);
 
     /// <summary>
     /// 记录重启成功
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="restarts">累计自动重启次数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Plugin {PluginId} restarted (total restarts: {Restarts}).")]
     private static partial void LogRestarted(ILogger logger, string pluginId, int restarts);
 
     /// <summary>
     /// 记录重启次数耗尽
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="limit">时间窗内最多自动重启几次</param>
+    /// <param name="window">时间窗</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Plugin {PluginId} reached the restart limit of {Limit} within {Window}; it stays failed until it is reloaded.")]
     private static partial void LogRestartLimit(ILogger logger, string pluginId, int limit, TimeSpan window);
 
     /// <summary>
     /// 记录健康推送断开
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="statusCode">gRPC 状态码</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Health stream of plugin {PluginId} ended with {StatusCode}; falling back to polling.")]
     private static partial void LogHealthStreamLost(ILogger logger, string pluginId, StatusCode statusCode);
 
     /// <summary>
     /// 记录健康探测连续失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="failures">连续失败的次数</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Plugin {PluginId} failed {Failures} consecutive health probes; terminating the process.")]
     private static partial void LogHealthLost(ILogger logger, string pluginId, int failures);
 
     /// <summary>
     /// 记录 Stop 调用失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="statusCode">gRPC 状态码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stop call to plugin {PluginId} failed with {StatusCode}; waiting for the process to exit.")]
     private static partial void LogStopFailed(ILogger logger, string pluginId, StatusCode statusCode);
 
     /// <summary>
     /// 记录停止超时
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="grace">停止宽限</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Plugin {PluginId} did not exit within {Grace}; sending the termination signal.")]
     private static partial void LogStopTimeout(ILogger logger, string pluginId, TimeSpan grace);
 
     /// <summary>
     /// 记录停止超时后的终止结局
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="outcome">结局的英文短语：自行退出或被强制终止</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Plugin {PluginId} {Outcome}.")]
     private static partial void LogTerminated(ILogger logger, string pluginId, string outcome);
 }

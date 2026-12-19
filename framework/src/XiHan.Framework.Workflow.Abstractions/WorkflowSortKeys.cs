@@ -28,9 +28,12 @@ public static class WorkflowSortKeys
     /// <remarks>
     /// 不拆开代理对：截断处是高位代理时少取一个字符，存进数据库的值总是合法的 UTF-16
     /// </remarks>
+    /// <param name="title">实例标题</param>
+    /// <returns>排序键，长度不超过上限</returns>
     public static string Title(string title)
     {
         ArgumentNullException.ThrowIfNull(title);
+        // 不超过上限：整个标题就是排序键
         if (title.Length <= MaxTitleLength)
         {
             return title;

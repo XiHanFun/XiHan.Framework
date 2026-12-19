@@ -90,6 +90,8 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 等价于 <c>UseAt&lt;T&gt;(PipelineStage.Transaction)</c>
     /// </remarks>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder Use<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>()
         where TMiddleware : class, IPipelineMiddleware
         => UseAt<TMiddleware>(PipelineStage.Transaction);
@@ -101,6 +103,9 @@ public sealed class PipelineBuilder
     /// 构建应用时内核以单例把中间件类型补登记进容器，应用已有的登记不覆盖（RFC-0004「登记入口」）
     /// <c>placement</c> 取 <c>Placement.End</c>、<c>owner</c> 取 <c>AppOwner</c>
     /// </remarks>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="stage">所属阶段</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseAt<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>(PipelineStage stage)
         where TMiddleware : class, IPipelineMiddleware
         => UseAt<TMiddleware>(stage, Placement.End, AppOwner);
@@ -112,6 +117,10 @@ public sealed class PipelineBuilder
     /// 构建应用时内核以单例把中间件类型补登记进容器，应用已有的登记不覆盖（RFC-0004「登记入口」）
     /// <c>owner</c> 取 <c>AppOwner</c>
     /// </remarks>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="stage">所属阶段</param>
+    /// <param name="placement">阶段内位置</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseAt<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>(PipelineStage stage, Placement placement)
         where TMiddleware : class, IPipelineMiddleware
         => UseAt<TMiddleware>(stage, placement, AppOwner);
@@ -122,6 +131,11 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 构建应用时内核以单例把中间件类型补登记进容器，应用已有的登记不覆盖（RFC-0004「登记入口」）
     /// </remarks>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="stage">所属阶段</param>
+    /// <param name="placement">阶段内位置</param>
+    /// <param name="owner">注册者，通常是特性的清单 ID</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseAt<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>(PipelineStage stage, Placement placement, string owner)
         where TMiddleware : class, IPipelineMiddleware
         => Add(typeof(TMiddleware), null, stage, placement, owner, static services => services.GetRequiredService<TMiddleware>(), static services => services.TryAddSingleton<TMiddleware>());
@@ -132,6 +146,10 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// <c>placement</c> 取 <c>Placement.End</c>、<c>owner</c> 取 <c>AppOwner</c>
     /// </remarks>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="instance">中间件实例，全部调用共用</param>
+    /// <param name="stage">所属阶段</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseInstance<TMiddleware>(TMiddleware instance, PipelineStage stage)
         where TMiddleware : class, IPipelineMiddleware
         => UseInstance<TMiddleware>(instance, stage, Placement.End, AppOwner);
@@ -142,6 +160,11 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// <c>owner</c> 取 <c>AppOwner</c>
     /// </remarks>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="instance">中间件实例，全部调用共用</param>
+    /// <param name="stage">所属阶段</param>
+    /// <param name="placement">阶段内位置</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseInstance<TMiddleware>(TMiddleware instance, PipelineStage stage, Placement placement)
         where TMiddleware : class, IPipelineMiddleware
         => UseInstance<TMiddleware>(instance, stage, placement, AppOwner);
@@ -149,6 +172,12 @@ public sealed class PipelineBuilder
     /// <summary>
     /// 在指定阶段添加一个已创建的中间件实例
     /// </summary>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="instance">中间件实例，全部调用共用</param>
+    /// <param name="stage">所属阶段</param>
+    /// <param name="placement">阶段内位置</param>
+    /// <param name="owner">注册者，通常是特性的清单 ID</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseInstance<TMiddleware>(TMiddleware instance, PipelineStage stage, Placement placement, string owner)
         where TMiddleware : class, IPipelineMiddleware
     {
@@ -163,6 +192,10 @@ public sealed class PipelineBuilder
     /// 同一类型可按不同名字登记多次（如插件贡献的多个中间件），名字在同类型内唯一。按类型声明的相对约束（<see cref="Before{TMiddleware, TOther}"/> / <see cref="After{TMiddleware, TOther}"/>）在该类型有多个实例时不可用，改用按名字的 <see cref="Before(string, string)"/> / <see cref="After(string, string)"/>
     /// <c>placement</c> 取 <c>Placement.End</c>、<c>owner</c> 取 <c>AppOwner</c>
     /// </remarks>
+    /// <param name="name">实例名，在同类型内唯一</param>
+    /// <param name="instance">中间件实例，全部调用共用</param>
+    /// <param name="stage">所属阶段</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseNamedInstance(string name, IPipelineMiddleware instance, PipelineStage stage)
         => UseNamedInstance(name, instance, stage, Placement.End, AppOwner);
 
@@ -173,6 +206,11 @@ public sealed class PipelineBuilder
     /// 同一类型可按不同名字登记多次（如插件贡献的多个中间件），名字在同类型内唯一。按类型声明的相对约束（<see cref="Before{TMiddleware, TOther}"/> / <see cref="After{TMiddleware, TOther}"/>）在该类型有多个实例时不可用，改用按名字的 <see cref="Before(string, string)"/> / <see cref="After(string, string)"/>
     /// <c>owner</c> 取 <c>AppOwner</c>
     /// </remarks>
+    /// <param name="name">实例名，在同类型内唯一</param>
+    /// <param name="instance">中间件实例，全部调用共用</param>
+    /// <param name="stage">所属阶段</param>
+    /// <param name="placement">阶段内位置</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseNamedInstance(string name, IPipelineMiddleware instance, PipelineStage stage, Placement placement)
         => UseNamedInstance(name, instance, stage, placement, AppOwner);
 
@@ -182,6 +220,12 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 同一类型可按不同名字登记多次（如插件贡献的多个中间件），名字在同类型内唯一。按类型声明的相对约束（<see cref="Before{TMiddleware, TOther}"/> / <see cref="After{TMiddleware, TOther}"/>）在该类型有多个实例时不可用，改用按名字的 <see cref="Before(string, string)"/> / <see cref="After(string, string)"/>
     /// </remarks>
+    /// <param name="name">实例名，在同类型内唯一</param>
+    /// <param name="instance">中间件实例，全部调用共用</param>
+    /// <param name="stage">所属阶段</param>
+    /// <param name="placement">阶段内位置</param>
+    /// <param name="owner">注册者，通常是插件或特性的清单 ID</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseNamedInstance(string name, IPipelineMiddleware instance, PipelineStage stage, Placement placement, string owner)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -195,10 +239,14 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 两者必须在同一阶段。跨包依赖必须这样声明：阶段内的基准次序（归属清单 ID 字典序）只保证可复现，不表达依赖
     /// </remarks>
+    /// <typeparam name="TMiddleware">要排在前面的中间件类型，必须已登记</typeparam>
+    /// <typeparam name="TOther">要排在后面的中间件类型，排序时才查找</typeparam>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder Before<TMiddleware, TOther>()
         where TMiddleware : class, IPipelineMiddleware
         where TOther : class, IPipelineMiddleware
     {
+        // 只记下约束，目标是否存在、是否成环等到排序时才核对
         lock (_gate)
         {
             var registration = Constrain(Require(typeof(TMiddleware)));
@@ -215,10 +263,14 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 两者必须在同一阶段。要用到另一个包中间件产出（认证后的主体、解析后的租户）的中间件必须这样声明，基准次序不表达依赖
     /// </remarks>
+    /// <typeparam name="TMiddleware">要排在后面的中间件类型，必须已登记</typeparam>
+    /// <typeparam name="TOther">要排在前面的中间件类型，排序时才查找</typeparam>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder After<TMiddleware, TOther>()
         where TMiddleware : class, IPipelineMiddleware
         where TOther : class, IPipelineMiddleware
     {
+        // 只记下约束，目标是否存在、是否成环等到排序时才核对
         lock (_gate)
         {
             var registration = Constrain(Require(typeof(TMiddleware)));
@@ -237,9 +289,11 @@ public sealed class PipelineBuilder
     /// </remarks>
     /// <param name="middleware">要排在前面的中间件名</param>
     /// <param name="other">要排在后面的中间件名</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder Before(string middleware, string other)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(other);
+        // 只记下约束，目标的名字等到排序时才解析
         lock (_gate)
         {
             Constrain(RequireByName(middleware)).BeforeNames.Add(other);
@@ -257,9 +311,11 @@ public sealed class PipelineBuilder
     /// </remarks>
     /// <param name="middleware">要排在后面的中间件名</param>
     /// <param name="other">要排在前面的中间件名</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder After(string middleware, string other)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(other);
+        // 只记下约束，目标的名字等到排序时才解析
         lock (_gate)
         {
             Constrain(RequireByName(middleware)).AfterNames.Add(other);
@@ -278,17 +334,21 @@ public sealed class PipelineBuilder
     /// </remarks>
     /// <param name="owner">这一组的归属（插件或特性的清单 ID）</param>
     /// <param name="configure">在构建器上登记这一组的回调</param>
+    /// <returns>自身，便于连写</returns>
     public PipelineBuilder UseOwned(string owner, Action<PipelineBuilder> configure)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         ArgumentNullException.ThrowIfNull(configure);
+        // 整组登记在一把锁内完成，其他线程看不到只登记了一半的管道
         lock (_gate)
         {
+            // 回调里又调了一次成组登记：一组只能有一个归属，不支持嵌套
             if (_group is not null)
             {
                 throw new FrameworkException(KernelErrors.PipelineRegistration, $"A middleware group owned by '{_group}' is being registered; groups cannot be nested.");
             }
 
+            // 记下登记前的数量，失败时据此恢复
             var start = _registrations.Count;
             _group = owner;
             try
@@ -305,6 +365,7 @@ public sealed class PipelineBuilder
             }
             finally
             {
+                // 无论成功失败都结束成组状态，否则后面的登记都会被当成这一组的
                 _group = null;
             }
         }
@@ -323,8 +384,10 @@ public sealed class PipelineBuilder
     public int RemoveOwnedBy(string owner)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        // 挑出、撤回与核对在一把锁内完成
         lock (_gate)
         {
+            // 正在成组登记：此时撤回会打乱它的回滚起点
             if (_group is not null)
             {
                 throw new FrameworkException(KernelErrors.PipelineRegistration, $"A middleware group owned by '{_group}' is being registered; middleware cannot be removed meanwhile.");
@@ -332,11 +395,13 @@ public sealed class PipelineBuilder
 
             var kept = _registrations.Where(r => !string.Equals(r.Owner, owner, StringComparison.Ordinal)).ToList();
             var removed = _registrations.Count - kept.Count;
+            // 这个归属没有登记过中间件：管道不变，版本也不前进
             if (removed == 0)
             {
                 return 0;
             }
 
+            // 先留一份原样，再换成撤回之后的列表
             var original = _registrations.ToList();
             Restore(kept);
             try
@@ -346,6 +411,7 @@ public sealed class PipelineBuilder
             }
             catch
             {
+                // 剩下的管道排不出来：整体还原，再把原因抛给调用方
                 Restore(original);
                 throw;
             }
@@ -360,6 +426,8 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 只看登记、不排序：顺序约束的错误留到构建或打印管道时报告。应用构建器据此判断 Authorize 阶段有没有判定者（ADR-0217）
     /// </remarks>
+    /// <param name="stage">阶段</param>
+    /// <returns>该阶段至少登记了一个中间件为真</returns>
     internal bool Occupies(PipelineStage stage)
     {
         lock (_gate)
@@ -374,6 +442,7 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 约束成环抛出 <see cref="KernelErrors.PipelineCycle"/>，约束引用未注册或跨阶段的中间件抛出 <see cref="KernelErrors.PipelineRegistration"/>
     /// </remarks>
+    /// <returns>按执行顺序排列的中间件描述</returns>
     public IReadOnlyList<MiddlewareDescriptor> Describe()
     {
         lock (_gate)
@@ -388,12 +457,15 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 带名字的实例在类型名后以 <c>[名字]</c> 标出
     /// </remarks>
+    /// <returns>多行文本，每行是阶段名与中间件类型名</returns>
     public string Dump()
     {
         var builder = new StringBuilder();
+        // 阶段名补齐到固定宽度，各行的类型名对齐
         foreach (var descriptor in Describe())
         {
             builder.Append(descriptor.Stage.ToManifestName().PadRight(13)).Append(descriptor.Middleware.FullName);
+            // 同一类型有多个实例时靠名字区分
             if (descriptor.Name is { } name)
             {
                 builder.Append('[').Append(name).Append(']');
@@ -411,9 +483,11 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 由 <c>AppBuilder.Build</c> 在全部特性装配之后调用；已有的登记（含应用自己的 Scoped 登记）不覆盖，按实例登记的不进容器
     /// </remarks>
+    /// <param name="services">服务集合</param>
     internal void RegisterServices(IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 补登记与封闭在一把锁内完成，不会漏掉中途登记进来的
         lock (_gate)
         {
             foreach (var registration in _registrations)
@@ -432,6 +506,8 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 每次调用时中间件从 <see cref="InvocationContext.Services"/> 解析；<paramref name="terminal"/> 在所有中间件之后执行
     /// </remarks>
+    /// <param name="terminal">所有中间件之后执行的终点</param>
+    /// <returns>从第一个中间件开始执行的委托</returns>
     public PipelineStep Build(PipelineStep terminal) => Build(terminal, out _);
 
     /// <summary>
@@ -442,10 +518,12 @@ public sealed class PipelineBuilder
     /// </remarks>
     /// <param name="terminal">所有中间件之后执行的终点</param>
     /// <param name="version">委托对应的管道版本</param>
+    /// <returns>从第一个中间件开始执行的委托</returns>
     internal PipelineStep Build(PipelineStep terminal, out long version)
     {
         ArgumentNullException.ThrowIfNull(terminal);
         List<Registration> ordered;
+        // 只有排序与取版本需要锁，后面的包裹用取出来的快照
         lock (_gate)
         {
             ordered = Order();
@@ -477,18 +555,22 @@ public sealed class PipelineBuilder
     /// <param name="owner">注册者</param>
     /// <param name="resolve">每次调用时取得中间件实例的方法</param>
     /// <param name="register">把中间件类型登记进容器的方法；按实例登记为空</param>
+    /// <returns>自身，便于连写</returns>
     private PipelineBuilder Add(Type middleware, string? name, PipelineStage stage, Placement placement, string owner, Func<IServiceProvider, IPipelineMiddleware> resolve, Action<IServiceCollection>? register)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        // 阶段是固定的几个，强转出来的数值不接受
         if (!Enum.IsDefined(stage))
         {
             throw new FrameworkException(KernelErrors.UnknownStage, $"Unknown pipeline stage '{stage}'.");
         }
 
+        // 下面依次核对：能不能改、归属对不对、登记方式行不行、有没有重复，全部通过才写入
         lock (_gate)
         {
             EnsureMutable();
             var label = name is null ? middleware.FullName : $"{middleware.FullName}[{name}]";
+            // 成组登记里混进了别的归属：按归属撤回时会漏掉它
             if (_group is not null && !string.Equals(owner, _group, StringComparison.Ordinal))
             {
                 throw new FrameworkException(KernelErrors.PipelineRegistration, $"Middleware '{label}' is owned by '{owner}' but is registered in the group owned by '{_group}'; a group has exactly one owner.");
@@ -501,6 +583,7 @@ public sealed class PipelineBuilder
             }
 
             var key = new MiddlewareKey(middleware, name);
+            // 同一类型（加名字）只能登记一次，否则次序约束指不清是哪一个
             if (_byKey.ContainsKey(key))
             {
                 throw new FrameworkException(KernelErrors.PipelineRegistration, name is null
@@ -508,6 +591,7 @@ public sealed class PipelineBuilder
                     : $"Middleware '{middleware.FullName}' named '{name}' is already registered; instance names must be unique within a type.");
             }
 
+            // 记下注册序号并登记进列表与索引，再让管道版本前进
             var registration = new Registration(middleware, name, stage, placement, owner, _nextSequence++, resolve, register);
             _registrations.Add(registration);
             _byKey[key] = registration;
@@ -525,6 +609,7 @@ public sealed class PipelineBuilder
     /// </remarks>
     private void EnsureMutable()
     {
+        // 应用已构建又不在成组登记里：单项改动没有立即核对的机会，拒绝
         if (_sealed && _group is null)
         {
             throw new FrameworkException(KernelErrors.PipelineRegistration, "The pipeline of a built application can only be changed with 'UseOwned' or 'RemoveOwnedBy'.");
@@ -538,9 +623,11 @@ public sealed class PipelineBuilder
     /// 应用构建之后只能在成组登记里声明；成组登记时主体必须是组内的中间件：挂在组外中间件上的约束不会随这一组撤回
     /// </remarks>
     /// <param name="registration">约束主体</param>
+    /// <returns>传入的约束主体，便于接着写约束</returns>
     private Registration Constrain(Registration registration)
     {
         EnsureMutable();
+        // 约束主体不在这一组里：撤回这一组时约束会留下来，所以拒绝
         if (_group is not null && !string.Equals(registration.Owner, _group, StringComparison.Ordinal))
         {
             throw new FrameworkException(KernelErrors.PipelineRegistration, $"Middleware '{registration.Label}' is not in the group owned by '{_group}'; a group can only declare ordering constraints for its own middleware.");
@@ -583,6 +670,8 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 未注册时抛出 <see cref="KernelErrors.PipelineRegistration"/>。约束必须在注册之后声明
     /// </remarks>
+    /// <param name="middleware">中间件类型</param>
+    /// <returns>唯一的注册</returns>
     private Registration Require(Type middleware)
         => FindByType(middleware) ?? throw new FrameworkException(KernelErrors.PipelineRegistration, $"Middleware '{middleware.FullName}' is not registered, so no ordering constraint can be declared for it.");
 
@@ -592,16 +681,21 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 恰好一个返回它；没有返回空；多个（按名字登记的多个实例）抛出，因为按类型的约束无法指向其中某一个
     /// </remarks>
+    /// <param name="middleware">中间件类型</param>
+    /// <returns>唯一的注册；没有注册过时为 <see langword="null"/></returns>
     private Registration? FindByType(Type middleware)
     {
         Registration? found = null;
+        // 看完全部注册，才能确认只有一个匹配
         foreach (var registration in _registrations)
         {
+            // 类型按完全相同比较，派生类型不算
             if (registration.Middleware != middleware)
             {
                 continue;
             }
 
+            // 已经找到过一个：这个类型有多个命名实例，按类型指不清是哪一个
             if (found is not null)
             {
                 throw new FrameworkException(KernelErrors.PipelineRegistration, $"Middleware '{middleware.FullName}' has several named instances, so ordering constraints by type are ambiguous for it.");
@@ -619,6 +713,8 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 未注册或有歧义时抛出 <see cref="KernelErrors.PipelineRegistration"/>。约束必须在注册之后声明
     /// </remarks>
+    /// <param name="middleware">实例名，或没有名字的中间件的类型全名</param>
+    /// <returns>唯一的注册</returns>
     private Registration RequireByName(string middleware)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(middleware);
@@ -631,19 +727,24 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 名字匹配按名字登记的实例名，或没有名字的注册的类型全名。恰好一个返回它，没有返回空，多个（不同类型的实例同名，或实例名与某个类型全名相同）抛出
     /// </remarks>
+    /// <param name="middleware">实例名，或没有名字的中间件的类型全名</param>
+    /// <returns>唯一的注册；没有注册过时为 <see langword="null"/></returns>
     private Registration? FindByName(string middleware)
     {
         Registration? found = null;
+        // 看完全部注册，才能确认只有一个匹配
         foreach (var registration in _registrations)
         {
             var matches = registration.Name is { } name
                 ? string.Equals(name, middleware, StringComparison.Ordinal)
                 : string.Equals(registration.Middleware.FullName, middleware, StringComparison.Ordinal);
+            // 有名字的只比名字，没有名字的只比类型全名
             if (!matches)
             {
                 continue;
             }
 
+            // 已经找到过一个：这个名字对应多个注册，指不清是哪一个
             if (found is not null)
             {
                 throw new FrameworkException(KernelErrors.PipelineRegistration, $"The middleware name '{middleware}' matches several registrations, so ordering constraints by name are ambiguous for it.");
@@ -661,6 +762,7 @@ public sealed class PipelineBuilder
     /// <remarks>
     /// 按阶段枚举顺序逐阶段处理，阶段内先按位置、归属、注册序号排出基准次序，再按相对约束调整
     /// </remarks>
+    /// <returns>按执行顺序排列的全部注册</returns>
     private List<Registration> Order()
     {
         var result = new List<Registration>(_registrations.Count);
@@ -688,14 +790,17 @@ public sealed class PipelineBuilder
     /// </remarks>
     /// <param name="candidates">该阶段的中间件，已按基准次序排好</param>
     /// <param name="stage">所属阶段，用于错误信息与跨阶段校验</param>
+    /// <returns>满足约束的次序</returns>
     private List<Registration> SortByConstraints(List<Registration> candidates, PipelineStage stage)
     {
         // 边：from 必须先于 to。入度为零的按原有次序出队，保证确定性；节点以注册对象为键，同类型的多个命名实例互不混淆
         var successors = candidates.ToDictionary(static r => r, static _ => new List<Registration>());
         var indegree = candidates.ToDictionary(static r => r, static _ => 0);
 
+        // 第一步：把每条约束变成一条边，四种写法（按类型或名字、之前或之后）都归到同一张图
         foreach (var registration in candidates)
         {
+            // 写了「在它之前」：自己指向目标
             foreach (var later in registration.Before)
             {
                 var other = ResolveConstraintTarget(registration, later, stage);
@@ -703,6 +808,7 @@ public sealed class PipelineBuilder
                 indegree[other]++;
             }
 
+            // 写了「在它之后」：目标指向自己
             foreach (var earlier in registration.After)
             {
                 var other = ResolveConstraintTarget(registration, earlier, stage);
@@ -710,6 +816,7 @@ public sealed class PipelineBuilder
                 indegree[registration]++;
             }
 
+            // 按名字写的「在它之前」，含义相同，只是目标按名字找
             foreach (var later in registration.BeforeNames)
             {
                 var other = ResolveNamedTarget(registration, later, stage);
@@ -717,6 +824,7 @@ public sealed class PipelineBuilder
                 indegree[other]++;
             }
 
+            // 按名字写的「在它之后」，含义相同，只是目标按名字找
             foreach (var earlier in registration.AfterNames)
             {
                 var other = ResolveNamedTarget(registration, earlier, stage);
@@ -725,6 +833,7 @@ public sealed class PipelineBuilder
             }
         }
 
+        // 第二步：反复取出没有前置的中间件，直到取完或剩下的互相等待
         var ordered = new List<Registration>(candidates.Count);
         var ready = new List<Registration>(candidates.Where(r => indegree[r] == 0));
         while (ready.Count > 0)
@@ -732,6 +841,7 @@ public sealed class PipelineBuilder
             var current = ready[0];
             ready.RemoveAt(0);
             ordered.Add(current);
+            // 这一个已经排好，它后面的各少一个前置；前置全部排好的进入队列
             foreach (var successor in successors[current])
             {
                 if (--indegree[successor] == 0)
@@ -762,6 +872,7 @@ public sealed class PipelineBuilder
     /// <param name="source">声明约束的中间件</param>
     /// <param name="target">约束指向的中间件类型</param>
     /// <param name="stage">当前阶段</param>
+    /// <returns>目标的注册</returns>
     private Registration ResolveConstraintTarget(Registration source, Type target, PipelineStage stage)
     {
         var other = FindByType(target) ?? throw new FrameworkException(KernelErrors.PipelineRegistration, $"The ordering constraint of middleware '{source.Middleware.FullName}' references unregistered middleware '{target.FullName}'.");
@@ -784,9 +895,11 @@ public sealed class PipelineBuilder
     /// <param name="source">声明约束的中间件</param>
     /// <param name="target">约束指向的中间件名</param>
     /// <param name="stage">当前阶段</param>
+    /// <returns>目标的注册</returns>
     private Registration ResolveNamedTarget(Registration source, string target, PipelineStage stage)
     {
         var other = FindByName(target) ?? throw new FrameworkException(KernelErrors.PipelineRegistration, $"The ordering constraint of middleware '{source.Label}' references unregistered middleware '{target}'.");
+        // 与按类型的约束相同：跨阶段的先后由阶段顺序决定，不能再声明
         if (other.Stage != stage)
         {
             throw new FrameworkException(KernelErrors.PipelineRegistration, $"Middleware '{source.Label}' (stage '{stage.ToManifestName()}') and '{target}' (stage '{other.Stage.ToManifestName()}') are not in the same stage, so no relative order can be declared between them.");

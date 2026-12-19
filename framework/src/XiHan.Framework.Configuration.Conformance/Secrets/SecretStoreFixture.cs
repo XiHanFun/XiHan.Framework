@@ -23,5 +23,8 @@ public abstract class SecretStoreFixture
     /// <remarks>
     /// 返回后密钥库应能读到
     /// </remarks>
+    /// <param name="name">密钥名</param>
+    /// <param name="value">密钥的明文</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public abstract Task PutAsync(SecretName name, string value, CancellationToken cancellationToken);
 }

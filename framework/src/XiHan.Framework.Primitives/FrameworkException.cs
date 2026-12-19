@@ -48,5 +48,6 @@ public class FrameworkException : Exception
     /// <remarks>
     /// 内部异常若也是 <see cref="FrameworkException"/> 则成为 <see cref="Error.Inner"/>
     /// </remarks>
+    /// <returns>以异常消息为说明的错误，不参与本地化</returns>
     public Error ToError() => Error.Literal(Code, Message, null, InnerException is FrameworkException inner ? inner.ToError() : null);
 }

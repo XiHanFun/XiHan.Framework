@@ -26,6 +26,8 @@ internal sealed class OwnedRemoteConfigurationSource : IConfigurationSource
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="clientFactory">客户端工厂，每个 Provider 调用一次</param>
+    /// <param name="options">命名空间、加载超时与轮询间隔等选项</param>
     public OwnedRemoteConfigurationSource(Func<IRemoteConfigurationClient> clientFactory, RemoteConfigurationOptions options)
     {
         _clientFactory = clientFactory ?? throw new ArgumentNullException(nameof(clientFactory));

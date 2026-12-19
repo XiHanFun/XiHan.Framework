@@ -76,10 +76,14 @@ public sealed partial class ObserveMiddleware(ILoggerFactory loggerFactory) : IP
     /// <remarks>
     /// 标签以值类型传给仪表、不装箱也不建数组；两个仪表都没人订阅时连耗时也不算
     /// </remarks>
+    /// <param name="operation">操作 ID；不是操作调用时为 <see langword="null"/></param>
+    /// <param name="status">结果标签的值：<c>success</c>、<c>failure</c> 或 <c>unset</c></param>
+    /// <param name="started">调用开始时的时间戳，取自 <c>Stopwatch.GetTimestamp</c></param>
     private static void Record(string? operation, string status, long started)
     {
         var counted = FrameworkDiagnostics.Invocations.Enabled;
         var timed = FrameworkDiagnostics.InvocationDuration.Enabled;
+        // 没有人订阅这两个指标：不做任何计算
         if (!counted && !timed)
         {
             return;
@@ -95,6 +99,7 @@ public sealed partial class ObserveMiddleware(ILoggerFactory loggerFactory) : IP
                 FrameworkDiagnostics.Invocations.Add(1, outcome);
             }
 
+            // 耗时与计数分开判断，只订阅其中一个时另一个不写
             if (timed)
             {
                 FrameworkDiagnostics.InvocationDuration.Record(elapsed, outcome);
@@ -103,6 +108,7 @@ public sealed partial class ObserveMiddleware(ILoggerFactory loggerFactory) : IP
             return;
         }
 
+        // 操作调用：两个指标都多带一个操作标签
         var tagged = new KeyValuePair<string, object?>(DiagnosticTags.Operation, operation);
         if (counted)
         {
@@ -121,6 +127,9 @@ public sealed partial class ObserveMiddleware(ILoggerFactory loggerFactory) : IP
     /// <remarks>
     /// 没有监听器时不建标签数组，直接返回 <see langword="null"/>；采样器不要时同样返回 <see langword="null"/>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="operation">操作 ID；不是操作调用时为 <see langword="null"/>，不带操作标签</param>
+    /// <returns>已开始的 Activity，由调用方释放；没有监听器或不采样时为 <see langword="null"/></returns>
     private static Activity? StartActivity(InvocationContext context, string? operation)
         => FrameworkDiagnostics.ActivitySource.HasListeners()
             ? FrameworkDiagnostics.StartActivity(context, ActivityName, ActivityKind.Internal, operation is null ? null : [new(DiagnosticTags.Operation, operation)])
@@ -129,6 +138,9 @@ public sealed partial class ObserveMiddleware(ILoggerFactory loggerFactory) : IP
     /// <summary>
     /// 记录调用期间的未处理异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="traceId">调用的 trace-id</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled exception during invocation '{TraceId}'.")]
     private static partial void LogUnexpected(ILogger logger, Exception exception, string traceId);
 }

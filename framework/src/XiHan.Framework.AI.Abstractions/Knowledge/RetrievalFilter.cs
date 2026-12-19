@@ -28,6 +28,7 @@ public sealed record RetrievalFilter
     public IReadOnlyList<string>? DocumentIds
     {
         get => field;
+        // 为 null 表示不限文档；个数超限或有孤立代理项的直接抛出；合格的存一份副本
         init => field = value switch
         {
             null => null,
@@ -53,19 +54,25 @@ public sealed record RetrievalFilter
     /// <summary>
     /// 一条记录是否满足（供 Provider 与测试在进程内过滤）
     /// </summary>
+    /// <param name="documentId">记录的文档 ID</param>
+    /// <param name="metadata">记录的元数据</param>
+    /// <returns>文档与元数据条件全部满足为真；没设的条件视为满足</returns>
     public bool Matches(string documentId, IReadOnlyDictionary<string, string> metadata)
     {
         ArgumentNullException.ThrowIfNull(documentId);
         ArgumentNullException.ThrowIfNull(metadata);
+        // 限定了文档，而这条不在其中
         if (DocumentIds is { Count: > 0 } && !DocumentIds.Contains(documentId, StringComparer.Ordinal))
         {
             return false;
         }
 
+        // 限定了元数据：每个键都要存在且值相等
         if (Metadata is { Count: > 0 })
         {
             foreach (var (key, value) in Metadata)
             {
+                // 缺这个键或值不同：不满足
                 if (!metadata.TryGetValue(key, out var actual) || !string.Equals(actual, value, StringComparison.Ordinal))
                 {
                     return false;

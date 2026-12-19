@@ -25,14 +25,18 @@ internal static class WorkflowDefinitionPrecheck
     /// <remarks>
     /// 根不是对象时没有问题可报（反序列化会报类型不对）
     /// </remarks>
+    /// <param name="root">定义 JSON 的根</param>
+    /// <returns>全部问题；没有问题为空列表</returns>
     public static IReadOnlyList<SchemaViolation> Check(JsonElement root)
     {
         var issues = new List<SchemaViolation>();
+        // 根不是对象：交给反序列化去报类型不对
         if (root.ValueKind != JsonValueKind.Object)
         {
             return issues;
         }
 
+        // 第一步：定义自己的必填成员与各项值
         var definition = WorkflowJsonContext.Default.WorkflowDefinition;
         Required(root, "$", definition, issues);
         Rule(root, "$", nameof(WorkflowDefinition.Id), WorkflowJsonContext.Default.String, WorkflowDefinitionRules.IsValidDefinitionId, static _ => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionIdEmpty), issues);
@@ -41,6 +45,7 @@ internal static class WorkflowDefinitionPrecheck
         Rule(root, "$", nameof(WorkflowDefinition.Category), WorkflowJsonContext.Default.String, WorkflowDefinitionRules.IsValidCategory, static category => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionCategoryTooLong, MessageArguments.Of(("length", category?.Length ?? 0), ("max", WorkflowDefinition.MaxCategoryLength))), issues);
         Rule(root, "$", nameof(WorkflowDefinition.Timeout), WorkflowJsonContext.Default.NullableTimeSpan, WorkflowDefinitionRules.IsValidTimeout, Timeout, issues);
 
+        // 第二步：逐个节点，重试策略给了对象才核对里面的值
         foreach (var (node, path) in Items(root, nameof(WorkflowDefinition.Nodes)))
         {
             var type = WorkflowJsonContext.Default.WorkflowNode;
@@ -48,6 +53,7 @@ internal static class WorkflowDefinitionPrecheck
             Rule(node, path, nameof(WorkflowNode.Id), WorkflowJsonContext.Default.String, WorkflowIdentifiers.IsValidElementId, static id => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionNodeIdInvalid, MessageArguments.Of(("value", id ?? string.Empty), ("max", WorkflowIdentifiers.MaxElementIdLength))), issues);
             Rule(node, path, nameof(WorkflowNode.ActivityType), WorkflowJsonContext.Default.String, ActivityType.IsValid, static activity => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionActivityTypeInvalid, MessageArguments.Of(("value", activity ?? string.Empty), ("max", ActivityType.MaxLength))), issues);
             Rule(node, path, nameof(WorkflowNode.Timeout), WorkflowJsonContext.Default.NullableTimeSpan, WorkflowDefinitionRules.IsValidTimeout, Timeout, issues);
+            // 没写重试策略或写成别的类型：不核对，用缺省或由反序列化报错
             if (Member(node, path, nameof(WorkflowNode.RetryPolicy), out var retry, out var retryPath) && retry.ValueKind == JsonValueKind.Object)
             {
                 Rule(retry, retryPath, nameof(WorkflowRetryPolicy.MaxAttempts), WorkflowJsonContext.Default.Int32, WorkflowDefinitionRules.IsValidMaxAttempts, static attempts => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionRetryAttemptsInvalid, MessageArguments.Of(("value", attempts))), issues);
@@ -56,6 +62,7 @@ internal static class WorkflowDefinitionPrecheck
             }
         }
 
+        // 第三步：逐条转移
         foreach (var (transition, path) in Items(root, nameof(WorkflowDefinition.Transitions)))
         {
             var type = WorkflowJsonContext.Default.WorkflowTransition;
@@ -63,6 +70,7 @@ internal static class WorkflowDefinitionPrecheck
             Rule(transition, path, nameof(WorkflowTransition.Id), WorkflowJsonContext.Default.String, WorkflowIdentifiers.IsValidElementId, static id => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionTransitionIdInvalid, MessageArguments.Of(("value", id ?? string.Empty), ("max", WorkflowIdentifiers.MaxElementIdLength))), issues);
         }
 
+        // 第四步：逐个变量声明
         foreach (var (variable, path) in Items(root, nameof(WorkflowDefinition.Variables)))
         {
             var type = WorkflowJsonContext.Default.WorkflowVariableDefinition;
@@ -76,6 +84,8 @@ internal static class WorkflowDefinitionPrecheck
     /// <summary>
     /// 超时不是正数的错误（定义与节点相同）
     /// </summary>
+    /// <param name="timeout">不合法的超时</param>
+    /// <returns>校验错误</returns>
     private static Error Timeout(TimeSpan? timeout)
         => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionTimeoutInvalid, MessageArguments.Of(("value", (timeout ?? TimeSpan.Zero).ToString("c", CultureInfo.InvariantCulture))));
 
@@ -85,8 +95,17 @@ internal static class WorkflowDefinitionPrecheck
     /// <remarks>
     /// 在场的成员用序列化器同一个转换器读出，过不了规则就报 <paramref name="invalid"/>；类型不对时不报（反序列化会报）。不在场的成员不报：必填成员缺了由 <see cref="Required"/> 报，非必填成员取模型的初值（ADR-0107），初值本身过得了规则
     /// </remarks>
+    /// <typeparam name="T">成员的类型</typeparam>
+    /// <param name="owner">成员所在的对象</param>
+    /// <param name="ownerPath">所在对象在定义 JSON 里的路径</param>
+    /// <param name="clrName">模型的属性名</param>
+    /// <param name="type">成员类型的序列化元数据</param>
+    /// <param name="valid">值的规则，合法为真</param>
+    /// <param name="invalid">把不合法的值表示成错误</param>
+    /// <param name="issues">收集问题的列表</param>
     private static void Rule<T>(JsonElement owner, string ownerPath, string clrName, JsonTypeInfo<T> type, Func<T?, bool> valid, Func<T?, Error> invalid, List<SchemaViolation> issues)
     {
+        // 成员不在场：缺必填成员由 Required 报
         if (!Member(owner, ownerPath, clrName, out var element, out var path))
         {
             return;
@@ -103,6 +122,7 @@ internal static class WorkflowDefinitionPrecheck
             return;
         }
 
+        // 读得出来但模型会拒绝的值：记下路径与原因
         if (!valid(value))
         {
             Add(issues, path, invalid(value));
@@ -112,10 +132,16 @@ internal static class WorkflowDefinitionPrecheck
     /// <summary>
     /// 必填成员（序列化器元数据里的 <see cref="JsonPropertyInfo.IsRequired"/>，即模型的 <c>required</c>）缺了就报
     /// </summary>
+    /// <param name="owner">成员所在的对象</param>
+    /// <param name="path">所在对象在定义 JSON 里的路径</param>
+    /// <param name="type">所在对象的序列化元数据</param>
+    /// <param name="issues">收集问题的列表</param>
     private static void Required(JsonElement owner, string path, JsonTypeInfo type, List<SchemaViolation> issues)
     {
+        // 必填与否取自序列化元数据，模型改了这里自动跟着变
         foreach (var property in type.Properties)
         {
+            // 只看在不在场，值对不对由 Rule 核对
             if (property.IsRequired && !owner.TryGetProperty(property.Name, out _))
             {
                 Add(issues, path + "." + property.Name, MemberMissing(property.Name));
@@ -126,6 +152,8 @@ internal static class WorkflowDefinitionPrecheck
     /// <summary>
     /// 缺少成员的错误
     /// </summary>
+    /// <param name="member">缺少的成员名</param>
+    /// <returns>校验错误</returns>
     private static Error MemberMissing(string member)
         => Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionMemberMissing, MessageArguments.Of(("member", member)));
 
@@ -135,16 +163,22 @@ internal static class WorkflowDefinitionPrecheck
     /// <remarks>
     /// 成员不是数组、项不是对象时跳过（反序列化会报类型不对）
     /// </remarks>
+    /// <param name="root">定义 JSON 的根</param>
+    /// <param name="clrName">数组成员在模型里的属性名</param>
+    /// <returns>对象项与它们的路径，如 <c>$.nodes[0]</c></returns>
     private static IEnumerable<(JsonElement Item, string Path)> Items(JsonElement root, string clrName)
     {
+        // 没有这个成员或不是数组：没有可核对的项
         if (!Member(root, "$", clrName, out var array, out var path) || array.ValueKind != JsonValueKind.Array)
         {
             yield break;
         }
 
         var index = 0;
+        // 下标按数组里的位置算，跳过的项也占一位，路径才对得上原文
         foreach (var item in array.EnumerateArray())
         {
+            // 不是对象的项跳过
             if (item.ValueKind == JsonValueKind.Object)
             {
                 yield return (item, $"{path}[{index}]");
@@ -157,6 +191,12 @@ internal static class WorkflowDefinitionPrecheck
     /// <summary>
     /// 按模型属性名（序列化成 camelCase，与序列化器同一命名策略）取成员
     /// </summary>
+    /// <param name="owner">成员所在的对象</param>
+    /// <param name="ownerPath">所在对象在定义 JSON 里的路径</param>
+    /// <param name="clrName">模型的属性名</param>
+    /// <param name="value">成员的值</param>
+    /// <param name="path">成员在定义 JSON 里的路径；成员不在场时也给出</param>
+    /// <returns>成员在场为真</returns>
     private static bool Member(JsonElement owner, string ownerPath, string clrName, out JsonElement value, out string path)
     {
         var name = JsonNamingPolicy.CamelCase.ConvertName(clrName);
@@ -167,6 +207,9 @@ internal static class WorkflowDefinitionPrecheck
     /// <summary>
     /// 记一条问题：错误的消息键与参数原样带上，原因文本是错误按进程默认区域渲染的消息
     /// </summary>
+    /// <param name="issues">收集问题的列表</param>
+    /// <param name="path">有问题的位置</param>
+    /// <param name="error">问题的原因</param>
     private static void Add(List<SchemaViolation> issues, string path, Error error)
         => issues.Add(new SchemaViolation(path, error.Message) { MessageKey = error.MessageKey, Arguments = error.Details });
 }

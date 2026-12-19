@@ -45,10 +45,12 @@ public sealed class InMemoryTenantStore : ITenantStore, IHealthContributor
     /// <remarks>
     /// 超出容量抛出 <see cref="FrameworkException"/>
     /// </remarks>
+    /// <param name="options">内存租户存储选项：容量与预先装载的租户</param>
     public InMemoryTenantStore(InMemoryMultiTenancyOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         Capacity = options.MaxTenants;
+        // 逐项核对装载结果，任何一项失败都让创建失败
         foreach (var seeded in Upsert(options.Tenants))
         {
             seeded.ThrowIfFailure();
@@ -115,11 +117,13 @@ public sealed class InMemoryTenantStore : ITenantStore, IHealthContributor
     {
         ArgumentNullException.ThrowIfNull(query);
         var valid = query.Validate(TenantQuery.Revision);
+        // 用到了不认识的条件，或每页条数越界
         if (valid.IsFailure)
         {
             return ValueTask.FromResult(Result.Failure<TenantPage>(valid.Error!));
         }
 
+        // 续页令牌是租户 ID，文法不对就不是本存储给出的
         if (query.ContinuationToken is { } token && !TenantIdentifier.IsValid(token))
         {
             return ValueTask.FromResult(Result.Failure<TenantPage>(Error.Validation(MultiTenancyErrors.QueryInvalid, MultiTenancyMessages.QueryTokenInvalid)));
@@ -131,6 +135,7 @@ public sealed class InMemoryTenantStore : ITenantStore, IHealthContributor
             .OrderBy(static t => t.Id, StringComparer.Ordinal)
             .Take(query.PageSize + 1)
             .ToList();
+        // 取到了多余的那条：去掉它，用本页最后一个 ID 作续页令牌
         var more = items.Count > query.PageSize;
         if (more)
         {
@@ -146,6 +151,8 @@ public sealed class InMemoryTenantStore : ITenantStore, IHealthContributor
     /// <remarks>
     /// 新增超出容量返回 <see cref="MultiTenancyErrors.CapacityExceeded"/>，删除过的 ID 返回 <see cref="MultiTenancyErrors.IdRetired"/>；经 <see cref="ITenantAdministration"/> 调用
     /// </remarks>
+    /// <param name="tenants">要新增或替换的租户</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     internal IReadOnlyList<Result> Upsert(IReadOnlyList<TenantInfo> tenants)
     {
         var results = new Result[tenants.Count];
@@ -183,13 +190,17 @@ public sealed class InMemoryTenantStore : ITenantStore, IHealthContributor
     /// <remarks>
     /// 不存在返回 <see cref="MultiTenancyErrors.NotFound"/>；删除的 ID 留作墓碑。经 <see cref="ITenantAdministration"/> 调用
     /// </remarks>
+    /// <param name="tenantIds">要删除的租户 ID</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     internal IReadOnlyList<Result> Remove(IReadOnlyList<string> tenantIds)
     {
         var results = new Result[tenantIds.Count];
+        // 移出租户与记墓碑在同一把锁内，并发的新增看不到两者都没有的中间状态
         lock (_gate)
         {
             for (var index = 0; index < tenantIds.Count; index++)
             {
+                // 存在才删除，并把 ID 记成墓碑
                 if (_tenants.TryRemove(tenantIds[index], out _))
                 {
                     _retired.Add(tenantIds[index]);
@@ -197,6 +208,7 @@ public sealed class InMemoryTenantStore : ITenantStore, IHealthContributor
                 }
                 else
                 {
+                    // 不存在或同一批里已经删过
                     results[index] = Error.NotFound(MultiTenancyErrors.NotFound, MultiTenancyMessages.TenantNotFound, MessageArguments.Of(("tenantId", tenantIds[index])));
                 }
             }

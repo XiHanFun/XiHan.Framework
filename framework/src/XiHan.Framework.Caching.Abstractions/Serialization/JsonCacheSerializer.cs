@@ -28,6 +28,7 @@ public sealed class JsonCacheSerializer : ICacheSerializer
     /// <remarks>
     /// 没有解析器抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="options">序列化选项，必须带类型解析器</param>
     public JsonCacheSerializer(JsonSerializerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -43,6 +44,7 @@ public sealed class JsonCacheSerializer : ICacheSerializer
     /// <remarks>
     /// 不能用于 Native AOT
     /// </remarks>
+    /// <returns>认识全部类型的序列化器</returns>
     [RequiresUnreferencedCode("Reflection-based serialization requires the members of cached types to be preserved.")]
     [RequiresDynamicCode("Reflection-based serialization may require runtime code generation.")]
     public static JsonCacheSerializer CreateReflectionBased()

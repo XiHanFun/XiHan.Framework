@@ -19,11 +19,17 @@ internal static class RecordQueries
     /// <summary>
     /// 按标识批量查找：去重后每 <see cref="EntityQuery.DefaultMaxTake"/> 个一批，不存在的不在结果里
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="repository">仓储</param>
+    /// <param name="ids">标识，可以有重复</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>找到的行</returns>
     public static async Task<List<TEntity>> FindManyAsync<TEntity>(IRepository<TEntity, string> repository, IEnumerable<string> ids, CancellationToken cancellationToken)
         where TEntity : class, IEntity<string>
     {
         var distinct = ids.Distinct(StringComparer.Ordinal).ToList();
         var found = new List<TEntity>(distinct.Count);
+        // 按一批的上限分段查
         for (var offset = 0; offset < distinct.Count; offset += EntityQuery.DefaultMaxTake)
         {
             var batch = distinct.GetRange(offset, Math.Min(EntityQuery.DefaultMaxTake, distinct.Count - offset));
@@ -36,6 +42,8 @@ internal static class RecordQueries
     /// <summary>
     /// 把标识集合切成每 <see cref="EntityQuery.DefaultMaxTake"/> 个一批，供 <c>IN</c> 条件使用
     /// </summary>
+    /// <param name="ids">标识，可以有重复</param>
+    /// <returns>一批批的标识；没有标识时一批也没有</returns>
     public static IEnumerable<List<string>> Batches(IEnumerable<string> ids)
     {
         var distinct = ids.Distinct(StringComparer.Ordinal).ToList();
@@ -51,14 +59,22 @@ internal static class RecordQueries
     /// <remarks>
     /// 每页 <see cref="EntityQuery.DefaultMaxTake"/> 条，直到不足一页或达到 <paramref name="limit"/>。查询的排序必须是全序，分页才不重不漏
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="repository">仓储</param>
+    /// <param name="query">带过滤与排序的查询，分页由本方法加</param>
+    /// <param name="limit">最多读几条；为 <see langword="null"/> 时读完</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>符合条件的行，次序与查询一致</returns>
     public static async Task<List<TEntity>> ListAllAsync<TEntity>(IRepository<TEntity, string> repository, EntityQuery<TEntity> query, int? limit, CancellationToken cancellationToken)
         where TEntity : class, IEntity<string>
     {
         var rows = new List<TEntity>();
         var skip = 0;
+        // 一页一页往下读
         while (true)
         {
             var take = limit is { } max ? Math.Min(EntityQuery.DefaultMaxTake, max - rows.Count) : EntityQuery.DefaultMaxTake;
+            // 已经读到上限
             if (take <= 0)
             {
                 return rows;
@@ -66,6 +82,7 @@ internal static class RecordQueries
 
             var page = await repository.ListAsync(query.Page(skip, take), cancellationToken).ConfigureAwait(false);
             rows.AddRange(page);
+            // 不足一页：后面没有了
             if (page.Count < take)
             {
                 return rows;
@@ -81,9 +98,16 @@ internal static class RecordQueries
     /// <remarks>
     /// 已有的行整行更新，没有的新增；同一批里同一标识后者覆盖前者。任一项失败即整体失败（由调用方据此回滚）
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="repository">仓储</param>
+    /// <param name="rows">要写入的行</param>
+    /// <param name="copy">把新内容（第一个参数）复制到已取回的行（第二个参数）</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>全部写入为成功，否则为第一个失败</returns>
     public static async ValueTask<Result> UpsertAsync<TEntity>(IRepository<TEntity, string> repository, IReadOnlyList<TEntity> rows, Action<TEntity, TEntity> copy, CancellationToken cancellationToken)
         where TEntity : class, IEntity<string>
     {
+        // 没有要写的
         if (rows.Count == 0)
         {
             return Result.Success();
@@ -96,6 +120,7 @@ internal static class RecordQueries
             latest[row.Id] = row;
         }
 
+        // 先取回已有的行：取到的更新，剩下的新增
         var existing = await FindManyAsync(repository, latest.Keys, cancellationToken).ConfigureAwait(false);
         var updates = new List<TEntity>(existing.Count);
         foreach (var current in existing)
@@ -109,6 +134,7 @@ internal static class RecordQueries
         var additions = latest.Values.ToList();
         var updated = updates.Count == 0 ? [] : await repository.UpdateRangeAsync(updates, cancellationToken).ConfigureAwait(false);
         var added = additions.Count == 0 ? [] : await repository.AddRangeAsync(additions, cancellationToken).ConfigureAwait(false);
+        // 两组结果里有任一项失败就报告第一个
         return FirstFailure(updated) ?? FirstFailure(added) ?? Result.Success();
     }
 
@@ -118,9 +144,15 @@ internal static class RecordQueries
     /// <remarks>
     /// 任一项失败即整体失败（由调用方据此回滚）
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="repository">仓储</param>
+    /// <param name="rows">要更新的行，已取回且改好</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>全部更新为成功，否则为第一个失败</returns>
     public static async ValueTask<Result> UpdateManyAsync<TEntity>(IRepository<TEntity, string> repository, IReadOnlyList<TEntity> rows, CancellationToken cancellationToken)
         where TEntity : class, IEntity<string>
     {
+        // 没有要更新的
         if (rows.Count == 0)
         {
             return Result.Success();
@@ -136,9 +168,15 @@ internal static class RecordQueries
     /// <remarks>
     /// 任一项失败即整体失败
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="repository">仓储</param>
+    /// <param name="rows">要删除的行</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>全部删除为成功，否则为第一个失败</returns>
     public static async ValueTask<Result> RemoveManyAsync<TEntity>(IRepository<TEntity, string> repository, IReadOnlyList<TEntity> rows, CancellationToken cancellationToken)
         where TEntity : class, IEntity<string>
     {
+        // 没有要删的
         if (rows.Count == 0)
         {
             return Result.Success();
@@ -154,10 +192,13 @@ internal static class RecordQueries
     /// <remarks>
     /// 没有为 <see langword="null"/>
     /// </remarks>
+    /// <param name="results">逐项结果</param>
+    /// <returns>第一个失败；全部成功为 <see langword="null"/></returns>
     private static Result? FirstFailure(IReadOnlyList<Result> results)
     {
         foreach (var result in results)
         {
+            // 遇到失败就停，后面的不再看
             if (result.IsFailure)
             {
                 return result;

@@ -22,6 +22,7 @@ internal sealed class ConformanceScripts
     /// <summary>
     /// 登记脚本
     /// </summary>
+    /// <param name="script">要在操作处理器里执行的脚本</param>
     /// <returns>作为请求交给操作的键</returns>
     public string Add(Func<InvocationContext, ValueTask<Result>> script)
     {
@@ -37,10 +38,14 @@ internal sealed class ConformanceScripts
     /// <remarks>
     /// 脚本的结果成为操作的结果：成功时响应带回键，失败时原样返回错误
     /// </remarks>
+    /// <param name="request">操作收到的请求，只带脚本的键</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>带回键的响应；脚本失败时为它返回的错误</returns>
     public async ValueTask<Result<ConformanceScriptResponse>> RunAsync(ConformanceScriptRequest request, InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
+        // 取出即删除，一段脚本只执行一次；键对不上说明用例没有先登记
         if (!_scripts.TryRemove(request.Script, out var script))
         {
             throw new InvalidOperationException($"Conformance script '{request.Script}' is not registered.");

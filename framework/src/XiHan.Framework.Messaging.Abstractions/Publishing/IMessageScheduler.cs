@@ -18,6 +18,10 @@ public interface IMessageScheduler
     /// <summary>
     /// 排期一条消息
     /// </summary>
+    /// <param name="topic">主题，须合主题文法</param>
+    /// <param name="message">要排期的消息：信封与最早投递时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已收下为成功；主题不合法、排期已满等为失败</returns>
     ValueTask<Result> ScheduleAsync(string topic, ScheduledMessage message, CancellationToken cancellationToken);
 
     /// <summary>
@@ -26,5 +30,9 @@ public interface IMessageScheduler
     /// <remarks>
     /// 主题不合法时每一项都是 <see cref="MessagingErrors.InvalidTopic"/>；排期已满时整批每一项都是 <see cref="MessagingErrors.ScheduleFull"/>，不写入半批；重复的 <see cref="Envelopes.MessageEnvelope.Id"/> 照排
     /// </remarks>
+    /// <param name="topic">主题，须合主题文法</param>
+    /// <param name="messages">要排期的消息，每条各带最早投递时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与 <paramref name="messages"/> 同序、等长的逐项结果</returns>
     ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken);
 }

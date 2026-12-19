@@ -53,6 +53,8 @@ public static class FrameworkDiagnostics
     /// <remarks>
     /// 经具名 ActivitySource 创建（监听器做过采样）或有父级（标志随父级）时是；不经 ActivitySource 直接构造的根 Activity（如没有监听器时 ASP.NET Core 为日志创建的请求 Activity）的标志只是缺省值，不代表「不采样」
     /// </remarks>
+    /// <param name="activity">当前的 Activity</param>
+    /// <returns>采样标志可信、可以沿用为真</returns>
     internal static bool HasSamplingDecision(Activity activity)
         => activity.Source.Name.Length > 0 || activity.ParentSpanId != default;
 
@@ -68,9 +70,11 @@ public static class FrameworkDiagnostics
     /// <param name="name">Span 名</param>
     /// <param name="kind">Span 的种类</param>
     /// <param name="tags">创建时就带上的标签，采样器看得到；调用方先查 <see cref="ActivitySource.HasListeners"/>，有监听器才建这个数组</param>
+    /// <returns>已开始的 Activity，由调用方释放；没有监听器或不采样时为 <see langword="null"/></returns>
     internal static Activity? StartActivity(InvocationContext context, string name, ActivityKind kind, KeyValuePair<string, object?>[]? tags)
     {
         var source = ActivitySource;
+        // 没有人监听：不创建任何对象，直接返回
         if (!source.HasListeners())
         {
             return null;

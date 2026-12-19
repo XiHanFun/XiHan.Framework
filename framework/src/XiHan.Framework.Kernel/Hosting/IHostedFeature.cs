@@ -20,6 +20,8 @@ public interface IHostedFeature : IFeature
     /// <remarks>
     /// 返回后特性进入 <see cref="LifecycleState.Ready"/>（或因可选依赖缺失进入 <see cref="LifecycleState.Degraded"/>）
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="cancellationToken">取消令牌</param>
     Task StartAsync(IServiceProvider services, CancellationToken cancellationToken);
 
     /// <summary>
@@ -28,5 +30,6 @@ public interface IHostedFeature : IFeature
     /// <remarks>
     /// 调用前特性已进入 <see cref="LifecycleState.Draining"/>
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     Task StopAsync(CancellationToken cancellationToken);
 }

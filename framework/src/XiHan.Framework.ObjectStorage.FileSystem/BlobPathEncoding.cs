@@ -31,27 +31,35 @@ internal static class BlobPathEncoding
     /// <summary>
     /// 键 → 相对路径（各段编码后以目录分隔符连接）
     /// </summary>
+    /// <param name="key">对象键</param>
+    /// <returns>相对路径，不以分隔符开头</returns>
     public static string ToRelativePath(BlobKey key) => string.Join(Path.DirectorySeparatorChar, key.Value.Split(BlobKey.Separator).Select(EncodeSegment));
 
     /// <summary>
     /// 相对路径 → 键文本（各段解码后以 <c>/</c> 连接）
     /// </summary>
+    /// <param name="relativePath">相对容器目录的路径</param>
+    /// <returns>键文本；不保证合乎键文法，由调用方校验</returns>
     public static string ToKey(string relativePath) => string.Join(BlobKey.Separator, relativePath.Split(Path.DirectorySeparatorChar).Select(DecodeSegment));
 
     /// <summary>
     /// 编码一段
     /// </summary>
+    /// <param name="segment">键的一段，不含分隔符</param>
+    /// <returns>可以直接当文件名或目录名的文本</returns>
     public static string EncodeSegment(string segment)
     {
         // Windows 只看首个点之前：NUL.tar.gz 与 NUL 等价，不能只去掉最后一个扩展名再比。编码首字符即可打破匹配；结尾的点在 Windows 上会被去掉，也要编码
         var dot = segment.IndexOf('.', StringComparison.Ordinal);
         var escapeFirst = _reservedNames.Contains(dot < 0 ? segment : segment[..dot]);
         var builder = new StringBuilder(segment.Length + 8);
+        // 一个 Rune 的 UTF-8 最多 4 个字节
         Span<byte> utf8 = stackalloc byte[4];
         for (var index = 0; index < segment.Length; index++)
         {
             var character = segment[index];
             var last = index == segment.Length - 1;
+            // 安全字符原样保留；例外是设备名的首字符与结尾的点，它们也要编码
             if (IsSafe(character) && !(escapeFirst && index == 0) && !(last && character == '.'))
             {
                 builder.Append(character);
@@ -63,6 +71,7 @@ internal static class BlobPathEncoding
                 ? new Rune(character, segment[++index])
                 : new Rune(character);
             var length = rune.EncodeToUtf8(utf8);
+            // 每个字节写成 %XX，十六进制用大写，同一个键只有一种编码结果
             for (var offset = 0; offset < length; offset++)
             {
                 builder.Append('%').Append(utf8[offset].ToString("X2", CultureInfo.InvariantCulture));
@@ -78,16 +87,21 @@ internal static class BlobPathEncoding
     /// <remarks>
     /// <c>%XX</c> 序列还原为 UTF-8 字节；不是本编码产生的名字（外部放入的文件）原样返回
     /// </remarks>
+    /// <param name="name">文件名或目录名</param>
+    /// <returns>解码后的键段</returns>
     public static string DecodeSegment(string name)
     {
+        // 没有百分号：不含编码过的字符，名字就是键段本身
         if (!name.Contains('%', StringComparison.Ordinal))
         {
             return name;
         }
 
+        // 先还原成字节再整体按 UTF-8 解码：一个字符可能由连续几个 %XX 组成
         var bytes = new List<byte>(name.Length);
         for (var index = 0; index < name.Length; index++)
         {
+            // 百分号后面跟着两位十六进制才是编码；不完整或不是十六进制的按普通字符处理
             if (name[index] == '%' && index + 2 < name.Length + 0 && index + 2 <= name.Length - 1 && byte.TryParse(name.AsSpan(index + 1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
             {
                 bytes.Add(value);
@@ -104,5 +118,7 @@ internal static class BlobPathEncoding
     /// <summary>
     /// 原样保留的字符：小写字母、数字、<c>.</c>、<c>_</c>、<c>-</c>
     /// </summary>
+    /// <param name="character">要判定的字符</param>
+    /// <returns>可以原样写进文件名为真；大写字母为假，避免不区分大小写的文件系统把两个键并成一个</returns>
     private static bool IsSafe(char character) => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character) || character is '.' or '_' or '-';
 }

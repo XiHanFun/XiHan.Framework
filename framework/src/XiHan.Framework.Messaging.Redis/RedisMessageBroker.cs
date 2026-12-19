@@ -139,6 +139,12 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 连接在 <see cref="ConnectAsync"/> 时建立
     /// </remarks>
+    /// <param name="options">Redis 选项：连接、键前缀、消费组、批量与回收阈值</param>
+    /// <param name="messaging">消息选项：最多投递次数与死信后缀</param>
+    /// <param name="instance">本实例的标识，用作消费者名，也用在广播订阅的消费组名里</param>
+    /// <param name="app">应用，进入服务状态之前不派发</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public RedisMessageBroker(RedisMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory)
         : this(options, messaging, instance, app, timeProvider, loggerFactory, null)
     {
@@ -150,6 +156,13 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 委托为 <see langword="null"/> 时按选项连接
     /// </remarks>
+    /// <param name="options">Redis 选项：连接、键前缀、消费组、批量与回收阈值</param>
+    /// <param name="messaging">消息选项：最多投递次数与死信后缀</param>
+    /// <param name="instance">本实例的标识，用作消费者名，也用在广播订阅的消费组名里</param>
+    /// <param name="app">应用，进入服务状态之前不派发</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="connect">建立连接的委托；为 <see langword="null"/> 时按选项连接</param>
     internal RedisMessageBroker(RedisMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory, Func<CancellationToken, Task<IConnectionMultiplexer>>? connect)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -170,6 +183,9 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <summary>
     /// 主题对应的流键
     /// </summary>
+    /// <param name="options">Redis 选项，取键前缀</param>
+    /// <param name="topic">主题（不带前缀）</param>
+    /// <returns>带前缀的流键</returns>
     internal static RedisKey KeyOf(RedisMessagingOptions options, string topic) => options.KeyPrefix + topic;
 
     /// <summary>
@@ -178,6 +194,9 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 与流落在同一个集群槽，搬运的脚本才能同时操作两个键：流键不带花括号时整个流键写成延迟集合键的哈希标签；带花括号时由前缀的哈希标签决定槽，延迟集合键是流键加后缀（前缀要自带合法的哈希标签）。<c>:</c> 不在主题文法里，不会与别的主题的流重名
     /// </remarks>
+    /// <param name="options">Redis 选项，取键前缀</param>
+    /// <param name="topic">主题（不带前缀）</param>
+    /// <returns>与流键落在同一个槽的延迟集合键</returns>
     internal static RedisKey DelayedKeyOf(RedisMessagingOptions options, string topic)
     {
         var stream = options.KeyPrefix + topic;
@@ -190,6 +209,8 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 连接字符串给出地址与缺省凭据；选项里的用户名与密码（来自绑定的属性，RFC-0016）以属性设置覆盖，不改写字符串
     /// </remarks>
+    /// <param name="options">Redis 选项，取连接字符串与凭据</param>
+    /// <returns>解析好的连接选项，绑定给出的凭据已经覆盖上去</returns>
     internal static ConfigurationOptions ConnectionOptions(RedisMessagingOptions options)
     {
         // 直接往字符串里拼 password= 遇到含逗号的密码会把字符串拆错，所以解析后按属性覆盖
@@ -199,6 +220,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
             parsed.User = user;
         }
 
+        // 绑定单独给了口令才覆盖；没给时用连接字符串里的
         if (options.Password is { } password)
         {
             parsed.Password = password;
@@ -213,8 +235,11 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 对连接发一次 <c>PING</c>。还没建立连接时返回 <see cref="MessagingErrors.BrokerUnavailable"/>；连接断开时 <c>PING</c> 抛出连接或超时异常，由探针宿主记成 Degraded
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>应答了为成功；还没有建立连接时为不可用错误</returns>
     internal async ValueTask<Result> ProbeAsync(CancellationToken cancellationToken)
     {
+        // 还没有建立连接：没有可探的，直接报不可用
         if (_connection is not { } connection)
         {
             return Error.Unavailable(MessagingErrors.BrokerUnavailable, MessagingMessages.BrokerUnavailable, MessageArguments.Of(("reason", "The connection has not been established.")));
@@ -230,8 +255,10 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 连不上视为失败，不降级运行；连接字符串里写了 <c>abortConnect=false</c> 也一样，连接没有建立就抛出。可重复调用。连上后读一次 <c>INFO memory</c>，<c>maxmemory-policy</c> 会淘汰流的键（<c>allkeys-*</c>）时记 Warning
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     internal async Task ConnectAsync(CancellationToken cancellationToken)
     {
+        // 已经连上：不必排队，直接返回
         if (_connection is not null)
         {
             return;
@@ -240,6 +267,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         await _connectGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 排队期间别的调用方已经连上
             if (_connection is not null)
             {
                 return;
@@ -252,9 +280,11 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
             }
             catch (Exception exception) when (exception is RedisException or TimeoutException)
             {
+                // 连不上：转成代理不可用的框架异常抛出
                 throw Unavailable("Failed to connect to Redis", exception);
             }
 
+            // 连接字符串写了 abortConnect=false 时，连不上也会拿到一个没有连通的连接：同样算失败，先释放它
             if (!connection.IsConnected)
             {
                 await connection.CloseAsync().ConfigureAwait(false);
@@ -267,6 +297,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         }
         finally
         {
+            // 不论成败都放行排队的调用方，失败后可以再试
             _connectGate.Release();
         }
     }
@@ -290,6 +321,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     {
         ArgumentNullException.ThrowIfNull(envelopes);
         TopicName.Validate(topic);
+        // 空集合：不触 Redis
         if (envelopes.Count == 0)
         {
             return [];
@@ -311,6 +343,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         RedisValue[] ids;
         try
         {
+            // 只有一条：直接写入，不必为它开事务
             if (entries.Length == 1)
             {
                 ids = [await database.StreamAddAsync(key, entries[0], add).WaitAsync(cancellationToken).ConfigureAwait(false)];
@@ -326,9 +359,11 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连接断开或超时：说不清写没写进去，整批抛出由调用方重发
             throw Unavailable($"Failed to publish to stream '{key}'", exception);
         }
 
+        // ID 为空的没有写入：流不存在，即没有订阅者
         var dropped = ids.Count(static id => id.IsNull);
         if (dropped > 0)
         {
@@ -355,6 +390,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     {
         ArgumentNullException.ThrowIfNull(messages);
         TopicName.Validate(topic);
+        // 空集合：不触 Redis
         if (messages.Count == 0)
         {
             return [];
@@ -367,6 +403,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         {
             ArgumentNullException.ThrowIfNull(messages[index]);
             var body = CloudEventsFormat.Encode(messages[index].Envelope);
+            // 信封前面接一段随机前缀：有序集合的成员不能重复，同一个信封排两次也要各算一条
             var member = new byte[MemberPrefixLength + body.Length];
             System.Text.Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N"), member);
             body.CopyTo(member, MemberPrefixLength);
@@ -382,16 +419,19 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连接断开或超时：整批抛出，由调用方重试
             throw Unavailable($"Failed to schedule messages for topic '{topic}'", exception);
         }
 
         var results = new Result[messages.Count];
+        // -2：装不下，脚本一条都没有放，整批返回排期已满
         if (scheduled == -2)
         {
             Array.Fill(results, Error.Unavailable(MessagingErrors.ScheduleFull, MessagingMessages.ScheduleFull, MessageArguments.Of(("topic", topic), ("capacity", _options.MaxScheduledMessages))));
             return results;
         }
 
+        // -1：流不存在即没有订阅者，与发布一样丢弃并算成功
         if (scheduled == -1)
         {
             LogDropped(_logger, messages.Count, topic);
@@ -407,6 +447,8 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 不足一毫秒的部分向上取整：服务端按毫秒判定到期，取整之后只会晚到、不会早到
     /// </remarks>
+    /// <param name="notBefore">最早投递时刻</param>
+    /// <returns>从 Unix 纪元起的毫秒数</returns>
     internal static long DueMilliseconds(DateTimeOffset notBefore)
     {
         var ticks = notBefore.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
@@ -432,6 +474,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 有一个组建不成即启动失败，不带着缺失的订阅运行
             throw Unavailable("Failed to create the consumer groups for the subscriptions", exception);
         }
 
@@ -447,11 +490,13 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 先发停止信号：各循环不再读取与认领，被打断的投递退回尝试次数
         if (_stopping is not null)
         {
             await _stopping.CancelAsync().ConfigureAwait(false);
         }
 
+        // 等全部循环退出之后，再清理本实例的组与消费者
         if (_consumers.Count > 0)
         {
             await Task.WhenAll(_consumers.Select(static c => c.Loop)).WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -461,6 +506,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
             }
             catch (Exception exception) when (exception is RedisException or TimeoutException)
             {
+                // 清理失败只记日志：遗留的由别的实例维护时删除
                 LogReleaseFailed(_logger, exception);
             }
         }
@@ -474,6 +520,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     public async ValueTask DisposeAsync()
     {
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
+        // 消费停完才关闭连接
         if (_connection is not null)
         {
             await _connection.CloseAsync().ConfigureAwait(false);
@@ -490,6 +537,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 读 <c>INFO memory</c> 的 <c>maxmemory_policy</c>。<c>allkeys-*</c> 在内存满时可以淘汰任何键，流连同未投递的消息一起消失；<c>noeviction</c> 与 <c>volatile-*</c> 不会（流的键没有过期时间）。StackExchange.Redis 只在管理模式下放行 <c>INFO</c> 命令，所以经脚本读；集群里只读到脚本落到的那个节点。读不到时只记 Debug
     /// </remarks>
+    /// <param name="connection">刚建立的连接</param>
     private async Task WarnIfEvictingAsync(IConnectionMultiplexer connection)
     {
         string? info;
@@ -499,12 +547,15 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 读不到淘汰策略不影响使用：只记 Debug
             LogPolicyUnknown(_logger, exception);
             return;
         }
 
+        // 从 INFO 的文本里取出淘汰策略那一行的值
         const string Field = "maxmemory_policy:";
         var policy = info?.Split('\n').Select(static line => line.Trim()).FirstOrDefault(static line => line.StartsWith(Field, StringComparison.Ordinal))?[Field.Length..];
+        // allkeys-* 会淘汰没有过期时间的键：流可能连同未投递的消息一起消失，提醒换策略
         if (policy is not null && policy.StartsWith("allkeys-", StringComparison.Ordinal))
         {
             LogEvictingPolicy(_logger, policy);
@@ -517,6 +568,9 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 框架异常的消息会进发件箱行与错误（ADR-0108、ADR-0115）：只写框架自己的文字，客户端的异常（可能带主机与端口）放在 <see cref="Exception.InnerException"/>
     /// </remarks>
+    /// <param name="what">英文说明：什么操作失败，不带句号</param>
+    /// <param name="exception">异常</param>
+    /// <returns>携带代理不可用错误码的框架异常</returns>
     private static FrameworkException Unavailable(string what, Exception exception)
         => new(MessagingErrors.BrokerUnavailable, $"{what}.", exception);
 
@@ -526,18 +580,25 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// Debug 级别：调度、工作流等框架事件照常发布到应用不一定订阅的主题，这是常态；主题名写错或订阅方还没启动过时打开本类别的 Debug 日志排查
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="count">丢弃的条数</param>
+    /// <param name="topic">主题</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Dropped {Count} message(s) published to topic '{Topic}' because its stream does not exist (nothing subscribes to it).")]
     private static partial void LogDropped(ILogger logger, int count, string topic);
 
     /// <summary>
     /// 记录淘汰策略会删掉流的键
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="policy">读到的淘汰策略</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Redis uses maxmemory-policy '{Policy}', which can evict message streams together with undelivered messages; use 'noeviction' or a 'volatile-*' policy for messaging.")]
     private static partial void LogEvictingPolicy(ILogger logger, string policy);
 
     /// <summary>
     /// 记录读不到淘汰策略
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Could not read the maxmemory-policy of Redis.")]
     private static partial void LogPolicyUnknown(ILogger logger, Exception exception);
 
@@ -547,6 +608,8 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
     /// <remarks>
     /// 停止流程继续，遗留的组与消费者由别的实例维护时删除
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Removing this instance's consumers or broadcast groups from Redis failed while stopping; other instances remove them during maintenance.")]
     private static partial void LogReleaseFailed(ILogger logger, Exception exception);
 }

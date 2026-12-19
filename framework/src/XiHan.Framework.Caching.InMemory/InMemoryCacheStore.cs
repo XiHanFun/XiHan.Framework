@@ -24,6 +24,8 @@ public sealed class InMemoryCacheStore : ICacheStore, ICacheStoreInspector
     /// <summary>
     /// 创建存储
     /// </summary>
+    /// <param name="options">内存缓存选项，从中取条目上限与默认存活时间</param>
+    /// <param name="timeProvider">时间源</param>
     public InMemoryCacheStore(InMemoryCachingOptions options, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -142,6 +144,8 @@ public sealed class InMemoryCacheStore : ICacheStore, ICacheStoreInspector
     /// <summary>
     /// 取键的字符串形式
     /// </summary>
+    /// <param name="keys">缓存键</param>
+    /// <returns>与 <paramref name="keys"/> 一一对应的文本</returns>
     private static string[] Names(IReadOnlyList<CacheKey> keys)
     {
         var names = new string[keys.Count];

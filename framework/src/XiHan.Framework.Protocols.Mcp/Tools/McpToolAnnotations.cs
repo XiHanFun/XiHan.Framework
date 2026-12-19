@@ -36,9 +36,12 @@ public sealed record McpToolAnnotations
     /// <remarks>
     /// 只读契约（<see cref="OperationContract.IsReadOnly"/>：<c>get</c> / <c>list</c>，或声明了只读的非标准动词如 <c>tree</c>）只读且幂等；<c>update</c> 幂等；<c>delete</c> 破坏性且幂等；<c>create</c> 既不破坏也不幂等；其他动词按 MCP 默认值（可能破坏、不幂等）
     /// </remarks>
+    /// <param name="contract">操作契约</param>
+    /// <returns>行为提示</returns>
     public static McpToolAnnotations For(OperationContract contract)
     {
         ArgumentNullException.ThrowIfNull(contract);
+        // 先看标准动词，再看契约是否声明只读，剩下的按最坏情况提示
         return contract.Verb switch
         {
             "update" => new McpToolAnnotations { Idempotent = true },

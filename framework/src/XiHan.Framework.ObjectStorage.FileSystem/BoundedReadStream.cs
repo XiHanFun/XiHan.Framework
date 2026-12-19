@@ -9,6 +9,8 @@ namespace XiHan.Framework.ObjectStorage.FileSystem;
 /// <remarks>
 /// 从内层流的当前位置起最多读 <c>length</c> 个字节，释放时一并释放内层流。范围读取用它截出对象的一段
 /// </remarks>
+/// <param name="inner">内层流，位置已在要读的起点；归本对象所有，随之释放</param>
+/// <param name="length">最多读出的字节数</param>
 internal sealed class BoundedReadStream(Stream inner, long length) : Stream
 {
     /// <summary>
@@ -46,11 +48,13 @@ internal sealed class BoundedReadStream(Stream inner, long length) : Stream
     /// <inheritdoc />
     public override int Read(Span<byte> buffer)
     {
+        // 这一段已经读完：对读取方来说就是流的末尾，哪怕内层流还有内容
         if (_remaining <= 0)
         {
             return 0;
         }
 
+        // 一次最多要剩余的字节数，不会读过界；内层流可能少给，按实际读到的扣减
         var read = inner.Read(buffer[..(int)Math.Min(buffer.Length, _remaining)]);
         _remaining -= read;
         return read;
@@ -63,11 +67,13 @@ internal sealed class BoundedReadStream(Stream inner, long length) : Stream
     /// <inheritdoc />
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        // 这一段已经读完：对读取方来说就是流的末尾，哪怕内层流还有内容
         if (_remaining <= 0)
         {
             return 0;
         }
 
+        // 一次最多要剩余的字节数，不会读过界；内层流可能少给，按实际读到的扣减
         var read = await inner.ReadAsync(buffer[..(int)Math.Min(buffer.Length, _remaining)], cancellationToken).ConfigureAwait(false);
         _remaining -= read;
         return read;
@@ -90,6 +96,7 @@ internal sealed class BoundedReadStream(Stream inner, long length) : Stream
     /// <inheritdoc />
     protected override void Dispose(bool disposing)
     {
+        // 显式释放时把内层流一起关掉；由终结器触发时不碰别的托管对象
         if (disposing)
         {
             inner.Dispose();

@@ -56,6 +56,7 @@ public sealed partial record OpenApiGroup
     /// <summary>
     /// 组名的匹配
     /// </summary>
+    /// <returns>匹配组名的正则：小写字母开头，其后为小写字母、数字与连字符</returns>
     [GeneratedRegex("^[a-z][a-z0-9-]*\\z")]
     private static partial Regex NamePattern();
 }

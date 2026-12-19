@@ -19,6 +19,7 @@ internal static class Base64UrlText
     public static bool TryDecode(string? value, out byte[] bytes)
     {
         bytes = [];
+        // 字段没给
         if (string.IsNullOrEmpty(value))
         {
             return false;
@@ -27,10 +28,12 @@ internal static class Base64UrlText
         try
         {
             bytes = Base64Url.DecodeFromChars(value.TrimEnd('='));
+            // 解出零字节也算失败：这些字段都不允许为空
             return bytes.Length > 0;
         }
         catch (FormatException)
         {
+            // 有 base64url 之外的字符，或长度不对
             return false;
         }
     }

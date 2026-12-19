@@ -75,10 +75,12 @@ public sealed record OpenApiOptions
     /// </remarks>
     /// <param name="groups">分组</param>
     /// <param name="paramName">报错时的参数名</param>
+    /// <returns>核对过的副本，次序不变</returns>
     /// <exception cref="ArgumentException">分组里有 <see langword="null"/>、组名重复或保留、一个特性属于多个组</exception>
     internal static IReadOnlyList<OpenApiGroup> Validated(IEnumerable<OpenApiGroup> groups, string paramName)
     {
         var copied = groups.ToList();
+        // 先占上全量文档的名字：重名与用了保留名一起查出来
         var names = new HashSet<string>(StringComparer.Ordinal) { OpenApiEndpointRouteBuilderExtensions.FullDocumentName };
         var owners = new HashSet<string>(StringComparer.Ordinal);
         foreach (var group in copied)
@@ -89,6 +91,7 @@ public sealed record OpenApiOptions
                 throw new ArgumentException($"The OpenAPI group name '{group.Name}' is reserved or used twice.", paramName);
             }
 
+            // 同一个特性出现在两个组里，它的操作就不知道归哪份文档
             foreach (var owner in group.Owners)
             {
                 if (!owners.Add(owner))

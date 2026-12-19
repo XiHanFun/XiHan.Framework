@@ -32,6 +32,9 @@ public sealed class InMemoryObjectCache : ISharedCache, ICacheInspector
     /// <summary>
     /// 创建缓存
     /// </summary>
+    /// <param name="store">同一进程的字节存储，作为共享缓存时交给需要原子操作的组件</param>
+    /// <param name="options">内存缓存选项，从中取条目上限与默认存活时间</param>
+    /// <param name="timeProvider">时间源</param>
     public InMemoryObjectCache(InMemoryCacheStore store, InMemoryCachingOptions options, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -97,6 +100,7 @@ public sealed class InMemoryObjectCache : ISharedCache, ICacheInspector
         var validated = options.Validated();
         var items = new (string Key, object Value, CacheEntryOptions Options)[entries.Count];
         var keys = new CacheKey[entries.Count];
+        // 先核对整批并换成表的写法：有一个空值就整批不写
         for (var index = 0; index < entries.Count; index++)
         {
             ArgumentNullException.ThrowIfNull(entries[index].Value);
@@ -104,6 +108,7 @@ public sealed class InMemoryObjectCache : ISharedCache, ICacheInspector
             keys[index] = entries[index].Key;
         }
 
+        // 先让在途的回源脱钩，它们的旧值不会在写入之后又被写回
         _loads.Supersede(keys);
         _table.SetMany(items);
         return ValueTask.CompletedTask;
@@ -131,11 +136,13 @@ public sealed class InMemoryObjectCache : ISharedCache, ICacheInspector
     public ValueTask<Result<long>> RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken)
     {
         var valid = CacheKeyQuery.ValidateRemovalPrefix(prefix);
+        // 前缀为空（等于删除全部）或不合法：不删
         if (valid.IsFailure)
         {
             return ValueTask.FromResult(Result.Failure<long>(valid.Error!));
         }
 
+        // 先让前缀下在途的回源脱钩，它们的值不会在删除之后又被写回
         _loads.SupersedePrefix(prefix);
         return ValueTask.FromResult(Result.Success(_table.RemoveByPrefix(prefix)));
     }
@@ -194,6 +201,8 @@ public sealed class InMemoryObjectCache : ISharedCache, ICacheInspector
     /// <summary>
     /// 取键的字符串形式
     /// </summary>
+    /// <param name="keys">缓存键</param>
+    /// <returns>与 <paramref name="keys"/> 一一对应的文本</returns>
     private static string[] Names(IReadOnlyList<CacheKey> keys)
     {
         var names = new string[keys.Count];

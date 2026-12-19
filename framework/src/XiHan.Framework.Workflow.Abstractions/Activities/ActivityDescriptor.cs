@@ -17,6 +17,11 @@ public sealed record ActivityDescriptor
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="type">活动类型名，不能为空白</param>
+    /// <param name="displayName">显示名；为 <see langword="null"/> 时用活动类型名</param>
+    /// <param name="category">分类；为 <see langword="null"/> 时不分类</param>
+    /// <param name="description">说明；为 <see langword="null"/> 时没有说明</param>
+    /// <param name="inputs">输入属性的描述；为 <see langword="null"/> 时为空列表</param>
     public ActivityDescriptor(string type, string? displayName = null, string? category = null, string? description = null, IReadOnlyList<ActivityInputDescriptor>? inputs = null)
     {
         Type = !string.IsNullOrWhiteSpace(type) ? type : throw new ArgumentException("The activity type must not be empty.", nameof(type));
@@ -84,6 +89,7 @@ public sealed record ActivityDescriptor
     /// <remarks>
     /// 调用链里是调用方的区域；有消息键且目录里有这个区域的文案时替换显示名、分类显示名、说明与各输入的说明，否则保留原值
     /// </remarks>
+    /// <returns>渲染过的副本，原描述不变</returns>
     public ActivityDescriptor Localize() => this with
     {
         DisplayName = Resolve(DisplayNameKey) ?? DisplayName,
@@ -98,6 +104,8 @@ public sealed record ActivityDescriptor
     /// <remarks>
     /// 没有键、没有解析器或目录里没有文案时为 <see langword="null"/>（调用方保留原值，不显示键本身）
     /// </remarks>
+    /// <param name="key">消息键；为 <see langword="null"/> 时不解析</param>
+    /// <returns>当前区域的文案；解析不到时为 <see langword="null"/></returns>
     internal static string? Resolve(string? key)
         => key is not null && MessageScope.Current is { Resolver: { } resolver } scope && resolver.TryResolve(key, scope.Locale, null, out var text) ? text : null;
 }

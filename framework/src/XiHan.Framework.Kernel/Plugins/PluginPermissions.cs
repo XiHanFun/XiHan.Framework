@@ -23,6 +23,7 @@ public sealed class PluginPermissions
     /// <summary>
     /// 创建授权集合
     /// </summary>
+    /// <param name="granted">宿主授予的权限，重复的只算一次</param>
     public PluginPermissions(IEnumerable<string> granted)
     {
         ArgumentNullException.ThrowIfNull(granted);
@@ -58,6 +59,8 @@ public sealed class PluginPermissions
     /// <summary>
     /// 是否已授予指定权限
     /// </summary>
+    /// <param name="permission">权限，按全文比较，不支持通配</param>
+    /// <returns>已授予为真</returns>
     public bool IsGranted(string permission)
     {
         ArgumentNullException.ThrowIfNull(permission);
@@ -67,6 +70,8 @@ public sealed class PluginPermissions
     /// <summary>
     /// 清单声明但未授予的权限
     /// </summary>
+    /// <param name="manifest">插件的清单</param>
+    /// <returns>声明了但没有授予的权限，按声明顺序；都已授予时为空</returns>
     public IReadOnlyList<string> Missing(Manifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -79,10 +84,13 @@ public sealed class PluginPermissions
     /// <remarks>
     /// 隔离运行的插件（进程外、Wasm）只拿得到运营方授予了的配置节与绑定：清单的 <c>contributes.config.section</c> 要求授予 <see cref="ConfigurationPrefix"/> 加配置节，<c>bindings</c> 的每一项要求授予 <see cref="BindingPrefix"/> 加绑定名。配置节里常有密钥、连接串与签名密钥，不能由插件自己点名（ADR-0177）。进程内插件是受信代码，本来就能读整个配置，不受此限
     /// </remarks>
+    /// <param name="manifest">插件的清单</param>
+    /// <returns>缺少的授予（带前缀的完整写法）；都已授予时为空</returns>
     public IReadOnlyList<string> MissingConfigurationGrants(Manifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         var required = new List<string>();
+        // 清单要读宿主的配置节：需要对应的授予
         if (manifest.Contributes.Config is { } config)
         {
             required.Add(ConfigurationPrefix + config.Section);

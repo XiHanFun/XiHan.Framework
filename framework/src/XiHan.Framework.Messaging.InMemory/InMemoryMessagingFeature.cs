@@ -83,6 +83,7 @@ public sealed class InMemoryMessagingFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 没有启动过就没有运行时，不用停
         if (_runtime is not null)
         {
             await _runtime.StopAsync(cancellationToken).ConfigureAwait(false);

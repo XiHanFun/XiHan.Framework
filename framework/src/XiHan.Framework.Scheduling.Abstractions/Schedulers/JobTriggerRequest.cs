@@ -41,10 +41,14 @@ public sealed record JobTriggerRequest
     /// <summary>
     /// 从作业名隐式转换
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <returns>不带数据的触发请求</returns>
     public static implicit operator JobTriggerRequest(JobName name) => new(name);
 
     /// <summary>
     /// 从作业名创建
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <returns>不带数据的触发请求</returns>
     public static JobTriggerRequest FromName(JobName name) => new(name);
 }

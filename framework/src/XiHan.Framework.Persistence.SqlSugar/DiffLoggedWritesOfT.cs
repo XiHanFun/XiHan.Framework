@@ -33,6 +33,7 @@ internal sealed class DiffLoggedWrites<T> : IDiffLoggedWrites
     public async Task<int> DeleteAsync(ISqlSugarClient client, object entityOrList, bool split, SqlSugarDiffLogData data)
     {
         var rows = entityOrList as List<T> ?? [(T)entityOrList];
+        // 不分表：一条删除语句即可
         if (!split)
         {
             return await client.Deleteable(rows).EnableDiffLogEvent(data).ExecuteCommandAsync().ConfigureAwait(false);

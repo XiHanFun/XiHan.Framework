@@ -83,13 +83,17 @@ public sealed class EntityMapping
     /// <summary>
     /// 实体类型名与表名
     /// </summary>
+    /// <returns>实体类型名与表名的文本</returns>
     public override string ToString() => $"EntityMapping {{ EntityType = {EntityType.Name}, Table = {Table} }}";
 
     /// <summary>
     /// 按实现的领域接口推出协议
     /// </summary>
+    /// <param name="type">实体类型</param>
+    /// <returns>按位组合的协议；一个接口都没实现时为 <c>None</c></returns>
     private static EntityProtocols ProtocolsOf(Type type)
     {
+        // 逐个接口判断，实现了就并上对应的标志位
         var protocols = EntityProtocols.None;
         protocols |= typeof(IHasDomainEvents).IsAssignableFrom(type) ? EntityProtocols.AggregateRoot : EntityProtocols.None;
         protocols |= typeof(IHasCreationTime).IsAssignableFrom(type) ? EntityProtocols.CreationTime : EntityProtocols.None;

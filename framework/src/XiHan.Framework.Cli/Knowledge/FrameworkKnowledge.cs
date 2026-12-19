@@ -43,6 +43,9 @@ internal sealed class FrameworkKnowledge
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="catalog">包与特性的索引</param>
+    /// <param name="configuration">配置节的索引</param>
+    /// <param name="pages">文档页</param>
     public FrameworkKnowledge(CatalogDocument catalog, ConfigurationDocument configuration, IReadOnlyList<DocPage> pages)
     {
         ArgumentNullException.ThrowIfNull(catalog);
@@ -82,6 +85,7 @@ internal sealed class FrameworkKnowledge
     /// <summary>
     /// 从本程序集的嵌入资源读出
     /// </summary>
+    /// <returns>知识库</returns>
     public static FrameworkKnowledge Load() => Load(typeof(FrameworkKnowledge).Assembly);
 
     /// <summary>
@@ -90,6 +94,8 @@ internal sealed class FrameworkKnowledge
     /// <remarks>
     /// 缺少索引资源是构建缺陷，抛 <see cref="InvalidOperationException"/>
     /// </remarks>
+    /// <param name="assembly">带有索引与文档嵌入资源的程序集</param>
+    /// <returns>知识库</returns>
     public static FrameworkKnowledge Load(Assembly assembly)
     {
         ArgumentNullException.ThrowIfNull(assembly);
@@ -101,12 +107,14 @@ internal sealed class FrameworkKnowledge
         // 资源名里的目录分隔符在 Windows 上构建时是反斜杠，统一成正斜杠再当路径用
         foreach (var name in assembly.GetManifestResourceNames().Select(static n => (Raw: n, Normalized: n.Replace('\\', '/'))).OrderBy(static n => n.Normalized, StringComparer.Ordinal))
         {
+            // 只收文档目录下的 Markdown，其余嵌入资源（索引、文案、技能）跳过
             if (!name.Normalized.StartsWith(DocsPrefix, StringComparison.Ordinal) || !name.Normalized.EndsWith(".md", StringComparison.Ordinal))
             {
                 continue;
             }
 
             var page = ParsePage(name.Normalized[DocsPrefix.Length..], ReadResource(assembly, name.Raw));
+            // 只有 frontmatter 的页没有正文，不收
             if (page.Markdown.Length > 0)
             {
                 pages.Add(page);
@@ -122,6 +130,7 @@ internal sealed class FrameworkKnowledge
     /// <remarks>
     /// <c>setup</c> 把它写进项目，供编码助手按任务加载
     /// </remarks>
+    /// <returns>使用技能的 Markdown 原文</returns>
     public static string ReadSkill() => ReadResource(typeof(FrameworkKnowledge).Assembly, SkillResource);
 
     /// <summary>
@@ -130,6 +139,9 @@ internal sealed class FrameworkKnowledge
     /// <remarks>
     /// 去掉开头的 frontmatter；标题取第一个一级标题，摘要取标题后第一段正文的首行
     /// </remarks>
+    /// <param name="path">页在仓库内的相对路径，没有标题时用它当标题</param>
+    /// <param name="content">页的原文</param>
+    /// <returns>解析后的文档页</returns>
     public static DocPage ParsePage(string path, string content)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -137,9 +149,11 @@ internal sealed class FrameworkKnowledge
         var markdown = StripFrontmatter(content.Replace("\r\n", "\n", StringComparison.Ordinal)).Trim();
         var title = path;
         var summary = string.Empty;
+        // 从头找第一个一级标题与第一行正文，两样都只取一次
         foreach (var raw in markdown.Split('\n'))
         {
             var line = raw.Trim();
+            // 标题仍等于路径说明还没取过，后面的一级标题不再覆盖
             if (line.StartsWith("# ", StringComparison.Ordinal) && title == path)
             {
                 title = line[2..].Trim();
@@ -152,23 +166,29 @@ internal sealed class FrameworkKnowledge
                 continue;
             }
 
+            // 找到第一行正文：去掉加粗符号当摘要，不再往下看
             summary = line.Replace("**", string.Empty, StringComparison.Ordinal);
             break;
         }
 
+        // 摘要超长时截断并补省略号
         return new DocPage(path, title, summary.Length > MaxSummaryLength ? summary[..MaxSummaryLength] + "…" : summary, markdown);
     }
 
     /// <summary>
     /// 去掉开头 <c>---</c> 包围的 frontmatter
     /// </summary>
+    /// <param name="text">换行已统一成 LF 的原文</param>
+    /// <returns>去掉 frontmatter 的正文；没有或没有结束行时为原文</returns>
     private static string StripFrontmatter(string text)
     {
+        // 不以 --- 行开头：没有 frontmatter
         if (!text.StartsWith("---\n", StringComparison.Ordinal))
         {
             return text;
         }
 
+        // 从开头的 --- 之后找结束行，正文从结束行的下一行开始
         var end = text.IndexOf("\n---", 4, StringComparison.Ordinal);
         return end < 0 ? text : text[(text.IndexOf('\n', end + 1) is var next and >= 0 ? next + 1 : text.Length)..];
     }
@@ -176,6 +196,9 @@ internal sealed class FrameworkKnowledge
     /// <summary>
     /// 读一个嵌入资源的文本
     /// </summary>
+    /// <param name="assembly">资源所在的程序集</param>
+    /// <param name="name">资源的清单名</param>
+    /// <returns>资源的全文</returns>
     private static string ReadResource(Assembly assembly, string name)
     {
         using var stream = assembly.GetManifestResourceStream(name)

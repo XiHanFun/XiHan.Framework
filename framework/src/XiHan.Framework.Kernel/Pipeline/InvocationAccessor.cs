@@ -30,6 +30,8 @@ internal sealed class InvocationAccessor : IInvocationAccessor
     /// <remarks>
     /// 同一服务作用域内的嵌套调用据此形成栈
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>作用域，释放时恢复之前的上下文</returns>
     public Scope Enter(InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -44,11 +46,14 @@ internal sealed class InvocationAccessor : IInvocationAccessor
     /// <remarks>
     /// 默认值释放时什么都不做
     /// </remarks>
+    /// <param name="accessor">所属的访问器；为 <see langword="null"/> 时释放什么都不做</param>
+    /// <param name="previous">进入之前的上下文；最外层时为 <see langword="null"/></param>
     public readonly struct Scope(InvocationAccessor? accessor, InvocationContext? previous) : IDisposable
     {
         /// <inheritdoc />
         public void Dispose()
         {
+            // 默认值没有访问器，没有要恢复的内容
             if (accessor is not null)
             {
                 accessor._current = previous;

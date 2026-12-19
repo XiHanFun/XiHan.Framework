@@ -62,6 +62,8 @@ public sealed class RepositoryRegistrations
     /// <remarks>
     /// 没有登记或登记时没有指定为 <see langword="null"/>。Provider 的落点规则据此决定实体落在哪个连接
     /// </remarks>
+    /// <param name="entityType">实体类型</param>
+    /// <returns>命名连接；没有指定或没有登记时为 <see langword="null"/></returns>
     public string? ConnectionOf(Type entityType)
     {
         ArgumentNullException.ThrowIfNull(entityType);
@@ -75,6 +77,8 @@ public sealed class RepositoryRegistrations
     /// 同一实体可以登记多次（只记一条），但落点必须相同
     /// <c>connection</c> 取 <c>null</c>
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
     /// <exception cref="ArgumentException"><c>connection</c> 为空白，或实体已登记到另一个连接（含一次为空、一次非空）</exception>
     public void Add<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TEntity, TKey>()
         where TEntity : class, IEntity<TKey>
@@ -87,6 +91,8 @@ public sealed class RepositoryRegistrations
     /// <remarks>
     /// 同一实体可以登记多次（只记一条），但落点必须相同
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
     /// <param name="connection">实体落点的命名连接，见 <see cref="RegisteredEntity.Connection"/>；<see langword="null"/> 是 Provider 的缺省落点</param>
     /// <exception cref="ArgumentException"><paramref name="connection"/> 为空白，或实体已登记到另一个连接（含一次为空、一次非空）</exception>
     public void Add<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TEntity, TKey>(string? connection)
@@ -95,6 +101,7 @@ public sealed class RepositoryRegistrations
     {
         var entity = new RegisteredEntity(typeof(TEntity), typeof(TKey), connection);
         var existing = _entities.Find(static e => e.EntityType == typeof(TEntity));
+        // 第一次登记才记入实体清单；重复登记只核对落点
         if (existing is null)
         {
             _entities.Add(entity);
@@ -105,6 +112,7 @@ public sealed class RepositoryRegistrations
             throw new ArgumentException($"Entity '{typeof(TEntity).FullName}' is already registered on connection '{existing.Connection ?? "(default)"}' and cannot also be registered on '{connection ?? "(default)"}'.", nameof(connection));
         }
 
+        // 把闭合泛型的注册包成动作存起来，Provider 装配时回放，不需要反射构造泛型
         Action<IServiceCollection, IRepositoryRegistrar> registration = static (services, registrar) => registrar.Register<TEntity, TKey>(services);
         _registrations.Add(registration);
         if (_services is not null && _registrar is not null)
@@ -120,6 +128,8 @@ public sealed class RepositoryRegistrations
     /// <remarks>
     /// 此后再登记的实体立即注册
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <param name="registrar">Provider 的仓储注册器</param>
     public void ApplyTo(IServiceCollection services, IRepositoryRegistrar registrar)
     {
         ArgumentNullException.ThrowIfNull(services);

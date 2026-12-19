@@ -83,6 +83,7 @@ public sealed record RateLimit
     /// <summary>
     /// 核对许可数
     /// </summary>
+    /// <param name="permits">这次要取的许可数</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="permits"/> 不在 1 到 <see cref="Burst"/> 之间</exception>
     public void ValidatePermits(int permits)
     {
@@ -136,5 +137,7 @@ public sealed record RateLimit
     /// <summary>
     /// 微秒换成时长
     /// </summary>
+    /// <param name="microseconds">微秒数</param>
+    /// <returns>同样长短的时长</returns>
     internal static TimeSpan FromMicroseconds(long microseconds) => TimeSpan.FromTicks(microseconds * TimeSpan.TicksPerMicrosecond);
 }

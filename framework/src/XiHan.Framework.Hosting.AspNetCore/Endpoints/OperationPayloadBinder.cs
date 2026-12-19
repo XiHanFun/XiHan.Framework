@@ -14,5 +14,6 @@ namespace XiHan.Framework.Hosting.AspNetCore.Endpoints;
 /// </remarks>
 /// <param name="httpContext">当前请求</param>
 /// <param name="cancellationToken">取消令牌</param>
+/// <returns>XGI 载荷的字节；绑定不了时为失败</returns>
 [ApiLevel(Stability.Preview, "5.0")]
 public delegate ValueTask<Result<ReadOnlyMemory<byte>>> OperationPayloadBinder(HttpContext httpContext, CancellationToken cancellationToken);

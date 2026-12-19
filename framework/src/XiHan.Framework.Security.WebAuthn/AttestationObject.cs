@@ -32,6 +32,7 @@ internal sealed record AttestationObject(string Format, bool StatementEmpty, byt
             while (reader.PeekState() != CborReaderState.EndMap)
             {
                 // 键都是文本；不认识的键跳过它的值
+                // 三个键各取所需，顺序不限
                 switch (reader.ReadTextString())
                 {
                     case "fmt":
@@ -45,7 +46,9 @@ internal sealed record AttestationObject(string Format, bool StatementEmpty, byt
                         }
 
                         var count = reader.ReadStartMap();
+                        // 不定长映射读不出项数，再看下一个是不是结尾
                         var empty = count == 0 || reader.PeekState() == CborReaderState.EndMap;
+                        // 逐项跳过，走到映射结尾才能继续读后面的键
                         while (reader.PeekState() != CborReaderState.EndMap)
                         {
                             reader.SkipValue();
@@ -64,6 +67,7 @@ internal sealed record AttestationObject(string Format, bool StatementEmpty, byt
             }
 
             reader.ReadEndMap();
+            // 映射后面还有多余字节
             if (reader.BytesRemaining != 0)
             {
                 return false;
@@ -71,9 +75,11 @@ internal sealed record AttestationObject(string Format, bool StatementEmpty, byt
         }
         catch (Exception exception) when (exception is CborContentException or InvalidOperationException)
         {
+            // 不是合法的 CBOR，或值的类型不对
             return false;
         }
 
+        // 三个键缺了任何一个
         if (string.IsNullOrEmpty(format) || statementEmpty is not { } isEmpty || authenticatorData is null)
         {
             return false;

@@ -148,10 +148,12 @@ public sealed class WebAuthnTestAuthenticator : IDisposable
     /// 生成注册响应
     /// </summary>
     /// <param name="ceremony">仪式的输入与篡改项</param>
+    /// <returns>注册响应，各字段与浏览器交回的一样编码</returns>
     public WebAuthnRegistrationResponse Register(WebAuthnTestCeremony ceremony)
     {
         ArgumentNullException.ThrowIfNull(ceremony);
         var clientData = ClientData(ceremony, "webauthn.create");
+        // 证明凭据数据依次是：16 字节 AAGUID、2 字节凭据 ID 长度、凭据 ID、公钥
         var credential = new byte[16 + 2 + _credentialId.Length + _publicKey.Length];
         // AAGUID 留全零：none 证明本就不透露型号
         BinaryPrimitives.WriteUInt16BigEndian(credential.AsSpan(16, 2), (ushort)_credentialId.Length);
@@ -159,11 +161,13 @@ public sealed class WebAuthnTestAuthenticator : IDisposable
         _publicKey.CopyTo(credential, 18 + _credentialId.Length);
         var authenticatorData = AuthenticatorData(ceremony, attested: true, credential);
 
+        // 证明对象是三个成员的 CBOR 映射：fmt、attStmt、authData
         var writer = new CborWriter(CborConformanceMode.Ctap2Canonical);
         writer.WriteStartMap(3);
         writer.WriteTextString("fmt");
         writer.WriteTextString(ceremony.AttestationFormat);
         writer.WriteTextString("attStmt");
+        // none 证明的声明是空映射
         if (string.Equals(ceremony.AttestationFormat, "none", StringComparison.Ordinal))
         {
             writer.WriteStartMap(0);
@@ -191,11 +195,13 @@ public sealed class WebAuthnTestAuthenticator : IDisposable
     /// 生成认证响应
     /// </summary>
     /// <param name="ceremony">仪式的输入与篡改项</param>
+    /// <returns>认证响应，各字段与浏览器交回的一样编码</returns>
     public WebAuthnAuthenticationResponse Authenticate(WebAuthnTestCeremony ceremony)
     {
         ArgumentNullException.ThrowIfNull(ceremony);
         var clientData = ClientData(ceremony, "webauthn.get");
         var authenticatorData = AuthenticatorData(ceremony, attested: false, []);
+        // 签名的内容是认证器数据接上客户端数据的 SHA-256
         var signed = new byte[authenticatorData.Length + SHA256.HashSizeInBytes];
         authenticatorData.CopyTo(signed, 0);
         SHA256.HashData(clientData, signed.AsSpan(authenticatorData.Length));
@@ -206,6 +212,7 @@ public sealed class WebAuthnTestAuthenticator : IDisposable
             (_, { } rsa) => rsa.SignData(signed, HashAlgorithmName.SHA256, Algorithm == Ps256 ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1),
             _ => throw new ObjectDisposedException(nameof(WebAuthnTestAuthenticator)),
         };
+        // 测试要求篡改签名：翻转最后一位，其余内容不变
         if (ceremony.CorruptSignature)
         {
             signature[^1] ^= 0x01;
@@ -225,6 +232,9 @@ public sealed class WebAuthnTestAuthenticator : IDisposable
     /// <summary>
     /// 客户端数据的 UTF-8 字节
     /// </summary>
+    /// <param name="ceremony">仪式的输入与篡改项</param>
+    /// <param name="type">仪式类型，<c>webauthn.create</c> 或 <c>webauthn.get</c></param>
+    /// <returns>JSON 文本的 UTF-8 字节</returns>
     private static byte[] ClientData(WebAuthnTestCeremony ceremony, string type)
     {
         using var stream = new MemoryStream();
@@ -244,10 +254,16 @@ public sealed class WebAuthnTestAuthenticator : IDisposable
     /// <summary>
     /// 认证器数据：RP ID 哈希、标志、计数，注册时接证明凭据数据
     /// </summary>
+    /// <param name="ceremony">仪式的输入与篡改项</param>
+    /// <param name="attested">是否带证明凭据数据，注册时为真</param>
+    /// <param name="credential">证明凭据数据；认证时为空数组</param>
+    /// <returns>认证器数据的字节</returns>
     private byte[] AuthenticatorData(WebAuthnTestCeremony ceremony, bool attested, byte[] credential)
     {
+        // 固定部分 37 字节：32 字节 RP ID 哈希、1 字节标志、4 字节计数，之后接凭据数据
         var data = new byte[37 + credential.Length];
         SHA256.HashData(Encoding.UTF8.GetBytes(ceremony.RelyingPartyId), data.AsSpan(0, 32));
+        // 标志位：0x01 用户在场、0x04 已核对用户、0x08 可备份、0x10 已备份、0x40 带凭据数据
         byte flags = 0;
         flags |= ceremony.UserPresent ? (byte)0x01 : (byte)0;
         flags |= ceremony.UserVerified ? (byte)0x04 : (byte)0;

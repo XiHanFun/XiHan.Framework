@@ -32,6 +32,9 @@ public interface IBlobStoreProvider
     /// </list>
     /// 失败时实现自己释放已建的资源。只有 <paramref name="definition"/> 为 <see langword="null"/> 这类编程错误抛出
     /// </remarks>
+    /// <param name="definition">存储定义</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>建出的实例，由调用方释放；定义不合法或建不出来时为错误</returns>
     ValueTask<Result<IBlobStore>> CreateAsync(BlobStoreDefinition definition, CancellationToken cancellationToken);
 
     /// <summary>
@@ -40,5 +43,8 @@ public interface IBlobStoreProvider
     /// <remarks>
     /// 可用返回成功，不可用返回失败（通常是 <see cref="ObjectStorageErrors.StoreUnavailable"/>）
     /// </remarks>
+    /// <param name="store">由本 Provider 建出的实例</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>可用为成功，不可用为带原因的错误</returns>
     ValueTask<Result> ProbeAsync(IBlobStore store, CancellationToken cancellationToken);
 }

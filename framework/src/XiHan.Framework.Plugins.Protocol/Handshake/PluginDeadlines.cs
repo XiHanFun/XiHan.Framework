@@ -21,6 +21,7 @@ internal static class PluginDeadlines
     /// </remarks>
     /// <param name="metadata">元数据的 <c>deadline</c></param>
     /// <param name="call">gRPC 调用自身的截止时间；没有为 <see langword="null"/></param>
+    /// <returns>较早的截止时间；两者都没有时为 <see langword="null"/></returns>
     public static DateTimeOffset? Effective(string? metadata, DateTimeOffset? call)
         => Effective(metadata, call, out _);
 
@@ -33,10 +34,12 @@ internal static class PluginDeadlines
     /// <param name="metadata">元数据的 <c>deadline</c></param>
     /// <param name="call">gRPC 调用自身的截止时间；没有为 <see langword="null"/></param>
     /// <param name="unreadable">元数据的 <c>deadline</c> 不为空而读不出</param>
+    /// <returns>较早的截止时间；两者都没有时为 <see langword="null"/></returns>
     public static DateTimeOffset? Effective(string? metadata, DateTimeOffset? call, out bool unreadable)
     {
         DateTimeOffset? declared = DeadlineText.TryParse(metadata, out var parsed) ? parsed : null;
         unreadable = declared is null && !string.IsNullOrEmpty(metadata);
+        // 两者都有取较早的，只有一个就用它
         return (declared, call) switch
         {
             ({ } a, { } b) => a <= b ? a : b,
@@ -52,6 +55,8 @@ internal static class PluginDeadlines
     /// <remarks>
     /// <c>ServerCallContext.Deadline</c> 以 <see cref="DateTime.MaxValue"/> 表示没有截止时间，其余是 UTC
     /// </remarks>
+    /// <param name="deadline">gRPC 调用上下文里的截止时间</param>
+    /// <returns>UTC 截止时间；没有时为 <see langword="null"/></returns>
     public static DateTimeOffset? FromCall(DateTime deadline)
         => deadline == DateTime.MaxValue ? null : new DateTimeOffset(DateTime.SpecifyKind(deadline, DateTimeKind.Utc));
 }

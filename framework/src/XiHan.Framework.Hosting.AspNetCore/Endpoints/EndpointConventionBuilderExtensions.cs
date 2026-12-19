@@ -20,6 +20,9 @@ public static class EndpointConventionBuilderExtensions
     /// <summary>
     /// 端点要求已认证
     /// </summary>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static TBuilder RequireXiHanAuthentication<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {
@@ -33,6 +36,10 @@ public static class EndpointConventionBuilderExtensions
     /// <remarks>
     /// <c>resource</c> 取 <c>null</c>
     /// </remarks>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <param name="permissionCode">权限码</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static TBuilder RequireXiHanPermission<TBuilder>(this TBuilder builder, string permissionCode)
         where TBuilder : IEndpointConventionBuilder
         => RequireXiHanPermission<TBuilder>(builder, permissionCode, null);
@@ -40,6 +47,11 @@ public static class EndpointConventionBuilderExtensions
     /// <summary>
     /// 端点要求权限（权限码须由某个特性登记）
     /// </summary>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <param name="permissionCode">权限码</param>
+    /// <param name="resource">权限针对的资源；为 <see langword="null"/> 时不限定资源</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static TBuilder RequireXiHanPermission<TBuilder>(this TBuilder builder, string permissionCode, ResourceName? resource)
         where TBuilder : IEndpointConventionBuilder
     {
@@ -53,6 +65,10 @@ public static class EndpointConventionBuilderExtensions
     /// <remarks>
     /// <c>resource</c> 取 <c>null</c>
     /// </remarks>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <param name="policyName">策略名</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static TBuilder RequireXiHanPolicy<TBuilder>(this TBuilder builder, string policyName)
         where TBuilder : IEndpointConventionBuilder
         => RequireXiHanPolicy<TBuilder>(builder, policyName, null);
@@ -60,6 +76,11 @@ public static class EndpointConventionBuilderExtensions
     /// <summary>
     /// 端点要求命名策略
     /// </summary>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <param name="policyName">策略名</param>
+    /// <param name="resource">策略针对的资源；为 <see langword="null"/> 时不限定资源</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static TBuilder RequireXiHanPolicy<TBuilder>(this TBuilder builder, string policyName, ResourceName? resource)
         where TBuilder : IEndpointConventionBuilder
     {
@@ -73,6 +94,10 @@ public static class EndpointConventionBuilderExtensions
     /// <remarks>
     /// 守卫是最终约定：端点的处理委托生成之后才能包；同一端点多次加要求只包一层（ADR-0175）
     /// </remarks>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
+    /// <param name="builder">端点约定构建器</param>
+    /// <param name="requirement">授权要求</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     private static TBuilder Require<TBuilder>(TBuilder builder, AuthorizationRequirement requirement)
         where TBuilder : IEndpointConventionBuilder
     {

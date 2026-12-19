@@ -56,9 +56,11 @@ public sealed class EventGatewayActivity : IResumableActivity
     {
         ArgumentNullException.ThrowIfNull(context);
         var names = new List<string>();
+        // 逐个渲染信号名，跳过空白与重复的
         foreach (var raw in WorkflowValues.ToStringList(context.Property(SignalsProperty)))
         {
             var rendered = context.Evaluator.Render(raw, context.Scope());
+            // 任一信号名渲染失败：节点故障，不带着缺一个的列表去等
             if (!rendered.TryGetValue(out var name))
             {
                 return ValueTask.FromResult(Result.Failure<ActivityOutcome>(rendered.Error!));
@@ -70,20 +72,25 @@ public sealed class EventGatewayActivity : IResumableActivity
             }
         }
 
+        // 没有有效的信号名：没有可等的信号
         if (names.Count == 0)
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.NoSignal(SignalsProperty)));
         }
 
         var acceptAny = context.Property(AcceptAnyCorrelationProperty, false);
+        // 没有关联 ID 的信号书签会接受任意关联的信号：没有明确允许就报错
         if (!acceptAny && string.IsNullOrWhiteSpace(context.Instance.CorrelationId))
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.NeedsCorrelation(AcceptAnyCorrelationProperty)));
         }
 
+        // 每个信号名一个书签；接受任意关联时书签不限定关联 ID
         var bookmarks = names.Select(name => new BookmarkRequest { Kind = BookmarkKinds.Signal, Key = name, CorrelationId = acceptAny ? null : context.Instance.CorrelationId }).ToList();
+        // 可选的超时也是一个书签，和信号比谁先到
         if (context.Property(TimeoutSecondsProperty) is { } timeoutNode)
         {
+            // 超时必须是正的有限秒数
             if (!WorkflowValues.TryConvert<double>(timeoutNode, out var seconds) || seconds <= 0 || !double.IsFinite(seconds))
             {
                 return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.NotSeconds(TimeoutSecondsProperty)));
@@ -99,16 +106,19 @@ public sealed class EventGatewayActivity : IResumableActivity
     public ValueTask<Result<ActivityOutcome>> ResumeAsync(ActivityResumeContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 节点级超时先到：按节点故障处理，与网关自己的 TimeoutSeconds 不同
         if (context.IsTimeout)
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.TimedOut(context.Node)));
         }
 
+        // 网关自己的定时书签先到：正常完成，走 timeout 出路
         if (string.Equals(context.Bookmark.Kind, BookmarkKinds.Timer, StringComparison.Ordinal))
         {
             return ValueTask.FromResult(Result.Success(ActivityOutcome.Complete(new JsonObject { [SignalOutput] = TimeoutOutcome }, TimeoutOutcome)));
         }
 
+        // 信号先到：输出信号名与载荷，并以信号名作结果标签选出边
         var signal = context.Bookmark.Key ?? string.Empty;
         var outputs = new JsonObject { [SignalOutput] = signal, [PayloadOutput] = WorkflowJson.CloneObject(context.Inputs) };
         return ValueTask.FromResult(Result.Success(ActivityOutcome.Complete(outputs, signal)));

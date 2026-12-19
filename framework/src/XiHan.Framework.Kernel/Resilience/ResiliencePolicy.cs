@@ -111,6 +111,9 @@ public sealed record ResiliencePolicy
     /// <remarks>
     /// <c>PermitLimit</c>、<c>WindowSeconds</c>、<c>QueueLimit</c>、<c>ConcurrencyLimit</c>、<c>ConcurrencyQueueLimit</c>、<c>FailureThreshold</c>、<c>BreakSeconds</c>；缺省的键沿用 <paramref name="fallback"/>（按操作覆盖时是默认策略，否则是无限制）；非法值抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="section">写着这组限制的配置节</param>
+    /// <param name="fallback">没写的键取它的值；为 <see langword="null"/> 时没写的就是不限制</param>
+    /// <returns>读出的策略</returns>
     public static ResiliencePolicy FromConfiguration(IConfigurationSection section, ResiliencePolicy? fallback = null)
     {
         ArgumentNullException.ThrowIfNull(section);

@@ -67,13 +67,17 @@ public sealed partial record GrpcProtocolOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用的根配置</param>
+    /// <returns>配置里的包名与方法名覆盖；没写的用默认值</returns>
     public static GrpcProtocolOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var methods = new Dictionary<string, GrpcMethodName>(StringComparer.Ordinal);
+        // 逐个读显式指定的方法名：键是操作 ID，值是 Service/Method
         foreach (var child in section.GetSection("Methods").GetChildren())
         {
+            // 没有值的键（只有子节点）不是覆盖项；写法不对由 Parse 抛出
             if (child.Value is { } text)
             {
                 methods[child.Key] = GrpcMethodName.Parse(text);
@@ -90,6 +94,8 @@ public sealed partial record GrpcProtocolOptions
     /// <summary>
     /// 操作最终的方法名：显式覆盖优先，否则按约定推导
     /// </summary>
+    /// <param name="contract">操作契约</param>
+    /// <returns>覆盖的或按约定推导的方法名</returns>
     public GrpcMethodName MethodFor(OperationContract contract)
     {
         ArgumentNullException.ThrowIfNull(contract);
@@ -99,6 +105,7 @@ public sealed partial record GrpcProtocolOptions
     /// <summary>
     /// protobuf 包名的匹配
     /// </summary>
+    /// <returns>匹配 protobuf 包名的正则：小写字母、数字与下划线，用点分段</returns>
     [GeneratedRegex(@"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)*\z")]
     private static partial Regex PackageName();
 }

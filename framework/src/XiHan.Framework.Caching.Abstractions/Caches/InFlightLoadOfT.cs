@@ -12,6 +12,7 @@ namespace XiHan.Framework.Caching.Abstractions.Caches;
 /// <remarks>
 /// 结局有三种：成功（带值）、失败（带异常）、交接（领头的调用取消了，等待的调用回去重新排）。结局只写一次，写完才发出完成信号，等待的调用在信号之后读，不需要加锁
 /// </remarks>
+/// <typeparam name="T">回源结果的类型</typeparam>
 internal sealed class InFlightLoad<T> : InFlightLoad
 {
     /// <summary>
@@ -48,6 +49,7 @@ internal sealed class InFlightLoad<T> : InFlightLoad
     /// <summary>
     /// 以成功结束
     /// </summary>
+    /// <param name="value">回源得到的值</param>
     public void Succeed(T value)
     {
         _value = value;
@@ -58,6 +60,7 @@ internal sealed class InFlightLoad<T> : InFlightLoad
     /// <summary>
     /// 以失败结束：等待的调用都收到这个异常
     /// </summary>
+    /// <param name="exception">异常</param>
     public void Fail(Exception exception)
     {
         _failure = ExceptionDispatchInfo.Capture(exception);
@@ -75,6 +78,7 @@ internal sealed class InFlightLoad<T> : InFlightLoad
     /// <remarks>
     /// 失败时抛出回源抛出的那个异常（同一个实例）
     /// </remarks>
+    /// <param name="value">成功时是回源得到的值；交接时为默认值</param>
     /// <returns>成功为 <see langword="true"/>，交接为 <see langword="false"/></returns>
     public bool TryGetValue([MaybeNullWhen(false)] out T value)
     {

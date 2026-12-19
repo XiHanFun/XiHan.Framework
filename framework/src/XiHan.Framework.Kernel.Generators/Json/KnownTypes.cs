@@ -21,6 +21,7 @@ internal static class KnownTypes
     /// </remarks>
     /// <param name="type">类型</param>
     /// <param name="ns">完整命名空间，如 <c>System.Text.Json.Nodes</c></param>
+    /// <returns>元数据名，泛型带反引号与元数；不匹配时为 <see langword="null"/></returns>
     public static string? NameIn(ITypeSymbol? type, string ns)
         => type?.OriginalDefinition is { ContainingType: null } definition && IsNamespace(definition.ContainingNamespace, ns) ? definition.MetadataName : null;
 
@@ -30,6 +31,7 @@ internal static class KnownTypes
     /// <param name="type">类型</param>
     /// <param name="ns">完整命名空间</param>
     /// <param name="metadataName">元数据名，泛型带反引号与元数</param>
+    /// <returns>命名空间与元数据名都一致为真</returns>
     public static bool Is(ITypeSymbol? type, string ns, string metadataName)
         => string.Equals(NameIn(type, ns), metadataName, StringComparison.Ordinal);
 
@@ -39,8 +41,10 @@ internal static class KnownTypes
     /// <param name="type">类型</param>
     /// <param name="ns">基类的完整命名空间</param>
     /// <param name="metadataName">基类的元数据名</param>
+    /// <returns>类型自身或某一级基类匹配为真</returns>
     public static bool IsOrDerivesFrom(ITypeSymbol type, string ns, string metadataName)
     {
+        // 从类型自身开始沿基类链向上比对
         for (var current = type; current is not null; current = current.BaseType)
         {
             if (Is(current, ns, metadataName))
@@ -58,6 +62,9 @@ internal static class KnownTypes
     /// <remarks>
     /// 从最内层逐段向外比对，不拼接字符串；空串表示全局命名空间
     /// </remarks>
+    /// <param name="symbol">要判断的命名空间；为 <see langword="null"/> 时按全局命名空间处理</param>
+    /// <param name="ns">完整命名空间，各段以点分隔</param>
+    /// <returns>逐段完全一致为真</returns>
     private static bool IsNamespace(INamespaceSymbol? symbol, string ns)
     {
         var end = ns.Length;
@@ -70,6 +77,7 @@ internal static class KnownTypes
                 return false;
             }
 
+            // 这一段匹配：继续比对点号左边的部分；已到开头时用 -1 表示全部比完
             end = start == 0 ? -1 : start - 1;
         }
 

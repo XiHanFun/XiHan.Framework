@@ -18,6 +18,8 @@ public static partial class ActivationEvent
     /// <summary>
     /// 是否合文法
     /// </summary>
+    /// <param name="value">清单里的激活事件</param>
+    /// <returns>合文法时为真</returns>
     public static bool IsValid([NotNullWhen(true)] string? value) => value is not null && Pattern().IsMatch(value);
 
     /// <summary>
@@ -26,6 +28,7 @@ public static partial class ActivationEvent
     /// <remarks>
     /// 两种模式的字符集只差一个下划线：操作 ID 里没有它，主题里有（RFC-0009）
     /// </remarks>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^(onStartup|onOperation:[a-z0-9.*-]+|onEvent:[a-z0-9._*-]+)\\z")]
     private static partial Regex Pattern();
 }

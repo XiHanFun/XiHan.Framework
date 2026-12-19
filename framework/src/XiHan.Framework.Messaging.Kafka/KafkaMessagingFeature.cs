@@ -130,6 +130,7 @@ public sealed class KafkaMessagingFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 按依赖倒着停：先停健康探针，再停消费，最后释放代理
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -141,6 +142,7 @@ public sealed class KafkaMessagingFeature : IHostedFeature
             await _runtime.StopAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // 停消费不释放生产者：到这里才把剩下的消息发完并断开
         if (_broker is not null)
         {
             await _broker.DisposeAsync().ConfigureAwait(false);

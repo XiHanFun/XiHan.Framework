@@ -14,11 +14,15 @@ public sealed class CompiledConditionSet
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="groups">编译后的非空组</param>
+    /// <param name="errors">全部子句的编译错误</param>
+    /// <param name="timeZone">求值时折算日期与时刻用的时区</param>
     internal CompiledConditionSet(IReadOnlyList<CompiledConditionGroup> groups, IReadOnlyList<ConditionCompileError> errors, TimeZoneInfo timeZone)
     {
         Groups = groups;
         Errors = errors;
         TimeZone = timeZone;
+        // 汇总各子句引用到的属性规范名；属性没登记的子句没有规范名，不计入
         ReferencedAttributes = groups
             .SelectMany(static group => group.Clauses)
             .Where(static clause => clause.Resolution is not null)

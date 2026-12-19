@@ -19,6 +19,9 @@ public interface IRepositoryRegistrar
     /// <summary>
     /// 为实体注册 <see cref="IRepository{TEntity, TKey}"/>
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <param name="services">服务集合</param>
     void Register<TEntity, TKey>(IServiceCollection services)
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>;

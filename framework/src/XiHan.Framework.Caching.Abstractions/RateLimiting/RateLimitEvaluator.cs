@@ -17,11 +17,16 @@ internal static class RateLimitEvaluator
     /// <summary>
     /// 判定
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="rules">要判定的规则，按给出的次序逐条判定</param>
+    /// <param name="store">限流存储</param>
     /// <returns>不放行时的错误；全部放行或没有规则作用时为 <see langword="null"/></returns>
     public static async ValueTask<Error?> EvaluateAsync(InvocationContext context, IReadOnlyList<RateLimitRule> rules, IRateLimitStore store)
     {
+        // 逐条取许可，有一条不放行就停下
         foreach (var rule in rules)
         {
+            // 这条规则不作用于这次调用：跳过
             if (!rule.PartitionFor(context).TryGetValue(out var partition))
             {
                 continue;

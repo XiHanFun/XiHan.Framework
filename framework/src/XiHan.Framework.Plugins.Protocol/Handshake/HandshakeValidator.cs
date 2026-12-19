@@ -21,29 +21,39 @@ internal static class HandshakeValidator
     /// <summary>
     /// 校验并整理握手结果
     /// </summary>
+    /// <param name="manifest">插件目录里的清单</param>
+    /// <param name="response">插件的握手响应</param>
+    /// <param name="primitives">宿主的原语层版本</param>
+    /// <param name="isolation">宿主承载的隔离方式</param>
+    /// <returns>整理好的握手结果；不合格时是说明原因的错误</returns>
     public static Result<HandshakeInfo> Validate(Manifest manifest, HandshakeResponse response, int primitives, PluginIsolation isolation)
     {
+        // 插件选的协议版本不在宿主支持的范围内
         if (!PluginProtocol.SupportedVersions.Contains(response.ProtocolVersion))
         {
             return Invalid(manifest.Id, $"protocol version {response.ProtocolVersion} is not supported by the host");
         }
 
+        // 原语层版本必须与宿主相同
         if (response.Primitives != primitives)
         {
             return Mismatch(manifest.Id, $"primitives version {response.Primitives} does not match the host's {primitives}");
         }
 
         var read = ManifestReader.Read(response.Manifest);
+        // 插件交来的清单自己就读不出
         if (!read.TryGetValue(out var declared))
         {
             return Mismatch(manifest.Id, $"the manifest in the handshake is invalid: {read.Error!.Message}");
         }
 
+        // 交来的清单不是插件，或隔离方式与宿主不同
         if (declared.Kind != ManifestKind.Plugin || declared.Isolation != isolation)
         {
             return Mismatch(manifest.Id, $"the manifest in the handshake does not describe a plugin with isolation '{isolation}'");
         }
 
+        // 两份清单都写成规范文本再比，排除空白与成员顺序的差别
         var canonical = ManifestReader.Write(manifest);
         if (!string.Equals(ManifestReader.Write(declared), canonical, StringComparison.Ordinal))
         {
@@ -52,6 +62,7 @@ internal static class HandshakeValidator
 
         var operations = new List<ProxyOperation>(response.Operations.Count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // 逐个核对操作：清单里声明过、不重复、契约合法
         foreach (var declaration in response.Operations)
         {
             if (!manifest.Contributes.Operations.Contains(declaration.Id, StringComparer.Ordinal))
@@ -65,6 +76,7 @@ internal static class HandshakeValidator
             }
 
             var operation = ToOperation(declaration);
+            // ID、稳定性或 Schema 不合法
             if (!operation.TryGetValue(out var proxy))
             {
                 return Mismatch(manifest.Id, operation.Error!.Message);
@@ -74,6 +86,7 @@ internal static class HandshakeValidator
         }
 
         var subscriptions = new List<PluginSubscription>(response.Subscriptions.Count);
+        // 逐个核对订阅：主题与方式合法、不重复
         foreach (var subscription in response.Subscriptions)
         {
             if (!TopicName.IsValid(subscription.Topic))
@@ -98,6 +111,7 @@ internal static class HandshakeValidator
         }
 
         var catalogs = new List<MessageCatalog>(response.Catalogs.Count);
+        // 整理插件自带的消息目录；没写目录名时用清单 ID 的第二段
         foreach (var catalog in response.Catalogs)
         {
             try
@@ -107,6 +121,7 @@ internal static class HandshakeValidator
             }
             catch (Exception exception) when (exception is ArgumentException or FrameworkException)
             {
+                // 目录名、区域或模板不合法：整次握手失败
                 return Mismatch(manifest.Id, $"message catalog '{catalog.Name}' is invalid: {exception.Message}");
             }
         }
@@ -121,20 +136,25 @@ internal static class HandshakeValidator
     /// <remarks>
     /// ID、稳定性、暴露面或 Schema 不合法即失败
     /// </remarks>
+    /// <param name="declaration">插件声明的操作</param>
+    /// <returns>代理操作；不合法时是说明原因的错误</returns>
     private static Result<ProxyOperation> ToOperation(OperationDeclaration declaration)
     {
+        // 操作 ID 不合文法
         if (!OperationId.IsValid(declaration.Id))
         {
             return Error.Validation(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", declaration.Id), ("reason", $"operation ID '{declaration.Id}' is not valid")));
         }
 
         var stability = Stability.Stable;
+        // 没写稳定性按 Stable；写了就必须认得
         if (!string.IsNullOrEmpty(declaration.Stability) && !Enum.TryParse(declaration.Stability, ignoreCase: true, out stability))
         {
             return Error.Validation(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", declaration.Id), ("reason", $"stability '{declaration.Stability}' is not valid")));
         }
 
         var expose = Expose.None;
+        // 各暴露面合并成标志位，不认识的名字忽略
         foreach (var protocol in declaration.Expose)
         {
             expose |= protocol.ToLowerInvariant() switch
@@ -157,6 +177,7 @@ internal static class HandshakeValidator
                 Policy = string.IsNullOrEmpty(declaration.Policy) ? null : declaration.Policy,
                 Permission = string.IsNullOrEmpty(declaration.Permission) ? null : declaration.Permission,
             };
+            // 两份 Schema 都没写就当没有；只写了一份时另一份按 {}
             var schema = string.IsNullOrEmpty(declaration.RequestSchema) && string.IsNullOrEmpty(declaration.ResponseSchema)
                 ? null
                 : new OperationSchema(
@@ -166,6 +187,7 @@ internal static class HandshakeValidator
         }
         catch (Exception exception) when (exception is ArgumentException or FrameworkException)
         {
+            // 契约或 Schema 的构造函数拒绝了声明的值
             return Error.Validation(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", declaration.Id), ("reason", exception.Message)));
         }
     }
@@ -173,12 +195,18 @@ internal static class HandshakeValidator
     /// <summary>
     /// 协议层面的握手失败
     /// </summary>
+    /// <param name="id">插件的清单 ID</param>
+    /// <param name="reason">哪里不合格，写进错误</param>
+    /// <returns>握手不合法的错误</returns>
     private static Error Invalid(string id, string reason)
         => new(PluginErrors.InvalidHandshake, PluginMessages.HandshakeInvalid, MessageArguments.Of(("id", id), ("reason", reason)));
 
     /// <summary>
     /// 与清单不一致
     /// </summary>
+    /// <param name="id">插件的清单 ID</param>
+    /// <param name="reason">哪里不一致，写进错误</param>
+    /// <returns>握手与清单不一致的错误</returns>
     private static Error Mismatch(string id, string reason)
         => new(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", id), ("reason", reason)));
 }

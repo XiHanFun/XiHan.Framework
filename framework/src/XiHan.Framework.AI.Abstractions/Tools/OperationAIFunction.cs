@@ -51,6 +51,15 @@ public sealed class OperationAIFunction : AIFunction
     /// <summary>
     /// 创建（由 <see cref="AIToolCatalog"/> 在绑定时调用）
     /// </summary>
+    /// <param name="name">工具名</param>
+    /// <param name="description">给模型看的描述；没有时为 <see langword="null"/></param>
+    /// <param name="schema">输入 Schema</param>
+    /// <param name="returnSchema">输出 Schema；没有时为 <see langword="null"/></param>
+    /// <param name="descriptor">操作描述符</param>
+    /// <param name="invoker">操作调用器</param>
+    /// <param name="scopes">作用域工厂，每次工具调用开一个新作用域</param>
+    /// <param name="localizer">本地化器；为 <see langword="null"/> 时错误文案不翻译</param>
+    /// <param name="caller">调用方的调用上下文</param>
     internal OperationAIFunction(string name, string? description, JsonElement schema, JsonElement? returnSchema, OperationDescriptor descriptor, IOperationInvoker invoker, IServiceScopeFactory scopes, IMessageLocalizer? localizer, InvocationContext caller)
     {
         Name = name;
@@ -98,7 +107,9 @@ public sealed class OperationAIFunction : AIFunction
             return Failure(payload.Error!, context);
         }
 
+        // 走完整的操作管道执行，授权、校验等与其他入口一致
         var response = await _invoker.InvokeAsync(context, new OperationRequest(_descriptor.Id, body)).ConfigureAwait(false);
+        // 成功：把响应 JSON 交给模型；操作没有返回内容时给空值
         if (response.IsSuccess)
         {
             if (response.Payload.Length == 0)
@@ -110,6 +121,7 @@ public sealed class OperationAIFunction : AIFunction
             return document.RootElement.Clone();
         }
 
+        // 操作失败：不抛异常，把错误码与文案交给模型，由它决定怎么继续
         return Failure(response.Error!, context);
     }
 
@@ -119,6 +131,9 @@ public sealed class OperationAIFunction : AIFunction
     /// <remarks>
     /// 文案按调用方区域翻译，没有本地化器时取错误的描述
     /// </remarks>
+    /// <param name="error">操作或参数的错误</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>带错误码与文案的 JSON 对象</returns>
     private JsonElement Failure(Error error, InvocationContext context)
     {
         var text = _localizer is not null ? _localizer.Localize(error, context) : error.Message;
@@ -132,15 +147,19 @@ public sealed class OperationAIFunction : AIFunction
     /// <remarks>
     /// JSON 元素与节点原样写入，标量按类型写入，其他类型按序列化选项里登记的类型信息写入；序列化不了的参数返回 <c>AI_VALIDATION_001</c>
     /// </remarks>
+    /// <param name="arguments">模型给的参数</param>
+    /// <returns>请求 JSON 的字节；有参数序列化不了时为校验错误</returns>
     private Result<ReadOnlyMemory<byte>> SerializeArguments(AIFunctionArguments arguments)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
+            // 参数逐个写成对象的属性
             foreach (var (name, value) in arguments)
             {
                 writer.WritePropertyName(name);
+                // 这个参数写不出来：指明是哪一个，整次调用失败
                 if (!WriteValue(writer, value))
                 {
                     return Error.Validation(AIErrors.RequestInvalid, AIMessages.ToolArgumentInvalid, MessageArguments.Of(("name", Name), ("argument", name)));
@@ -159,8 +178,12 @@ public sealed class OperationAIFunction : AIFunction
     /// <remarks>
     /// 序列化选项里没有该类型的信息、或序列化本身失败时返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="value">参数值</param>
+    /// <returns>写入成功为真；没有该类型的序列化信息或序列化失败为假</returns>
     private bool WriteValue(Utf8JsonWriter writer, object? value)
     {
+        // 按值的实际类型选写法；常见的标量直接写，不需要类型信息
         switch (value)
         {
             case null:
@@ -205,6 +228,7 @@ public sealed class OperationAIFunction : AIFunction
             case Enum enumeration:
                 writer.WriteStringValue(enumeration.ToString());
                 break;
+            // 其余类型要在序列化选项里登记过类型信息才写得出
             default:
                 try
                 {
@@ -212,6 +236,7 @@ public sealed class OperationAIFunction : AIFunction
                 }
                 catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
                 {
+                    // 没有登记类型信息：告诉调用处这个参数序列化不了
                     return false;
                 }
 

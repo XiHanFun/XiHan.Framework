@@ -34,6 +34,7 @@ internal sealed class ComparedTexts
     /// <returns>值的文本</returns>
     public string Take(JsonValue value)
     {
+        // 这个值已经取过：交出同一份文本，不再解码
         if (_texts is not null && _texts.TryGetValue(value, out var known))
         {
             return known;

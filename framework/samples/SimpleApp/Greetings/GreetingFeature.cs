@@ -44,6 +44,7 @@ public sealed class GreetingFeature : IFeature
     /// <remarks>
     /// 挂载的阶段必须与清单声明一致，清单声明的健康项要有登记的贡献者实现
     /// </remarks>
+    /// <param name="context">特性的配置上下文</param>
     public void Configure(FeatureContext context)
     {
         context.Services.AddSingleton<GreetingCounter>();

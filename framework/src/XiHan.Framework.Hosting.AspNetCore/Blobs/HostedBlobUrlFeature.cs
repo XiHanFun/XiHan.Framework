@@ -46,9 +46,11 @@ public sealed class HostedBlobUrlFeature : IFeature
     public void Configure(FeatureContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 登记文案、选项与签名器；端点收发时总要用签名器
         context.Services.AddMessageCatalog(ObjectStorageMessages.Catalog);
         context.Services.AddSingleton(HostedBlobUrlOptions.FromConfiguration(context.Configuration));
         context.Services.TryAddSingleton<HostedBlobUrlSigner>();
+        // 预签名能力由本特性提供时才登记成对外的 IBlobUrlSigner，选了别的提供者就让位
         if (context.Node.IsSelectedFor(ObjectStorageCapabilities.Presign))
         {
             context.Services.TryAddSingleton<IBlobUrlSigner>(static sp => sp.GetRequiredService<HostedBlobUrlSigner>());

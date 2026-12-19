@@ -48,13 +48,16 @@ public sealed class OpenTelemetryObservabilityFeature : IFeature
         ArgumentNullException.ThrowIfNull(context);
         var options = OpenTelemetryOptions.FromConfiguration(context.Configuration);
         context.Services.AddSingleton(options);
+        // 没被选中提供导出能力：只登记选项，不建 OpenTelemetry 管线
         if (!context.Node.IsSelectedFor(ObservabilityCapabilities.Export))
         {
             return;
         }
 
+        // 三种信号共用一份资源描述：服务名、版本与机器名
         var builder = context.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(options.ServiceName, serviceVersion: options.ServiceVersion, serviceInstanceId: Environment.MachineName));
+        // 追踪、指标、日志各自独立开关，关掉的信号不建提供者
         if (options.Tracing)
         {
             builder.WithTracing(tracing =>
@@ -74,6 +77,7 @@ public sealed class OpenTelemetryObservabilityFeature : IFeature
             builder.WithMetrics(metrics =>
             {
                 metrics.AddMeter([.. OpenTelemetryDefaults.Meters, .. options.Meters]);
+                // 开发用：同一份数据再写到控制台
                 if (options.Console)
                 {
                     metrics.AddConsoleExporter();
@@ -85,6 +89,7 @@ public sealed class OpenTelemetryObservabilityFeature : IFeature
         {
             builder.WithLogging(logging =>
             {
+                // 开发用：同一份数据再写到控制台
                 if (options.Console)
                 {
                     logging.AddConsoleExporter();
@@ -96,12 +101,14 @@ public sealed class OpenTelemetryObservabilityFeature : IFeature
         {
             // 跨信号的 OTLP 导出器：端点为空时按标准环境变量与默认端口决定
             var protocol = options.OtlpProtocol == OtlpProtocol.HttpProtobuf ? OtlpExportProtocol.HttpProtobuf : OtlpExportProtocol.Grpc;
+            // 配置了端点：协议与端点都按配置
             if (options.OtlpEndpoint is { } endpoint)
             {
                 builder.UseOtlpExporter(protocol, endpoint);
             }
             else
             {
+                // 没配置端点：协议与端点都交给导出器按标准环境变量决定
                 builder.UseOtlpExporter();
             }
         }

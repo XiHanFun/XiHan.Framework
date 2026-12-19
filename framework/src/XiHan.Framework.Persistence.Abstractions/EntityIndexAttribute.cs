@@ -21,6 +21,7 @@ public sealed class EntityIndexAttribute : Attribute
     /// <remarks>
     /// 用 <c>nameof</c> 写属性名，按顺序成为索引的列
     /// </remarks>
+    /// <param name="properties">属性名，顺序即索引的列序</param>
     public EntityIndexAttribute(params string[] properties)
     {
         ArgumentNullException.ThrowIfNull(properties);

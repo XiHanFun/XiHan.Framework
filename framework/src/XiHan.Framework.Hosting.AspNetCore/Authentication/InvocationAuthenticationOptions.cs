@@ -24,10 +24,13 @@ public sealed class InvocationAuthenticationOptions : AuthenticationSchemeOption
     /// <summary>
     /// 路径是否落在某个查询串令牌路径前缀下
     /// </summary>
+    /// <param name="path">请求路径，不含 PathBase</param>
+    /// <returns>允许从查询串取令牌时为真</returns>
     public bool AcceptsQueryToken(PathString path)
     {
         foreach (var prefix in QueryTokenPaths)
         {
+            // 按路径段比较：/hubs 匹配 /hubs/chat，不匹配 /hubsx
             if (path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
@@ -41,6 +44,7 @@ public sealed class InvocationAuthenticationOptions : AuthenticationSchemeOption
     public override void Validate()
     {
         base.Validate();
+        // 根路径等于对全部请求放开查询串令牌，不允许这样登记
         foreach (var prefix in QueryTokenPaths)
         {
             if (!prefix.HasValue || prefix.Value == "/")

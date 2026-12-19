@@ -22,6 +22,7 @@ namespace XiHan.Framework.Caching.Abstractions.Idempotency;
 /// <remarks>
 /// Baggage 里有 <see cref="BaggageKeys.IdempotencyKey"/> 时，按（租户、主体、键）在 <see cref="ISharedCache"/> 的存储里去重。首次调用写入"处理中"标记并执行，完成后用调用结果替换标记（操作调用另记操作 ID 与成功的响应）；处理中的重复调用返回 <see cref="CachingErrors.IdempotentInProgress"/>；已完成的重复调用直接回放结果、不执行处理器，操作调用同时还原响应对象，记录属于另一个调用时返回 <see cref="CachingErrors.IdempotentMismatch"/>。处理器抛出异常时清除标记，允许重试；处理器成功而响应写不出时，用写不出的错误（与 XGI 入口相同的 <see cref="KernelErrors.Unexpected"/>）替换标记并作为本次调用的结果，重试回放同一个错误（RFC-0006 幂等第 2 条，ADR-0324），并经调用作用域里的 <see cref="ILoggerFactory"/> 记一条错误日志（ADR-0329）
 /// </remarks>
+/// <param name="options">结果与「处理中」标记的保留时间</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : IPipelineMiddleware
 {
@@ -38,6 +39,8 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
     /// <summary>
     /// 本次调用的结果是否来自回放
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>结果来自回放为真；本次真正执行了处理器为假</returns>
     public static bool WasReplayed(InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -49,6 +52,7 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(nextStep);
+        // 没有带幂等键：这次调用不去重，直接往下执行
         if (!context.TryGetBaggage(BaggageKeys.IdempotencyKey, out var idempotencyKey))
         {
             await nextStep(context).ConfigureAwait(false);
@@ -61,6 +65,7 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
         var security = context.GetSecurity();
         var principal = security.Principal.Id is { } id ? $"{id.Length.ToString(CultureInfo.InvariantCulture)}.{id}" : "-";
         var scoped = $"idem:{security.Tenant?.Id ?? "-"}:{principal}:{idempotencyKey}";
+        // 幂等键拼进去之后不是合法的缓存键：按参数错误拒绝，不执行处理器
         if (!CacheKey.IsValid(scoped))
         {
             context.SetOutcome(Error.Validation(CachingErrors.InvalidKey, CachingMessages.InvalidIdempotencyKey));
@@ -103,6 +108,7 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
 
         var record = JsonSerializer.Deserialize(data.Span, CachingJsonContext.Default.IdempotencyRecord)
             ?? throw new InvalidOperationException("The idempotency record is corrupted.");
+        // 首次调用还在处理：返回冲突，让调用方稍后再试
         if (record.IsInProgress)
         {
             context.SetOutcome(Error.Conflict(CachingErrors.IdempotentInProgress, CachingMessages.IdempotentInProgress));
@@ -120,19 +126,25 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
     /// 操作调用记下操作 ID；成功且上下文里有响应对象时按描述编成 XGI 的 JSON 一起记（已经过响应过滤，与首次调用拿到的一致）。编出的是空载荷时记下没有响应体（ADR-0318）。
     /// 响应写不出（<see cref="OperationDescriptor.EncodeResponse"/> 抛出，或编出的不是 JSON 文本）时把写不出的错误设为本次调用的结果，记下的是这个失败（ADR-0324）
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="outcome">首次调用的结果</param>
+    /// <returns>要写进存储、供之后重试回放的记录</returns>
     private static IdempotencyRecord Complete(InvocationContext context, Result outcome)
     {
         var record = IdempotencyRecord.From(outcome);
+        // 不是操作调用：没有操作 ID 与响应可记，只记结果
         if (!context.FindOperation().TryGetValue(out var operation))
         {
             return record;
         }
 
+        // 失败的调用，或成功但没有响应对象：记下操作 ID 与结果就够了
         if (!outcome.IsSuccess || !context.FindOperationResponse().TryGetValue(out var response))
         {
             return record with { Operation = operation.Id };
         }
 
+        // 成功且有响应：把响应编成 JSON 一起记，回放时交还同样的内容
         JsonElement json;
         try
         {
@@ -172,6 +184,9 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
     /// <remarks>
     /// 记录必须属于同一个操作（都不是操作调用时都为空），否则返回 <see cref="CachingErrors.IdempotentMismatch"/>；成功的操作调用把记录的响应解码放回上下文，调用器与宿主端点据此返回首次调用的响应。记下没有响应体的按描述解码空载荷：插件代理得到同样的空载荷，类型化的描述解码失败、同样返回 <see cref="CachingErrors.IdempotentMismatch"/>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="record">存储里已完成的记录</param>
+    /// <returns>首次调用的结果；记录不属于本次操作或响应还原不了时为冲突错误</returns>
     private static Result Replay(InvocationContext context, IdempotencyRecord record)
     {
         var current = context.FindOperation();
@@ -183,9 +198,11 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
         }
 
         var outcome = record.ToResult();
+        // 成功的操作调用还要把首次的响应还原出来；失败的与非操作调用只回放结果
         if (outcome.IsSuccess && descriptor is not null)
         {
             ReadOnlyMemory<byte> payload;
+            // 取出记录里的响应载荷；三种情况：有 JSON、明确记着没有响应体、两者都没有
             if (record.Response is { } json)
             {
                 payload = Encoding.UTF8.GetBytes(json.GetRawText());
@@ -201,6 +218,7 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
             }
 
             var decoded = descriptor.DecodeResponse(payload);
+            // 记录的响应按现在的描述解不出来：不交出残缺的结果，返回冲突
             if (!decoded.TryGetValue(out var response))
             {
                 return Unavailable(descriptor.Id, decoded.Error!.Message);
@@ -209,6 +227,7 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
             context.SetOperationResponse(response);
         }
 
+        // 打上回放标记，调用方据此知道处理器没有执行
         context.Set(_replayedKey, true);
         return outcome;
     }
@@ -216,18 +235,28 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
     /// <summary>
     /// 构造记录的响应无法回放的错误
     /// </summary>
+    /// <param name="operation">操作 ID</param>
+    /// <param name="reason">无法回放的原因，英文，写进错误参数</param>
+    /// <returns>冲突错误</returns>
     private static Error Unavailable(string operation, string reason)
         => Error.Conflict(CachingErrors.IdempotentMismatch, CachingMessages.IdempotentResponseUnavailable, MessageArguments.Of(("operation", operation), ("reason", reason)));
 
     /// <summary>
     /// 记录幂等记录写不出的响应
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="operation">操作 ID</param>
+    /// <param name="traceId">所属调用的 trace-id</param>
+    /// <param name="code">作为本次调用结果的错误码</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The response of operation '{Operation}' could not be written for the idempotency record; invocation '{TraceId}' ends with '{Code}', and retries replay it.")]
     private static partial void LogUnrecordableResponse(ILogger logger, Exception exception, string operation, string traceId, string code);
 
     /// <summary>
     /// 用源生成上下文把记录序列化为 UTF-8 JSON 字节
     /// </summary>
+    /// <param name="record">要写进存储的幂等记录</param>
+    /// <returns>记录的 UTF-8 JSON 字节</returns>
     private static ReadOnlyMemory<byte> Serialize(IdempotencyRecord record)
         => JsonSerializer.SerializeToUtf8Bytes(record, CachingJsonContext.Default.IdempotencyRecord);
 }

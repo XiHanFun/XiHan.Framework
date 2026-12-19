@@ -31,6 +31,7 @@ internal static class PluginJson
     /// 写不成合法的 JSON 文本（成员名或字符串值有孤立的代理项，或原样写进去的 JSON 元素没过共同检查）时返回空串，这个错误不带细节，与读入一侧把不合法的细节当作没有相同（<c>invocation.md</c> §3，RFC-0001「写出与转交」，ADR-0320）；
     /// 以前照写出器的缺省把孤立的代理项写成转义的 U+FFFD，对方读到的是另一份细节
     /// </remarks>
+    /// <param name="details">错误细节（模板参数）</param>
     /// <returns>细节的 JSON 对象文本；写不出时为空串</returns>
     public static string SerializeDetails(IReadOnlyDictionary<string, object?> details)
         => StrictJson.Write<object?>(details, JsonValues.Write) ?? string.Empty;
@@ -41,8 +42,11 @@ internal static class PluginJson
     /// <remarks>
     /// 文本先严格编码成 UTF-8，再过 RFC-0001 的共同 JSON 读取检查（<see cref="JsonText"/>：语法、64 层、合法 Unicode、任何一层的重复成员）；编码不成 UTF-8（有孤立的代理项）、通不过检查、不是 JSON 对象、是空对象，或任何一层有读成双精度会溢出（±∞）的数，都当作没有细节，返回空（<c>invocation.md</c> §3，ADR-0237、ADR-0301，向量 <c>error-reading.json</c>）。下溢的数读成 0，超出 64 位的整数读成双精度。以前直接交给 <see cref="JsonDocument"/>：重复成员取最后一个，转义出的孤立代理项在读值时抛出，溢出的数读成无穷；ADR-0301 之前用宽松的编码，字符串里的孤立代理项悄悄换成 U+FFFD
     /// </remarks>
+    /// <param name="json">细节的 JSON 文本</param>
+    /// <returns>细节；没有或不合法时为 <see langword="null"/></returns>
     public static IReadOnlyDictionary<string, object?>? ParseDetails(string json)
     {
+        // 没写细节
         if (string.IsNullOrEmpty(json))
         {
             return null;
@@ -59,6 +63,7 @@ internal static class PluginJson
             return null;
         }
 
+        // 没通过共同检查：当作没有细节，错误本身照常还原
         if (JsonText.FindProblem(utf8).HasValue)
         {
             return null;
@@ -90,6 +95,7 @@ internal static class PluginJson
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
+            // 有写不出的键或值：整份作废，不下发残缺的配置
             if (!WriteSection(writer, section, root: true))
             {
                 json = null;
@@ -104,6 +110,9 @@ internal static class PluginJson
     /// <summary>
     /// 递归写一个配置节
     /// </summary>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="section">要写的配置节</param>
+    /// <param name="root">是否是清单声明的那一节，它总写成对象</param>
     /// <returns>有孤立的代理项、写不出时为 <see langword="false"/>，已写的部分作废</returns>
     private static bool WriteSection(Utf8JsonWriter writer, IConfigurationSection section, bool root)
     {
@@ -118,6 +127,7 @@ internal static class PluginJson
                 return true;
             }
 
+            // 没有子项就是叶子：值编码不成 UTF-8 时写不出
             if (section.Value is { } value && !IsEncodable(value))
             {
                 return false;
@@ -132,8 +142,10 @@ internal static class PluginJson
         if (isArray)
         {
             writer.WriteStartArray();
+            // 按数组写：下标连续，只写各项的值
             foreach (var child in children)
             {
+                // 有一项写不出，整份作废
                 if (!WriteSection(writer, child, root: false))
                 {
                     return false;
@@ -154,6 +166,7 @@ internal static class PluginJson
             }
 
             writer.WritePropertyName(child.Key);
+            // 有一个成员写不出，整份作废
             if (!WriteSection(writer, child, root: false))
             {
                 return false;
@@ -170,6 +183,8 @@ internal static class PluginJson
     /// <remarks>
     /// 编码不成的只有孤立的代理项
     /// </remarks>
+    /// <param name="text">要检查的文本</param>
+    /// <returns>能编码为真</returns>
     private static bool IsEncodable(string text)
     {
         try
@@ -179,6 +194,7 @@ internal static class PluginJson
         }
         catch (EncoderFallbackException)
         {
+            // 有孤立的代理项，编码不成
             return false;
         }
     }

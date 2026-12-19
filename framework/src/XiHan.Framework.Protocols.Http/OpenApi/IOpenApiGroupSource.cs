@@ -28,5 +28,6 @@ public interface IOpenApiGroupSource
     /// <remarks>
     /// 分组每变一次触发一次，触发之后再取得到新的令牌
     /// </remarks>
+    /// <returns>下一次分组变化时触发的令牌</returns>
     IChangeToken GetChangeToken();
 }

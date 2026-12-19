@@ -37,6 +37,8 @@ public sealed record CapabilityDeclaration
     /// <summary>
     /// 解析 <c>id@version</c> 形式，例如 <c>persistence.relational@1</c>
     /// </summary>
+    /// <param name="text">声明文本</param>
+    /// <returns>能力声明；格式不合法时抛出</returns>
     public static CapabilityDeclaration Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -48,15 +50,20 @@ public sealed record CapabilityDeclaration
     /// <summary>
     /// 尝试解析 <c>id@version</c> 形式
     /// </summary>
+    /// <param name="text">声明文本；可以为 <see langword="null"/></param>
+    /// <param name="declaration">解析出的能力声明；不合法时为 <see langword="null"/></param>
+    /// <returns>解析成功时为真</returns>
     public static bool TryParse(string? text, [NotNullWhen(true)] out CapabilityDeclaration? declaration)
     {
         declaration = null;
+        // 没有文本，不算合法的声明
         if (text is null)
         {
             return false;
         }
 
         var at = text.IndexOf('@', StringComparison.Ordinal);
+        // 没有 @，或 @ 之前不是合法的能力 ID
         if (at <= 0 || !CapabilityId.IsValid(text[..at]))
         {
             return false;

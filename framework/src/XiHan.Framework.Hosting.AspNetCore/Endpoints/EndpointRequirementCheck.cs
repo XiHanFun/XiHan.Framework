@@ -35,6 +35,7 @@ internal static class EndpointRequirementCheck
             sources.Add(global);
         }
 
+        // WebApplication 自己就是路由构建器，连同它的数据源一起看
         if (app is IEndpointRouteBuilder routes)
         {
             sources.AddRange(routes.DataSources);
@@ -75,16 +76,19 @@ internal static class EndpointRequirementCheck
             }
         }
 
+        // 看完全部端点再报错，同一类问题一次列全：先报没有人判定要求的
         if (unjudged.Count > 0)
         {
             throw new FrameworkException(KernelErrors.AuthorizationMissing, $"Endpoints carry XiHan authorization requirements, but no 'security.authorization@1' provider is assembled, so they would never be checked: {string.Join("; ", unjudged.Select(static name => $"'{name}'"))}. Assemble an authorization provider, or remove the requirements.");
         }
 
+        // 再报绕过管道却挂了要求的
         if (bypassed.Count > 0)
         {
             throw new FrameworkException(SecurityErrors.RequirementBypassed, $"Endpoints that bypass the XiHan pipeline carry XiHan authorization requirements, which would never be evaluated: {string.Join("; ", bypassed.Select(static name => $"'{name}'"))}. Remove the bypass, remove the requirement, or protect the endpoint with ASP.NET Core authorization.");
         }
 
+        // 最后报引用了不存在的策略或权限码的
         if (violations.Count > 0)
         {
             throw new FrameworkException(SecurityErrors.UnregisteredPolicy, $"Endpoints reference policies that do not exist: {string.Join("; ", violations)}. Register permission codes with 'FeatureContext.AddPermission' and policies as 'IPolicy' services.");

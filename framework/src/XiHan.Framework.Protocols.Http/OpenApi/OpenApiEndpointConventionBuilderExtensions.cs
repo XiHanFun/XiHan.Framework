@@ -18,9 +18,11 @@ public static class OpenApiEndpointConventionBuilderExtensions
     /// <remarks>
     /// 至少给一个。不声明时按类型与已登记操作自动匹配，匹配不到在生成文档时以 <see cref="HttpErrors.OpenApiSchemaUnresolved"/> 失败
     /// </remarks>
+    /// <typeparam name="TBuilder">端点约定构建器的类型</typeparam>
     /// <param name="builder">端点约定构建器</param>
     /// <param name="request">请求体同哪个操作的请求 Schema</param>
     /// <param name="response">响应正文同哪个操作的响应 Schema</param>
+    /// <returns>传入的端点约定构建器，便于连写</returns>
     public static TBuilder WithXiHanOperationSchema<TBuilder>(this TBuilder builder, string? request = null, string? response = null)
         where TBuilder : IEndpointConventionBuilder
     {

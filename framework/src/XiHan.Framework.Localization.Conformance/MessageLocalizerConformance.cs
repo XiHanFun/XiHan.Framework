@@ -46,6 +46,9 @@ public abstract class MessageLocalizerConformance
     /// <summary>
     /// 用给定目录（按注册顺序）与选项创建被测本地化器
     /// </summary>
+    /// <param name="catalogs">消息目录，按注册顺序，先找到的优先</param>
+    /// <param name="options">默认区域与启用的区域</param>
+    /// <returns>被测本地化器</returns>
     protected abstract IMessageLocalizer CreateLocalizer(IEnumerable<MessageCatalog> catalogs, LocalizationOptions options);
 
     /// <summary>
@@ -206,5 +209,8 @@ public abstract class MessageLocalizerConformance
     /// <summary>
     /// 用给定目录与选项创建本地化器
     /// </summary>
+    /// <param name="options">默认区域与启用的区域；<see langword="null"/> 表示用默认选项</param>
+    /// <param name="catalogs">消息目录，按注册顺序，先找到的优先</param>
+    /// <returns>被测本地化器</returns>
     private IMessageLocalizer Localizer(LocalizationOptions? options, params MessageCatalog[] catalogs) => CreateLocalizer(catalogs, options ?? new LocalizationOptions());
 }

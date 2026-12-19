@@ -164,10 +164,15 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// 不是 <paramref name="expected"/> 时什么都不做、返回假，调用方以 <c>FailedPrecondition</c> 拒绝
     /// </remarks>
+    /// <param name="expected">要求的当前状态</param>
+    /// <param name="next">要迁移到的状态</param>
+    /// <returns>迁移了为真；次序不对为假</returns>
     public bool TryAdvance(LifecycleState expected, LifecycleState next)
     {
+        // 判断与迁移在同一把锁里：并发的同一调用只有一个成功
         lock (_gate)
         {
+            // 次序不对：状态不变
             if (_state != expected)
             {
                 return false;
@@ -176,6 +181,7 @@ internal sealed class PluginState : IDisposable
             _state = next;
         }
 
+        // 出了锁再通知，订阅者会回头读状态
         Notify();
         return true;
     }
@@ -186,21 +192,28 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// 只在 Resolved 时生效；返回是否迁移过状态（假即次序不对）
     /// </remarks>
+    /// <param name="configuration">解析好的配置节；<see langword="null"/> 表示不合法</param>
+    /// <param name="granted">宿主授予的权限</param>
+    /// <returns>迁移过状态为真，包括进入 Failed；次序不对为假</returns>
     public bool TryConfigure(JsonObject? configuration, IEnumerable<string> granted)
     {
+        // 判断状态、采纳配置与迁移在同一把锁里
         lock (_gate)
         {
+            // 不在 Resolved：还没握手或已经配置过
             if (_state != LifecycleState.Resolved)
             {
                 return false;
             }
 
+            // 配置节合法才采纳配置与权限
             if (configuration is not null)
             {
                 Configuration = configuration;
                 GrantedPermissions = granted.ToList();
             }
 
+            // 合法：Resolved → Configured；不合法：Resolved → Failed
             _state = configuration is null ? LifecycleState.Failed : LifecycleState.Configured;
         }
 
@@ -214,10 +227,14 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// 只在 Configured 时生效，返回假即次序不对；应答 <c>StartResponse</c> 时状态已经是健康的结果（lifecycle.md §7.3）
     /// </remarks>
+    /// <param name="health">求一次健康的回调，返回要进入的状态</param>
+    /// <returns>接受了启动为真；次序不对为假</returns>
     public bool TryStart(Func<LifecycleState> health)
     {
+        // 先 Configured → Started，并记下启动成功过：之后停止才需要调停止回调
         lock (_gate)
         {
+            // 不在 Configured：还没配置，或已经启动过
             if (_state != LifecycleState.Configured)
             {
                 return false;
@@ -227,9 +244,12 @@ internal sealed class PluginState : IDisposable
             _started = true;
         }
 
+        // 健康回调在锁外执行，不挡住其他读状态的调用
         var next = health();
+        // 再按健康的结果从 Started 进入 Ready、Degraded 或 Failed
         lock (_gate)
         {
+            // 求健康期间已经开始停止或收尾：状态已是 Draining，不改回
             if (_state == LifecycleState.Started)
             {
                 _state = next;
@@ -246,18 +266,22 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// 只在 Ready 与 Degraded 之间与到 Failed 迁移，Failed 之后不再回来（lifecycle.md §7.4、lifecycle-transitions.json）；其他时候什么都不做
     /// </remarks>
+    /// <param name="next">健康的结果</param>
     public void ApplyHealth(LifecycleState next)
     {
         bool changed;
+        // 判断与迁移在同一把锁里，不会盖掉同时发生的停止
         lock (_gate)
         {
             changed = _state is LifecycleState.Ready or LifecycleState.Degraded && _state != next;
+            // 可服务且结果有变化才迁移
             if (changed)
             {
                 _state = next;
             }
         }
 
+        // 状态真的变了才通知健康流
         if (changed)
         {
             Notify();
@@ -270,11 +294,14 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// 不在可服务状态时不登记，返回此刻的状态供错误使用；判定与登记在同一把锁里，停止开始排空之后不会再有新的在途调用
     /// </remarks>
+    /// <param name="state">判定那一刻的状态</param>
+    /// <returns>登记了为真，调用方必须以 <c>Exit</c> 撤销；不可服务为假</returns>
     public bool TryEnter(out LifecycleState state)
     {
         lock (_gate)
         {
             state = _state;
+            // 不在 Ready 或 Degraded：拒绝，不计入在途
             if (_state is not (LifecycleState.Ready or LifecycleState.Degraded))
             {
                 return false;
@@ -306,16 +333,21 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// Declared、Draining、Stopped 之外都接受（lifecycle.md §7.1）；接受时可服务的状态迁到 Draining
     /// </remarks>
+    /// <param name="started">启动回调是否成功过，为假时不必调停止回调；被拒时同样给出</param>
+    /// <returns>接受为真；次序不对为假</returns>
     public bool TryBeginStop(out bool started)
     {
+        // 判断与迁移在同一把锁里：并发的两次 Stop 只接受一次
         lock (_gate)
         {
             started = _started;
+            // 已经接受过 Stop、还没握手或已在停止：拒绝
             if (_stopRequested || _state is LifecycleState.Declared or LifecycleState.Draining or LifecycleState.Stopped)
             {
                 return false;
             }
 
+            // 记下已接受；可服务的状态迁到 Draining，之后的新调用都被拒绝
             _stopRequested = true;
             BeginDraining();
         }
@@ -344,12 +376,15 @@ internal sealed class PluginState : IDisposable
     /// <summary>
     /// 等在途调用结束，最长到 <paramref name="grace"/>，到时取消剩下的
     /// </summary>
+    /// <param name="grace">最长等多久</param>
     public async Task DrainAsync(TimeSpan grace)
     {
         Task drained;
+        // 建立完成信号与查在途数在同一把锁里，不会漏掉最后一次 Exit
         lock (_gate)
         {
             _drained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // 没有在途调用：不用等
             if (_inflight == 0)
             {
                 _drained.TrySetResult();
@@ -371,10 +406,13 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// 启动回调成功过、且还没调过时返回真并记下已调，进程里最多一次
     /// </remarks>
+    /// <returns>该由调用方执行停止逻辑为真</returns>
     public bool ClaimStop()
     {
+        // 判断与标记在同一把锁里：Stop 与收尾同时发生时只有一方执行
         lock (_gate)
         {
+            // 没启动成功过就没有要停的；已经调过的不再调
             if (!_started || _stopCalled)
             {
                 return false;
@@ -393,6 +431,7 @@ internal sealed class PluginState : IDisposable
     /// </remarks>
     public void CompleteStop()
     {
+        // 只有 Draining → Stopped，其他状态保持不变
         lock (_gate)
         {
             if (_state == LifecycleState.Draining)
@@ -407,6 +446,9 @@ internal sealed class PluginState : IDisposable
     /// <summary>
     /// 记一条收到的事件、它投递的订阅方式与处理器拿到的 <c>dataschema</c>
     /// </summary>
+    /// <param name="eventId">事件 ID</param>
+    /// <param name="mode">投递方式：<c>competing</c> 或 <c>broadcast</c></param>
+    /// <param name="dataSchema">信封的 <c>dataschema</c>，没有时为空串</param>
     public void Record(string eventId, string mode, string dataSchema)
     {
         _events.Enqueue(eventId);
@@ -420,6 +462,8 @@ internal sealed class PluginState : IDisposable
     /// <remarks>
     /// 返回取消订阅的句柄
     /// </remarks>
+    /// <param name="onChange">状态变化时调用，不等它完成</param>
+    /// <returns>取消订阅的句柄，释放即取消</returns>
     public IDisposable Watch(Func<Task> onChange)
     {
         var id = Guid.NewGuid();
@@ -438,6 +482,7 @@ internal sealed class PluginState : IDisposable
     /// </remarks>
     private void BeginDraining()
     {
+        // 只迁移启动过的三种状态；没启动过或已经失败、停止的不动
         if (_state is LifecycleState.Ready or LifecycleState.Degraded or LifecycleState.Started)
         {
             _state = LifecycleState.Draining;
@@ -461,6 +506,7 @@ internal sealed class PluginState : IDisposable
     /// <summary>
     /// 取消订阅的句柄
     /// </summary>
+    /// <param name="dispose">释放时执行的取消动作</param>
     private sealed class Subscription(Action dispose) : IDisposable
     {
         /// <inheritdoc />

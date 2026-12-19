@@ -21,11 +21,14 @@ internal static partial class EndpointReader
     /// <summary>
     /// 读出进文档的端点，每个 HTTP 方法一条，按模板与方法排序
     /// </summary>
+    /// <param name="endpoints">宿主的全部端点</param>
+    /// <returns>进文档的端点；一个都没有时为空列表</returns>
     public static IReadOnlyList<EndpointDescription> Read(IEnumerable<Endpoint> endpoints)
     {
         var descriptions = new List<EndpointDescription>();
         foreach (var endpoint in endpoints)
         {
+            // 操作端点由登记表单独写，明确排除的端点不进文档
             if (endpoint is not RouteEndpoint route
                 || route.Metadata.GetMetadata<OperationDescriptor>() is not null
                 || route.Metadata.GetMetadata<IExcludeFromDescriptionMetadata>() is { ExcludeFromDescription: true })
@@ -34,6 +37,7 @@ internal static partial class EndpointReader
             }
 
             var methods = route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+            // 没有限定 HTTP 方法的端点写不成文档条目
             if (methods is not { Count: > 0 })
             {
                 continue;
@@ -41,6 +45,7 @@ internal static partial class EndpointReader
 
             var accepts = route.Metadata.GetMetadata<IAcceptsMetadata>();
             var produces = route.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>();
+            // 请求体与响应都没声明过类型：不知道写什么，不进文档
             if (accepts is null && produces.Count == 0)
             {
                 continue;
@@ -48,6 +53,7 @@ internal static partial class EndpointReader
 
             var template = Normalize(route.RoutePattern.RawText);
             var display = route.DisplayName ?? template;
+            // 一个端点可以接受几种方法，每种方法各成一条
             foreach (var method in methods)
             {
                 descriptions.Add(new EndpointDescription(
@@ -77,6 +83,8 @@ internal static partial class EndpointReader
     /// <remarks>
     /// 补上开头的斜杠，<c>{id:int}</c>、<c>{id?}</c>、<c>{*path}</c> 都只留 <c>{name}</c>
     /// </remarks>
+    /// <param name="rawText">路由模板的原文；没有时为 <see langword="null"/></param>
+    /// <returns>以斜杠开头、参数只剩名字的模板</returns>
     private static string Normalize(string? rawText)
     {
         var template = string.IsNullOrEmpty(rawText) ? "/" : rawText;
@@ -91,6 +99,7 @@ internal static partial class EndpointReader
     /// <summary>
     /// 路由模板里的参数：可带 <c>*</c> / <c>**</c> 前缀、约束与可选标记
     /// </summary>
+    /// <returns>匹配路由参数的正则，<c>name</c> 组为参数名</returns>
     [GeneratedRegex(@"\{\**(?<name>[A-Za-z_][A-Za-z0-9_]*)[^}]*\}")]
     private static partial Regex RouteParameter();
 }

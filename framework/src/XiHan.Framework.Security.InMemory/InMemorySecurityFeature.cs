@@ -80,6 +80,7 @@ public sealed class InMemorySecurityFeature : IFeature
             context.AddMiddleware<AuthenticationMiddleware>(PipelineStage.Authenticate);
         }
 
+        // 授权能力选中了本特性：登记授予存储、检查器、策略目录与中间件
         if (context.Node.IsSelectedFor(SecurityCapabilities.Authorization))
         {
             context.Services.AddSingleton<InMemoryPermissionGrantStore>();

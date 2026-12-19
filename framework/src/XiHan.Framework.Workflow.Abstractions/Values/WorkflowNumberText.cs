@@ -44,10 +44,12 @@ internal static class WorkflowNumberText
     /// </remarks>
     /// <param name="text">数字文本</param>
     /// <param name="number">读出的数字；读不出时为 0</param>
+    /// <returns>合文法且数值放得下为真</returns>
     public static bool TryParse(ReadOnlySpan<char> text, out decimal number)
     {
         number = 0;
         var position = 0;
+        // 第一步：按文法把文本切成符号、整数、小数与指数，先去掉首尾的空白
         while (position < text.Length && IsWhitespace(text[position]))
         {
             position++;
@@ -60,6 +62,7 @@ internal static class WorkflowNumberText
         }
 
         var negative = false;
+        // 可选的符号
         if (position < end && text[position] is '+' or '-')
         {
             negative = text[position] == '-';
@@ -67,6 +70,7 @@ internal static class WorkflowNumberText
         }
 
         var integerStart = position;
+        // 整数部分，可以没有
         while (position < end && char.IsAsciiDigit(text[position]))
         {
             position++;
@@ -74,6 +78,7 @@ internal static class WorkflowNumberText
 
         var integer = text[integerStart..position];
         var fraction = ReadOnlySpan<char>.Empty;
+        // 小数部分：有小数点才读，点后面也可以没有数字
         if (position < end && text[position] == '.')
         {
             var fractionStart = ++position;
@@ -85,6 +90,7 @@ internal static class WorkflowNumberText
             fraction = text[fractionStart..position];
         }
 
+        // 小数点两侧一位数字都没有，不是数字
         if (integer.Length == 0 && fraction.Length == 0)
         {
             return false;
@@ -92,6 +98,7 @@ internal static class WorkflowNumberText
 
         var mantissaEnd = position;
         long exponent = 0;
+        // 指数部分，可选
         if (position < end && text[position] is 'e' or 'E')
         {
             position++;
@@ -110,6 +117,7 @@ internal static class WorkflowNumberText
                 position++;
             }
 
+            // 写了 e 却没有指数的数字
             if (position == exponentStart)
             {
                 return false;
@@ -118,6 +126,7 @@ internal static class WorkflowNumberText
             exponent = negativeExponent ? -exponent : exponent;
         }
 
+        // 后面还有多余的字符：必须整串匹配
         if (position != end)
         {
             return false;
@@ -144,11 +153,13 @@ internal static class WorkflowNumberText
         }
 
         var digits = total - leadingZeros;
+        // 全是零：指数再大也是零
         if (digits == 0)
         {
             return true;
         }
 
+        // 第二步：先按小数点的位置排除太大与太小的，剩下的才展开
         var point = integer.Length - leadingZeros + exponent;
         if (point > MaxIntegerDigits)
         {
@@ -168,6 +179,7 @@ internal static class WorkflowNumberText
         var size = digits + zerosBefore + zerosAfter + 2;
         Span<char> plain = size <= StackLimit ? stackalloc char[size] : new char[size];
         var length = 0;
+        // 小数点在第一位有效数字之前：先写「0.」与补在中间的零
         if (point <= 0)
         {
             plain[length++] = '0';
@@ -176,6 +188,7 @@ internal static class WorkflowNumberText
             length += zerosBefore;
         }
 
+        // 写有效数字，小数点落在中间时插进去
         for (var index = 0; index < digits; index++)
         {
             if (index == point && point > 0)
@@ -186,8 +199,10 @@ internal static class WorkflowNumberText
             plain[length++] = DigitAt(integer, fraction, leadingZeros + index);
         }
 
+        // 小数点在最后一位有效数字之后：末尾补零
         plain.Slice(length, zerosAfter).Fill('0');
         length += zerosAfter;
+        // 位数没超但大于 2^96 - 1
         if (!decimal.TryParse(plain[..length], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var magnitude))
         {
             return false;
@@ -204,10 +219,13 @@ internal static class WorkflowNumberText
     /// <remarks>
     /// decimal 记着小数位数：<c>1.5 + 1.5</c> 是 <c>3.0</c>，字面量 <c>1.50</c> 是 <c>1.50</c>，写成 JSON 时照这个位数写。表达式得出的数字先经这里（RFC-0021「表达式」的「数字的文本」，ADR-0303）：写成 JSON 就是数字的文本，存进变量再读回来的原文与没存之前相同，读它的工作量也就相同
     /// </remarks>
+    /// <param name="number">数字</param>
+    /// <returns>数值相同、没有结尾的零与负零的数字</returns>
     public static decimal Normalize(decimal number)
     {
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(number, bits);
+        // bits[3] 的第 16～23 位是小数位数，最高位是符号；前三个数拼成 96 位整数
         var scale = (bits[3] >> 16) & 0xFF;
         var negative = bits[3] < 0;
         var mantissa = ((UInt128)(uint)bits[2] << 64) | ((UInt128)(uint)bits[1] << 32) | (uint)bits[0];
@@ -217,6 +235,7 @@ internal static class WorkflowNumberText
             return 0m;
         }
 
+        // 小数末尾的零一位一位去掉，整数部分的零不动
         while (scale > 0 && mantissa % 10 == 0)
         {
             mantissa /= 10;
@@ -234,6 +253,7 @@ internal static class WorkflowNumberText
     /// </remarks>
     /// <param name="number">已舍入的数字</param>
     /// <param name="places">小数位数，0 到 28</param>
+    /// <returns>定长文本</returns>
     public static string Format(decimal number, int places)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(places);
@@ -246,6 +266,7 @@ internal static class WorkflowNumberText
             throw new ArgumentOutOfRangeException(nameof(number), number, $"The number has more than {places} decimal places.");
         }
 
+        // 不要小数：规范文本此时就是整数
         if (places == 0)
         {
             return text;
@@ -261,8 +282,11 @@ internal static class WorkflowNumberText
     /// <remarks>
     /// 十进制、不用指数；小数部分不带结尾的零，没有小数部分就不写小数点；负数以 <c>-</c> 开头，零写 <c>0</c>。只取决于数值：<c>1.50</c> 与 <c>1.5</c> 写出相同
     /// </remarks>
+    /// <param name="number">数字</param>
+    /// <returns>规范文本</returns>
     public static string Format(decimal number)
     {
+        // 负零也走这里，不带负号
         if (number == 0)
         {
             return "0";
@@ -276,11 +300,17 @@ internal static class WorkflowNumberText
     /// <summary>
     /// 数字文本首尾允许的空白
     /// </summary>
+    /// <param name="character">要判断的字符</param>
+    /// <returns>是空格或 U+0009–U+000D 为真</returns>
     private static bool IsWhitespace(char character) => character is ' ' or (>= '\t' and <= '\r');
 
     /// <summary>
     /// 整数部分接小数部分之后的第 <paramref name="index"/> 位数字
     /// </summary>
+    /// <param name="integer">整数部分的数字</param>
+    /// <param name="fraction">小数部分的数字</param>
+    /// <param name="index">从 0 起的位置，整数部分在前</param>
+    /// <returns>该位置的数字字符</returns>
     private static char DigitAt(ReadOnlySpan<char> integer, ReadOnlySpan<char> fraction, int index)
         => index < integer.Length ? integer[index] : fraction[index - integer.Length];
 }

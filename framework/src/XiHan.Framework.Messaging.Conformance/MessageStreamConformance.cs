@@ -30,6 +30,7 @@ public abstract class MessageStreamConformance : MessageBrokerConformance
         var log = new DeliveryLog();
         await using var host = await StartAsync(log).ConfigureAwait(false);
         var envelopes = new List<MessageEnvelope>();
+        // 两个键交错着排进同一批：各自的先后都要保持，两个键之间不要求
         for (var index = 0; index < 10; index++)
         {
             envelopes.Add(Envelope($"key-a-{index:D2}", "orders.keyed").WithExtension(EnvelopeExtensions.PartitionKey, "a"));

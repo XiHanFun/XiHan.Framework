@@ -51,6 +51,7 @@ public sealed class JwtCredentialHandler : ICredentialHandler
     /// <summary>
     /// 创建处理器
     /// </summary>
+    /// <param name="options">JWT 选项：密钥、签发者、受众与时钟偏移</param>
     public JwtCredentialHandler(JwtOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));

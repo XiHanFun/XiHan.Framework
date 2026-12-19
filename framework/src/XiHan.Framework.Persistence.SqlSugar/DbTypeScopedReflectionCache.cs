@@ -47,10 +47,13 @@ internal sealed class DbTypeScopedReflectionCache(ICacheService inner, Connectio
     /// <summary>
     /// 本连接此刻的键前缀
     /// </summary>
+    /// <returns>含数据库类型的前缀</returns>
     private string Prefix() => string.Concat("xihan.", config.DbType.ToString(), ":");
 
     /// <summary>
     /// 加上数据库类型的键
     /// </summary>
+    /// <param name="key">SqlSugar 给出的原键</param>
+    /// <returns>加了前缀的键</returns>
     private string Scoped(string key) => string.Concat(Prefix(), key);
 }

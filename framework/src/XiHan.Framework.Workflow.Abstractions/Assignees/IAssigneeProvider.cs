@@ -22,10 +22,15 @@ public interface IAssigneeProvider
     /// <summary>
     /// 校验规则参数（发布定义时）
     /// </summary>
+    /// <param name="rule">要校验的指派规则</param>
+    /// <returns>参数合法为成功；不合法时的错误原样报给发布定义的人</returns>
     Result Validate(AssigneeRule rule);
 
     /// <summary>
     /// 解析出指派人
     /// </summary>
+    /// <param name="resolution">这次解析的规则与节点执行上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>指派人的用户 ID，可为空列表；数据不可用时为错误</returns>
     ValueTask<Result<IReadOnlyList<string>>> ResolveAsync(AssigneeResolution resolution, CancellationToken cancellationToken);
 }

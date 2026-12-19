@@ -22,6 +22,8 @@ public static class CommandLineParser
     /// <summary>
     /// 解析
     /// </summary>
+    /// <param name="args">命令行参数</param>
+    /// <returns>命令名、位置参数与选项；没有命令名时为 <see langword="null"/></returns>
     public static ParsedCommandLine Parse(IReadOnlyList<string> args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -29,21 +31,25 @@ public static class CommandLineParser
         var arguments = new List<string>();
         var options = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var optionsEnded = false;
+        // 逐个记号处理：选项连同它的值收进选项表，其余是命令名与位置参数
         for (var index = 0; index < args.Count; index++)
         {
             var token = args[index];
+            // 单独的 --：之后的记号全部当作位置参数，哪怕以 -- 开头
             if (!optionsEnded && string.Equals(token, OptionPrefix, StringComparison.Ordinal))
             {
                 optionsEnded = true;
                 continue;
             }
 
+            // 选项：取出名字与值
             if (!optionsEnded && IsOption(token))
             {
                 var body = token[OptionPrefix.Length..];
                 var separator = body.IndexOf('=', StringComparison.Ordinal);
                 string name;
                 string value;
+                // 写成 --name=value，值里可以再含等号
                 if (separator > 0)
                 {
                     name = body[..separator];
@@ -57,10 +63,12 @@ public static class CommandLineParser
                 }
                 else
                 {
+                    // 后面没有值：当作标志，记成 true
                     name = body;
                     value = "true";
                 }
 
+                // 同名选项可以给多次，值按出现的顺序留着
                 if (!options.TryGetValue(name, out var values))
                 {
                     values = [];
@@ -71,6 +79,7 @@ public static class CommandLineParser
                 continue;
             }
 
+            // 第一个不是选项的记号是命令名
             if (command is null)
             {
                 command = token;
@@ -92,5 +101,7 @@ public static class CommandLineParser
     /// <summary>
     /// 是否为选项记号（<c>--</c> 加至少一个字符）
     /// </summary>
+    /// <param name="token">命令行记号</param>
+    /// <returns>是选项时为真；单独的 <c>--</c> 不算</returns>
     private static bool IsOption(string token) => token.StartsWith(OptionPrefix, StringComparison.Ordinal) && token.Length > OptionPrefix.Length;
 }

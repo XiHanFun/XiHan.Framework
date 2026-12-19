@@ -16,6 +16,8 @@ public static class EntityFilterCriteria
     /// <summary>
     /// 不限制
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <returns>不加任何限制的条件，同一实体类型共用一个实例</returns>
     public static EntityFilterCriteria<TEntity> Unrestricted<TEntity>()
         where TEntity : class
         => Shared<TEntity>.Unrestricted;
@@ -23,6 +25,8 @@ public static class EntityFilterCriteria
     /// <summary>
     /// 不匹配任何行
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <returns>一行都不放行的条件，同一实体类型共用一个实例</returns>
     public static EntityFilterCriteria<TEntity> Nothing<TEntity>()
         where TEntity : class
         => Shared<TEntity>.Nothing;
@@ -30,6 +34,9 @@ public static class EntityFilterCriteria
     /// <summary>
     /// 只放行满足规约的行
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="specification">行要满足的规约</param>
+    /// <returns>按规约放行的条件</returns>
     public static EntityFilterCriteria<TEntity> Where<TEntity>(ISpecification<TEntity> specification)
         where TEntity : class
         => new(specification ?? throw new ArgumentNullException(nameof(specification)), matchesNothing: false);
@@ -37,6 +44,9 @@ public static class EntityFilterCriteria
     /// <summary>
     /// 只放行满足条件的行
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="criteria">行要满足的条件表达式，会翻译成查询条件</param>
+    /// <returns>按表达式放行的条件</returns>
     public static EntityFilterCriteria<TEntity> Where<TEntity>(Expression<Func<TEntity, bool>> criteria)
         where TEntity : class
         => Where(new Specification<TEntity>(criteria));
@@ -44,6 +54,7 @@ public static class EntityFilterCriteria
     /// <summary>
     /// 每个实体类型共用的两个无规约实例
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
     private static class Shared<TEntity>
         where TEntity : class
     {

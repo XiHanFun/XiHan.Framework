@@ -17,6 +17,10 @@ internal static partial class ModelErrors
     /// <remarks>
     /// 这个错误会返回给调用方，而 Provider 可以自定义，异常消息可能带端点地址或凭据片段：<c>reason</c> 只写类型，完整异常只进日志
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="provider">Provider 名</param>
+    /// <param name="exception">异常</param>
+    /// <returns>模型不可用的错误</returns>
     public static Error Unavailable(ILogger logger, string provider, Exception exception)
     {
         LogCallFailed(logger, provider, exception);
@@ -27,6 +31,9 @@ internal static partial class ModelErrors
     /// <summary>
     /// 模型调用失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="provider">Provider 名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The call to AI provider '{Provider}' failed.")]
     private static partial void LogCallFailed(ILogger logger, string provider, Exception exception);
 }

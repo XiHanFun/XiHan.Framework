@@ -90,6 +90,9 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
     /// <summary>
     /// 创建绑定命名实例的签名器
     /// </summary>
+    /// <param name="options">选项</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="store">命名实例的名字</param>
     private HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvider clock, string store)
         : this(options, clock)
     {
@@ -115,6 +118,8 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
     /// <remarks>
     /// 签出的地址带 <c>x-store</c>，端点经 <see cref="BlobStores.GetAsync"/> 取实例收发。实例名不合法时抛出 <see cref="ArgumentException"/>；实例是否存在在端点收到请求时判定
     /// </remarks>
+    /// <param name="name">命名实例的名字</param>
+    /// <returns>绑定到该实例的签名器</returns>
     public HostedBlobUrlSigner ForStore(string name)
         => BlobStoreDefinition.IsValidName(name)
             ? new HostedBlobUrlSigner(_options, _clock, name)
@@ -124,6 +129,7 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
     public ValueTask<Result<BlobSignedUrl>> SignAsync(ContainerName container, BlobKey key, BlobUrlRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // 分片上传的句柄与要签名的对象不是同一个，是调用方用错
         if (request.Upload is { } upload && (upload.Container != container || upload.Key != key))
         {
             throw new ArgumentException("The multipart upload belongs to another blob.", nameof(request));
@@ -133,31 +139,38 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
         var expires = (_clock.GetUtcNow() + request.ExpiresIn).ToUnixTimeSeconds();
         var method = MethodName(request.Method);
         var part = request.PartNumber?.ToString(CultureInfo.InvariantCulture);
+        // 查询串先放方法与过期时刻，其余限定项给了才写
         var query = new List<(string Name, string Value)> { (MethodParameter, method), (ExpiresParameter, expires.ToString(CultureInfo.InvariantCulture)) };
         if (_store is { } store)
         {
             query.Add((StoreParameter, store));
         }
 
+        // 限定内容类型：上传时请求头必须与它一致
         if (request.ContentType is { } contentType)
         {
             query.Add((ContentTypeParameter, contentType));
         }
 
+        // 限定下载保存的文件名
         if (request.DownloadFileName is { } fileName)
         {
             query.Add((FileNameParameter, fileName));
         }
 
+        // 限定分片：上传标识与分片编号一起写
         if (request.Upload is { } multipart)
         {
             query.Add((UploadParameter, multipart.UploadId));
             query.Add((PartParameter, part!));
         }
 
+        // 签名放在最后，覆盖前面的全部限定项
         query.Add((SignatureParameter, Sign(method, _store, container.Value, key.Value, expires, request.ContentType, request.DownloadFileName, request.Upload?.UploadId, part)));
+        // 键按斜杠分段转义，地址里仍保留路径的层次
         var path = string.Join('/', key.Value.Split('/').Select(Uri.EscapeDataString));
         var url = $"{_options.BaseUrl}/{container.Value}/{path}?{string.Join('&', query.Select(static q => q.Name + "=" + Uri.EscapeDataString(q.Value)))}";
+        // 限定了内容类型时把上传必须带的头一并告诉调用方
         var headers = request.ContentType is { } required
             ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = required }
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -176,12 +189,19 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
     /// <remarks>
     /// 方法相符、参数齐全、签名一致（定时比较），再看是否过期；签名不符先于过期判定，篡改过期时刻即签名不符
     /// </remarks>
+    /// <param name="method">当前请求对应的方法</param>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="query">当前请求的查询串</param>
+    /// <returns>签名里带的限定项；签名不符或已过期时为拒绝</returns>
     internal Result<VerifiedBlobUrl> Verify(BlobUrlMethod method, ContainerName container, BlobKey key, IQueryCollection query)
     {
         var expected = MethodName(method);
+        // 同名参数出现多次视为没给，不猜该用哪一个
         string? Single(string name) => query.TryGetValue(name, out var values) && values.Count == 1 ? values[0] : null;
         var expiresText = Single(ExpiresParameter);
         var signature = Single(SignatureParameter);
+        // 方法对不上、没有签名，或过期时刻读不出
         if (!string.Equals(Single(MethodParameter), expected, StringComparison.Ordinal)
             || signature is null
             || !long.TryParse(expiresText, NumberStyles.None, CultureInfo.InvariantCulture, out var expires))
@@ -195,6 +215,7 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
         var upload = Single(UploadParameter);
         var partText = Single(PartParameter);
         int? part = null;
+        // 上传标识与分片编号只给了一个
         if ((upload is null) != (partText is null))
         {
             return Error.Denied(ObjectStorageErrors.SignatureInvalid, ObjectStorageMessages.SignedUrlInvalid);
@@ -202,6 +223,7 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
 
         if (partText is not null)
         {
+            // 分片编号不是整数
             if (!int.TryParse(partText, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             {
                 return Error.Denied(ObjectStorageErrors.SignatureInvalid, ObjectStorageMessages.SignedUrlInvalid);
@@ -210,13 +232,16 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
             part = number;
         }
 
+        // 用收到的参数按签名时的规则重算一遍，任何一项被改过结果都不同
         var computed = Encoding.ASCII.GetBytes(Sign(expected, store, container.Value, key.Value, expires, contentType, fileName, upload, partText));
+        // 用定时比较，不让比较耗时泄露签名对了多少
         if (!CryptographicOperations.FixedTimeEquals(computed, Encoding.ASCII.GetBytes(signature)))
         {
             return Error.Denied(ObjectStorageErrors.SignatureInvalid, ObjectStorageMessages.SignedUrlInvalid);
         }
 
         var expiresAt = DateTimeOffset.FromUnixTimeSeconds(expires);
+        // 签名可信之后才看过期时刻
         if (_clock.GetUtcNow() > expiresAt)
         {
             return Error.Denied(ObjectStorageErrors.SignatureInvalid, ObjectStorageMessages.SignedUrlExpired, MessageArguments.Of(("expiresAt", expiresAt)));
@@ -231,9 +256,20 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
     /// <remarks>
     /// 规范串按行连接版本、方法、命名实例、容器、键、过期时刻与各限定项（缺省为空行），严格编码成 UTF-8 再计算（RFC-0012「范围读取、分片上传与预签名」，ADR-0316）
     /// </remarks>
+    /// <param name="method">方法名，大写</param>
+    /// <param name="store">命名实例的名字；缺省实例为 <see langword="null"/></param>
+    /// <param name="container">容器名</param>
+    /// <param name="key">对象键</param>
+    /// <param name="expires">过期时刻，Unix 秒</param>
+    /// <param name="contentType">限定的内容类型；没有限定时为 <see langword="null"/></param>
+    /// <param name="fileName">限定的下载文件名；没有限定时为 <see langword="null"/></param>
+    /// <param name="upload">分片上传标识；不是分片时为 <see langword="null"/></param>
+    /// <param name="part">分片编号的文本；不是分片时为 <see langword="null"/></param>
+    /// <returns>签名文本</returns>
     /// <exception cref="ArgumentException">规范串里有孤立的代理项，编不成 UTF-8</exception>
     private string Sign(string method, string? store, string container, string key, long expires, string? contentType, string? fileName, string? upload, string? part)
     {
+        // 各项以换行分隔，缺省的项留空行，位置固定不会互相顶替
         var canonical = string.Join('\n', "xihan-blob-v1", method, store ?? string.Empty, container, key, expires.ToString(CultureInfo.InvariantCulture), contentType ?? string.Empty, fileName ?? string.Empty, upload ?? string.Empty, part ?? string.Empty);
         byte[] bytes;
         try
@@ -254,5 +290,7 @@ public sealed class HostedBlobUrlSigner(HostedBlobUrlOptions options, TimeProvid
     /// <summary>
     /// 方法名
     /// </summary>
+    /// <param name="method">预签名的方法</param>
+    /// <returns>大写的 HTTP 方法名</returns>
     private static string MethodName(BlobUrlMethod method) => method == BlobUrlMethod.Get ? "GET" : "PUT";
 }

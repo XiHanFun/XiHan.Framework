@@ -30,8 +30,11 @@ internal static class ConfigurationText
     /// <remarks>
     /// 不合法或不是对象时为 <see langword="null"/>
     /// </remarks>
+    /// <param name="text">宿主下发的配置节文本，空串表示没给配置</param>
+    /// <returns>配置节对象；没给配置时为空对象，不合法时为 <see langword="null"/></returns>
     public static JsonObject? Parse(string? text)
     {
+        // 没给配置：当作空对象，插件照常启动
         if (string.IsNullOrEmpty(text))
         {
             return [];
@@ -43,9 +46,11 @@ internal static class ConfigurationText
             return null;
         }
 
+        // 解析时就限制嵌套层数、拒绝重复成员
         try
         {
             using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = MaxDepth, AllowDuplicateProperties = false });
+            // 根不是对象：配置节不合法
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return null;
@@ -57,6 +62,7 @@ internal static class ConfigurationText
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
+            // 文本不是合法 JSON，或字符串里有孤立代理项：都按不合法处理
             return null;
         }
     }
@@ -64,11 +70,14 @@ internal static class ConfigurationText
     /// <summary>
     /// 取出每个成员名与字符串值
     /// </summary>
+    /// <param name="element">要检查的 JSON 值，连同它的全部下级</param>
     private static void Visit(JsonElement element)
     {
+        // 对象与数组逐层往下走，字符串取一次值触发校验，其余类型不含文本
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
+                // 成员名也要取一次：名字里同样可能有孤立代理项
                 foreach (var property in element.EnumerateObject())
                 {
                     _ = property.Name;

@@ -9,6 +9,15 @@ namespace XiHan.Framework.Plugins.Wasm.Runtime;
 /// <summary>
 /// 宿主侧所有 Wasm 插件共享的环境：引擎、选项、配置、时钟与附着后的宿主容器
 /// </summary>
+/// <param name="engine">引擎</param>
+/// <param name="options">选项</param>
+/// <param name="configuration">宿主配置（插件配置节与绑定从中读取）</param>
+/// <param name="serviceBindingRoot">Service Binding 根目录；<see langword="null"/> 时取环境变量</param>
+/// <param name="clock">时钟</param>
+/// <param name="primitives">宿主的原语层版本</param>
+/// <param name="defaultLocale">宿主默认区域</param>
+/// <param name="application">宿主应用名</param>
+/// <param name="workRoot">插件工作目录的根</param>
 internal sealed class WasmHostContext(Engine engine, WasmPluginOptions options, IConfiguration configuration, string? serviceBindingRoot, TimeProvider clock, int primitives, string defaultLocale, string application, string workRoot)
 {
     /// <summary>

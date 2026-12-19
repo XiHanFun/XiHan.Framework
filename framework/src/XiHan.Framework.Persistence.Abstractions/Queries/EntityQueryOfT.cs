@@ -32,6 +32,7 @@ public sealed record EntityQuery<T>
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>修订号，Provider 认识的低于它就拒绝这次查询</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -72,6 +73,7 @@ public sealed record EntityQuery<T>
     public int Take
     {
         get => field;
+        // 小于 1 是编程错误，超过上限是调用方能改正的输入，两者抛出不同的异常
         init => field = value switch
         {
             < 1 => throw new ArgumentOutOfRangeException(nameof(value), value, "'Take' must be at least 1."),
@@ -96,6 +98,8 @@ public sealed record EntityQuery<T>
     /// <summary>
     /// 派生带过滤的查询
     /// </summary>
+    /// <param name="filter">要追加的过滤条件</param>
+    /// <returns>派生出的新查询；原查询不变</returns>
     public EntityQuery<T> Where(ISpecification<T> filter)
     {
         ArgumentNullException.ThrowIfNull(filter);
@@ -109,12 +113,17 @@ public sealed record EntityQuery<T>
     /// <remarks>
     /// <c>descending</c> 取 <c>false</c>
     /// </remarks>
+    /// <param name="keySelector">排序的键；已有排序时排在它们之后</param>
+    /// <returns>派生出的新查询；原查询不变</returns>
     public EntityQuery<T> OrderBy(Expression<Func<T, object?>> keySelector)
         => OrderBy(keySelector, false);
 
     /// <summary>
     /// 派生追加排序的查询
     /// </summary>
+    /// <param name="keySelector">排序的键；已有排序时排在它们之后</param>
+    /// <param name="descending">为真时降序，为假时升序</param>
+    /// <returns>派生出的新查询；原查询不变</returns>
     public EntityQuery<T> OrderBy(Expression<Func<T, object?>> keySelector, bool descending)
     {
         ArgumentNullException.ThrowIfNull(keySelector);
@@ -127,6 +136,9 @@ public sealed record EntityQuery<T>
     /// <remarks>
     /// <paramref name="skip"/> 为负、<paramref name="take"/> 小于 1 抛出 <see cref="ArgumentOutOfRangeException"/>；<paramref name="take"/> 大于 <see cref="EntityQuery.DefaultMaxTake"/> 抛出携带 <see cref="PersistenceErrors.TakeExceeded"/> 的 <see cref="FrameworkException"/>（调用里转为校验结果）
     /// </remarks>
+    /// <param name="skip">跳过的行数，不小于 0</param>
+    /// <param name="take">取出的行数，从 1 到 <c>EntityQuery.DefaultMaxTake</c></param>
+    /// <returns>派生出的新查询；原查询不变</returns>
     public EntityQuery<T> Page(int skip, int take) => this with { Skip = skip, Take = take };
 
     /// <summary>
@@ -135,5 +147,8 @@ public sealed record EntityQuery<T>
     /// <remarks>
     /// 只影响分表 / 分区实体扫描的表，不过滤行
     /// </remarks>
+    /// <param name="from">起始时刻（含）</param>
+    /// <param name="to">结束时刻（含），不早于 <paramref name="from"/></param>
+    /// <returns>派生出的新查询；原查询不变</returns>
     public EntityQuery<T> Within(DateTimeOffset from, DateTimeOffset to) => this with { TimeRange = new TimeRange(from, to) };
 }

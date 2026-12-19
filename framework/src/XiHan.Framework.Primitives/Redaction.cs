@@ -27,5 +27,6 @@ public static class Redaction
     /// <see langword="null"/> 原样返回（记录打印为空，表示没有配置）；其余一律返回 <see cref="Mask"/>，空串也不例外，不透露长度与内容
     /// </remarks>
     /// <param name="value">机密值</param>
+    /// <returns>遮蔽文本；没有配置时为 <see langword="null"/></returns>
     public static string? Redact(string? value) => value is null ? null : Mask;
 }

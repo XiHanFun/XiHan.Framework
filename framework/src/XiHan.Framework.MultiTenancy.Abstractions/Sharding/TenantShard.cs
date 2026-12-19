@@ -19,6 +19,10 @@ public sealed record TenantShard
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="tenantId">租户 ID，须合乎租户 ID 文法</param>
+    /// <param name="connectionString">这个租户的连接串</param>
+    /// <param name="provider">数据库类型，统一转成小写；为 <see langword="null"/> 或空白时与默认连接相同</param>
+    /// <param name="properties">附加的连接属性；为 <see langword="null"/> 时没有</param>
     public TenantShard(string tenantId, string connectionString, string? provider = null, IReadOnlyDictionary<string, string>? properties = null)
     {
         TenantId = TenantIdentifier.Validate(tenantId);
@@ -57,6 +61,8 @@ public sealed record TenantShard
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，连接串不能明文出现（RFC-0014「选项里的凭据」）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>总是为真：有成员输出</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值

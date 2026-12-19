@@ -32,5 +32,6 @@ public interface IEntityFilter<TEntity>
     /// </remarks>
     /// <param name="context">作用域的服务与当前调用</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>这次调用能看到的行的条件；返回失败即拒绝整次读写</returns>
     ValueTask<Result<EntityFilterCriteria<TEntity>>> ResolveAsync(EntityFilterContext context, CancellationToken cancellationToken);
 }

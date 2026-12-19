@@ -19,6 +19,8 @@ public static class WorkflowStatusMessages
     /// <summary>
     /// 实例状态的消息键
     /// </summary>
+    /// <param name="status">实例状态</param>
+    /// <returns>消息键</returns>
     public static string KeyOf(WorkflowInstanceStatus status) => status switch
     {
         WorkflowInstanceStatus.Running => WorkflowMessages.InstanceStatusRunning,
@@ -27,12 +29,15 @@ public static class WorkflowStatusMessages
         WorkflowInstanceStatus.Canceled => WorkflowMessages.InstanceStatusCanceled,
         WorkflowInstanceStatus.Faulted => WorkflowMessages.InstanceStatusFaulted,
         WorkflowInstanceStatus.Terminated => WorkflowMessages.InstanceStatusTerminated,
+        // 没有定义的数值是编程错误，不给默认文案
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "The instance status is not defined."),
     };
 
     /// <summary>
     /// 节点实例状态的消息键
     /// </summary>
+    /// <param name="status">节点实例状态</param>
+    /// <returns>消息键</returns>
     public static string KeyOf(WorkflowNodeInstanceStatus status) => status switch
     {
         WorkflowNodeInstanceStatus.Running => WorkflowMessages.NodeStatusRunning,
@@ -47,6 +52,8 @@ public static class WorkflowStatusMessages
     /// <summary>
     /// 定义状态的消息键
     /// </summary>
+    /// <param name="status">定义状态</param>
+    /// <returns>消息键</returns>
     public static string KeyOf(WorkflowDefinitionStatus status) => status switch
     {
         WorkflowDefinitionStatus.Draft => WorkflowMessages.DefinitionStatusDraft,
@@ -59,15 +66,21 @@ public static class WorkflowStatusMessages
     /// <summary>
     /// 实例状态按当前区域的展示名
     /// </summary>
+    /// <param name="status">实例状态</param>
+    /// <returns>当前区域的展示名</returns>
     public static string Localize(this WorkflowInstanceStatus status) => KeyOf(status).L();
 
     /// <summary>
     /// 节点实例状态按当前区域的展示名
     /// </summary>
+    /// <param name="status">节点实例状态</param>
+    /// <returns>当前区域的展示名</returns>
     public static string Localize(this WorkflowNodeInstanceStatus status) => KeyOf(status).L();
 
     /// <summary>
     /// 定义状态按当前区域的展示名
     /// </summary>
+    /// <param name="status">定义状态</param>
+    /// <returns>当前区域的展示名</returns>
     public static string Localize(this WorkflowDefinitionStatus status) => KeyOf(status).L();
 }

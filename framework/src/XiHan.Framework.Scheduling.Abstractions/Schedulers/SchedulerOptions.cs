@@ -149,47 +149,57 @@ public sealed record SchedulerOptions
     /// <remarks>
     /// 值不合法抛出 <see cref="ArgumentException"/>，不按缺省处理；<c>NodeId</c> 与 <c>LeaseResource</c> 空白视为未配置，<c>NodeId</c> 有孤立的代理项经属性抛出
     /// </remarks>
+    /// <param name="configuration">应用配置</param>
+    /// <returns>引擎选项；没有配置的键保留默认值</returns>
     public static SchedulerOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         // 这里的秒数只核对非负、整数只核对是整数，与改用统一读取之前相同：各键自己的下界（是否允许 0、至少为 1）由属性核对
         var section = configuration.GetSection(ConfigurationSection);
         var options = new SchedulerOptions();
+        // 逐个键读取：配置了才覆盖默认值
         if (ConfigurationValues.ReadSeconds(section, "PollIntervalSeconds") is { } poll)
         {
             options = options with { PollInterval = poll };
         }
 
+        // 空白视为没配置，保留默认的节点 ID
         if (configuration[$"{ConfigurationSection}:NodeId"] is { } node && !string.IsNullOrWhiteSpace(node))
         {
             options = options with { NodeId = node };
         }
 
+        // 本节点同时进行的运行数上限，至少 1
         if (ConfigurationValues.ReadInt32(section, "MaxConcurrentRuns", 1) is { } runs)
         {
             options = options with { MaxConcurrentRuns = runs };
         }
 
+        // 每个周期最多抢占几条触发器，至少 1
         if (ConfigurationValues.ReadInt32(section, "AcquireBatchSize", 1) is { } batch)
         {
             options = options with { AcquireBatchSize = batch };
         }
 
+        // 阈值可以为 0：只要晚于计划时刻就算错过
         if (ConfigurationValues.ReadSeconds(section, "MisfireThresholdSeconds", allowZero: true) is { } misfire)
         {
             options = options with { MisfireThreshold = misfire };
         }
 
+        // 空白视为没配置；写了就要合作业名文法，不合的在这里抛出
         if (configuration[$"{ConfigurationSection}:LeaseResource"] is { } resource && !string.IsNullOrWhiteSpace(resource))
         {
             options = options with { LeaseResource = new JobName(resource) };
         }
 
+        // 领导租约的存活时间
         if (ConfigurationValues.ReadSeconds(section, "LeaseTimeToLiveSeconds") is { } ttl)
         {
             options = options with { LeaseTimeToLive = ttl };
         }
 
+        // 多久没有心跳就视为失联
         if (ConfigurationValues.ReadSeconds(section, "NodeTimeoutSeconds") is { } timeout)
         {
             options = options with { NodeTimeout = timeout };
@@ -200,6 +210,7 @@ public sealed record SchedulerOptions
             options = options with { HousekeepingInterval = housekeeping };
         }
 
+        // 保留天数可以带小数，0 表示不清理；写错就抛出，不退回默认值
         if (configuration[$"{ConfigurationSection}:HistoryRetentionDays"] is { } days)
         {
             options = double.TryParse(days, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed >= 0

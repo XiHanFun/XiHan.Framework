@@ -86,6 +86,7 @@ public sealed class WebhooksProtocolFeature : IHostedFeature, IDisposable
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 没有启动过或已经停过：没有循环要停
         if (_loop is null)
         {
             return;

@@ -19,6 +19,8 @@ public sealed record WebhookDispatch
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="payload">请求类型的 UTF-8 JSON；空表示 <c>{}</c></param>
     private WebhookDispatch(string? operationId, ReadOnlyMemory<byte> payload)
     {
         OperationId = operationId;
@@ -71,6 +73,7 @@ public sealed record WebhookDispatch
     /// </summary>
     /// <param name="operationId">符合操作 ID 文法的操作 ID</param>
     /// <param name="payload">请求类型的 UTF-8 JSON；空表示 <c>{}</c></param>
+    /// <returns>调用该操作的派发决定，可继续补上租户与业务键</returns>
     /// <exception cref="ArgumentException"><paramref name="operationId"/> 不合文法</exception>
     public static WebhookDispatch Invoke(string operationId, ReadOnlyMemory<byte> payload)
         => new(Primitives.OperationId.Validate(operationId), payload);
@@ -81,9 +84,11 @@ public sealed record WebhookDispatch
     /// <remarks>
     /// 请求按 <paramref name="typeInfo"/> 序列化成 UTF-8 JSON（源生成，不经反射）
     /// </remarks>
+    /// <typeparam name="TRequest">操作的请求类型</typeparam>
     /// <param name="operationId">符合操作 ID 文法的操作 ID</param>
     /// <param name="request">请求</param>
     /// <param name="typeInfo">请求类型的序列化元数据</param>
+    /// <returns>调用该操作的派发决定，可继续补上租户与业务键</returns>
     /// <exception cref="ArgumentException"><paramref name="operationId"/> 不合文法</exception>
     public static WebhookDispatch Invoke<TRequest>(string operationId, TRequest request, JsonTypeInfo<TRequest> typeInfo)
     {

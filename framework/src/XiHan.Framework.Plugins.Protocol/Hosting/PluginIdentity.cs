@@ -32,6 +32,7 @@ internal static class PluginIdentity
     /// <param name="manifestId">插件的清单 ID</param>
     /// <param name="notAfter">截止时间的上限（gRPC 调用自身的截止时间、Wasm 当前调用的截止时间）；没有时为空</param>
     /// <param name="cancellationToken">回调的取消令牌</param>
+    /// <returns>以插件为主体、还没有租户的调用上下文</returns>
     public static InvocationContext CreateContext(IServiceProvider scopedServices, InvocationMetadata? metadata, string manifestId, DateTimeOffset? notAfter, CancellationToken cancellationToken)
     {
         var context = PluginMetadata.CreateContext(scopedServices, metadata, manifestId, cancellationToken, notAfter);

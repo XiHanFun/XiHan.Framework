@@ -125,11 +125,13 @@ public sealed class DatabaseWorkflowFeature : IHostedFeature
     {
         ArgumentNullException.ThrowIfNull(services);
         _loop = services.GetService<DueBookmarkPollingLoop>();
+        // 本包没被选中提供执行能力时没有登记轮询循环，取不到就不启动
         if (_loop is not null)
         {
             await _loop.StartAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // 健康探针总是启动：租约表是否可达与谁提供执行能力无关
         _health = services.GetRequiredKeyedService<PeriodicHealthContributor>(HealthName);
         await _health.StartAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -137,12 +139,14 @@ public sealed class DatabaseWorkflowFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 先停健康探针；停完清掉引用，重复停止不做任何事
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
             _health = null;
         }
 
+        // 再停轮询循环，它停下时会释放领导权
         if (_loop is not null)
         {
             await _loop.StopAsync(cancellationToken).ConfigureAwait(false);

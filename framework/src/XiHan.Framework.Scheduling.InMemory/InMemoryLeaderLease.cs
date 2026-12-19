@@ -20,6 +20,9 @@ internal sealed class InMemoryLeaderLease : LeaderLease
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="election">发出这份租约的选举</param>
+    /// <param name="resource">资源</param>
+    /// <param name="holder">持有者标识</param>
     public InMemoryLeaderLease(InMemoryLeaderElection election, JobName resource, string holder)
         : base(resource, holder)
     {

@@ -12,6 +12,7 @@ namespace XiHan.Framework.Plugins.OutOfProcess.Runtime;
 /// <remarks>
 /// 按主题登记一次，实际路由由宿主按握手声明决定
 /// </remarks>
+/// <param name="host">进程外插件宿主</param>
 internal sealed class PluginEventHandler(OutOfProcessPluginHost host) : IMessageHandler
 {
     /// <inheritdoc />

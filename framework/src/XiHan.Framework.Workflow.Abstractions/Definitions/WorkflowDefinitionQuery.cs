@@ -29,6 +29,7 @@ public sealed record WorkflowDefinitionQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>修订号</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -117,9 +118,12 @@ public sealed record WorkflowDefinitionQuery
     /// <remarks>
     /// 存储实现可用它在内存里过滤或复核
     /// </remarks>
+    /// <param name="definition">流程定义</param>
+    /// <returns>满足全部给出的条件为真</returns>
     public bool Matches(WorkflowDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        // 关键字先折叠成统一的写法再比；没给或空白就不按它过滤
         var keyword = WorkflowKeyword.Normalize(Keyword);
         return (keyword is null || WorkflowKeyword.Matches(keyword, definition.Name.Value, definition.DisplayName, definition.Description))
             && (Name is null || definition.Name == Name.Value)
@@ -135,8 +139,10 @@ public sealed record WorkflowDefinitionQuery
     /// <remarks>
     /// 按顺序检查、遇到第一个就返回：项数超过上限，某项为空或字段不在白名单，同一字段出现两次（不论方向）。没给或空列表、全部合法时为 <see langword="null"/>
     /// </remarks>
+    /// <returns>第一个问题的错误；全部合法为 <see langword="null"/></returns>
     internal Error? SortsError()
     {
+        // 没给排序项：用缺省排序，没有可校验的
         if (Sorts is not { Count: > 0 } sorts)
         {
             return null;
@@ -148,8 +154,10 @@ public sealed record WorkflowDefinitionQuery
             return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.DefinitionQuerySortsTooMany, MessageArguments.Of(("count", sorts.Count), ("max", MaxSorts)));
         }
 
+        // 每一项都必须给出白名单里的字段
         foreach (var sort in sorts)
         {
+            // 某项为 null，或字段值不在枚举定义里
             if (sort is null || !IsSortable(sort.Field))
             {
                 return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.DefinitionQuerySortInvalid, MessageArguments.Of(("sort", sort?.Field.ToString() ?? "null")));
@@ -157,8 +165,10 @@ public sealed record WorkflowDefinitionQuery
         }
 
         var seen = new HashSet<WorkflowDefinitionSortField>();
+        // 同一字段只能出现一次，不论升序降序
         foreach (var sort in sorts)
         {
+            // 这个字段前面已经出现过
             if (!seen.Add(sort.Field))
             {
                 return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.DefinitionQuerySortDuplicate, MessageArguments.Of(("sort", sort.Field.ToString())));
@@ -171,5 +181,7 @@ public sealed record WorkflowDefinitionQuery
     /// <summary>
     /// 字段是否在白名单里
     /// </summary>
+    /// <param name="field">排序字段</param>
+    /// <returns>可排序为真</returns>
     private static bool IsSortable(WorkflowDefinitionSortField field) => field is WorkflowDefinitionSortField.Name or WorkflowDefinitionSortField.Title or WorkflowDefinitionSortField.Version or WorkflowDefinitionSortField.Status or WorkflowDefinitionSortField.CreatedAt or WorkflowDefinitionSortField.PublishedAt;
 }

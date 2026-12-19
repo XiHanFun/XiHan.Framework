@@ -53,6 +53,8 @@ public interface IUnitOfWork
     /// <remarks>
     /// 只能调用一次
     /// </remarks>
+    /// <param name="options">租户、是否只读、绑定的命名连接等选项</param>
+    /// <param name="cancellationToken">取消令牌</param>
     ValueTask BeginAsync(UnitOfWorkOptions options, CancellationToken cancellationToken);
 
     /// <summary>
@@ -61,10 +63,13 @@ public interface IUnitOfWork
     /// <remarks>
     /// 并发冲突以 <see cref="PersistenceErrors.Concurrency"/> 返回，标识重复以 <see cref="PersistenceErrors.Duplicate"/> 返回，都不抛异常。两个工作单元先后新增同一标识时后到者失败：内存实现在提交时发现；关系型 Provider 在写入时由主键约束发现，仓储返回标识重复后本工作单元的提交只回滚并返回同一错误
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功；并发冲突、标识重复等时为对应的错误，数据已回滚</returns>
     ValueTask<Result> CommitAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// 回滚
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     ValueTask RollbackAsync(CancellationToken cancellationToken);
 }

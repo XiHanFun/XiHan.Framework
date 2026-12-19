@@ -24,6 +24,7 @@ internal static class PluginPreflight
     /// <param name="source">插件来源（目录与宿主的授予）</param>
     /// <param name="manifest">清单</param>
     /// <param name="isGranted">清单 <c>permissions</c> 里的一项是否已授予，由载体判定</param>
+    /// <returns>清单写的入口；不合格时是说明原因的错误</returns>
     public static Result<string> Check(PluginSource source, Manifest manifest, Func<string, bool> isGranted)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -37,6 +38,7 @@ internal static class PluginPreflight
             return Error.Denied(PluginErrors.PermissionDenied, PluginMessages.PermissionsNotGranted, MessageArguments.Of(("id", manifest.Id), ("permissions", string.Join(", ", missing))));
         }
 
+        // 清单没写入口：没有东西可启动
         if (string.IsNullOrWhiteSpace(manifest.Entry))
         {
             return new Error(PluginErrors.InvalidSource, PluginMessages.EntryRequired, MessageArguments.Of(("id", manifest.Id)));
@@ -49,6 +51,7 @@ internal static class PluginPreflight
     /// 入口指向的文件不存在
     /// </summary>
     /// <param name="path">宿主要启动的文件路径，原样写进错误</param>
+    /// <returns>找不到可执行文件的错误</returns>
     public static Error EntryMissing(string path)
         => Error.NotFound(PluginErrors.NotFound, PluginMessages.ExecutableMissing, MessageArguments.Of(("path", path)));
 }

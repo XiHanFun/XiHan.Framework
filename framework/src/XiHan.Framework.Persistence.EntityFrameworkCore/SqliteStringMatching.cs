@@ -38,6 +38,7 @@ internal static class SqliteStringMatching
     /// <remarks>
     /// 特性每次构建选项时调用。拦截器只在 SQLite 上改写，翻译插件只认标记方法，其余 Provider 不受影响
     /// </remarks>
+    /// <param name="options">DbContext 的选项构建器</param>
     public static void Use(DbContextOptionsBuilder options)
     {
         options.AddInterceptors(SqliteStringMatchingInterceptor.Instance);
@@ -47,15 +48,24 @@ internal static class SqliteStringMatching
     /// <summary>
     /// 包含：客户端求值时同 <see cref="string.Contains(string)"/>（序数比较）
     /// </summary>
+    /// <param name="value">被匹配的字符串</param>
+    /// <param name="part">要包含的部分</param>
+    /// <returns>包含为真</returns>
     private static bool Contains(string value, string part) => value.Contains(part, StringComparison.Ordinal);
 
     /// <summary>
     /// 前缀：客户端求值时同 <see cref="string.StartsWith(string)"/>（当前文化）
     /// </summary>
+    /// <param name="value">被匹配的字符串</param>
+    /// <param name="part">前缀</param>
+    /// <returns>以它开头为真</returns>
     private static bool StartsWith(string value, string part) => value.StartsWith(part, StringComparison.CurrentCulture);
 
     /// <summary>
     /// 后缀：客户端求值时同 <see cref="string.EndsWith(string)"/>（当前文化）
     /// </summary>
+    /// <param name="value">被匹配的字符串</param>
+    /// <param name="part">后缀</param>
+    /// <returns>以它结尾为真</returns>
     private static bool EndsWith(string value, string part) => value.EndsWith(part, StringComparison.CurrentCulture);
 }

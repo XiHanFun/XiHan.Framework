@@ -64,8 +64,10 @@ internal sealed class FeatureRuntime(ResolvedNode node, IFeature feature, bool d
     /// <remarks>
     /// 不合法的迁移抛出 <see cref="KernelErrors.InvalidAppState"/>，表示内核的状态机被误用
     /// </remarks>
+    /// <param name="to">目标状态</param>
     public void Transition(LifecycleState to)
     {
+        // 状态机不允许这样迁移：说明启动或停止的流程写错了，不是运行环境的问题
         if (!_state.CanTransitionTo(to))
         {
             throw new FrameworkException(KernelErrors.InvalidAppState, $"Feature '{Node.Manifest.Id}' cannot transition from '{_state}' to '{to}'.");
@@ -80,9 +82,11 @@ internal sealed class FeatureRuntime(ResolvedNode node, IFeature feature, bool d
     /// <remarks>
     /// 已处于终态或已失败时只更新原因，不改状态
     /// </remarks>
+    /// <param name="error">失败原因，对外的状态快照里可见</param>
     public void Fail(Error error)
     {
         Error = error;
+        // 能进入 Failed 才改状态；已停止或已失败的保持原状态
         if (_state.CanTransitionTo(LifecycleState.Failed))
         {
             _state = LifecycleState.Failed;

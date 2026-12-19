@@ -39,6 +39,8 @@ public sealed record VectorDataKnowledgeOptions
     /// <remarks>
     /// 值不是有限的正数或超出 <see cref="TimeSpan"/> 的范围时抛出 <see cref="ArgumentException"/>（启动失败），不按缺省处理
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:AI:VectorData</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static VectorDataKnowledgeOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);

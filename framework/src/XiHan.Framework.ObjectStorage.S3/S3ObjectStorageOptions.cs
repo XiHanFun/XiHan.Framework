@@ -222,16 +222,23 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// <c>binding</c> 取 <c>default</c>
     /// </remarks>
+    /// <param name="configuration">宿主配置</param>
+    /// <returns>核对过成组设置的存储选项</returns>
     public static S3ObjectStorageOptions FromConfiguration(IConfiguration configuration)
         => FromConfiguration(configuration, default);
 
     /// <summary>
     /// 从配置读取，再用绑定（若有）覆盖
     /// </summary>
+    /// <param name="configuration">宿主配置</param>
+    /// <param name="binding">部署环境给的服务绑定；无值时只读配置</param>
+    /// <returns>核对过成组设置的存储选项</returns>
     public static S3ObjectStorageOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        // 第一步：配置节里的各项打底
         var options = Parse(name => configuration[$"{ConfigurationSection}:{name}"], ConfigurationSection + ":");
+        // 探测间隔只有缺省实例能配，所以单独读
         if (ConfigurationValues.ReadSeconds(configuration.GetSection(ConfigurationSection), "HealthProbeIntervalSeconds") is { } probe)
         {
             options = options with { HealthProbeInterval = probe };
@@ -249,6 +256,7 @@ public sealed record S3ObjectStorageOptions
                 };
             }
 
+            // 区域、密钥、令牌与路径风格：绑定里给了哪一项就覆盖哪一项
             if (BoundText(value, "region") is { } boundRegion)
             {
                 options = options with { Region = boundRegion };
@@ -285,6 +293,9 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 没有该属性或属性空白为 <see langword="null"/>
     /// </remarks>
+    /// <param name="binding">服务绑定</param>
+    /// <param name="key">属性名</param>
+    /// <returns>属性的文本；没有或空白时为 <see langword="null"/></returns>
     private static string? BoundText(BindingValue binding, string key)
         => binding.Property(key).TryGetValue(out var text) && !string.IsNullOrWhiteSpace(text) ? text : null;
 
@@ -294,9 +305,12 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 键同配置节，不区分大小写；没有绑定覆盖。未知的键抛出
     /// </remarks>
+    /// <param name="settings">命名实例的设置</param>
+    /// <returns>核对过成组设置的存储选项</returns>
     public static S3ObjectStorageOptions FromSettings(IReadOnlyDictionary<string, string> settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        // 键不区分大小写；出现不认识的键当场报错，拼错的键不会被悄悄忽略
         var lookup = new Dictionary<string, string>(settings, StringComparer.OrdinalIgnoreCase);
         if (lookup.Keys.FirstOrDefault(static key => !_settingKeys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
@@ -312,6 +326,8 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 两项密钥成对（ADR-0294）；会话令牌要有两项密钥；代理的主机与端口成对，用户名与口令成对且只能跟着代理给。只给一部分时照着用，要么悄悄退回凭据链、要么悄悄不走代理，所以一律拒绝。消息只写键名（<paramref name="prefix"/> 是键的前缀），不带任何值
     /// </remarks>
+    /// <param name="prefix">报错时加在键名前面的配置路径；命名实例为空串</param>
+    /// <returns>原样返回本选项，便于接着用</returns>
     /// <exception cref="ArgumentException">成组的设置只给了一部分</exception>
     internal S3ObjectStorageOptions RequireComplete(string prefix)
     {
@@ -350,8 +366,12 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// <paramref name="prefix"/> 只用于报错
     /// </remarks>
+    /// <param name="read">按名取原始文本；没有这一项时返回 <see langword="null"/></param>
+    /// <param name="prefix">报错时加在键名前面的配置路径</param>
+    /// <returns>存储选项；没有给出的项保持缺省值，成组的设置还没有核对</returns>
     private static S3ObjectStorageOptions Parse(Func<string, string?> read, string prefix)
     {
+        // 先取不需要校验格式的文本项
         var options = new S3ObjectStorageOptions
         {
             AccessKey = Text(read, "AccessKey"),
@@ -367,6 +387,7 @@ public sealed record S3ObjectStorageOptions
             options = options with { ServiceUrl = RequireServiceUrl(serviceUrl, $"'{prefix}ServiceUrl'", $"'{prefix}AccessKey' and '{prefix}SecretKey'") };
         }
 
+        // 其余各项：给了才覆盖缺省值，格式不对就抛出并点名是哪个键
         if (Text(read, "Region") is { } region)
         {
             options = options with { Region = region };
@@ -419,6 +440,9 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 缺失或空白为 <see langword="null"/>
     /// </remarks>
+    /// <param name="read">按名取原始文本</param>
+    /// <param name="name">键名</param>
+    /// <returns>文本；缺失或空白时为 <see langword="null"/></returns>
     private static string? Text(Func<string, string?> read, string name)
         => read(name) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
 
@@ -428,6 +452,9 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 不是 <c>true</c> / <c>false</c> 时抛出，<paramref name="name"/> 是报错用的全名。用到它的键都是开关，不是机密，原值照写便于排查
     /// </remarks>
+    /// <param name="text">原始文本</param>
+    /// <param name="name">报错时写的键名</param>
+    /// <returns>解析出的布尔值</returns>
     private static bool ParseBoolean(string text, string name)
         => bool.TryParse(text, out var value) ? value : throw new ArgumentException($"{name} must be 'true' or 'false', but was '{text}'.");
 
@@ -437,9 +464,15 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 绝对的 http 或 https 地址，主机之前没有用户信息（ADR-0302）。<paramref name="subject"/> 是报错里的主语（键名或绑定名），<paramref name="credentials"/> 指明凭据该写在哪里；消息都不带原值（ADR-0294）
     /// </remarks>
+    /// <param name="value">端点地址</param>
+    /// <param name="subject">报错句子的主语，说明是哪个键或绑定</param>
+    /// <param name="credentials">报错时提示凭据该写在哪些键里</param>
+    /// <param name="paramName">异常的参数名；为 <see langword="null"/> 时不带</param>
+    /// <returns>原样返回的端点地址</returns>
     /// <exception cref="ArgumentException">不是绝对的 http 或 https 地址，或带了用户信息</exception>
     private static string RequireServiceUrl(string value, string subject, string credentials, string? paramName = null)
     {
+        // 先看是不是绝对的 http 或 https 地址
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             throw new ArgumentException($"{subject} must be an absolute http or https URL.", paramName);
@@ -461,6 +494,8 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 主机名或 IP 字面量：带协议、端口、路径、用户信息或空白的都不是。带区域标识的 IPv6 地址（<c>fe80::1%eth0</c>）也不收：拼成代理地址时区域会被悄悄丢掉，连到的不是写的那个地址
     /// </remarks>
+    /// <param name="value">代理主机</param>
+    /// <returns>是主机名或不带区域标识的 IP 字面量为真</returns>
     private static bool IsProxyHost(string value)
         => Uri.CheckHostName(value) is (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6) && !value.Contains('%', StringComparison.Ordinal);
 
@@ -470,6 +505,11 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 按不变文化；不是整数或不在区间内时抛出，<paramref name="name"/> 是报错用的全名。用到它的键都不是机密，原值照写
     /// </remarks>
+    /// <param name="text">原始文本</param>
+    /// <param name="name">报错时写的键名</param>
+    /// <param name="minimum">下界（含）</param>
+    /// <param name="maximum">上界（含）</param>
+    /// <returns>解析出的整数</returns>
     private static int ParseInt32(string text, string name, int minimum, int maximum)
         => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value >= minimum && value <= maximum
             ? value
@@ -481,6 +521,10 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 按不变文化，可带小数；不是有限的正数、不足 100 纳秒或超过 <paramref name="maximum"/> 时抛出，<paramref name="name"/> 是报错用的全名
     /// </remarks>
+    /// <param name="text">原始文本，单位秒</param>
+    /// <param name="name">报错时写的键名</param>
+    /// <param name="maximum">上限（含）</param>
+    /// <returns>大于零且不超过上限的时长</returns>
     private static TimeSpan ParseSeconds(string text, string name, TimeSpan maximum)
     {
         // 先判范围再换算：TimeSpan.FromSeconds 对装不下的数抛 OverflowException，消息里没有键名
@@ -506,6 +550,8 @@ public sealed record S3ObjectStorageOptions
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，访问密钥 ID、访问密钥、会话令牌与代理的用户名、口令都不能明文出现（RFC-0014「选项里的凭据」，ADR-0089、ADR-0281）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>恒为真：总有成员打印出来</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值

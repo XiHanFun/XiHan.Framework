@@ -19,6 +19,8 @@ public static class SchemaServiceCollectionExtensions
     /// <remarks>
     /// 不能读库结构的持久化 Provider（EF Core、内存实现）调它：取读取器的代码得到明确的 <see cref="PersistenceErrors.NotSupported"/>，而不是容器里找不到服务
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <returns>同一个服务集合，便于链式调用</returns>
     public static IServiceCollection AddUnsupportedSchemaReader(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);

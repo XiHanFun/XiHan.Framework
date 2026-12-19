@@ -57,11 +57,13 @@ public abstract class RepositoryConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <returns>被测特性的新实例</returns>
     protected abstract IFeature CreateFeature();
 
     /// <summary>
     /// 附加服务注册
     /// </summary>
+    /// <param name="services">服务集合</param>
     protected virtual void ConfigureServices(IServiceCollection services)
     {
     }
@@ -69,6 +71,7 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 附加应用配置
     /// </summary>
+    /// <param name="builder">正在装配的应用</param>
     protected virtual void ConfigureApp(AppBuilder builder)
     {
     }
@@ -290,6 +293,7 @@ public abstract class RepositoryConformance
         var rejection = Error.Literal("CONFORMANCE_VALIDATION_001", "Rejected by the business rule.");
         IUnitOfWork? unitOfWork = null;
 
+        // 处理器先新增一行再返回业务失败：这一行应当随失败一起撤销
         var result = await RunAsync(host, async context =>
         {
             unitOfWork = context.Services.GetRequiredService<IUnitOfWork>();
@@ -297,6 +301,7 @@ public abstract class RepositoryConformance
             return rejection;
         }).ConfigureAwait(false);
 
+        // 失败原样返回，工作单元已回滚，新的调用里查不到那一行
         Assert.Equal(rejection, result.Error);
         Assert.NotNull(unitOfWork);
         Assert.Equal(UnitOfWorkState.RolledBack, unitOfWork.State);
@@ -313,6 +318,7 @@ public abstract class RepositoryConformance
         var id = Guid.CreateVersion7();
         IUnitOfWork? unitOfWork = null;
 
+        // 处理器新增一行之后抛出异常
         var result = await RunAsync(host, async context =>
         {
             unitOfWork = context.Services.GetRequiredService<IUnitOfWork>();
@@ -320,6 +326,7 @@ public abstract class RepositoryConformance
             throw new InvalidOperationException("The handler crashed.");
         }).ConfigureAwait(false);
 
+        // 异常转成意外错误返回，工作单元已回滚，新的调用里查不到那一行
         Assert.Equal(KernelErrors.Unexpected, result.Error?.Code);
         Assert.NotNull(unitOfWork);
         Assert.Equal(UnitOfWorkState.RolledBack, unitOfWork.State);
@@ -338,9 +345,11 @@ public abstract class RepositoryConformance
         await using var host = await StartAsync().ConfigureAwait(false);
         var id = Guid.CreateVersion7();
 
+        // 没有当前租户：拒绝新增
         var withoutTenant = await RunAsync(host, context => Repository<ConformanceNote, Guid>(context).AddAsync(new ConformanceNote { Id = id, Text = "hi" }, context.CancellationToken)).ConfigureAwait(false);
         Assert.Equal(PersistenceErrors.TenantRequired, withoutTenant.Error?.Code);
 
+        // 带着租户 t1 再新增同一条：成功，实体记下的租户就是 t1
         var withTenant = await RunAsync(host, context => Repository<ConformanceNote, Guid>(context).AddAsync(new ConformanceNote { Id = id, Text = "hi" }, context.CancellationToken), tenantId: "t1").ConfigureAwait(false);
         Assert.True(withTenant.IsSuccess, withTenant.ToString());
 
@@ -348,6 +357,7 @@ public abstract class RepositoryConformance
         Assert.Equal("t1", ownNote.TenantId);
         Assert.Equal(1, await CountAsync<ConformanceNote, Guid>(host, EntityQuery.All<ConformanceNote>(), tenantId: "t1").ConfigureAwait(false));
 
+        // 换成租户 t2 或不带租户：都看不到 t1 的这一条
         Assert.False((await FindAsync<ConformanceNote, Guid>(host, id, tenantId: "t2").ConfigureAwait(false)).HasValue);
         Assert.Equal(0, await CountAsync<ConformanceNote, Guid>(host, EntityQuery.All<ConformanceNote>(), tenantId: "t2").ConfigureAwait(false));
         Assert.Equal(0, await CountAsync<ConformanceNote, Guid>(host, EntityQuery.All<ConformanceNote>()).ConfigureAwait(false));
@@ -862,9 +872,11 @@ public abstract class RepositoryConformance
     {
         var settings = new ConformanceFilterSettings();
         await using var host = await StartAsync(services => AddFilters(services, settings)).ConfigureAwait(false);
+        // 还不受限时写入两张订单，并取出金额大的那张备用
         var (small, large) = await SeedFilteredAsync(host).ConfigureAwait(false);
         var stored = (await FindAsync<ConformanceOrder, Guid>(host, large).ConfigureAwait(false)).ValueOrThrow();
 
+        // 把金额上限设为 10：金额 50 的那张落到范围外，单条更新与删除都应当报不存在
         settings.Amount = ConformanceFilterMode.MaxAmount;
         settings.MaxAmount = 10;
         var updated = await RunAsync(host, async context => await Repository<ConformanceOrder, Guid>(context).UpdateAsync(new ConformanceOrder { Id = large, Name = "changed", Amount = 1, ConcurrencyStamp = stored.ConcurrencyStamp }, context.CancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
@@ -872,6 +884,7 @@ public abstract class RepositoryConformance
         var removed = await RunAsync(host, async context => await Repository<ConformanceOrder, Guid>(context).RemoveAsync(stored, context.CancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
         Assert.Equal(PersistenceErrors.NotFound, removed.Error?.Code);
 
+        // 批量删除里一张在范围内、一张在范围外：逐项给结果，只删得掉范围内的
         IReadOnlyList<Result> batch = [];
         await RunAsync(host, async context =>
         {
@@ -883,6 +896,7 @@ public abstract class RepositoryConformance
         Assert.True(batch[0].IsSuccess, batch[0].ToString());
         Assert.Equal(PersistenceErrors.NotFound, batch[1].Error?.Code);
 
+        // 解除限制再看：范围外那张原样还在，范围内那张已经删掉
         settings.Amount = ConformanceFilterMode.Unrestricted;
         var after = (await FindAsync<ConformanceOrder, Guid>(host, large).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(("large", 50, stored.ConcurrencyStamp), (after.Name, after.Amount, after.ConcurrencyStamp));
@@ -952,6 +966,7 @@ public abstract class RepositoryConformance
     {
         var settings = new ConformanceFilterSettings();
         await using var host = await StartAsync(services => AddFilters(services, settings)).ConfigureAwait(false);
+        // 让订单的过滤器返回失败：先写一行不受它管的实体，再去数订单
         settings.Amount = ConformanceFilterMode.Fail;
         var failed = await RunAsync(host, async context =>
         {
@@ -960,6 +975,7 @@ public abstract class RepositoryConformance
             return Result.Success();
         }).ConfigureAwait(false);
 
+        // 调用以过滤器的错误结束；解除之后再查，先写的那一行也已回滚
         Assert.Equal(ConformanceAmountFilter.FailureCode, failed.Error?.Code);
         settings.Amount = ConformanceFilterMode.Unrestricted;
         Assert.False((await FindAsync<ConformanceItem, int>(host, 36).ConfigureAwait(false)).HasValue);
@@ -968,6 +984,8 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 给订单登记两个套件过滤器，开关是给定的单例
     /// </summary>
+    /// <param name="services">服务集合</param>
+    /// <param name="settings">过滤器共用的开关，用例中途可以改</param>
     private static void AddFilters(IServiceCollection services, ConformanceFilterSettings settings)
     {
         services.AddSingleton(settings);
@@ -978,6 +996,8 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 不受限时写入金额 5 与 50 的两张订单
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <returns>两张订单的标识</returns>
     private static async Task<(Guid Small, Guid Large)> SeedFilteredAsync(TestHost host)
     {
         var small = Guid.CreateVersion7();
@@ -994,6 +1014,8 @@ public abstract class RepositoryConformance
     /// <remarks>
     /// Provider 给出 <see cref="NamedConnection"/> 时另把 <see cref="ConformanceLease"/> 登记到那个连接
     /// </remarks>
+    /// <param name="extra">用例附加的服务登记；为 <see langword="null"/> 时没有</param>
+    /// <returns>已启动的宿主，由用例释放</returns>
     protected Task<TestHost> StartAsync(Action<IServiceCollection>? extra = null) => TestHost.StartAsync(
         builder =>
         {
@@ -1004,15 +1026,18 @@ public abstract class RepositoryConformance
         Configuration,
         services =>
         {
+            // 时间取自套件时钟，不随真实时间走
             services.AddSingleton<TimeProvider>(Clock);
             services.AddRepository<ConformanceOrder, Guid>();
             services.AddRepository<ConformanceNote, Guid>();
             services.AddRepository<ConformanceItem, int>();
+            // Provider 给了命名连接才登记这个实体，它走的是那个连接
             if (NamedConnection is { } connection)
             {
                 services.AddRepository<ConformanceLease, Guid>(connection);
             }
 
+            // 子类与用例的附加登记放在最后
             ConfigureServices(services);
             extra?.Invoke(services);
         });
@@ -1023,6 +1048,10 @@ public abstract class RepositoryConformance
     /// <remarks>
     /// <paramref name="tenantId"/> 经 Baggage 进入 Tenant 阶段
     /// </remarks>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="action">在调用里执行的动作，收到调用上下文</param>
+    /// <param name="tenantId">当前租户；为 <see langword="null"/> 时不带租户</param>
+    /// <returns>动作返回的结果；动作抛出异常时为内核转成的错误</returns>
     protected static async Task<Result> RunAsync(TestHost host, Func<InvocationContext, ValueTask<Result>> action, string? tenantId = null)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -1108,15 +1137,18 @@ public abstract class RepositoryConformance
         await using var failing = await StartAsync(services => services.AddSingleton<IDomainEventDispatcher>(dispatcher)).ConfigureAwait(false);
         var id = Guid.CreateVersion7();
 
+        // 聚合带着事件新增，而派发器设成了返回失败
         var outcome = await RunAsync(failing, async context =>
         {
             var order = new ConformanceOrder { Id = id, Name = "order" };
             order.Raise(new ConformanceEvent("created", Epoch));
             return await Repository<ConformanceOrder, Guid>(context).AddAsync(order, context.CancellationToken).ConfigureAwait(false);
         }).ConfigureAwait(false);
+        // 调用以派发器的错误结束，订单没有留下
         Assert.Equal("CONFORMANCE_UNAVAILABLE_001", outcome.Error?.Code);
         Assert.Empty(await ListAsync<ConformanceOrder, Guid>(failing, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
 
+        // 另起一个没有登记派发器的宿主：有事件却没人派发，同样拒绝并回滚
         await using var bare = await StartAsync().ConfigureAwait(false);
         var rejected = await RunAsync(bare, async context =>
         {
@@ -1127,6 +1159,7 @@ public abstract class RepositoryConformance
         Assert.Equal(PersistenceErrors.EventsUndispatched, rejected.Error?.Code);
         Assert.Empty(await ListAsync<ConformanceOrder, Guid>(bare, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
 
+        // 没有事件的订单不受影响，照常写入
         (await RunAsync(bare, context => Repository<ConformanceOrder, Guid>(context).AddAsync(new ConformanceOrder { Id = id, Name = "plain" }, context.CancellationToken)).ConfigureAwait(false)).ThrowIfFailure();
         Assert.Single(await ListAsync<ConformanceOrder, Guid>(bare, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
     }
@@ -1199,8 +1232,10 @@ public abstract class RepositoryConformance
     {
         await using var host = await StartAsync().ConfigureAwait(false);
         var id = Guid.CreateVersion7();
+        // 由租户 t1 新增一条
         (await RunAsync(host, context => Repository<ConformanceNote, Guid>(context).AddAsync(new ConformanceNote { Id = id, Text = "hi" }, context.CancellationToken), tenantId: "t1").ConfigureAwait(false)).ThrowIfFailure();
 
+        // 第一种更新：没读过、直接构造的实例带着租户 t2，更新后实例与存储里都仍是 t1
         var detached = new ConformanceNote { Id = id, TenantId = "t2", Text = "moved" };
         (await RunAsync(host, context => Repository<ConformanceNote, Guid>(context).UpdateAsync(detached, context.CancellationToken), tenantId: "t1").ConfigureAwait(false)).ThrowIfFailure();
         Assert.Equal("t1", detached.TenantId);
@@ -1209,6 +1244,7 @@ public abstract class RepositoryConformance
         Assert.Equal("t1", afterDetached.TenantId);
         Assert.False((await FindAsync<ConformanceNote, Guid>(host, id, tenantId: "t2").ConfigureAwait(false)).HasValue);
 
+        // 第二种更新：读出来的实例改了租户再更新，行仍属于 t1，t2 看不到
         (await RunAsync(host, async context =>
         {
             var repository = Repository<ConformanceNote, Guid>(context);
@@ -1236,6 +1272,7 @@ public abstract class RepositoryConformance
         var firstAdded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        // 第一个调用：新增之后先不返回，停在提交之前等放行
         var first = RunAsync(host, async context =>
         {
             var added = await Repository<ConformanceOrder, Guid>(context).AddAsync(new ConformanceOrder { Id = id, Name = "first" }, context.CancellationToken).ConfigureAwait(false);
@@ -1243,11 +1280,13 @@ public abstract class RepositoryConformance
             await releaseFirst.Task.ConfigureAwait(false);
             return added;
         });
+        // 等第一个确实新增过，再起第二个调用新增同一标识，然后放行第一个
         await firstAdded.Task.ConfigureAwait(false);
         var second = Task.Run(() => RunAsync(host, context => Repository<ConformanceOrder, Guid>(context).AddAsync(new ConformanceOrder { Id = id, Name = "second" }, context.CancellationToken)));
         releaseFirst.SetResult();
         var results = await Task.WhenAll(first, second).ConfigureAwait(false);
 
+        // 恰好一个成功、另一个报重复；留下的是成功者写的那一行
         Assert.Single(results, static r => r.IsSuccess);
         Assert.Equal(PersistenceErrors.Duplicate, Assert.Single(results, static r => r.IsFailure).Error?.Code);
         var winner = results[0].IsSuccess ? "first" : "second";
@@ -1545,6 +1584,7 @@ public abstract class RepositoryConformance
         await using var host = await StartAsync().ConfigureAwait(false);
         var existing = Guid.CreateVersion7();
         (await RunAsync(host, context => Repository<ConformanceOrder, Guid>(context).AddAsync(new ConformanceOrder { Id = existing, Name = "existing" }, context.CancellationToken)).ConfigureAwait(false)).ThrowIfFailure();
+        // 每一步之后记下有没有事务，以及写入返回的错误码，最后一并核对
         var ensure = EnsureTransaction;
         var observed = new List<bool>();
         var codes = new List<string?>();
@@ -1556,24 +1596,29 @@ public abstract class RepositoryConformance
             var repository = Repository<ConformanceOrder, Guid>(context);
             var cancellationToken = context.CancellationToken;
             observed.Add(unitOfWork.HasTransaction);
+            // 读与计数：不需要事务
             _ = await repository.FindAsync(existing, cancellationToken).ConfigureAwait(false);
             _ = await repository.CountAsync(EntityQuery.All<ConformanceOrder>(), cancellationToken).ConfigureAwait(false);
             observed.Add(unitOfWork.HasTransaction);
+            // 单条与批量写入都被拒绝，空批量什么都不做
             codes.Add((await repository.AddAsync(new ConformanceOrder { Id = Guid.CreateVersion7() }, cancellationToken).ConfigureAwait(false)).Error?.Code);
             observed.Add(unitOfWork.HasTransaction);
             codes.AddRange((await repository.RemoveRangeAsync([new ConformanceOrder { Id = existing }], cancellationToken).ConfigureAwait(false)).Select(static r => r.Error?.Code));
             _ = await repository.UpdateRangeAsync([], cancellationToken).ConfigureAwait(false);
             observed.Add(unitOfWork.HasTransaction);
+            // Provider 有直接写入的入口才试这一步
             if (ensure is not null)
             {
                 // 直接写入入口在只读工作单元里抛出，不开事务
                 try
                 {
                     await ensure(unitOfWork, cancellationToken).ConfigureAwait(false);
+                    // 没有抛出：记下空值，后面核对错误码时会失败
                     codes.Add(null);
                 }
                 catch (FrameworkException exception)
                 {
+                    // 按约定抛出：记下它的错误码
                     codes.Add(exception.Code);
                 }
 
@@ -1583,6 +1628,7 @@ public abstract class RepositoryConformance
             return Result.Success();
         }).ConfigureAwait(false);
 
+        // 有写入被拒绝过，调用以只读错误结束；每一步都没有开事务
         Assert.Equal(PersistenceErrors.ReadOnly, result.Error?.Code);
         Assert.All(codes, static code => Assert.Equal(PersistenceErrors.ReadOnly, code));
         Assert.Equal(ensure is null ? 2 : 3, codes.Count);
@@ -1612,6 +1658,7 @@ public abstract class RepositoryConformance
         Assert.False(pinned.HasTransaction);
         Assert.Equal(PersistenceErrors.ReadOnly, (await pinned.CommitAsync(CancellationToken.None).ConfigureAwait(false)).Error?.Code);
 
+        // 被拒绝的写入都没有落库，仍只有最初那一条
         Assert.Equal(1, await CountAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
     }
 
@@ -1774,8 +1821,13 @@ public abstract class RepositoryConformance
     /// <remarks>
     /// <paramref name="operationId"/> 选只读的 <see cref="ReadScriptOperation"/> 或可写的 <see cref="WriteScriptOperation"/>
     /// </remarks>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="script">在操作的处理器里执行的脚本，收到调用上下文</param>
+    /// <returns>脚本返回的结果；失败时为它的错误</returns>
     private static async Task<Result> InvokeScriptAsync(TestHost host, string operationId, Func<InvocationContext, ValueTask<Result>> script)
     {
+        // 先登记脚本换得键，再以键为请求调用操作，由操作的处理器取出来执行
         var key = host.Services.GetRequiredService<ConformanceScripts>().Add(script);
         var result = await host.InvokeOperationAsync<ConformanceScriptRequest, ConformanceScriptResponse>(operationId, new ConformanceScriptRequest(key)).ConfigureAwait(false);
         return result.IsSuccess ? Result.Success() : result.Error!;
@@ -1784,6 +1836,10 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 取调用作用域内的仓储
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <param name="context">调用上下文</param>
+    /// <returns>这次调用作用域里的仓储</returns>
     protected static IRepository<TEntity, TKey> Repository<TEntity, TKey>(InvocationContext context)
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
@@ -1795,11 +1851,18 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 在新调用内按标识查找
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="id">要找的标识</param>
+    /// <param name="tenantId">当前租户；为 <see langword="null"/> 时不带租户</param>
+    /// <returns>找到的实体；不存在或不可见时为无值</returns>
     protected static async Task<Maybe<TEntity>> FindAsync<TEntity, TKey>(TestHost host, TKey id, string? tenantId = null)
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
     {
         Maybe<TEntity> found = default;
+        // 结果经外层变量带出；调用本身失败就让用例失败
         (await RunAsync(host, async context =>
         {
             found = await Repository<TEntity, TKey>(context).FindAsync(id, context.CancellationToken).ConfigureAwait(false);
@@ -1811,11 +1874,18 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 在新调用内按标识集合查找
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="ids">要找的标识集合</param>
+    /// <param name="tenantId">当前租户；为 <see langword="null"/> 时不带租户</param>
+    /// <returns>仓储找到的实体</returns>
     protected static async Task<IReadOnlyList<TEntity>> FindManyAsync<TEntity, TKey>(TestHost host, IReadOnlyList<TKey> ids, string? tenantId = null)
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
     {
         IReadOnlyList<TEntity> found = [];
+        // 结果经外层变量带出；调用本身失败就让用例失败
         (await RunAsync(host, async context =>
         {
             found = await Repository<TEntity, TKey>(context).FindManyAsync(ids, context.CancellationToken).ConfigureAwait(false);
@@ -1827,11 +1897,14 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 把逐项结果折成一个：第一个失败，否则成功
     /// </summary>
+    /// <param name="results">批量方法返回的逐项结果</param>
+    /// <returns>第一个失败的结果；没有失败时为成功</returns>
     protected static Result Fold(IReadOnlyList<Result> results)
     {
         ArgumentNullException.ThrowIfNull(results);
         foreach (var result in results)
         {
+            // 遇到第一个失败就返回它，后面的不再看
             if (result.IsFailure)
             {
                 return result;
@@ -1844,11 +1917,18 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 在新调用内查询
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="query">查询条件、排序与分页</param>
+    /// <param name="tenantId">当前租户；为 <see langword="null"/> 时不带租户</param>
+    /// <returns>查到的实体</returns>
     protected static async Task<IReadOnlyList<TEntity>> ListAsync<TEntity, TKey>(TestHost host, EntityQuery<TEntity> query, string? tenantId = null)
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
     {
         IReadOnlyList<TEntity> items = [];
+        // 结果经外层变量带出；调用本身失败就让用例失败
         (await RunAsync(host, async context =>
         {
             items = await Repository<TEntity, TKey>(context).ListAsync(query, context.CancellationToken).ConfigureAwait(false);
@@ -1860,11 +1940,18 @@ public abstract class RepositoryConformance
     /// <summary>
     /// 在新调用内计数
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="query">查询条件</param>
+    /// <param name="tenantId">当前租户；为 <see langword="null"/> 时不带租户</param>
+    /// <returns>仓储数出的个数</returns>
     protected static async Task<long> CountAsync<TEntity, TKey>(TestHost host, EntityQuery<TEntity> query, string? tenantId = null)
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>
     {
         long count = -1;
+        // 结果经外层变量带出；调用本身失败就让用例失败
         (await RunAsync(host, async context =>
         {
             count = await Repository<TEntity, TKey>(context).CountAsync(query, context.CancellationToken).ConfigureAwait(false);

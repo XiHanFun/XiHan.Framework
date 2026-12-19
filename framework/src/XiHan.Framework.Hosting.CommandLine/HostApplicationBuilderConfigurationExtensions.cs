@@ -25,6 +25,9 @@ public static class HostApplicationBuilderConfigurationExtensions
     /// <remarks>
     /// 目录里的文件紧接最后一个 appsettings 文件源（<c>appsettings.json</c> 或 <c>appsettings.{环境}.json</c>）插入：覆盖 appsettings，又被其后的开发环境用户机密、环境变量、命令行参数与应用随后添加的配置源覆盖。构建器里没有 appsettings 文件源（关掉了默认配置）时追加在末尾。文件变化触发 <c>IOptionsMonitor</c> 重载。随后登记启动 Banner 的选项（<see cref="StartupBannerOptions"/>，应用版本取自入口程序集），应用先登记的不覆盖；以命令行方式运行时 <see cref="CommandLineServiceCollectionExtensions.AddXiHanCommandLine"/> 会把它换成缺省关闭
     /// </remarks>
+    /// <param name="builder">通用宿主构建器</param>
+    /// <param name="configure">声明启用哪些特性与选项</param>
+    /// <returns>传入的构建器，供链式调用</returns>
     public static HostApplicationBuilder AddXiHan(this HostApplicationBuilder builder, Action<AppBuilder> configure)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -38,9 +41,12 @@ public static class HostApplicationBuilderConfigurationExtensions
     /// <summary>
     /// 把挂载目录里的 JSON 文件按装载顺序插到最后一个 appsettings 文件源之后
     /// </summary>
+    /// <param name="configuration">宿主的配置管理器，直接往里加配置源</param>
+    /// <param name="environmentName">宿主的环境名，用来认出 <c>appsettings.{环境}.json</c></param>
     private static void AddConfigurationDirectory(ConfigurationManager configuration, string environmentName)
     {
         var files = ConfigurationDirectory.Resolve();
+        // 没有挂载配置目录，配置源保持原样
         if (files.Count == 0)
         {
             return;
@@ -52,6 +58,7 @@ public static class HostApplicationBuilderConfigurationExtensions
         var index = sources.Count;
         for (var i = sources.Count - 1; i >= 0; i--)
         {
+            // 从后往前找到最后一个 appsettings 文件源，插到它的后面
             if (sources[i] is FileConfigurationSource { Path: { } path } && ConfigurationDirectory.IsApplicationSettings(path, environmentName))
             {
                 index = i + 1;
@@ -59,6 +66,7 @@ public static class HostApplicationBuilderConfigurationExtensions
             }
         }
 
+        // 按装载顺序依次插入，后插的覆盖先插的；文件变化时自动重载
         foreach (var file in files)
         {
             var source = new JsonConfigurationSource { Path = file, Optional = true, ReloadOnChange = true };

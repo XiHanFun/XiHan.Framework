@@ -46,6 +46,8 @@ internal static partial class PostgreSqlStartupOptions
     /// 没有写 <c>Timezone</c> 时写成 <c>UTC</c>；已经写成 <c>UTC</c> 或 <c>Etc/UTC</c> 时不动。都不用改时原样返回。
     /// 把 <c>standard_conforming_strings</c> 写成 on 以外的值，或把 <c>Timezone</c>、启动参数里的 <c>TimeZone</c> 写成 UTC 以外的时区，是与约定冲突的显式配置，抛出而不是改写它
     /// </remarks>
+    /// <param name="connectionString">应用配置的连接串</param>
+    /// <returns>补齐设置的连接串；都不用改时为原来的字符串</returns>
     /// <exception cref="ArgumentException">启动参数把 <c>standard_conforming_strings</c> 设成了 on 以外的值，或会话时区设成了 UTC 以外的时区</exception>
     public static string Enforce(string connectionString)
     {
@@ -55,6 +57,7 @@ internal static partial class PostgreSqlStartupOptions
         var options = builder.TryGetValue(OptionsKey, out var existing) ? Convert.ToString(existing, CultureInfo.InvariantCulture) ?? string.Empty : string.Empty;
         var changed = false;
 
+        // 第一步：核对启动参数里的 standard_conforming_strings
         var settings = StandardConformingStrings().Matches(options);
         // 写了几次都要是 on：不按「最后一个生效」替应用挑，写成 off 的意图不被静默推翻
         foreach (Match setting in settings)
@@ -66,12 +69,14 @@ internal static partial class PostgreSqlStartupOptions
             }
         }
 
+        // 没写过：追加成 on，原有的其他启动参数保留在前面
         if (settings.Count == 0)
         {
             builder[OptionsKey] = options.Length == 0 ? StandardConformingStringsOn : $"{options} {StandardConformingStringsOn}";
             changed = true;
         }
 
+        // 第二步：核对启动参数里的时区
         // 启动参数里的 TimeZone 与 Timezone 键是同一个会话设置，两处写了别的时区都算冲突
         foreach (Match setting in TimeZone().Matches(options))
         {
@@ -82,6 +87,7 @@ internal static partial class PostgreSqlStartupOptions
             }
         }
 
+        // 第三步：核对连接串自己的时区键；写了就必须是 UTC，没写就补上
         if (builder.TryGetValue(TimeZoneKey, out var zone))
         {
             var value = Convert.ToString(zone, CultureInfo.InvariantCulture) ?? string.Empty;
@@ -105,6 +111,8 @@ internal static partial class PostgreSqlStartupOptions
     /// <remarks>
     /// 照 PostgreSQL 的布尔解析：<c>on</c>、<c>1</c>，以及 <c>true</c>、<c>yes</c> 的非空前缀，不区分大小写
     /// </remarks>
+    /// <param name="value">启动参数里写的值</param>
+    /// <returns>会被 PostgreSQL 当成 on 为真</returns>
     private static bool IsOn(string value)
     {
         var lower = value.ToLowerInvariant();
@@ -117,6 +125,8 @@ internal static partial class PostgreSqlStartupOptions
     /// <remarks>
     /// 只认 <c>UTC</c> 与 <c>Etc/UTC</c>，不区分大小写（PostgreSQL 的时区名不区分大小写）；同为零偏移的别名（<c>GMT</c>、<c>Zulu</c> 等）不认，配置里写明 UTC
     /// </remarks>
+    /// <param name="value">时区名，前后空白不计</param>
+    /// <returns>是 UTC 为真</returns>
     private static bool IsUtc(string value)
     {
         var name = value.Trim();
@@ -129,6 +139,7 @@ internal static partial class PostgreSqlStartupOptions
     /// <remarks>
     /// <c>-c name=value</c>、<c>-cname=value</c> 与 <c>--name=value</c> 三种写法，不区分大小写
     /// </remarks>
+    /// <returns>编译期生成的正则，设置的值在名为 <c>value</c> 的组里</returns>
     [GeneratedRegex(@"(?:^|\s)(?:-c\s*|--)standard_conforming_strings\s*=\s*(?<value>\S*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StandardConformingStrings();
 
@@ -138,6 +149,7 @@ internal static partial class PostgreSqlStartupOptions
     /// <remarks>
     /// 写法同 <see cref="StandardConformingStrings"/>，不区分大小写
     /// </remarks>
+    /// <returns>编译期生成的正则，设置的值在名为 <c>value</c> 的组里</returns>
     [GeneratedRegex(@"(?:^|\s)(?:-c\s*|--)timezone\s*=\s*(?<value>\S*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TimeZone();
 }

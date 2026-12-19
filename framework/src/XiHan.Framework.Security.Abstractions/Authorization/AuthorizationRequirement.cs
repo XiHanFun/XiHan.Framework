@@ -47,11 +47,16 @@ public sealed record AuthorizationRequirement
     /// <remarks>
     /// <c>resource</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">权限码</param>
+    /// <returns>要求这个权限、不限资源的授权要求</returns>
     public static AuthorizationRequirement Permission(string code)
         => Permission(code, null);
 
     /// <summary>
     /// 要求权限
     /// </summary>
+    /// <param name="code">权限码</param>
+    /// <param name="resource">要访问的资源；为 <see langword="null"/> 时不限资源</param>
+    /// <returns>要求这个权限的授权要求</returns>
     public static AuthorizationRequirement Permission(string code, ResourceName? resource) => new() { Policy = PermissionPolicy.NameFor(code), Resource = resource };
 }

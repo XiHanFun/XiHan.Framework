@@ -73,6 +73,7 @@ public sealed class InMemoryInboundWebhookStore : IInboundWebhookStore
                 return ValueTask.CompletedTask;
             }
 
+            // 已到容量：按写下的先后从最早的开始淘汰，直到腾出一个位置
             while (_order.Count >= Capacity)
             {
                 _records.Remove(_order.Dequeue());
@@ -91,8 +92,10 @@ public sealed class InMemoryInboundWebhookStore : IInboundWebhookStore
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(result);
         cancellationToken.ThrowIfCancellationRequested();
+        // 读出旧记录与写回新记录在同一把锁内，不会盖掉同时写入的处理结果
         lock (_gate)
         {
+            // 报文可能已经被淘汰：没有记录可补，直接忽略
             if (_records.TryGetValue(id, out var record))
             {
                 _records[id] = record with { Verification = result };
@@ -108,8 +111,10 @@ public sealed class InMemoryInboundWebhookStore : IInboundWebhookStore
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(result);
         cancellationToken.ThrowIfCancellationRequested();
+        // 读出旧记录与写回新记录在同一把锁内，不会盖掉同时写入的验签结果
         lock (_gate)
         {
+            // 报文可能已经被淘汰：没有记录可补，直接忽略
             if (_records.TryGetValue(id, out var record))
             {
                 _records[id] = record with { Processing = result };
@@ -125,8 +130,10 @@ public sealed class InMemoryInboundWebhookStore : IInboundWebhookStore
         ArgumentNullException.ThrowIfNull(ids);
         cancellationToken.ThrowIfCancellationRequested();
         var found = new List<InboundWebhookRecord>(ids.Count);
+        // 在锁内取完整批，取到的是同一时刻的内容
         lock (_gate)
         {
+            // 重复的标识只取一次，找不到的不放进结果
             foreach (var id in ids.Distinct(StringComparer.Ordinal))
             {
                 if (id is not null && _records.TryGetValue(id, out var record))

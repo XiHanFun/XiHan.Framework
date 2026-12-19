@@ -125,6 +125,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
         var server = PluginCallbackServer.Reserve();
         _server = server;
         HostEndpoints = server.Endpoints;
+        // 各插件运行时共用的环境：回调端点、规范版本、工作目录根、配置与停止宽限
         _context = new PluginHostContext(
             HostEndpoints,
             int.Parse(FrameworkInfo.SpecVersion, System.Globalization.CultureInfo.InvariantCulture),
@@ -156,6 +157,8 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 未加载时无值
     /// </remarks>
+    /// <param name="manifestId">插件的清单 ID</param>
+    /// <returns>诊断快照；没有加载这个插件时无值</returns>
     public Maybe<OutOfProcessPluginStatus> FindStatus(string manifestId)
     {
         ArgumentNullException.ThrowIfNull(manifestId);
@@ -173,6 +176,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <summary>
     /// 指定代理操作的登记表
     /// </summary>
+    /// <param name="registry">宿主的操作登记表</param>
     internal void UseRegistry(OperationRegistry registry) => _roster.UseRegistry(registry);
 
     /// <summary>
@@ -181,6 +185,8 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 读清单、按选项授予权限、启动并握手。失败的插件仍登记在宿主里以 Failed 上报：发现时被拒的（清单、权限、入口不合格）可描述、是健康条目，清单读不出来的只作为健康条目 <c>plugins.&lt;目录名&gt;</c>（<c>lifecycle.md</c> §1）；附着到容器时逐个记日志
     /// </remarks>
+    /// <param name="directory">插件目录</param>
+    /// <returns>已握手的运行时；失败时是说明原因的错误</returns>
     internal Result<PluginRuntime> Discover(string directory)
         => DiscoverAsync(directory, CancellationToken.None).GetAwaiter().GetResult();
 
@@ -189,12 +195,14 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     {
         ArgumentNullException.ThrowIfNull(source);
         var manifest = PluginManifests.Read(source.Directory, PluginIsolation.OutOfProcess);
+        // 清单读不出，或不是进程外插件：只返回错误，不进名册
         if (!manifest.TryGetValue(out var read))
         {
             return manifest.Error!;
         }
 
         var discovered = await DiscoverAsync(source, read, atStartup: false, cancellationToken).ConfigureAwait(false);
+        // 预检没通过或握手失败：返回原因；握手失败的留在名册里按重启策略重试
         if (!discovered.TryGetValue(out var runtime))
         {
             return discovered.Error!;
@@ -202,6 +210,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
 
         // 目录、权限码与代理操作一次登记：HTTP 路由、接口文档与 MCP tool 跟随操作登记表随之出现（ADR-0251、ADR-0252）
         var registered = _roster.Register(runtime, null);
+        // 声明登记不进去：停掉刚启动的进程并移出名册，不留半个插件
         if (registered.IsFailure)
         {
             await runtime.StopAsync("unload", cancellationToken).ConfigureAwait(false);
@@ -246,9 +255,12 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 换用宿主日志与时钟、取得目录登记表、启动回调服务器、记录发现阶段失败的插件、启动 <c>onStartup</c> 的插件。握手失败与启动失败的插件按重启策略在后台重试（<c>lifecycle.md</c> §6），发现时被拒的不重试。目录登记表在这里才建立，配置阶段注册的插件目录与同名目录冲突时这里抛出，宿主启动失败
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="cancellationToken">取消令牌</param>
     internal async Task AttachAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 换用容器里的时钟、消息目录、订阅表与日志；配置阶段拿不到它们
         _context.Clock = services.GetService<TimeProvider>() ?? _context.Clock;
         _roster.UseCatalogs(services.GetRequiredService<MessageCatalogRegistry>());
         _subscriptions = services.GetService<MessageSubscriptions>();
@@ -259,6 +271,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
             runtime.Logger = _loggerFactory.CreateLogger<PluginRuntime>();
         }
 
+        // 宿主已经停止：不能再附着
         var server = _server ?? throw new ObjectDisposedException(nameof(OutOfProcessPluginHost));
         await server.StartAsync(_sessions, services, _loggerFactory, cancellationToken).ConfigureAwait(false);
         LogServer(_logger, server);
@@ -269,11 +282,14 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
             LogDiscoveryFailed(_logger, directory, error.Code, error.Message);
         }
 
+        // 逐个接手发现阶段的插件：没握手成功的补记日志，其余的启动
         foreach (var runtime in _roster.Runtimes)
         {
+            // 没有握手结果：发现时被拒，或握手失败
             if (runtime.Handshake is null)
             {
                 LogDiscoveryFailed(_logger, runtime.Manifest.Id, runtime.Error?.Code ?? string.Empty, runtime.Error?.Message ?? string.Empty);
+                // 被拒的没有进程可启动，只有握手失败的才值得重试
                 if (!runtime.IsRejected)
                 {
                     RetryDiscovery(runtime);
@@ -282,12 +298,14 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
                 continue;
             }
 
+            // 懒激活的不在这里启动，等首次调用或事件
             if (runtime.IsLazy)
             {
                 continue;
             }
 
             var started = await runtime.StartAsync(cancellationToken).ConfigureAwait(false);
+            // 一个插件启动失败不拖垮宿主：记日志，后台按重启策略重试
             if (started.IsFailure)
             {
                 LogStartFailed(_logger, runtime.Manifest.Id, started.Error!.Code, started.Error.Message);
@@ -299,6 +317,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <summary>
     /// 停止全部插件（与登记相反的顺序）并关闭回调服务器
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     internal async Task StopAllAsync(CancellationToken cancellationToken)
     {
         foreach (var runtime in Enumerable.Reverse(_roster.Runtimes))
@@ -306,6 +325,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
             await runtime.StopAsync("shutdown", cancellationToken).ConfigureAwait(false);
         }
 
+        // 插件全停了才关回调服务器，停止期间插件仍能回调宿主
         if (_server is { } server)
         {
             _server = null;
@@ -319,6 +339,9 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 第一个失败即为结果
     /// </remarks>
+    /// <param name="delivery">收到的投递</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>订阅了它的插件全部处理成功为成功；没有插件订阅也是成功</returns>
     internal ValueTask<Result> DeliverAsync(MessageDelivery delivery, InvocationContext context)
         => _roster.DeliverAsync(delivery, context);
 
@@ -335,6 +358,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// </summary>
     public async ValueTask DisposeAsync()
     {
+        // 重复释放：什么都不做
         if (_disposed)
         {
             return;
@@ -353,6 +377,9 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <summary>
     /// 按目录发现：读清单、按选项取授予
     /// </summary>
+    /// <param name="directory">插件目录</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已握手的运行时；失败时是说明原因的错误</returns>
     private async Task<Result<PluginRuntime>> DiscoverAsync(string directory, CancellationToken cancellationToken)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
@@ -366,6 +393,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
 
         var source = new PluginSource(full, _options.GrantsFor(read.Id));
         var kind = PluginManifests.CheckKind(read, PluginIsolation.OutOfProcess);
+        // 不是进程外插件：以被拒登记，健康条目里能看到原因
         if (kind.IsFailure)
         {
             return await RejectAsync(source, read, kind.Error!, cancellationToken).ConfigureAwait(false);
@@ -380,6 +408,11 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// <paramref name="atStartup"/> 为真（配置阶段按目录发现）时被拒的插件以 Failed 登记、握手失败的重试留到附着到容器之后；为假（运行期加载）时被拒只把错误返回给调用方，握手失败的插件保持 Failed 并立即按重启策略重试（<c>lifecycle.md</c> §6）
     /// </remarks>
+    /// <param name="source">插件来源（目录与宿主的授予）</param>
+    /// <param name="manifest">插件清单，已核对过隔离级别</param>
+    /// <param name="atStartup">是否在配置阶段按目录发现</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已握手的运行时；失败时是说明原因的错误</returns>
     private async Task<Result<PluginRuntime>> DiscoverAsync(PluginSource source, Manifest manifest, bool atStartup, CancellationToken cancellationToken)
     {
         // 权限在启动任何代码之前判定：清单声明了而宿主未授予的权限，一项也不能少
@@ -390,12 +423,14 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
         }
 
         var added = await _roster.AddAsync(manifest.Id, () => new PluginRuntime(manifest, source.Directory, executable!, source.Permissions, _context, _loggerFactory.CreateLogger<PluginRuntime>()), cancellationToken).ConfigureAwait(false);
+        // 同一清单 ID 已在名册里：返回冲突
         if (!added.TryGetValue(out var runtime))
         {
             return added.Error!;
         }
 
         var discovered = await runtime.DiscoverAsync(cancellationToken).ConfigureAwait(false);
+        // 运行期加载而握手失败：马上开始后台重试；配置阶段的留到附着之后
         if (discovered.IsFailure && !atStartup)
         {
             RetryDiscovery(runtime);
@@ -407,6 +442,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <summary>
     /// 首次握手失败的插件按重启策略重试，成功后补登记声明
     /// </summary>
+    /// <param name="runtime">首次握手没成功的插件</param>
     private void RetryDiscovery(PluginRuntime runtime)
     {
         runtime.Discovered = RegisterLate;
@@ -419,9 +455,12 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 与运行期加载一致，目录、权限码与代理操作一次登记；宿主没订阅的主题收不到消息，记警告
     /// </remarks>
+    /// <param name="runtime">刚握手成功的插件</param>
+    /// <returns>登记的结果；失败时插件不再重试</returns>
     private Result RegisterLate(PluginRuntime runtime)
     {
         var registered = _roster.Register(runtime, null);
+        // 登记成功才核对有没有收不到消息的订阅
         if (registered.IsSuccess)
         {
             WarnUncovered(runtime);
@@ -436,14 +475,17 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 宿主只在配置阶段向消息代理订阅（ADR-0363）：配置阶段发现的插件订阅的与应用经 <see cref="OutOfProcessPluginSubscriptions"/> 预先登记的，别的这个插件收不到
     /// </remarks>
+    /// <param name="runtime">刚登记的插件</param>
     private void WarnUncovered(PluginRuntime runtime)
     {
+        // 还没握手成功：没有声明可核对
         if (runtime.Handshake is not { } handshake)
         {
             return;
         }
 
         var uncovered = PluginSubscription.Uncovered(handshake, _subscriptions, typeof(PluginEventHandler));
+        // 有收不到消息的订阅：插件照常服务，只记警告
         if (uncovered.Count > 0)
         {
             LogLateSubscriptions(_logger, runtime.Manifest.Id, uncovered.Count, string.Join(", ", uncovered.Select(static s => $"{s.Topic} ({PluginSubscriptionModes.ToProto(s.Mode)})")));
@@ -456,6 +498,10 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 通过时返回空并给出可执行文件路径
     /// </remarks>
+    /// <param name="source">插件来源（目录与宿主的授予）</param>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="executable">可执行文件的完整路径；没通过检查时为 <see langword="null"/></param>
+    /// <returns>第一处不合的错误；都通过为 <see langword="null"/></returns>
     private static Error? Preflight(PluginSource source, Manifest manifest, out string? executable)
     {
         executable = null;
@@ -484,6 +530,11 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// 返回拒绝的原因；同一清单 ID 已登记时返回冲突
     /// </remarks>
+    /// <param name="source">插件来源（目录与宿主的授予）</param>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="error">拒绝的原因</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>总是失败：拒绝的原因，或清单 ID 冲突</returns>
     private async Task<Result<PluginRuntime>> RejectAsync(PluginSource source, Manifest manifest, Error error, CancellationToken cancellationToken)
     {
         var added = await _roster.AddAsync(
@@ -504,14 +555,19 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <remarks>
     /// Windows 上没有扩展名时补 <c>.exe</c>。不存在返回空
     /// </remarks>
+    /// <param name="directory">插件目录</param>
+    /// <param name="entry">清单写的入口</param>
+    /// <returns>可执行文件的完整路径；不存在为 <see langword="null"/></returns>
     internal static string? ResolveExecutable(string directory, string entry)
     {
         var path = Path.GetFullPath(Path.Combine(directory, entry));
+        // 入口写的就是现成的文件
         if (File.Exists(path))
         {
             return path;
         }
 
+        // Windows：没写扩展名时再找同名的 .exe
         if (OperatingSystem.IsWindows() && !Path.HasExtension(path) && File.Exists(path + ".exe"))
         {
             return path + ".exe";
@@ -523,24 +579,38 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <summary>
     /// 记录回调服务器已监听
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="endpoints">已监听的回调服务器，日志里写它的端点</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Plugin host callback server is listening on {Endpoints}.")]
     private static partial void LogServer(ILogger logger, PluginCallbackServer endpoints);
 
     /// <summary>
     /// 记录发现阶段失败的插件（宿主继续运行）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="plugin">插件 ID；清单读不出时是插件目录</param>
+    /// <param name="code">错误码</param>
+    /// <param name="message">错误说明</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Plugin {Plugin} failed during discovery: {Code} {Message}")]
     private static partial void LogDiscoveryFailed(ILogger logger, string plugin, string code, string message);
 
     /// <summary>
     /// 记录重试中才握手成功的插件声明了无法补登记的订阅
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="subscriptions">收不到消息的订阅数</param>
+    /// <param name="topics">这些订阅的主题与方式</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Plugin {PluginId} was registered after startup; {Subscriptions} of its subscriptions are not subscribed by the host and receive no messages: {Topics}. Subscribe them while configuring with AddOutOfProcessPluginSubscription.")]
     private static partial void LogLateSubscriptions(ILogger logger, string pluginId, int subscriptions, string topics);
 
     /// <summary>
     /// 记录插件启动失败（宿主继续运行）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="code">错误码</param>
+    /// <param name="message">错误说明</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Plugin {PluginId} failed to start: {Code} {Message}")]
     private static partial void LogStartFailed(ILogger logger, string pluginId, string code, string message);
 }

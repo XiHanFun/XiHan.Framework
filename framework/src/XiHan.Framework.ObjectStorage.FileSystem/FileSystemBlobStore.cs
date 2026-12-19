@@ -130,6 +130,9 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 只在包内使用：特性与 Provider 构造后紧接着 <see cref="InitializeAsync"/>，外部经 <see cref="CreateAsync"/> 一步拿到初始化好的存储（ADR-0163）
     /// </remarks>
+    /// <param name="options">存储选项：根目录、配额与分片上传的保留期</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     internal FileSystemBlobStore(FileSystemObjectStorageOptions options, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -150,6 +153,11 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 建根目录、扫描已用量并清掉过期的分片上传后才交出：没有扫描过的存储配额从零算起，会放过超额的写入，所以不提供不初始化的公开构造（ADR-0163）。目录无权限或磁盘错误照常抛出
     /// </remarks>
+    /// <param name="options">存储选项：根目录、配额与分片上传的保留期</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已扫描过用量、可以直接使用的存储</returns>
     public static async Task<FileSystemBlobStore> CreateAsync(FileSystemObjectStorageOptions options, TimeProvider clock, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var store = new FileSystemBlobStore(options, clock, loggerFactory);
@@ -194,11 +202,14 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 可重复调用，每次重新扫描。已用量含对象内容与未完成上传暂存的分片，并数出未完成的上传（ADR-0184）。内容、元数据与上传目录里上次崩溃留下的临时文件一并清掉（ADR-0212、ADR-0240）
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     internal Task InitializeAsync(CancellationToken cancellationToken)
     {
+        // 先保证根目录存在；它下面每个子目录是一个容器，逐个累加用量与未完成的上传数
         Directory.CreateDirectory(_options.RootPath);
         long total = 0;
         var uploads = 0;
+        // 每个容器先清过期的上传，再数剩下的分片与上传
         foreach (var container in Directory.EnumerateDirectories(_options.RootPath))
         {
             _multipart.RemoveExpired(container, cancellationToken);
@@ -208,11 +219,13 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             // 在判断内容目录之前清：元数据目录的清理不取决于内容目录在不在
             RemoveTemporaryMetadata(Path.Combine(container, MetaDirectory), cancellationToken);
             var data = Path.Combine(container, DataDirectory);
+            // 这个容器还没写过对象（可能只有未完成的上传）：没有内容要数
             if (!Directory.Exists(data))
             {
                 continue;
             }
 
+            // 内容文件逐个计入用量，顺带清掉崩溃留下的临时文件
             foreach (var file in Directory.EnumerateFiles(data, "*", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -227,11 +240,13 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             }
         }
 
+        // 扫描结果整体替换已用量，之后由写入与删除增减
         lock (_quota)
         {
             _usedBytes = total;
         }
 
+        // 上传名额同样按盘上实际剩下的重设
         _multipart.ResetOpenCount(uploads);
         return Task.CompletedTask;
     }
@@ -242,8 +257,11 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 元数据的临时文件在锁外写好、进配额锁才换上（ADR-0239），进程在两步之间崩溃就留在这里：不计用量、不被列举，不清会无界累积。元数据文件名都是键的编码加 <c>.json</c>，不含 <c>~</c>，也不会以旧版临时文件的十六进制后缀结尾，两种临时文件都直接删，不必像内容目录那样再看有没有元数据文件（ADR-0240）
     /// </remarks>
+    /// <param name="meta">一个容器的元数据目录</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private static void RemoveTemporaryMetadata(string meta, CancellationToken cancellationToken)
     {
+        // 还没有元数据目录：没有要清的
         if (!Directory.Exists(meta))
         {
             return;
@@ -252,6 +270,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         foreach (var file in Directory.EnumerateFiles(meta, "*", SearchOption.AllDirectories))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // 名字是临时文件的样子就删，正式的元数据文件不会命中
             if (IsTemporary(file) || IsLegacyTemporary(file))
             {
                 File.Delete(file);
@@ -265,6 +284,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         ArgumentNullException.ThrowIfNull(uploads);
         EnsureInitialized();
         var results = new List<Result<BlobMetadata>>(uploads.Count);
+        // 逐项独立执行：一项失败只记在自己的结果上，取消在每项之前检查
         foreach (var upload in uploads)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -335,12 +355,18 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 整对象，或定位到范围起点并只交出该段（起点不在对象内时返回 <see cref="ObjectStorageErrors.RangeNotSatisfiable"/>）。先不进锁读元数据并打开内容，读的期间 <see cref="_changes"/> 变了就丢掉、在配额锁里重来，交出的元数据总属于打开的内容。内容由调用方在锁外读，读的期间同一个键照样能被覆盖或删除，读完的是打开时的那一版（ADR-0241）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="range">要读的字节范围；为 <see langword="null"/> 时读整个对象</param>
+    /// <returns>元数据与打开的内容流；不存在、范围无法满足或 IO 失败时为错误</returns>
     private Result<BlobContent> Open(ContainerName container, BlobKey key, BlobRange? range)
     {
         EnsureInitialized();
         try
         {
+            // 第一步：不进锁试读一次，记下读之前的变更代数
             var before = Volatile.Read(ref _changes);
+            // 此刻没有变更在进行，且卷支持边读边替换，才值得不进锁地试
             if (CanReadWithoutLock(before))
             {
                 Result<BlobContent>? attempt = null;
@@ -353,8 +379,10 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                     // 读的期间有变更，异常可能就是它造成的（打开内容时它刚被删掉）：下面在锁里重来
                 }
 
+                // 读到了结果：再核对一次代数，没变才可信
                 if (attempt is { } opened)
                 {
+                    // 读的期间没有任何变更：元数据与内容属于同一版，直接交出
                     if (Volatile.Read(ref _changes) == before)
                     {
                         return opened;
@@ -368,6 +396,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                 }
             }
 
+            // 第二步：不能不进锁读，或读的期间被打断，就在锁里再读
             // 提交与删除在这把锁里成对变更内容与元数据（ADR-0239），锁里重来的这一次不会再被打断
             lock (_quota)
             {
@@ -376,18 +405,22 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         }
         catch (FileNotFoundException)
         {
+            // 打开内容时文件已不在：对象不存在
             return NotFound(container, key);
         }
         catch (DirectoryNotFoundException)
         {
+            // 连所在目录都没有：容器或前缀从没写过，同样按对象不存在
             return NotFound(container, key);
         }
         catch (IOException exception)
         {
+            // 磁盘或共享冲突之类的错误：存储此刻不可用
             return Unavailable(exception);
         }
         catch (UnauthorizedAccessException exception)
         {
+            // 没有权限访问：存储此刻不可用
             return Unavailable(exception);
         }
     }
@@ -398,16 +431,23 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 不管锁：调用方核对 <see cref="_changes"/> 或持有配额锁
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="range">要读的字节范围；为 <see langword="null"/> 时读整个对象</param>
+    /// <returns>元数据与打开的内容流；不存在或范围无法满足时为错误</returns>
     private Result<BlobContent> OpenCore(ContainerName container, BlobKey key, BlobRange? range)
     {
+        // 对象不存在
         if (!ReadMetadataCore(container, key).TryGetValue(out var found))
         {
             return NotFound(container, key);
         }
 
+        // 把请求的范围落到对象的实际长度上；没有范围就是读整个对象
         BlobContentRange? resolved = null;
         if (range is not null)
         {
+            // 起点不在对象内：报出起点与对象长度，内容文件不必打开
             if (!range.Resolve(found.Length).TryGetValue(out var within))
             {
                 return Error.Validation(ObjectStorageErrors.RangeNotSatisfiable, ObjectStorageMessages.RangeNotSatisfiable, MessageArguments.Of(("offset", range.Offset), ("length", found.Length)));
@@ -418,11 +458,13 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
 
         // 容许删除共享：读的期间覆盖（Windows 上以 POSIX 语义改名）与删除照样进行，这个句柄读完的是打开时的那一版
         var file = new FileStream(DataPath(container, key), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 64 * 1024, resolved is null ? FileOptions.Asynchronous | FileOptions.SequentialScan : FileOptions.Asynchronous);
+        // 读整个对象：文件流直接交给调用方，由它释放
         if (resolved is null)
         {
             return Result.Success(new BlobContent(found, file));
         }
 
+        // 范围读取：先定位到起点，再用有界流保证只读出这一段
         file.Seek(resolved.Offset, SeekOrigin.Begin);
         return Result.Success(new BlobContent(found, new BoundedReadStream(file, resolved.Length), resolved));
     }
@@ -433,6 +475,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// <paramref name="changes"/> 是读之前的变更代数，偶数才表示没有变更在进行。卷不支持 POSIX 语义的改名时一律进锁：不进锁的读取打开着元数据，会让进程内的替换以拒绝访问失败
     /// </remarks>
+    /// <param name="changes">读之前取到的变更代数</param>
+    /// <returns>可以不进锁读为真</returns>
     private bool CanReadWithoutLock(long changes) => (changes & 1) == 0 && !Volatile.Read(ref _withoutPosixRename);
 
     /// <inheritdoc />
@@ -446,10 +490,12 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         }
         catch (IOException exception)
         {
+            // 磁盘或共享冲突之类的错误：存储此刻不可用，不能当成不存在
             return ValueTask.FromResult<Result<BlobMetadata>>(Unavailable(exception));
         }
         catch (UnauthorizedAccessException exception)
         {
+            // 没有权限访问：存储此刻不可用，不能当成不存在
             return ValueTask.FromResult<Result<BlobMetadata>>(Unavailable(exception));
         }
     }
@@ -460,6 +506,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         ArgumentNullException.ThrowIfNull(keys);
         EnsureInitialized();
         var results = new List<Result<bool>>(keys.Count);
+        // 逐项独立执行：一项失败只记在自己的结果上，取消在每项之前检查
         foreach (var key in keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -483,6 +530,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         try
         {
             var data = Path.Combine(_options.RootPath, container.Value, DataDirectory);
+            // 这个容器还没写过对象：空页，不是错误
             if (!Directory.Exists(data))
             {
                 return ValueTask.FromResult(Result.Success(new BlobPage { Items = [] }));
@@ -494,6 +542,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             foreach (var file in Directory.EnumerateFiles(data, "*", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                // 正在写入或崩溃留下的临时文件不是对象
                 if (IsTemporary(file))
                 {
                     continue;
@@ -508,6 +557,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             }
 
             keys.Sort(StringComparer.Ordinal);
+            // 只为本页的键读元数据；中途被删的会跳过，所以一页可能不足页大小
             var items = new List<BlobMetadata>(Math.Min(keys.Count, query.PageSize));
             foreach (var key in keys.Take(query.PageSize))
             {
@@ -518,15 +568,18 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                 }
             }
 
+            // 匹配的键比一页多：以本页最后一个键作续页标记，下一页从它之后开始
             var next = keys.Count > query.PageSize ? EncodeToken(keys[query.PageSize - 1]) : null;
             return ValueTask.FromResult(Result.Success(new BlobPage { Items = items, ContinuationToken = next }));
         }
         catch (IOException exception)
         {
+            // 磁盘或共享冲突之类的错误：整页失败，不给出残缺的结果
             return ValueTask.FromResult<Result<BlobPage>>(Unavailable(exception));
         }
         catch (UnauthorizedAccessException exception)
         {
+            // 没有权限访问：整页失败，不给出残缺的结果
             return ValueTask.FromResult<Result<BlobPage>>(Unavailable(exception));
         }
     }
@@ -537,14 +590,20 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 流式复制到临时文件并计算 SHA-256、逐段预留额度，再由 <see cref="CommitAsync"/> 原子替换内容（不覆盖时原子占位）与元数据、把预留转成用量。覆盖时新旧内容同时在盘上，预留按新内容的全长，旧对象的字节到提交时才释放。总配额预留不到即停，已预留的部分在判定时一并退还，并发写入不会同时被拒到一个都写不成（ADR-0238）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="upload">要写入的对象</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写入后的元数据；已存在且不许覆盖、超配额或 IO 失败时为错误</returns>
     private async ValueTask<Result<BlobMetadata>> PutOneAsync(ContainerName container, BlobUpload upload, CancellationToken cancellationToken)
     {
+        // 临时文件与内容文件同目录，保证改名在同一个卷上、是原子的
         var dataPath = DataPath(container, upload.Key);
         var metaPath = MetaPath(container, upload.Key);
         var temporary = dataPath + TemporaryMarker + Guid.NewGuid().ToString("N");
         long reserved = 0;
         try
         {
+            // 不许覆盖时先查一次，已存在就不必白复制内容；并发下的最终判定在提交时
             if (!upload.Options.Overwrite && ReadMetadata(container, upload.Key).HasValue)
             {
                 return Exists(container, upload.Key);
@@ -555,6 +614,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
 
             long length = 0;
             string etag;
+            // 边复制边算 SHA-256，内容只过一遍，不整个装进内存
             using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
                 var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, FileOptions.Asynchronous);
@@ -562,6 +622,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                 {
                     var buffer = new byte[64 * 1024];
                     int read;
+                    // 每次最多读 64 KiB，读到 0 字节就是内容结束
                     while ((read = await upload.Content.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                     {
                         length += read;
@@ -588,15 +649,19 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         }
         catch (IOException exception)
         {
+            // 磁盘写满、路径问题之类：存储此刻不可用
             return Unavailable(exception);
         }
         catch (UnauthorizedAccessException exception)
         {
+            // 没有权限写：存储此刻不可用
             return Unavailable(exception);
         }
         finally
         {
+            // 收尾：退还没交给提交的预留，删掉没换上去的临时文件
             Release(reserved);
+            // 提交成功后临时文件已改名，不在原处；还在说明没写成
             if (File.Exists(temporary))
             {
                 File.Delete(temporary);
@@ -610,8 +675,19 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 调用方已为 <paramref name="length"/> 预留了额度，本方法接手：成功转成用量，失败释放。元数据先写到同目录的临时文件，再把内容与元数据依次原子替换上去。写入与分片上传的完成共用。两次替换与记账在配额锁里一并完成，按此刻磁盘上旧内容的实际长度计算差值，并发覆盖与删除同一个键时用量与磁盘一致（ADR-0183）；后换上内容的写入方也后换上元数据，留下的元数据总属于盘上的内容，两个写入方的元数据改名也不会同时替换同一个目标（ADR-0239）。替换经 <see cref="Replace"/>，读取方正打开着旧的内容或元数据时照样换上（ADR-0241）。<paramref name="overwrite"/> 为 <see langword="false"/> 时由文件系统原子判定谁先占住内容路径：Windows 上不替换地改名，其他平台先以独占创建的空文件占位、再把内容原子替换上去；内容文件已存在（并发的另一个写入方先占了位）返回 <see cref="ObjectStorageErrors.BlobExists"/>，不换元数据、不计用量（ADR-0168、ADR-0172）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="temporary">写好的临时内容文件，与内容文件在同一个卷上</param>
+    /// <param name="length">内容的字节数，等于已预留的额度</param>
+    /// <param name="etag">内容的 SHA-256（小写十六进制）</param>
+    /// <param name="contentType">内容类型</param>
+    /// <param name="metadata">自定义元数据</param>
+    /// <param name="overwrite">为假时对象已存在即冲突</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>提交后的元数据；不许覆盖而对象已存在时为冲突错误</returns>
     internal async ValueTask<Result<BlobMetadata>> CommitAsync(ContainerName container, BlobKey key, string temporary, long length, string etag, string contentType, IReadOnlyDictionary<string, string> metadata, bool overwrite, CancellationToken cancellationToken)
     {
+        // 准备要落盘的元数据，修改时刻取提交这一刻
         var metaPath = MetaPath(container, key);
         var dataPath = DataPath(container, key);
         var document = new BlobMetadataDocument
@@ -639,6 +715,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                     // 内容先换：不覆盖时要由它原子判定谁占到位，没占到的不能动元数据
                     var exists = ReplaceContent(container, key, temporary, dataPath, length, overwrite);
                     settled = true;
+                    // 没占到位：退还预留，原有的内容与元数据都不动
                     if (exists is not null)
                     {
                         _reservedBytes -= length;
@@ -651,12 +728,15 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                 }
                 finally
                 {
+                    // 代数回到偶数：这一对变更已经完成，或已经失败停下
                     Interlocked.Increment(ref _changes);
                 }
             }
         }
         finally
         {
+            // 收尾：锁里没有结清的预留在这里释放，再清掉元数据临时文件
+            // 还没走到换内容那一步，或换内容时抛出：这份预留没有变成用量
             if (!settled)
             {
                 Release(length);
@@ -678,16 +758,25 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 调用方持有配额锁。不覆盖且内容文件已存在时返回冲突，不动用量与预留（由调用方释放）；成功为空
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="temporary">写好的临时内容文件</param>
+    /// <param name="dataPath">内容文件的路径</param>
+    /// <param name="length">新内容的字节数</param>
+    /// <param name="overwrite">为假时内容文件已存在即冲突</param>
+    /// <returns>成功为 <see langword="null"/>；不许覆盖而内容文件已存在时为冲突错误</returns>
     private Error? ReplaceContent(ContainerName container, BlobKey key, string temporary, string dataPath, long length, bool overwrite)
     {
         // 旧内容按此刻磁盘上的实际长度计：调用方开始写入时读到的元数据可能已被并发的覆盖或删除改掉
         var previous = File.Exists(dataPath) ? new FileInfo(dataPath).Length : 0;
+        // 允许覆盖：不管目标在不在，直接原子替换
         if (overwrite)
         {
             Replace(temporary, dataPath);
         }
         else if (OperatingSystem.IsWindows())
         {
+            // 不许覆盖且在 Windows 上：靠不替换的改名判定谁先占位
             try
             {
                 // 调用方先查过元数据，但查与写之间另一个写入方可能已经写入，要由文件系统原子判定谁先占位
@@ -697,11 +786,13 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             }
             catch (IOException) when (File.Exists(dataPath))
             {
+                // 目标已经存在：另一个写入方先占了位；目标不存在的 IO 失败继续往外抛
                 return Exists(container, key);
             }
         }
         else
         {
+            // 不许覆盖且在其他平台上：先独占建出空文件占位
             try
             {
                 // 不用不替换的移动：.NET 在 Unix 上把它实现为先查目标再改名，两步之间别的写入方能抢先，后到的静默覆盖先到的；
@@ -712,6 +803,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             }
             catch (IOException) when (File.Exists(dataPath))
             {
+                // 占位文件已存在：另一个写入方先占了位；目标不存在的 IO 失败继续往外抛
                 return Exists(container, key);
             }
 
@@ -719,6 +811,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             File.Move(temporary, dataPath, overwrite: true);
         }
 
+        // 记账：这份预留转成用量，被替换掉的旧内容同时扣除
         _reservedBytes -= length;
         _usedBytes += length - previous;
         return null;
@@ -730,10 +823,14 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 调用方持有配额锁。读取方打开内容与元数据时都容许删除共享：Unix 的 <c>rename(2)</c> 本来就与目标是否被打开无关；Windows 上以 POSIX 语义改名（<see cref="PosixRename"/>），目标正被打开时照样换上，已打开它的读取方读完旧内容。卷不支持这种改名时（SMB 共享、FAT 等）记一次警告，此后用普通的替换改名，目标正被打开时以拒绝访问失败，与以前相同（ADR-0241）
     /// </remarks>
+    /// <param name="source">写好的临时文件</param>
+    /// <param name="destination">要替换的目标路径</param>
     private void Replace(string source, string destination)
     {
+        // Windows 上先试 POSIX 语义的改名，已知卷不支持就不再试
         if (OperatingSystem.IsWindows() && !_withoutPosixRename)
         {
+            // 换上了：正在读旧内容的句柄不受影响
             if (PosixRename.TryReplace(source, destination))
             {
                 return;
@@ -744,6 +841,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             LogPosixRenameUnsupported(_logger, _options.RootPath);
         }
 
+        // 普通的替换改名：非 Windows 平台，以及不支持 POSIX 语义改名的卷
         File.Move(source, destination, overwrite: true);
     }
 
@@ -753,6 +851,9 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 目录不存在时建出
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>还没有创建的临时文件的完整路径</returns>
     internal string TemporaryDataPath(ContainerName container, BlobKey key)
     {
         var dataPath = DataPath(container, key);
@@ -766,6 +867,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 只看文件名：所在目录（键的前缀段）与根路径里出现同样的文字不算
     /// </remarks>
+    /// <param name="path">文件路径</param>
+    /// <returns>文件名带临时文件片段为真</returns>
     internal static bool IsTemporary(string path) => Path.GetFileName(path).Contains(TemporaryMarker, StringComparison.Ordinal);
 
     /// <summary>
@@ -774,15 +877,20 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 以 <c>.xihan-tmp-</c> 加 32 位小写十六进制结尾。键也能写成这个样子，内容目录里调用方还要看有没有元数据文件；元数据文件以 <c>.json</c> 结尾，元数据目录里不必再看（ADR-0240）
     /// </remarks>
+    /// <param name="path">文件路径</param>
+    /// <returns>文件名以旧版临时文件的后缀结尾为真</returns>
     internal static bool IsLegacyTemporary(string path)
     {
         var name = Path.GetFileName(path.AsSpan());
+        // 旧版后缀是 GUID 的 32 位十六进制
         const int Suffix = 32;
+        // 比标记加后缀还短或正好相等：前面没有键的部分，不会是临时文件
         if (name.Length <= LegacyTemporaryMarker.Length + Suffix)
         {
             return false;
         }
 
+        // 取出末尾那一段，标记要对得上，其后 32 个字符要全是小写十六进制
         var tail = name[^(LegacyTemporaryMarker.Length + Suffix)..];
         return tail.StartsWith(LegacyTemporaryMarker, StringComparison.Ordinal) && !tail[LegacyTemporaryMarker.Length..].ContainsAnyExcept(_lowerHexDigits);
     }
@@ -790,6 +898,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <summary>
     /// 容器目录
     /// </summary>
+    /// <param name="container">容器</param>
+    /// <returns>容器目录的完整路径</returns>
     internal string ContainerPath(ContainerName container) => Within(Path.Combine(_options.RootPath, container.Value));
 
     /// <summary>
@@ -798,6 +908,9 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 内容与元数据都删，更新用量；返回是否存在过
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>内容文件存在过为真，本来就没有为假；IO 失败时为错误</returns>
     private Result<bool> DeleteOne(ContainerName container, BlobKey key)
     {
         try
@@ -814,6 +927,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                 try
                 {
                     existed = File.Exists(dataPath);
+                    // 内容还在：先量长度再删，扣减的就是它此刻占的字节
                     if (existed)
                     {
                         // 读取方正打开着它也能删（读取都容许删除共享），读取方读完打开时的那一版
@@ -831,6 +945,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                 }
                 finally
                 {
+                    // 代数回到偶数：这一对删除已经完成，或已经失败停下
                     Interlocked.Increment(ref _changes);
                 }
             }
@@ -839,10 +954,12 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         }
         catch (IOException exception)
         {
+            // 文件正被占用之类：没有删成，存储此刻不可用
             return Unavailable(exception);
         }
         catch (UnauthorizedAccessException exception)
         {
+            // 没有权限删除：存储此刻不可用
             return Unavailable(exception);
         }
     }
@@ -853,14 +970,19 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 先不进锁读，读的期间 <see cref="_changes"/> 变了就在配额锁里重读，读到的内容存在与否和元数据属于同一刻：以前不核对，先看内容在不在、再打开元数据的两步之间被删的对象以 <see cref="FileNotFoundException"/> 落成 <see cref="ObjectStorageErrors.StoreUnavailable"/>，列举整页失败（ADR-0241）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>对象的元数据；对象不存在时为无值</returns>
     internal Maybe<BlobMetadata> ReadMetadata(ContainerName container, BlobKey key)
     {
         var before = Volatile.Read(ref _changes);
+        // 第一步：此刻没有变更在进行，不进锁试读一次
         if (CanReadWithoutLock(before))
         {
             try
             {
                 var read = ReadMetadataCore(container, key);
+                // 读的期间没有任何变更：读到的就是完整的一版
                 if (Volatile.Read(ref _changes) == before)
                 {
                     return read;
@@ -872,6 +994,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             }
         }
 
+        // 第二步：不能不进锁读，或读的期间被打断，就在锁里再读
         // 提交与删除在这把锁里成对变更内容与元数据（ADR-0239），锁里重读的这一次不会再被打断
         lock (_quota)
         {
@@ -885,17 +1008,22 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 不管锁：调用方核对 <see cref="_changes"/> 或持有配额锁。元数据不超过几 KiB，读完就关。内容文件在而元数据缺失（外部写入）时按文件信息补一份
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>对象的元数据；内容文件不存在时为无值</returns>
     private Maybe<BlobMetadata> ReadMetadataCore(ContainerName container, BlobKey key)
     {
         var dataPath = DataPath(container, key);
         try
         {
+            // 以内容文件为准：没有内容就没有这个对象，哪怕还留着元数据
             if (!File.Exists(dataPath))
             {
                 return default;
             }
 
             var metaPath = MetaPath(container, key);
+            // 有元数据文件就用它记下的内容
             if (File.Exists(metaPath))
             {
                 BlobMetadataDocument? document;
@@ -906,12 +1034,14 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                     document = JsonSerializer.Deserialize(file, FileSystemJsonContext.Default.BlobMetadataDocument);
                 }
 
+                // 文件内容是 JSON 的 null 时当作没有元数据，按下面的文件信息补
                 if (document is not null)
                 {
                     return ToMetadata(key, document);
                 }
             }
 
+            // 没有可用的元数据：长度与修改时刻取自文件，以修改时刻充当 ETag
             var info = new FileInfo(dataPath);
             return new BlobMetadata
             {
@@ -934,6 +1064,9 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <summary>
     /// 元数据文件 → 元数据
     /// </summary>
+    /// <param name="key">对象键</param>
+    /// <param name="document">元数据文件的内容</param>
+    /// <returns>对外交出的元数据</returns>
     private static BlobMetadata ToMetadata(BlobKey key, BlobMetadataDocument document)
         => new()
         {
@@ -951,10 +1084,15 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// <paramref name="held"/> 是调用方这次写入已经预留的字节。已用量加全部预留量仍在总配额内才预留，并计入 <paramref name="held"/>；预留不到时在同一把锁里退还 <paramref name="held"/> 并清零，调用方不必再释放。返回是否预留成功（ADR-0238）
     /// </remarks>
+    /// <param name="bytes">这一段要写的字节数</param>
+    /// <param name="held">这次写入已预留的字节；成功时累加，被拒时退还并清零</param>
+    /// <returns>预留到为真；总配额不够为假</returns>
     internal bool TryReserve(long bytes, ref long held)
     {
+        // 判定与预留在同一把锁内，并发写入合计也超不过总配额
         lock (_quota)
         {
+            // 用量尚未扫描时是负数，按 0 计
             if (Math.Max(_usedBytes, 0) + _reservedBytes + bytes > _options.MaxTotalBytes)
             {
                 // 被拒的写入方不会再用这份预留，判定的同一个临界区里就退还：留到关掉临时文件之后再退，
@@ -977,10 +1115,14 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 调用方已为 <paramref name="length"/> 预留了额度。改名与记账在配额锁里一并完成：目标已存在时按它此刻的实际长度扣减（同一编号、同样内容的分片再传会替换同名文件）。改名失败时释放预留并抛出
     /// </remarks>
+    /// <param name="temporary">写好的临时文件</param>
+    /// <param name="path">目标路径</param>
+    /// <param name="length">临时文件的字节数，等于已预留的额度</param>
     internal void ReplaceCounted(string temporary, string path, long length)
     {
         try
         {
+            // 量旧文件、改名与记账在同一把锁内，扣减的一定是被换掉的那个文件
             lock (_quota)
             {
                 var previous = File.Exists(path) ? new FileInfo(path).Length : 0;
@@ -991,6 +1133,7 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // 没换上去：预留没有变成用量，退还后让调用方处理异常
             Release(length);
             throw;
         }
@@ -1002,10 +1145,13 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 量长度、删除与记账在配额锁里一并完成，并发删除同一个文件只扣一次；文件不存在时什么也不做
     /// </remarks>
+    /// <param name="path">要删的文件路径</param>
     internal void DeleteCounted(string path)
     {
+        // 查、量、删与记账在同一把锁内，同一个文件不会扣两次
         lock (_quota)
         {
+            // 已被别人删掉：它的字节也已由那一方扣过
             if (!File.Exists(path))
             {
                 return;
@@ -1020,8 +1166,10 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <summary>
     /// 释放没有用上的预留
     /// </summary>
+    /// <param name="bytes">要释放的字节数；不大于 0 时什么也不做</param>
     internal void Release(long bytes)
     {
+        // 没有要退还的：预留已经转成用量或当场退过，不必进锁
         if (bytes <= 0)
         {
             return;
@@ -1038,8 +1186,10 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// </summary>
     private void EnsureInitialized()
     {
+        // 判断与置零在同一把锁内，不会覆盖掉并发写入刚记下的用量
         lock (_quota)
         {
+            // 负数表示从没扫描过：从 0 起算；扫描过的保持不变
             if (_usedBytes < 0)
             {
                 _usedBytes = 0;
@@ -1055,18 +1205,27 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 键的段按 <see cref="BlobPathEncoding"/> 编码后映射为子目录。结果必须落在根目录内（键文法已排除 <c>..</c>，这里再守一道）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>内容文件的完整路径</returns>
     private string DataPath(ContainerName container, BlobKey key) => Within(Path.Combine(_options.RootPath, container.Value, DataDirectory, BlobPathEncoding.ToRelativePath(key)));
 
     /// <summary>
     /// 元数据文件路径
     /// </summary>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>元数据文件的完整路径</returns>
     private string MetaPath(ContainerName container, BlobKey key) => Within(Path.Combine(_options.RootPath, container.Value, MetaDirectory, BlobPathEncoding.ToRelativePath(key) + MetaSuffix));
 
     /// <summary>
     /// 路径必须在根目录之内
     /// </summary>
+    /// <param name="path">拼出来的路径</param>
+    /// <returns>规范化后的完整路径</returns>
     private string Within(string path)
     {
+        // 先规范化再比较，路径里的相对段不会绕过检查
         var full = Path.GetFullPath(path);
         // 根路径已去掉结尾分隔符，只有文件系统的根目录（C:\、/）还以分隔符结尾，不能再补一个
         var root = _options.RootPath;
@@ -1079,6 +1238,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <summary>
     /// 续页标记：上一页最后一个键的 Base64Url
     /// </summary>
+    /// <param name="lastKey">上一页最后一个键</param>
+    /// <returns>可以放进 URL 的续页标记</returns>
     private static string EncodeToken(string lastKey) => Convert.ToBase64String(Encoding.UTF8.GetBytes(lastKey)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>
@@ -1087,16 +1248,20 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 不合法当作从头开始
     /// </remarks>
+    /// <param name="token">调用方传回的续页标记</param>
+    /// <returns>上一页最后一个键；标记不合法时为 <see langword="null"/></returns>
     private static string? DecodeToken(string token)
     {
         try
         {
+            // 还原成标准 Base64：换回两个字符，并补上编码时去掉的等号
             var padded = token.Replace('-', '+').Replace('_', '/');
             padded += new string('=', (4 - (padded.Length % 4)) % 4);
             return Encoding.UTF8.GetString(Convert.FromBase64String(padded));
         }
         catch (FormatException)
         {
+            // 不是本存储发出的标记：从头列起
             return null;
         }
     }
@@ -1104,18 +1269,26 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <summary>
     /// 不存在
     /// </summary>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>找不到对象的错误，带容器与键</returns>
     internal static Error NotFound(ContainerName container, BlobKey key)
         => Error.NotFound(ObjectStorageErrors.BlobNotFound, ObjectStorageMessages.BlobNotFound, MessageArguments.Of(("container", container.Value), ("key", key.Value)));
 
     /// <summary>
     /// 已存在且不允许覆盖
     /// </summary>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>对象已存在的冲突错误，带容器与键</returns>
     internal static Error Exists(ContainerName container, BlobKey key)
         => Error.Conflict(ObjectStorageErrors.BlobExists, ObjectStorageMessages.BlobExists, MessageArguments.Of(("container", container.Value), ("key", key.Value)));
 
     /// <summary>
     /// 超配额
     /// </summary>
+    /// <param name="requested">到被拒时为止这次写入需要的字节数</param>
+    /// <returns>超配额的错误，带上限与需要的字节数</returns>
     internal Error QuotaExceeded(long requested)
         => Error.Unavailable(ObjectStorageErrors.QuotaExceeded, ObjectStorageMessages.QuotaExceeded, MessageArguments.Of(("limit", Math.Min(_options.MaxTotalBytes, _options.MaxBlobBytes)), ("requested", requested)));
 
@@ -1125,6 +1298,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// IO 异常的消息常带服务器上的完整路径，而这个错误会返回给调用方：<c>reason</c> 只写类型，完整异常只进日志
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>存储不可用的错误，只带异常类型名</returns>
     internal Error Unavailable(Exception exception)
     {
         LogIoFailed(_logger, exception);
@@ -1135,6 +1310,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <summary>
     /// IO 失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "A file system operation of the blob store failed.")]
     private static partial void LogIoFailed(ILogger logger, Exception exception);
 
@@ -1144,6 +1321,8 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
     /// <remarks>
     /// 每个存储只记一次：此后正被读取的对象覆盖时以拒绝访问失败
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="rootPath">存储的根目录</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The volume under '{RootPath}' does not support replacing a file with POSIX semantics; overwriting a blob while it is being read fails until the reader closes it.")]
     private static partial void LogPosixRenameUnsupported(ILogger logger, string rootPath);
 }

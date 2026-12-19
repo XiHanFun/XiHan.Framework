@@ -18,6 +18,9 @@ public sealed record BlobUpload
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="key">对象键</param>
+    /// <param name="content">内容流，必须可读，从当前位置读到末尾；由调用方释放</param>
+    /// <param name="options">写入选项</param>
     public BlobUpload(BlobKey key, Stream content, BlobPutOptions options)
     {
         Key = key;

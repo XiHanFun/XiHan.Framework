@@ -20,5 +20,8 @@ public interface IWorkflowSimulator
     /// <remarks>
     /// 定义不合法 → <see cref="WorkflowErrors.DefinitionInvalid"/>；缺必填变量、变量超限、假定的结果不在节点允许的范围 → <see cref="WorkflowErrors.InputInvalid"/>。推演中途的失败（解析不出指派人、条件求值失败、没有可走的出边）不作为错误返回，记在出错的那一步上
     /// </remarks>
+    /// <param name="request">要推演的定义、起始变量、发起人与各用户任务假定的结果</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>走过的各步与结局；定义或入参不合法为校验错误</returns>
     ValueTask<Result<WorkflowSimulation>> SimulateAsync(WorkflowSimulationRequest request, CancellationToken cancellationToken);
 }

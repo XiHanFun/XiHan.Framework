@@ -183,6 +183,7 @@ internal sealed class PluginLifecycle
     /// <param name="error">随状态记下的错误；没有时为空</param>
     public void Enter(LifecycleState state, Error? error)
     {
+        // 状态与错误在同一把锁里一起换，读的一方不会看到一新一旧
         lock (_stateLock)
         {
             _state = state;
@@ -202,6 +203,7 @@ internal sealed class PluginLifecycle
     /// <summary>
     /// 插件不可用的失败，带着此刻的状态
     /// </summary>
+    /// <returns>不可用的错误</returns>
     public Error Unavailable()
         => Error.Unavailable(PluginErrors.Unavailable, PluginMessages.ProcessUnavailable, MessageArguments.Of(("id", _manifest.Id), ("state", State.ToString())));
 
@@ -221,12 +223,14 @@ internal sealed class PluginLifecycle
     /// </remarks>
     public void ScheduleRestart()
     {
+        // 已停止、已经排上重启或次数用完：不再排
         if (_carrier.IsStopped || _restartPending || _restartLimitReached)
         {
             return;
         }
 
         _restartPending = true;
+        // 在后台重试，调用方不等它
         _ = RestartAsync();
     }
 
@@ -238,6 +242,7 @@ internal sealed class PluginLifecycle
     /// </remarks>
     public async Task RestartAsync()
     {
+        // 一轮失败接着下一轮，直到成功、次数用完或被显式停止
         while (!_lifetime.IsCancellationRequested)
         {
             int attempt;
@@ -263,6 +268,7 @@ internal sealed class PluginLifecycle
                 return;
             }
 
+            // 按窗内已重启的次数翻倍：1、2、4……秒，到上限为止
             var delay = TimeSpan.FromSeconds(Math.Min(_maxBackoff.TotalSeconds, Math.Pow(2, attempt)));
             _carrier.OnRestartScheduled(delay, attempt + 1);
             try
@@ -271,9 +277,11 @@ internal sealed class PluginLifecycle
             }
             catch (OperationCanceledException)
             {
+                // 退避期间被显式停止：不再重试
                 return;
             }
 
+            // 退避等完才算一次重启，记进时间窗
             lock (_stateLock)
             {
                 _restartTimes.Enqueue(_clock().GetUtcNow());
@@ -289,9 +297,11 @@ internal sealed class PluginLifecycle
             }
             catch (OperationCanceledException)
             {
+                // 重试途中被显式停止
                 return;
             }
 
+            // 已经可服务：通知载体，退避到此结束
             if (restarted.IsSuccess)
             {
                 _carrier.OnRestarted(Restarts);

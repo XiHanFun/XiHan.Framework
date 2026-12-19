@@ -45,6 +45,9 @@ public sealed record KnowledgeRecord
     /// <summary>
     /// 记录 ID
     /// </summary>
+    /// <param name="documentId">文档 ID，不能为空白</param>
+    /// <param name="chunkIndex">块在文档里的序号，从 0 开始</param>
+    /// <returns>记录 ID</returns>
     public static string IdOf(string documentId, int chunkIndex)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(documentId);

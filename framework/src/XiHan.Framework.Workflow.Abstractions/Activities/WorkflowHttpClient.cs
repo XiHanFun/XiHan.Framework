@@ -23,6 +23,7 @@ public sealed class WorkflowHttpClient : IDisposable
     /// <summary>
     /// 以过 <paramref name="addresses"/> 的默认处理器创建
     /// </summary>
+    /// <param name="addresses">出站地址策略，决定能连哪些地址</param>
     public WorkflowHttpClient(OutboundAddressPolicy addresses)
         : this(CreateClient(addresses))
     {
@@ -31,6 +32,7 @@ public sealed class WorkflowHttpClient : IDisposable
     /// <summary>
     /// 以给定客户端创建（超时由活动按属性控制，客户端自身的超时应为无限）
     /// </summary>
+    /// <param name="client">底层客户端，随本对象一起释放</param>
     public WorkflowHttpClient(HttpClient client)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
@@ -42,6 +44,9 @@ public sealed class WorkflowHttpClient : IDisposable
     /// <remarks>
     /// 正文由调用方读：<c>Http</c> 活动在同一个时限里读，读到上限即停，不先整体缓冲（ADR-0181）。客户端不另计时：<c>Http</c> 活动把它的超时按引擎的时钟落成令牌、与调用方令牌链接后传进来，令牌触发即以 <see cref="OperationCanceledException"/> 结束，超时与取消由活动按令牌归因（RFC-0021「HTTP 活动的超时与取消」）
     /// </remarks>
+    /// <param name="request">要发送的请求，由调用方释放</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>读到响应头的响应，正文还没读，由调用方释放</returns>
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -54,6 +59,8 @@ public sealed class WorkflowHttpClient : IDisposable
     /// <summary>
     /// 建默认客户端
     /// </summary>
+    /// <param name="addresses">出站地址策略，决定能连哪些地址</param>
+    /// <returns>不另计时的客户端</returns>
     private static HttpClient CreateClient(OutboundAddressPolicy addresses)
     {
         ArgumentNullException.ThrowIfNull(addresses);

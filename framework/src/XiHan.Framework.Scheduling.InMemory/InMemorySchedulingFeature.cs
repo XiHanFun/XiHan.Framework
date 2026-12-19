@@ -98,6 +98,7 @@ public sealed class InMemorySchedulingFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 没登记引擎时没有可停的；停止后清空，重复停止不会再停一次
         if (_engine is not null)
         {
             await _engine.StopAsync(cancellationToken).ConfigureAwait(false);

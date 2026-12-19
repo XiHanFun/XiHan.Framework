@@ -147,6 +147,8 @@ internal static class Rules
     /// <summary>
     /// 当前编译是否为框架正式包：MSBuild 属性 <c>XiHanFrameworkPackage</c> 为 <c>true</c>
     /// </summary>
+    /// <param name="options">分析器选项，MSBuild 属性从这里读</param>
+    /// <returns>是框架正式包时为真</returns>
     public static bool IsFrameworkPackage(AnalyzerOptions options)
         => options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.XiHanFrameworkPackage", out var value)
             && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
@@ -157,6 +159,8 @@ internal static class Rules
     /// <remarks>
     /// MSBuild 属性 <c>XiHanRing</c>；未设置或不是整数时为 -1
     /// </remarks>
+    /// <param name="options">分析器选项，MSBuild 属性从这里读</param>
+    /// <returns>环层编号；没有设置时为 -1</returns>
     public static int Ring(AnalyzerOptions options)
         => options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.XiHanRing", out var value)
             && int.TryParse(value, out var ring)
@@ -169,8 +173,11 @@ internal static class Rules
     /// <remarks>
     /// 自身与所有包含类型都是 <c>public</c>。嵌套在 internal 类型里的 public 类型不算
     /// </remarks>
+    /// <param name="type">要判断的类型</param>
+    /// <returns>程序集之外能用到时为真</returns>
     public static bool IsEffectivelyPublic(INamedTypeSymbol type)
     {
+        // 从类型自身逐层向外看，有一层不公开就不算公开
         for (ISymbol? current = type; current is not null && current.Kind != SymbolKind.Namespace; current = current.ContainingSymbol)
         {
             if (current.DeclaredAccessibility != Accessibility.Public)
@@ -188,6 +195,9 @@ internal static class Rules
     /// <remarks>
     /// 不看包含类型
     /// </remarks>
+    /// <param name="symbol">要判断的符号</param>
+    /// <param name="attribute"><c>[ApiLevel]</c> 特性的类型符号</param>
+    /// <returns>自身带有标注时为真</returns>
     public static bool HasApiLevel(ISymbol symbol, INamedTypeSymbol attribute)
     {
         foreach (var data in symbol.GetAttributes())
@@ -204,6 +214,9 @@ internal static class Rules
     /// <summary>
     /// 符号自身是否标注为 Internal（枚举值 3）
     /// </summary>
+    /// <param name="symbol">要判断的符号</param>
+    /// <param name="attribute"><c>[ApiLevel]</c> 特性的类型符号</param>
+    /// <returns>自身标注为 Internal 时为真</returns>
     public static bool IsInternalStability(ISymbol symbol, INamedTypeSymbol attribute)
     {
         foreach (var data in symbol.GetAttributes())
@@ -224,8 +237,12 @@ internal static class Rules
     /// <summary>
     /// 类型或其任一包含类型是否标注为 Internal
     /// </summary>
+    /// <param name="type">要判断的类型</param>
+    /// <param name="attribute"><c>[ApiLevel]</c> 特性的类型符号</param>
+    /// <returns>自身或任一外层类型标注为 Internal 时为真</returns>
     public static bool IsInternalType(INamedTypeSymbol type, INamedTypeSymbol attribute)
     {
+        // 外层类型标了 Internal，里面的嵌套类型同样不对外
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
         {
             if (IsInternalStability(current, attribute))

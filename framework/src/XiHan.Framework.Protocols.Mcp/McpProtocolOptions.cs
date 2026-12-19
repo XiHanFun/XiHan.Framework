@@ -53,10 +53,12 @@ public sealed record McpProtocolOptions
     /// <remarks>
     /// 入口程序集的信息版本去掉构建元数据，没有时取程序集版本，都取不到为 <c>0.0.0</c>
     /// </remarks>
+    /// <returns>版本文本</returns>
     private static string ApplicationVersion()
     {
         var entry = System.Reflection.Assembly.GetEntryAssembly();
         var informational = entry?.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), inherit: false).OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        // 信息版本形如 1.2.3+提交哈希，只留加号前面的部分
         if (!string.IsNullOrWhiteSpace(informational))
         {
             var plus = informational.IndexOf('+', StringComparison.Ordinal);
@@ -158,6 +160,8 @@ public sealed record McpProtocolOptions
     /// <remarks>
     /// 按规范形式比较；<c>null</c> 与解析不了的值一律不允许
     /// </remarks>
+    /// <param name="origin">请求头 <c>Origin</c> 的值</param>
+    /// <returns>在允许列表里为真</returns>
     public bool IsAllowedOrigin(string origin)
     {
         ArgumentNullException.ThrowIfNull(origin);
@@ -170,13 +174,17 @@ public sealed record McpProtocolOptions
     /// <remarks>
     /// 不是 http / https 的绝对地址、带路径（<c>/</c> 以外）、查询、片段或用户信息时为 <see langword="null"/>
     /// </remarks>
+    /// <param name="origin">要规范化的源；没有时为 <see langword="null"/></param>
+    /// <returns>小写的 <c>scheme://host[:port]</c>；不是合法的源时为 <see langword="null"/></returns>
     private static string? NormalizeOrigin(string? origin)
     {
+        // 空白或不是绝对地址，浏览器对不透明来源发的 null 也落在这里
         if (string.IsNullOrWhiteSpace(origin) || !Uri.TryCreate(origin, UriKind.Absolute, out var uri))
         {
             return null;
         }
 
+        // 源只由方案、主机与端口组成，多带了别的部分就不是源
         var bare = uri.AbsolutePath == "/" && uri.Query.Length == 0 && uri.Fragment.Length == 0 && uri.UserInfo.Length == 0;
         return bare && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
             ? uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant()
@@ -189,13 +197,17 @@ public sealed record McpProtocolOptions
     /// <remarks>
     /// <c>AllowedOrigins</c> 有不是源的项、<c>MaxRequestBodyBytes</c> 不是正整数、<c>MaxStdioLineBytes</c> 不是 32 位的正整数时抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">应用的根配置</param>
+    /// <returns>配置覆盖后的选项；没写的用默认值</returns>
     public static McpProtocolOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var tools = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 逐个读显式指定的 tool 名：键是操作 ID，值是名字
         foreach (var child in section.GetSection("Tools").GetChildren())
         {
+            // 没有值的键（只有子节点）不是覆盖项
             if (child.Value is { } name)
             {
                 tools[child.Key] = name;
@@ -217,6 +229,8 @@ public sealed record McpProtocolOptions
     /// <summary>
     /// 操作最终的 tool 名：显式覆盖优先，否则按约定推导
     /// </summary>
+    /// <param name="contract">操作契约</param>
+    /// <returns>tool 名</returns>
     public string ToolNameFor(OperationContract contract)
     {
         ArgumentNullException.ThrowIfNull(contract);

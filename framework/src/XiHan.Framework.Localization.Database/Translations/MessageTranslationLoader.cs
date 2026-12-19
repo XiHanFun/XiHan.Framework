@@ -133,6 +133,13 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="app">应用，加载经它的管道执行</param>
+    /// <param name="localizer">被装载的本地化器</param>
+    /// <param name="options">刷新与核对的间隔、条数上限</param>
+    /// <param name="cache">承载版本戳的缓存</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public MessageTranslationLoader(IServiceProvider services, App app, DatabaseMessageLocalizer localizer, DatabaseLocalizationOptions options, ICache cache, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -168,6 +175,8 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <remarks>
     /// 只能在宿主服务期间调用；失败时保留上一份快照并返回失败。只作用于本实例，要让所有实例重新加载用 <see cref="PublishChangeAsync"/>
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>加载的结果；失败时上一份快照照常使用</returns>
     public async ValueTask<Result> ReloadAsync(CancellationToken cancellationToken)
     {
         await _reloading.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -177,6 +186,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
         }
         finally
         {
+            // 无论成败都放开，否则之后的加载会一直等
             _reloading.Release();
         }
     }
@@ -187,6 +197,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <remarks>
     /// 在 <see cref="ICache"/> 里换一个新的版本戳，并唤醒本实例的后台循环立即重新加载；其他实例在 <see cref="DatabaseLocalizationOptions.ChangeCheckInterval"/> 内看到新版本戳。<see cref="MessageTranslationStore"/> 写入提交后自动调用；绕过它直接改表后手动调用。缓存后端故障时本实例照常重新加载，然后抛出携带 <see cref="CachingErrors.StoreUnavailable"/> 的异常
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask PublishChangeAsync(CancellationToken cancellationToken)
     {
         try
@@ -196,6 +207,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
         }
         finally
         {
+            // 缓存写失败也要唤醒：至少本实例能用上新翻译
             RequestReload();
         }
     }
@@ -231,6 +243,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <remarks>
     /// 只在 <paramref name="cancellationToken"/> 内等进行中的一次加载结束
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     internal Task StopAsync(CancellationToken cancellationToken) => _loop.StopAsync(cancellationToken);
 
     /// <summary>
@@ -256,6 +269,8 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <summary>
     /// 重新加载并替换快照，调用方已持有 <see cref="_reloading"/>
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>加载的结果；失败时快照不动</returns>
     private async ValueTask<Result> ReloadCoreAsync(CancellationToken cancellationToken)
     {
         var loaded = new List<MessageTranslation>();
@@ -278,6 +293,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
                 }
 
                 skip += page.Count;
+                // 装满了上限：停止读取，记下可能有翻译没装进来
                 if (loaded.Count >= _options.MaxTranslations)
                 {
                     truncated = true;
@@ -298,6 +314,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
         LastLoadedAt = _clock.GetUtcNow();
         _lastError = null;
         _loaded = true;
+        // 到了上限：提醒运维调大，没装进来的翻译不会生效
         if (truncated)
         {
             LogLimitReached(_logger, _options.MaxTranslations);
@@ -309,6 +326,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <summary>
     /// 等宿主进入服务状态后首次加载，再按版本戳、唤醒与周期刷新重新加载
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task RunAsync(CancellationToken cancellationToken)
     {
         try
@@ -321,6 +339,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
 
             await CheckAsync(force: true, cancellationToken).ConfigureAwait(false);
             var nextRefresh = _clock.GetUtcNow() + _options.RefreshInterval;
+            // 每一轮：等到该核对、该刷新或被唤醒，再决定要不要加载
             while (true)
             {
                 await WaitAsync(nextRefresh, cancellationToken).ConfigureAwait(false);
@@ -347,9 +366,12 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <remarks>
     /// 版本核对与周期刷新都关闭时只等唤醒
     /// </remarks>
+    /// <param name="nextRefresh">下一次周期刷新的时刻；<see langword="null"/> 表示不做周期刷新</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task WaitAsync(DateTimeOffset? nextRefresh, CancellationToken cancellationToken)
     {
         var delay = _options.ChangeCheckInterval;
+        // 有周期刷新：等到它与下一次核对里较早的那个，已经过点就不等
         if (nextRefresh is { } at)
         {
             var untilRefresh = at - _clock.GetUtcNow();
@@ -357,6 +379,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
             delay = delay is { } check && check < untilRefresh ? check : untilRefresh;
         }
 
+        // 两个间隔都关闭：没有计时可等，只等唤醒
         if (delay is not { } wait)
         {
             await _wake.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -387,6 +410,8 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <remarks>
     /// 加载之前读版本戳：加载期间别的实例又换了版本戳，下一次核对还会看到不同、再加载一次
     /// </remarks>
+    /// <param name="force">不管版本戳有没有变都加载时为真</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task CheckAsync(bool force, CancellationToken cancellationToken)
     {
         string? version = null;
@@ -403,12 +428,14 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
             LogVersionUnavailable(_logger, exception);
         }
 
+        // 不强制时，读不到版本戳或版本戳没变都不加载
         if (!force && (!known || string.Equals(version, _seenVersion, StringComparison.Ordinal)))
         {
             return;
         }
 
         var outcome = await ReloadAsync(cancellationToken).ConfigureAwait(false);
+        // 加载成功才记下版本戳；失败时不记，下一次核对会再试
         if (outcome.IsSuccess && known)
         {
             _seenVersion = version;
@@ -418,18 +445,24 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
     /// <summary>
     /// 加载失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Loading message translations failed: {ErrorCode}; the previous snapshot stays in effect.")]
     private static partial void LogLoadFailed(ILogger logger, string errorCode);
 
     /// <summary>
     /// 读不到版本戳
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Reading the message translation version failed because the cache is unavailable; translations are reloaded at the next periodic refresh.")]
     private static partial void LogVersionUnavailable(ILogger logger, Exception exception);
 
     /// <summary>
     /// 达到上限
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="limit">条数上限</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Only the first {Limit} message translations were loaded; raise XiHan:Localization:Database:MaxTranslations to load the rest.")]
     private static partial void LogLimitReached(ILogger logger, int limit);
 }

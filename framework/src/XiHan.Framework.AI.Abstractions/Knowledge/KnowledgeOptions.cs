@@ -37,13 +37,17 @@ public sealed record KnowledgeOptions
     /// <remarks>
     /// 不带租户时是 <see cref="Collection"/>；带租户时是 <c>&lt;Collection&gt;.&lt;租户 ID&gt;</c>，各租户的知识互不可见（ADR-0210）。拼出的名字超过 AI 名字的文法（最长 64 个字符）时无值，调用方要显式指明集合
     /// </remarks>
+    /// <param name="tenantId">当前调用的租户 ID；不带租户时为 <see langword="null"/> 或空串</param>
+    /// <returns>集合名；拼出的名字不合法时无值</returns>
     public Maybe<string> DefaultCollectionFor(string? tenantId)
     {
+        // 不带租户：用配置的默认集合
         if (string.IsNullOrEmpty(tenantId))
         {
             return Collection;
         }
 
+        // 带租户：集合名后面接上租户 ID，各租户各用各的集合
         var scoped = $"{Collection}.{tenantId}";
         return AIIdentifiers.IsValidName(scoped) ? scoped : default(Maybe<string>);
     }

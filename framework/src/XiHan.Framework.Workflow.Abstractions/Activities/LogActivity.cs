@@ -31,15 +31,19 @@ public sealed partial class LogActivity : IActivity
     {
         ArgumentNullException.ThrowIfNull(context);
         var rendered = context.RenderProperty(MessageProperty);
+        // 消息的模板渲染失败：节点故障
         if (!rendered.TryGetValue(out var message))
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(rendered.Error!));
         }
 
+        // 没给级别或认不出时按 Information
         var level = context.Property(LevelProperty, LogLevel.Information);
+        // 没装配日志工厂时什么也不写，节点照常完成
         if (context.Services.GetService<ILoggerFactory>() is { } factory)
         {
             var logger = factory.CreateLogger<LogActivity>();
+            // 该级别没启用：不写
             if (logger.IsEnabled(level))
             {
                 LogMessage(logger, level, context.Instance.Id, context.Node.Id, message);
@@ -52,6 +56,11 @@ public sealed partial class LogActivity : IActivity
     /// <summary>
     /// 节点日志
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="level">日志级别</param>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="nodeId">节点 ID</param>
+    /// <param name="message">渲染后的消息</param>
     [LoggerMessage(Message = "Workflow instance '{InstanceId}' node '{NodeId}': {Message}")]
     private static partial void LogMessage(ILogger logger, LogLevel level, string instanceId, string nodeId, string message);
 }

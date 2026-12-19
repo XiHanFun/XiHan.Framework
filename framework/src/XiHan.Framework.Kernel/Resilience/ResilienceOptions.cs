@@ -49,6 +49,8 @@ public sealed record ResilienceOptions
     /// <summary>
     /// 某操作生效的策略：有覆盖用覆盖，否则默认策略
     /// </summary>
+    /// <param name="operationId">操作 ID</param>
+    /// <returns>该操作生效的策略</returns>
     public ResiliencePolicy PolicyFor(string operationId)
     {
         ArgumentNullException.ThrowIfNull(operationId);
@@ -61,12 +63,15 @@ public sealed record ResilienceOptions
     /// <remarks>
     /// 操作 ID 须符合 <see cref="OperationId"/> 文法
     /// </remarks>
+    /// <param name="configuration">宿主配置，从根开始</param>
+    /// <returns>弹性选项，没有配置时没有任何限制</returns>
     public static ResilienceOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var defaults = ResiliencePolicy.FromConfiguration(section);
         var operations = new Dictionary<string, ResiliencePolicy>(StringComparer.Ordinal);
+        // 逐个读取按操作的覆盖，键就是操作 ID
         foreach (var child in section.GetSection(OperationsSection).GetChildren())
         {
             if (!OperationId.IsValid(child.Key))

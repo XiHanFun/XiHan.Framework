@@ -94,6 +94,7 @@ public sealed class LogCapture : ILoggerFactory, ILoggerProvider
     /// <summary>
     /// 记下一条
     /// </summary>
+    /// <param name="entry">收到的日志</param>
     private void Add(LogCaptureEntry entry)
     {
         lock (_lock)

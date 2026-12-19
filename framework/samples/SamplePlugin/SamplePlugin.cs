@@ -37,6 +37,7 @@ public sealed class SamplePlugin : IPlugin
     /// <summary>
     /// 校验宿主授予的权限后，向插件私有容器注册 <see cref="Greeter"/>
     /// </summary>
+    /// <param name="context">插件上下文：宿主授予的权限与插件私有的服务集合</param>
     public void Configure(PluginContext context)
     {
         // 宿主加载前已按清单校验过权限；这里再查一次是演示插件如何在运行期自检，缺权限时以框架异常让加载失败
@@ -51,6 +52,8 @@ public sealed class SamplePlugin : IPlugin
     /// <summary>
     /// 从插件私有容器解析 <see cref="Greeter"/> 并问候宿主一次，证明容器与宿主隔离
     /// </summary>
+    /// <param name="services">插件私有的服务容器</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         _ = services.GetRequiredService<Greeter>().Greet("host");
@@ -60,5 +63,6 @@ public sealed class SamplePlugin : IPlugin
     /// <summary>
     /// 无需清理，直接完成
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

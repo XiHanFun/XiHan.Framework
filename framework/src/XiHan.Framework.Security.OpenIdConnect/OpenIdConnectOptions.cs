@@ -142,9 +142,11 @@ public sealed record OpenIdConnectOptions
     /// <summary>
     /// 发现文档的最终地址：<see cref="MetadataAddress"/>，否则 <see cref="Authority"/> 下的 <see cref="DiscoveryPath"/>
     /// </summary>
+    /// <returns>发现文档的绝对地址</returns>
     /// <exception cref="InvalidOperationException"><see cref="RequireHttpsMetadata"/> 为真而地址不是 HTTPS</exception>
     public Uri ResolveMetadataAddress()
     {
+        // 写了发现文档地址就用它，否则在签发者地址后面拼固定路径
         var address = MetadataAddress is { } explicitAddress
             ? new Uri(explicitAddress, UriKind.Absolute)
             : new Uri(Authority.EndsWith('/') ? Authority + DiscoveryPath : Authority + "/" + DiscoveryPath, UriKind.Absolute);
@@ -171,6 +173,8 @@ public sealed record OpenIdConnectOptions
     /// <remarks>
     /// <c>Authority</c> 必填，各时长以秒为单位（<c>ClockSkewSeconds</c>、<c>RefreshIntervalSeconds</c>、<c>MinimumRefreshIntervalSeconds</c>、<c>BackchannelTimeoutSeconds</c>）：<c>ClockSkewSeconds</c> 可以是 0，其余必须为正。时长与两个布尔键不合规时以带配置键的 <see cref="ArgumentException"/> 拒绝
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Security:OpenIdConnect</c> 节读取</param>
+    /// <returns>读出并核对过的选项；没写的项保持默认值</returns>
     public static OpenIdConnectOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -183,6 +187,7 @@ public sealed record OpenIdConnectOptions
         };
 
         var section = configuration.GetSection(ConfigurationSection);
+        // 以下各项都是写了才覆盖默认值
         if (ConfigurationValues.ReadBoolean(section, "ValidateAudience") is { } validateAudience)
         {
             options = options with { ValidateAudience = validateAudience };
@@ -228,6 +233,8 @@ public sealed record OpenIdConnectOptions
     /// <summary>
     /// 是否为绝对的 http / https URI
     /// </summary>
+    /// <param name="value">要检查的文本</param>
+    /// <returns>是绝对的 http 或 https 地址为真</returns>
     private static bool IsHttpUri(string? value)
         => Uri.TryCreate(value, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
 }

@@ -28,6 +28,7 @@ public abstract class RemoteConfigurationClientConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <returns>被测客户端与发布文档的钩子</returns>
     protected abstract Task<RemoteConfigurationFixture> CreateFixtureAsync();
 
     /// <summary>
@@ -39,6 +40,7 @@ public abstract class RemoteConfigurationClientConformance
     [Fact]
     public async Task Fetch_ReturnsPublishedDocument_AndUnchangedForKnownVersion()
     {
+        // 发布带嵌套键与空值的文档，核对取回的内容；再带着它的版本去取，应当没有变化
         var fixture = await CreateFixtureAsync().ConfigureAwait(false);
         var ns = Namespace();
         await fixture.PublishAsync(ns, new Dictionary<string, string?> { ["Greeting"] = "hello", ["Nested:Count"] = "2", ["Empty"] = null }, CancellationToken.None).ConfigureAwait(false);
@@ -90,5 +92,6 @@ public abstract class RemoteConfigurationClientConformance
     /// <summary>
     /// 套件内唯一的命名空间
     /// </summary>
+    /// <returns>带随机后缀的命名空间，各用例互不干扰</returns>
     private static string Namespace() => "conformance." + Guid.NewGuid().ToString("N")[..8];
 }

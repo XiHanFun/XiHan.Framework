@@ -28,6 +28,7 @@ public sealed class WorkflowVariables
     /// <remarks>
     /// 修改直接作用于它
     /// </remarks>
+    /// <param name="values">变量的底层对象，不拷贝</param>
     public WorkflowVariables(JsonObject values)
     {
         _values = values ?? throw new ArgumentNullException(nameof(values));
@@ -61,6 +62,8 @@ public sealed class WorkflowVariables
     /// <summary>
     /// 是否有该变量（值为 null 也算有）
     /// </summary>
+    /// <param name="name">变量名</param>
+    /// <returns>有该变量为真</returns>
     public bool Contains(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -73,8 +76,13 @@ public sealed class WorkflowVariables
     /// <remarks>
     /// 没有、值为 JSON <c>null</c> 或转不成都返回 <see langword="false"/>
     /// </remarks>
+    /// <typeparam name="T">目标类型</typeparam>
+    /// <param name="name">变量名</param>
+    /// <param name="value">转换后的值；返回假时为缺省值</param>
+    /// <returns>有值且转得成为真</returns>
     public bool TryGet<T>(string name, [MaybeNullWhen(false)] out T value)
     {
+        // 没有该变量、值为 null 与类型不符在这里不区分
         if (WorkflowValues.TryConvert<T>(this[name], out var converted) && converted is not null)
         {
             value = converted;
@@ -88,6 +96,8 @@ public sealed class WorkflowVariables
     /// <summary>
     /// 设值（深拷贝）
     /// </summary>
+    /// <param name="name">变量名，不能为空白</param>
+    /// <param name="value">变量值；为 <see langword="null"/> 时变量仍在，值是 JSON null</param>
     public void Set(string name, JsonNode? value)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -97,8 +107,10 @@ public sealed class WorkflowVariables
     /// <summary>
     /// 合并一组值（逐个深拷贝，同名覆盖）
     /// </summary>
+    /// <param name="values">要合并的值；为 <see langword="null"/> 时什么都不做</param>
     public void Merge(JsonObject? values)
     {
+        // 没有要合并的
         if (values is null)
         {
             return;
@@ -113,6 +125,8 @@ public sealed class WorkflowVariables
     /// <summary>
     /// 删除变量
     /// </summary>
+    /// <param name="name">变量名</param>
+    /// <returns>删掉了为真；本来就没有为假</returns>
     public bool Remove(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -122,6 +136,7 @@ public sealed class WorkflowVariables
     /// <summary>
     /// 深拷贝快照
     /// </summary>
+    /// <returns>互不影响的副本</returns>
     public JsonObject Snapshot() => (JsonObject)_values.DeepClone();
 
     /// <summary>
@@ -130,5 +145,6 @@ public sealed class WorkflowVariables
     /// <remarks>
     /// 不拷贝；表达式求值用
     /// </remarks>
+    /// <returns>底层对象本身，改它就是改变量</returns>
     public JsonObject AsJsonObject() => _values;
 }

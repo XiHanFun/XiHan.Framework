@@ -24,6 +24,9 @@ public static class DistributedCacheServiceCollectionExtensions
     /// <remarks>
     /// 时钟取容器里的 <see cref="TimeProvider"/>，没有则用系统时钟
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <param name="store">从容器里取出底层字节存储的函数</param>
+    /// <returns>传入的 <paramref name="services"/>，便于链式调用</returns>
     public static IServiceCollection AddXiHanDistributedCache(this IServiceCollection services, Func<IServiceProvider, ICacheStore> store)
     {
         ArgumentNullException.ThrowIfNull(services);

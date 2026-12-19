@@ -79,6 +79,7 @@ public sealed class MetricCapture : IDisposable
         ArgumentNullException.ThrowIfNull(meterNames);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         _meters = new HashSet<string>(StringComparer.Ordinal);
+        // 先收齐名字，空白的名字当场报出
         foreach (var name in meterNames)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name, nameof(meterNames));
@@ -91,6 +92,7 @@ public sealed class MetricCapture : IDisposable
         }
 
         Capacity = capacity;
+        // 仪表创建时按所属 Meter 的名字决定听不听，开始监听之前就有的仪表也会过一遍
         _listener.InstrumentPublished = (instrument, listener) =>
         {
             if (_meters.Contains(instrument.Meter.Name))
@@ -98,6 +100,7 @@ public sealed class MetricCapture : IDisposable
                 listener.EnableMeasurementEvents(instrument);
             }
         };
+        // 每种数值类型各登记一个回调，都归到同一个记录方法
         _listener.SetMeasurementEventCallback<byte>((instrument, value, tags, _) => Record(instrument, value, tags));
         _listener.SetMeasurementEventCallback<short>((instrument, value, tags, _) => Record(instrument, value, tags));
         _listener.SetMeasurementEventCallback<int>((instrument, value, tags, _) => Record(instrument, value, tags));
@@ -159,8 +162,12 @@ public sealed class MetricCapture : IDisposable
     /// <summary>
     /// 仪表的回调：按异步流过滤后记下一条
     /// </summary>
+    /// <param name="instrument">产生测量值的仪表</param>
+    /// <param name="value">测量值，统一换成 double</param>
+    /// <param name="tags">测量值的标签</param>
     private void Record(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
+        // 限定了异步流，而这条记录来自别的流，如并行跑的另一个测试
         if (_restricted && !FlowBinding.Binds(_flow.Value, this))
         {
             return;
@@ -202,8 +209,12 @@ public sealed class MetricCapture : IDisposable
         /// <summary>
         /// 链上是否有给定的收集器
         /// </summary>
+        /// <param name="binding">当前异步流上的绑定链；没有绑定时为 <see langword="null"/></param>
+        /// <param name="capture">要找的收集器</param>
+        /// <returns>链上有该收集器时为真</returns>
         public static bool Binds(FlowBinding? binding, MetricCapture capture)
         {
+            // 同一条流可以绑定多个收集器，沿链逐个比较
             for (var current = binding; current is not null; current = current.Next)
             {
                 if (ReferenceEquals(current.Capture, capture))

@@ -40,6 +40,7 @@ internal static class PluginTracing
     /// <param name="operation">操作 ID</param>
     /// <param name="payload">请求载荷</param>
     /// <param name="context">调用上下文</param>
+    /// <returns>载体的调用结果，原样返回</returns>
     public static ValueTask<Result<object>> InvokeAsync(IPluginInvoker invoker, string pluginId, string operation, ReadOnlyMemory<byte> payload, InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(invoker);
@@ -60,6 +61,7 @@ internal static class PluginTracing
     /// <param name="runtime">载体的运行时</param>
     /// <param name="delivery">投递</param>
     /// <param name="context">调用上下文</param>
+    /// <returns>载体的投递结果，原样返回</returns>
     public static ValueTask<Result> DeliverAsync(IPluginRuntime runtime, MessageDelivery delivery, InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -72,6 +74,12 @@ internal static class PluginTracing
     /// <summary>
     /// 在 Span 里调用操作
     /// </summary>
+    /// <param name="invoker">载体的运行时</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="operation">操作 ID</param>
+    /// <param name="payload">请求载荷</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>载体的调用结果，原样返回</returns>
     private static async ValueTask<Result<object>> TracedInvokeAsync(IPluginInvoker invoker, string pluginId, string operation, ReadOnlyMemory<byte> payload, InvocationContext context)
     {
         using var activity = FrameworkDiagnostics.StartActivity(context, ActivityName, ActivityKind.Client, [new(PluginIdTag, pluginId), new(DiagnosticTags.Operation, operation)]);
@@ -83,6 +91,7 @@ internal static class PluginTracing
         }
         catch (Exception exception)
         {
+            // 只把故障记到 Span 上，异常照常抛出
             Fault(activity, exception);
             throw;
         }
@@ -91,6 +100,10 @@ internal static class PluginTracing
     /// <summary>
     /// 在 Span 里投递
     /// </summary>
+    /// <param name="runtime">载体的运行时</param>
+    /// <param name="delivery">投递</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>载体的投递结果，原样返回</returns>
     private static async ValueTask<Result> TracedDeliverAsync(IPluginRuntime runtime, MessageDelivery delivery, InvocationContext context)
     {
         using var activity = FrameworkDiagnostics.StartActivity(context, ActivityName, ActivityKind.Client, [new(PluginIdTag, runtime.Manifest.Id)]);
@@ -102,6 +115,7 @@ internal static class PluginTracing
         }
         catch (Exception exception)
         {
+            // 只把故障记到 Span 上，异常照常抛出
             Fault(activity, exception);
             throw;
         }
@@ -113,8 +127,11 @@ internal static class PluginTracing
     /// <remarks>
     /// 失败时状态为 Error、说明是错误码，与 <c>xihan.invoke</c> 一致；成功时状态留空
     /// </remarks>
+    /// <param name="activity">这次调用的 Span；没有开出来时为 <see langword="null"/></param>
+    /// <param name="error">调用的错误；成功时为 <see langword="null"/></param>
     private static void Complete(Activity? activity, Error? error)
     {
+        // 失败才写状态
         if (error is not null)
         {
             activity?.SetStatus(ActivityStatusCode.Error, error.Code);
@@ -127,6 +144,8 @@ internal static class PluginTracing
     /// <remarks>
     /// 取消或载体的故障：状态为 Error，说明只写异常类型。异常消息不进 Span：它可能带着路径与地址。取消最后算超时还是调用方取消，由 Resilience 阶段归因后记在外层的 <c>xihan.invoke</c> 上
     /// </remarks>
+    /// <param name="activity">这次调用的 Span；没有开出来时为 <see langword="null"/></param>
+    /// <param name="exception">异常</param>
     private static void Fault(Activity? activity, Exception exception)
         => activity?.SetStatus(ActivityStatusCode.Error, exception.GetType().FullName);
 }

@@ -107,6 +107,8 @@ public abstract class OperationDescriptor
     /// <remarks>
     /// 空载荷按 <c>{}</c> 处理；不合法返回 <see cref="KernelErrors.InvalidOperationPayload"/>
     /// </remarks>
+    /// <param name="payload">UTF-8 JSON 载荷，可以为空</param>
+    /// <returns>请求对象；载荷不合法时为错误</returns>
     public abstract Result<object> DecodeRequest(ReadOnlyMemory<byte> payload);
 
     /// <summary>
@@ -116,6 +118,8 @@ public abstract class OperationDescriptor
     /// 写不成合法的 JSON 文本只抛 <see cref="ArgumentException"/>（RFC-0011 规则 10「编码」）：类型化的实现在超过写出深度时也把 System.Text.Json 的 <see cref="JsonException"/> 包在 <see cref="Exception.InnerException"/> 里（ADR-0320）；
     /// 序列化器或转换器抛出的其他异常（框架异常、不支持的类型）照原样抛出，XGI 入口一并按未处理的异常结束
     /// </remarks>
+    /// <param name="response">响应对象，必须是 <c>ResponseType</c> 的实例</param>
+    /// <returns>UTF-8 JSON 文本</returns>
     /// <exception cref="ArgumentException">响应写不成合法的 JSON 文本</exception>
     public abstract ReadOnlyMemory<byte> EncodeResponse(object response);
 
@@ -125,8 +129,11 @@ public abstract class OperationDescriptor
     /// <remarks>
     /// 幂等回放（RFC-0006）用它还原记录的响应。缺省按 <see cref="ResponseInfo"/> 解码，不经反射；没有类型化元数据、JSON 不合法或为字面量 null 时返回 <see cref="KernelErrors.InvalidOperationPayload"/>。载荷原样搬运的描述（插件代理）覆写它
     /// </remarks>
+    /// <param name="payload">UTF-8 JSON 载荷</param>
+    /// <returns>响应对象；载荷不合法或没有类型化元数据时为错误</returns>
     public virtual Result<object> DecodeResponse(ReadOnlyMemory<byte> payload)
     {
+        // 没有响应类型的元数据：不知道读成什么类型
         if (ResponseInfo is not { } info)
         {
             return InvalidPayload("the operation has no typed response metadata");
@@ -141,6 +148,7 @@ public abstract class OperationDescriptor
         }
         catch (JsonException exception)
         {
+            // JSON 语法或类型不符：按载荷不合法返回，不抛出
             return InvalidPayload(exception.Message);
         }
     }
@@ -151,6 +159,9 @@ public abstract class OperationDescriptor
     /// <remarks>
     /// 从上下文的服务作用域解析实现并调用 <c>HandleAsync</c>。请求对象必须是 <see cref="RequestType"/>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="request">请求对象</param>
+    /// <returns>成功时为响应对象，失败时为操作返回的错误</returns>
     public abstract ValueTask<Result<object>> ExecuteAsync(InvocationContext context, object request);
 
     /// <inheritdoc />
@@ -168,9 +179,11 @@ public abstract class OperationDescriptor
     /// <param name="value">响应或请求</param>
     /// <param name="info">原选项下的序列化元数据</param>
     /// <param name="checkText">是否核对整段文本，见 <see cref="StrictJson.Serialize"/></param>
+    /// <returns>写出的 UTF-8 JSON</returns>
     /// <exception cref="ArgumentException">写不成合法的 JSON 文本</exception>
     internal static byte[] Write(object? value, JsonTypeInfo info, bool checkText)
     {
+        // 原选项允许的深度比规范多：直接按限定深度的副本写
         if (info.Options.MaxDepth > JsonText.MaxDepth)
         {
             return StrictJson.Serialize(value, WriteOptions(info.Options).GetTypeInfo(info.Type), checkText);
@@ -198,6 +211,7 @@ public abstract class OperationDescriptor
     /// 只在 <see cref="Write"/> 的第一遍写不出时才用（ADR-0342）
     /// </remarks>
     /// <param name="options">响应或请求类型的序列化选项</param>
+    /// <returns>深度上限收紧到规范加一层的副本，同一份原选项只建一次</returns>
     internal static JsonSerializerOptions WriteOptions(JsonSerializerOptions options)
         => _writeOptions.GetValue(options, static o => new JsonSerializerOptions(o)
         {
@@ -212,6 +226,7 @@ public abstract class OperationDescriptor
     /// 解码请求与响应、Validate 阶段为 Schema 校验编码请求共用
     /// </remarks>
     /// <param name="reason">出错的路径或原因</param>
+    /// <returns>载荷不合法的校验错误</returns>
     internal Error InvalidPayload(string reason)
         => Error.Validation(KernelErrors.InvalidOperationPayload, KernelMessages.InvalidOperationPayload, MessageArguments.Of(("id", Id), ("reason", reason)));
 }

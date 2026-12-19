@@ -60,6 +60,8 @@ public static partial class HttpInvocation
     /// <remarks>
     /// <c>traceparent</c>（缺失时生成）、<c>baggage</c>（只保留已登记的键，其中 <see cref="BaggageKeys.Tenant"/> 与 <see cref="BaggageKeys.Principal"/> 不收：它们不能由调用方自报）、<c>xihan-deadline</c>（按 <see cref="DeadlineText"/> 的文法，读不出当作没有；没有时取 gRPC 的 <c>grpc-timeout</c>）、<c>Accept-Language</c>（没有显式 <c>xihan.locale</c> Baggage 时协商进去）、<c>Authorization</c>（原样放入凭据，由 Authenticate 阶段解释；没有时，登记过的查询串令牌路径下取 <c>access_token</c>，见 <see cref="InvocationAuthenticationOptions.QueryTokenPaths"/>）；调用来源（<see cref="InvocationOrigin"/>）记 HTTP 方法与路径、远端地址、<c>User-Agent</c> 与 <c>Referer</c>，以及匹配到的端点的路由模板与名字
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <returns>新建的调用上下文，已记录到当前请求</returns>
     public static InvocationContext CreateContext(HttpContext httpContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
@@ -76,6 +78,9 @@ public static partial class HttpInvocation
     /// <remarks>
     /// 服务来自给定的作用域，不记录到 <see cref="HttpContext.Items"/>。供协议适配器在一个 HTTP 请求里发起独立的子调用（如 MCP 的 <c>tools/call</c>），每个子调用有自己的作用域、工作单元与管道；也供绕过管道的端点（如 SignalR Hub 以连接的 <c>HttpContext</c>）发起内核调用，凭据随之带上，调用经管道时照常重新认证
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="services">服务提供者</param>
+    /// <returns>新建的调用上下文，没有记录到当前请求</returns>
     public static InvocationContext CreateContext(HttpContext httpContext, IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
@@ -89,6 +94,10 @@ public static partial class HttpInvocation
     /// <remarks>
     /// <paramref name="keepIdempotencyKey"/> 为假时不带幂等键：外层请求把它交给端点另起的内层调用
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="services">服务提供者</param>
+    /// <param name="keepIdempotencyKey">是否保留 Baggage 里的幂等键</param>
+    /// <returns>新建的调用上下文</returns>
     private static InvocationContext Create(HttpContext httpContext, IServiceProvider services, bool keepIdempotencyKey)
     {
         var headers = httpContext.Request.Headers;
@@ -143,10 +152,12 @@ public static partial class HttpInvocation
             }
             else if (timeoutText.Length > 0 && deadline is null)
             {
+                // 没有给 xihan-deadline，给了的 grpc-timeout 又读不出
                 ReportUnreadableDeadline(httpContext, services, GrpcTimeoutHeader, timeoutText.Length);
             }
         }
 
+        // Baggage 先按格式解析，再去掉不该由调用方决定的键
         var baggage = ParseBaggageCore(headers["baggage"].ToString());
 
         // 这个头是调用方自己写的。租户解析器只核对租户存在且启用，不核对调用方属不属于它：留着 xihan.tenant，
@@ -166,9 +177,11 @@ public static partial class HttpInvocation
             baggage.Remove(BaggageKeys.Locale);
         }
 
+        // 没有显式的区域：从 Accept-Language 里挑
         if (!baggage.ContainsKey(BaggageKeys.Locale))
         {
             var accepted = AcceptedLocales(httpContext);
+            // 头里有合法的区域才写，否则不写，由下游按默认区域处理
             if (accepted.Count > 0)
             {
                 var options = services.GetService<LocalizationOptions>();
@@ -176,6 +189,7 @@ public static partial class HttpInvocation
             }
         }
 
+        // 链路、截止时间与 Baggage 齐了，建上下文；客户端断开时取消
         var context = App.CreateContext(services, new InvocationContextOptions { TraceId = traceId, SpanId = spanId, Deadline = deadline, Baggage = baggage, TraceFlags = traceFlags }, httpContext.RequestAborted);
 
         // 凭据只做格式拆分（scheme 与值），不在这里验证；解释交给安全子系统的 Authenticate 阶段
@@ -215,11 +229,14 @@ public static partial class HttpInvocation
     /// <remarks>
     /// 方法与路径（含 PathBase，不含查询串）、远端地址、User-Agent 与 Referer，以及路由匹配到的端点的路由模板与名字（<c>UseXiHan()</c> 在路由之后，端点已选定）。远端地址取连接上的对端地址：宿主在 <c>UseXiHan()</c> 之前 <c>UseForwardedHeaders()</c> 时即为转发头改写后的客户端地址；IPv4 映射的 IPv6 还原为 IPv4
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <returns>调用来源</returns>
     private static InvocationOrigin OriginOf(HttpContext httpContext)
     {
         var request = httpContext.Request;
         var endpoint = httpContext.GetEndpoint();
         var address = httpContext.Connection.RemoteIpAddress;
+        // 双栈监听时 IPv4 客户端会写成映射地址，还原后日志与限流看到的是同一个
         if (address is { IsIPv4MappedToIPv6: true })
         {
             address = address.MapToIPv4();
@@ -244,9 +261,12 @@ public static partial class HttpInvocation
     /// <remarks>
     /// 先取 <c>Authorization</c> 头；没有时，请求路径（不含 PathBase）按路径段落在登记的查询串令牌路径前缀下，且查询串 <c>access_token</c> 只有一个非空值，才作为 <c>Bearer</c> 凭据。其他路径的查询串令牌一律忽略。认证方案 <c>XiHan</c> 与 <see cref="CreateContext(HttpContext, IServiceProvider)"/> 共用这一条规则
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <returns>凭据；没有可用的凭据时无值</returns>
     internal static Maybe<AuthenticationCredential> CredentialOf(HttpContext httpContext)
     {
         var request = httpContext.Request;
+        // 有合法的 Authorization 头就用它，不再看查询串
         if (AuthenticationCredential.TryParse(request.Headers.Authorization.ToString(), out var credential))
         {
             return Maybe.Some(credential);
@@ -268,6 +288,8 @@ public static partial class HttpInvocation
     /// <summary>
     /// 空头值视为没有
     /// </summary>
+    /// <param name="value">头的值</param>
+    /// <returns>原值；空字符串时为 <see langword="null"/></returns>
     private static string? HeaderOrNull(string value) => value.Length > 0 ? value : null;
 
     /// <summary>
@@ -276,6 +298,8 @@ public static partial class HttpInvocation
     /// <remarks>
     /// 请求未经过 <c>UseXiHan()</c> 时为无值
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <returns>当前请求的调用上下文；没有时无值</returns>
     public static Maybe<InvocationContext> FindXiHanContext(this HttpContext httpContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
@@ -291,11 +315,13 @@ public static partial class HttpInvocation
     /// <param name="httpContext">当前请求</param>
     /// <param name="maxBytes">上限，不为负</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>请求体的全部字节；超过上限时无值</returns>
     public static async ValueTask<Maybe<byte[]>> ReadBodyAsync(HttpContext httpContext, long maxBytes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
         var request = httpContext.Request;
+        // 声明的长度已经超过上限，一个字节都不读
         if (request.ContentLength > maxBytes)
         {
             return Maybe.None<byte[]>();
@@ -338,10 +364,13 @@ public static partial class HttpInvocation
     /// <remarks>
     /// 按权重降序（同权重保持原顺序），跳过 <c>*</c>、权重为 0 与格式不合法的项
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <returns>候选区域，越靠前越优先；没有时为空集合</returns>
     public static IReadOnlyList<string> AcceptedLocales(HttpContext httpContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         var accepted = httpContext.Request.GetTypedHeaders().AcceptLanguage;
+        // 没有这个头或一项都解析不出
         if (accepted.Count == 0)
         {
             return [];
@@ -362,14 +391,19 @@ public static partial class HttpInvocation
     /// <remarks>
     /// 值按 URL 解码；格式合法但未登记的 <c>xihan.</c> 键与其他键都丢弃（RFC-0003 规则 3）。这里只管格式，入站的取舍在 <see cref="CreateContext(HttpContext, IServiceProvider)"/>：调用方自报的租户与主体不进调用上下文
     /// </remarks>
+    /// <param name="header">头的值；可以为空</param>
+    /// <returns>已登记的键与解码后的值</returns>
     public static IReadOnlyDictionary<string, string> ParseBaggage(string? header) => ParseBaggageCore(header);
 
     /// <summary>
     /// <see cref="ParseBaggage"/> 的可变字典版本，供 <see cref="CreateContext(HttpContext, IServiceProvider)"/> 在构造上下文前补入协商出的区域
     /// </summary>
+    /// <param name="header">头的值；可以为空</param>
+    /// <returns>已登记的键与解码后的值，调用方可以继续改</returns>
     private static Dictionary<string, string> ParseBaggageCore(string? header)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 没有这个头
         if (string.IsNullOrWhiteSpace(header))
         {
             return result;
@@ -404,6 +438,8 @@ public static partial class HttpInvocation
     /// <remarks>
     /// 只写已登记的键，进程内用的其他 <c>xihan.</c> 键不出进程（RFC-0003 规则 3）。值按 UTF-8 百分号编码；有孤立的代理项时抛出 <see cref="ArgumentException"/>，不写成 <c>%EF%BF%BD</c>（<c>conventions/baggage-keys.md</c>，ADR-0321）：两个只差在孤立代理项上的幂等键到了下游就是同一个，下游的 Idempotency 阶段把后一次调用当成前一次的重试。调用上下文里只有幂等键可能带着这样的值，其余已登记的键进上下文时已经核对过
     /// </remarks>
+    /// <param name="baggage">要编码的键值</param>
+    /// <returns>头的值；没有已登记的键时为空字符串</returns>
     /// <exception cref="ArgumentException">已登记的键的值有孤立的代理项</exception>
     public static string FormatBaggage(IReadOnlyDictionary<string, string> baggage)
     {
@@ -417,6 +453,9 @@ public static partial class HttpInvocation
     /// <remarks>
     /// <see cref="Uri.EscapeDataString(string)"/> 把孤立的代理项换成 <c>%EF%BF%BD</c>：先判定，编不成即抛出，不让两个不同的值写出同一段文本
     /// </remarks>
+    /// <param name="key">键，只用在异常消息里</param>
+    /// <param name="value">要编码的值</param>
+    /// <returns>百分号编码后的文本</returns>
     private static string EscapeValue(string key, string value)
         => UnicodeText.HasLoneSurrogate(value)
             ? throw new ArgumentException($"The value of Baggage key '{key}' has a lone surrogate and cannot be percent-encoded as UTF-8.", nameof(value))
@@ -425,6 +464,7 @@ public static partial class HttpInvocation
     /// <summary>
     /// gRPC <c>grpc-timeout</c> 头的匹配：最多 8 位数值加单位
     /// </summary>
+    /// <returns>源生成的正则，数值在 <c>value</c> 组、单位在 <c>unit</c> 组</returns>
     [GeneratedRegex("^(?<value>[0-9]{1,8})(?<unit>[HMSmun])\\z")]
     private static partial Regex GrpcTimeout();
 }

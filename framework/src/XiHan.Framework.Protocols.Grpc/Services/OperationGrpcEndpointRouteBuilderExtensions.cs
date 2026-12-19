@@ -28,6 +28,8 @@ public static class OperationGrpcEndpointRouteBuilderExtensions
     /// <remarks>
     /// 需要 <see cref="GrpcProtocolFeature"/> 已装配。本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <returns>端点约定构建器，可继续加授权等约定</returns>
     public static IEndpointConventionBuilder MapXiHanGrpc(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -48,17 +50,22 @@ public static class OperationGrpcEndpointRouteBuilderExtensions
     /// <remarks>
     /// 供客户端用 protoc / grpcurl 生成或调用。本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <param name="pattern">端点的路径</param>
+    /// <returns>端点约定构建器，可继续加授权等约定</returns>
     public static IEndpointConventionBuilder MapXiHanProto(this IEndpointRouteBuilder endpoints, string pattern = "/operations.proto")
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
         var table = endpoints.ServiceProvider.GetService<GrpcOperationTable>()
             ?? throw new FrameworkException(KernelErrors.InvalidAppState, "MapXiHanProto() requires the gRPC protocol feature; add UseFeature<GrpcProtocolFeature>() to the application.");
+        // 没有 http 角色的节点不对外提供端点，返回空的路由组
         if (!endpoints.ServiceProvider.GetRequiredService<NodeRoles>().Has(NodeRoles.Http))
         {
             return endpoints.MapGroup(string.Empty);
         }
 
+        // 文本在启动后不再变，编码一次反复使用
         var proto = Encoding.UTF8.GetBytes(table.Proto);
 
         return PipelineBypassMetadata.BypassXiHanPipeline(endpoints.MapGet(pattern, async httpContext =>

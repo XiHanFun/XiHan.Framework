@@ -133,11 +133,14 @@ public sealed record OpenTelemetryOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用的根配置</param>
+    /// <returns>配置覆盖后的选项；没写的键用默认值</returns>
     public static OpenTelemetryOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new OpenTelemetryOptions();
+        // 写了的键才覆盖，没写的保留由入口程序集得出的默认值
         if (section["ServiceName"] is { } name)
         {
             options = options with { ServiceName = name };
@@ -155,6 +158,7 @@ public sealed record OpenTelemetryOptions
             Logging = ConfigurationValues.ReadBoolean(section, "Logging") ?? options.Logging,
             Console = ConfigurationValues.ReadBoolean(section, "Console") ?? options.Console,
         };
+        // 采样比例写了就必须是 0 到 1 的数，否则装配失败
         if (section["SamplingRatio"] is { } ratio)
         {
             options = double.TryParse(ratio, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed is >= 0 and <= 1
@@ -162,11 +166,13 @@ public sealed record OpenTelemetryOptions
                 : throw new ArgumentException($"{ConfigurationSection}:SamplingRatio must be a number between 0 and 1, but was '{ratio}'.");
         }
 
+        // 没写开关时保持自动判定：有端点才导出
         if (ConfigurationValues.ReadBoolean(section, "Otlp:Enabled") is { } enabled)
         {
             options = options with { Otlp = enabled };
         }
 
+        // 端点必须是绝对地址，否则装配失败
         if (section["Otlp:Endpoint"] is { } endpoint && !string.IsNullOrWhiteSpace(endpoint))
         {
             options = Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
@@ -191,6 +197,9 @@ public sealed record OpenTelemetryOptions
     /// <summary>
     /// 读逗号分隔的名字列表
     /// </summary>
+    /// <param name="section">本包的配置节</param>
+    /// <param name="key">节内的键</param>
+    /// <returns>去掉空白与空项的名字；没有这个键时为空数组</returns>
     private static string[] List(IConfiguration section, string key)
         => section[key] is { } text ? text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
 }

@@ -36,6 +36,7 @@ public interface IWebhookReceiver
     /// </remarks>
     /// <param name="webhook">原始报文</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>通过为成功；不通过时为说明原因的错误</returns>
     ValueTask<Result> VerifyAsync(InboundWebhook webhook, CancellationToken cancellationToken);
 
     /// <summary>
@@ -46,6 +47,7 @@ public interface IWebhookReceiver
     /// </remarks>
     /// <param name="webhook">验过的原始报文</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>要调用的操作或忽略；派发不了时为错误</returns>
     ValueTask<Result<WebhookDispatch>> DispatchAsync(InboundWebhook webhook, CancellationToken cancellationToken);
 
     /// <summary>

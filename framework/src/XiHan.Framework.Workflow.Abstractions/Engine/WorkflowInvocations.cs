@@ -35,6 +35,7 @@ internal static class WorkflowInvocations
     /// <param name="target">记进调用来源的目标（操作名），供审计与追踪辨认</param>
     /// <param name="handler">在调用里执行的处理器；返回失败即让事务回滚</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>处理器成功且事务提交时成功；处理器、管道或提交失败时为那个错误，应用不在服务状态时为存储不可达</returns>
     public static async ValueTask<Result> InvokeAsync(IServiceScopeFactory scopes, App app, string? tenantId, string target, Func<IServiceProvider, ValueTask<Result>> handler, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
@@ -84,6 +85,8 @@ internal static class WorkflowInvocations
     /// <summary>
     /// 存储不可达
     /// </summary>
+    /// <param name="reason">不可达的原因文本</param>
+    /// <returns>存储不可达的错误</returns>
     public static Error Unavailable(string reason)
         => Error.Unavailable(WorkflowErrors.StoreUnavailable, WorkflowMessages.StoreUnavailable, MessageArguments.Of(("reason", reason)));
 }

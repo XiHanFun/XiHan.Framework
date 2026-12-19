@@ -18,6 +18,8 @@ public sealed class AssigneeResolution
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="rule">要解析的指派规则</param>
+    /// <param name="activity">规则所在节点的执行上下文</param>
     public AssigneeResolution(AssigneeRule rule, ActivityContext activity)
     {
         Rule = rule ?? throw new ArgumentNullException(nameof(rule));

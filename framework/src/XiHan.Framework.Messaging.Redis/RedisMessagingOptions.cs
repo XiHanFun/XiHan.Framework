@@ -163,6 +163,9 @@ public sealed partial record RedisMessagingOptions
     /// <remarks>
     /// <c>Configuration</c>（绑定 <c>queue</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖连接字符串里的 <c>user</c> / <c>password</c>）、<c>KeyPrefix</c>、<c>ConsumerGroup</c>、<c>BatchSize</c>、<c>PollIntervalSeconds</c>、<c>ClaimIdleTimeSeconds</c>、<c>MaxLength</c>、<c>MaxScheduledMessages</c>、<c>HealthProbeIntervalSeconds</c>；非法值抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Messaging:Redis</c> 节读取</param>
+    /// <param name="binding">部署环境给出的 <c>queue</c> 绑定；没有时为无值</param>
+    /// <returns>读出的选项；没有配置的项保持默认值</returns>
     public static RedisMessagingOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -178,11 +181,13 @@ public sealed partial record RedisMessagingOptions
             UserName = BoundText(binding, "username"),
             Password = BoundText(binding, "password"),
         };
+        // 以下逐项读：配了才覆盖默认值，值不合法时直接抛出配置错误
         if (configuration[$"{ConfigurationSection}:KeyPrefix"] is { } prefix)
         {
             options = options with { KeyPrefix = prefix };
         }
 
+        // 组名会用在消费组与广播组的名字里，不合文法时拒绝
         if (configuration[$"{ConfigurationSection}:ConsumerGroup"] is { } group)
         {
             options = ConsumerGroupPattern().IsMatch(group)
@@ -201,6 +206,7 @@ public sealed partial record RedisMessagingOptions
             options = options with { PollInterval = poll };
         }
 
+        // 回收阈值以毫秒交给 Redis，不足 1 毫秒会变成 0，所以拒绝
         if (ConfigurationValues.ReadSeconds(section, "ClaimIdleTimeSeconds") is { } claim)
         {
             options = claim >= TimeSpan.FromMilliseconds(1)
@@ -232,6 +238,9 @@ public sealed partial record RedisMessagingOptions
     /// <remarks>
     /// 没有绑定、没有该属性或属性空白为 <see langword="null"/>
     /// </remarks>
+    /// <param name="binding">部署环境给出的绑定；没有时为无值</param>
+    /// <param name="key">属性名</param>
+    /// <returns>属性的值；没有给出或空白为 <see langword="null"/></returns>
     private static string? BoundText(Maybe<BindingValue> binding, string key)
         => binding.TryGetValue(out var bound) && bound.Property(key).TryGetValue(out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
 
@@ -241,6 +250,8 @@ public sealed partial record RedisMessagingOptions
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，连接字符串（可能含 <c>password=</c>）、用户名与口令不能明文出现（RFC-0014「选项里的凭据」，ADR-0090）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>总是为真：有成员打印出来</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值
@@ -264,6 +275,7 @@ public sealed partial record RedisMessagingOptions
     /// <remarks>
     /// 结尾用 <c>\z</c> 而不是 <c>$</c>：<c>$</c> 还匹配结尾换行之前的位置，从文件或环境变量读进来的值带着换行也会被放过
     /// </remarks>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z")]
     private static partial Regex ConsumerGroupPattern();
 }

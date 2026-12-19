@@ -49,10 +49,12 @@ internal static class EnvelopeTimeSamples
     /// <summary>
     /// 读两份向量里必须读不出的文本
     /// </summary>
+    /// <returns>两份向量依次拼接的文本</returns>
     private static IReadOnlyList<string> LoadUnreadable()
     {
         using var host = Load("envelope-times.json");
         using var sdk = Load("sdk-envelope-times.json");
+        // 两份依次取全部文本，缺文本说明向量不是预期的形态
         return
         [
             .. host.RootElement.GetProperty("invalid").EnumerateArray().Select(static text => text.GetString() ?? throw Malformed("envelope-times.json")),
@@ -63,17 +65,21 @@ internal static class EnvelopeTimeSamples
     /// <summary>
     /// 读 <c>written</c> 里第一个有时刻的文本
     /// </summary>
+    /// <returns>宿主写出的时间文本</returns>
     private static string LoadHostWritten()
     {
         using var host = Load("envelope-times.json");
+        // 从前往后找第一个有时刻的
         foreach (var written in host.RootElement.GetProperty("written").EnumerateArray())
         {
+            // 时刻为 null 是没有时间的信封，跳过
             if (written.GetProperty("instant").ValueKind != JsonValueKind.Null)
             {
                 return written.GetProperty("text").GetString() ?? throw Malformed("envelope-times.json");
             }
         }
 
+        // 一个有时刻的都没有：向量不是预期的形态
         throw Malformed("envelope-times.json");
     }
 
@@ -83,6 +89,8 @@ internal static class EnvelopeTimeSamples
     /// <remarks>
     /// 先过 JSON 文本的共同检查（重复成员、嵌套层数），与测试里严格读取向量的口径相同
     /// </remarks>
+    /// <param name="name">向量的文件名，不带目录</param>
+    /// <returns>解析好的文档，由调用方释放</returns>
     private static JsonDocument Load(string name)
     {
         using var stream = typeof(EnvelopeTimeSamples).Assembly.GetManifestResourceStream(ResourcePrefix + name)
@@ -98,5 +106,7 @@ internal static class EnvelopeTimeSamples
     /// <summary>
     /// 内嵌的向量不是预期形态时的异常
     /// </summary>
+    /// <param name="name">向量的文件名，不带目录</param>
+    /// <returns>说明是哪份向量的异常</returns>
     private static InvalidOperationException Malformed(string name) => new($"The embedded spec vector 'plugin/{name}' does not have the expected shape.");
 }

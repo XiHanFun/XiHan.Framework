@@ -23,6 +23,11 @@ public static class DistributedLockExtensions
     /// <remarks>
     /// 冲突的消息键是 <see cref="CachingMessages.LockHeld"/>，参数 <c>resource</c>；其余语义同 <see cref="IDistributedLock.TryAcquireAsync"/>，存储不可达照样抛出携带 <see cref="CachingErrors.StoreUnavailable"/> 的异常
     /// </remarks>
+    /// <param name="locks">分布式锁</param>
+    /// <param name="resource">被锁的资源</param>
+    /// <param name="timeToLive">锁的存活时间，必须为正；到期没有续约即自动释放</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>锁的句柄，用完必须释放；被占用时返回冲突错误</returns>
     public static async ValueTask<Result<LockHandle>> AcquireAsync(this IDistributedLock locks, CacheKey resource, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(locks);
@@ -44,6 +49,7 @@ public static class DistributedLockExtensions
     /// <param name="clock">时钟</param>
     /// <param name="loggerFactory">日志工厂；失锁与续期的日志用它</param>
     /// <param name="cancellationToken">中止等待</param>
+    /// <returns>锁的句柄，用完必须释放；到截止时刻仍被占用时无值</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static async ValueTask<Maybe<LockHandle>> TryAcquireAsync(this IDistributedLock locks, CacheKey resource, LockOptions options, TimeProvider clock, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
@@ -71,11 +77,13 @@ public static class DistributedLockExtensions
             try
             {
                 var acquired = await locks.TryAcquireAsync(resource, options.TimeToLive, cancellationToken).ConfigureAwait(false);
+                // 取得了：记下本地到期、按选项开始续期后交出
                 if (acquired.HasValue)
                 {
                     return Kept(acquired, options, attemptedAt, clock, loggerFactory);
                 }
 
+                // 被占用：等到下一次尝试的时刻再回到开头
                 waiting = true;
                 await next.ConfigureAwait(false);
             }
@@ -102,15 +110,18 @@ public static class DistributedLockExtensions
     /// <param name="clock">时钟</param>
     /// <param name="loggerFactory">日志工厂；失锁与续期的日志用它</param>
     /// <param name="cancellationToken">中止等待</param>
+    /// <returns>锁的句柄，用完必须释放；等待之后仍被占用时返回冲突错误</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static async ValueTask<Result<LockHandle>> AcquireAsync(this IDistributedLock locks, CacheKey resource, LockOptions options, TimeProvider clock, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var acquired = await locks.TryAcquireAsync(resource, options, clock, loggerFactory, cancellationToken).ConfigureAwait(false);
+        // 取得了：直接交出句柄
         if (acquired.TryGetValue(out var handle))
         {
             return Result.Success(handle);
         }
 
+        // 没取得：没打算等的报「被占用」，等过的报「等待超时」
         return options.WaitTime == TimeSpan.Zero
             ? Held(resource)
             : Error.Conflict(CachingErrors.LockWaitTimedOut, CachingMessages.LockWaitTimedOut, MessageArguments.Of(("resource", resource.Value), ("waitTime", (long)options.WaitTime.TotalMilliseconds)));
@@ -119,14 +130,23 @@ public static class DistributedLockExtensions
     /// <summary>
     /// 锁被占用的错误
     /// </summary>
+    /// <param name="resource">被锁的资源</param>
+    /// <returns>冲突错误，参数带资源名</returns>
     private static Error Held(CacheKey resource)
         => Error.Conflict(CachingErrors.LockHeld, CachingMessages.LockHeld, MessageArguments.Of(("resource", resource.Value)));
 
     /// <summary>
     /// 取得时开始本地到期与自动续期
     /// </summary>
+    /// <param name="acquired">获取的结果；没有取得时无值</param>
+    /// <param name="options">存活时间与续期间隔</param>
+    /// <param name="attemptedAt">这次获取的请求发出之前的时刻，本地到期从它起算</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <returns>原样返回 <paramref name="acquired"/></returns>
     private static Maybe<LockHandle> Kept(Maybe<LockHandle> acquired, LockOptions options, DateTimeOffset attemptedAt, TimeProvider clock, ILoggerFactory loggerFactory)
     {
+        // 取得了才需要守着；没取得的原样交还
         if (acquired.TryGetValue(out var handle))
         {
             handle.Keep(options, attemptedAt + options.TimeToLive, clock, loggerFactory);

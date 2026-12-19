@@ -80,6 +80,7 @@ public sealed class Order : IAggregateRoot<Guid>, IMultiTenant, IHasCreationTime
     /// <summary>
     /// 下单：记录一条 <see cref="OrderPlaced"/> 事件，事件随订单写入一起在工作单元内发布
     /// </summary>
+    /// <param name="now">下单时间，写进事件</param>
     public void Place(DateTimeOffset now) => _events.Add(new OrderPlaced(Id, now));
 
     /// <summary>

@@ -48,6 +48,7 @@ public abstract class CacheStoreConformance
     /// <remarks>
     /// 每个用例调用一次；返回的存储不应含有本套件使用的键
     /// </remarks>
+    /// <returns>被测存储</returns>
     protected abstract ICacheStore CreateStore();
 
     /// <summary>
@@ -279,6 +280,7 @@ public abstract class CacheStoreConformance
     [Fact]
     public async Task DistributedLock_IsExclusive_ReleasableAndExpiring()
     {
+        // 依次验证：持有时别人拿不到、释放只成功一次、到期后别人能取得而旧句柄释放失败
         var store = CreateStore();
         var locks = new StoreDistributedLock(store);
         var resource = Key();
@@ -309,6 +311,7 @@ public abstract class CacheStoreConformance
     [Fact]
     public async Task SetMany_ThenGetMany_KeepsOrder_AndLastWriteWins()
     {
+        // 一批里同一个键写两次；读取时混入不存在的键与重复的键，核对结果与键的次序对得上
         var store = CreateStore();
         var first = Key();
         var second = Key();
@@ -478,6 +481,7 @@ public abstract class CacheStoreConformance
         var prefix = $"conformance:{Guid.NewGuid():N}:";
         await store.SetManyAsync([new CacheEntry(new CacheKey($"{prefix}a"), Bytes("a"), CacheEntryOptions.Expires(TimeSpan.FromMinutes(5))), new CacheEntry(new CacheKey($"{prefix}b"), Bytes("b"), CacheEntryOptions.Expires(TimeSpan.FromMinutes(5)))], CancellationToken.None).ConfigureAwait(false);
 
+        // 越界的条数以校验错误返回，参数里写明给的条数与上限
         foreach (var pageSize in new[] { 0, CacheKeyQuery.MaxPageSize + 1, -1 })
         {
             var rejected = await inspector.ListKeysAsync(new CacheKeyQuery { Prefix = prefix, PageSize = pageSize }, CancellationToken.None).ConfigureAwait(false);
@@ -551,6 +555,7 @@ public abstract class CacheStoreConformance
     [Fact]
     public async Task DistributedLock_Extends_WhileHeld_AndNotAfterReleaseOrExpiry()
     {
+        // 先验证持有期间：续约后过了原来的到期时刻仍然持有，释放之后续不回来
         SkipUnlessRefreshSupported();
         var store = CreateStore();
         var locks = new StoreDistributedLock(store);
@@ -564,6 +569,7 @@ public abstract class CacheStoreConformance
         Assert.True(await held.ReleaseAsync(CancellationToken.None).ConfigureAwait(false));
         Assert.False(await held.TryExtendAsync(TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false));
 
+        // 再验证到期之后：锁已被别人取得，旧句柄续约失败，新持有者不受影响
         var expiring = (await locks.TryAcquireAsync(resource, timeToLive, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         await Task.Delay(timeToLive + ExpirationGrace).ConfigureAwait(false);
         await using var successor = (await locks.TryAcquireAsync(resource, TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
@@ -588,6 +594,7 @@ public abstract class CacheStoreConformance
 
         var held = (await locks.TryAcquireAsync(resource, Renewing(), clock, NullLoggerFactory.Instance, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(clock.GetUtcNow() + LockTimeToLive, held.ExpiresAt);
+        // 每推进一个续期间隔，都应当看到一次成功的续约
         for (var renewal = 0; renewal < 3; renewal++)
         {
             clock.Advance(RenewInterval);
@@ -597,6 +604,7 @@ public abstract class CacheStoreConformance
         Assert.False((await locks.TryAcquireAsync(resource, LockTimeToLive, CancellationToken.None).ConfigureAwait(false)).HasValue, "A renewed lock should stay held.");
         Assert.False(held.Lost.IsCancellationRequested);
 
+        // 释放之后再推进两个间隔，不应再有新的续约
         var calls = store.RefreshCalls;
         Assert.True(await held.ReleaseAsync(CancellationToken.None).ConfigureAwait(false));
         clock.Advance(RenewInterval);
@@ -647,6 +655,7 @@ public abstract class CacheStoreConformance
     [Fact]
     public async Task DistributedLock_SignalsLost_WhenTheStoreFailsDuringRenewal()
     {
+        // 让续期撞上存储不可达：句柄随即失锁，之后的手动续约不再访问存储
         SkipUnlessRefreshSupported();
         var store = new ObservedCacheStore(CreateStore());
         var locks = new StoreDistributedLock(store);
@@ -677,6 +686,7 @@ public abstract class CacheStoreConformance
     [Fact]
     public async Task DistributedLock_SignalsLost_WhenRenewalDoesNotFinishBeforeLocalExpiry()
     {
+        // 把续约挂起不返回，再把时钟推到本地到期：不等续约的结果就触发失锁
         SkipUnlessRefreshSupported();
         var store = new ObservedCacheStore(CreateStore());
         var locks = new StoreDistributedLock(store);
@@ -704,6 +714,7 @@ public abstract class CacheStoreConformance
     [Fact]
     public async Task DistributedLock_WaitsForRelease_AndTimesOutAtTheDeadline()
     {
+        // 先验证等不到：持有者一直不释放，各次尝试都落空，最后报等待超时
         var store = new ObservedCacheStore(CreateStore());
         var locks = new StoreDistributedLock(store);
         var clock = new FakeTimeProvider();
@@ -717,6 +728,7 @@ public abstract class CacheStoreConformance
         for (var attempt = 1; attempt <= 11; attempt++)
         {
             Assert.False(await store.NextAddAsync().ConfigureAwait(false));
+            // 最后一次尝试之后不再计时，不用推进时钟
             if (attempt < 11)
             {
                 clock.Advance(options.RetryInterval);
@@ -729,6 +741,7 @@ public abstract class CacheStoreConformance
         Assert.Equal(resource.Value, timedOut.Error.Details!["resource"]);
         Assert.Equal(1000L, timedOut.Error.Details["waitTime"]);
 
+        // 再验证等得到：等待途中持有者释放，下一次尝试就取得
         var waiting = locks.AcquireAsync(resource, options, clock, NullLoggerFactory.Instance, CancellationToken.None).AsTask();
         Assert.False(await store.NextAddAsync().ConfigureAwait(false));
         Assert.True(await holder.ReleaseAsync(CancellationToken.None).ConfigureAwait(false));
@@ -791,6 +804,7 @@ public abstract class CacheStoreConformance
     /// <summary>
     /// 按 <see cref="RenewInterval"/> 自动续期的获取选项
     /// </summary>
+    /// <returns>存活时间与续期间隔都固定的获取选项</returns>
     private static LockOptions Renewing() => new(LockTimeToLive) { RenewInterval = RenewInterval };
 
     /// <summary>
@@ -799,6 +813,7 @@ public abstract class CacheStoreConformance
     /// <remarks>
     /// 失锁可能在线程池上的续期周期里发生；10 秒真实时间只是防止用例挂死的上限
     /// </remarks>
+    /// <param name="handle">等待失锁的句柄</param>
     private static async Task WhenLostAsync(LockHandle handle)
     {
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -813,6 +828,7 @@ public abstract class CacheStoreConformance
     /// </summary>
     private void SkipUnlessRefreshSupported()
     {
+        // 被测存储声明不支持比较后重设到期：这个用例没有意义，跳过
         if (!SupportsRefresh)
         {
             Assert.Skip("The store under test does not implement TryRefreshAsync yet.");
@@ -822,11 +838,14 @@ public abstract class CacheStoreConformance
     /// <summary>
     /// 新的随机键
     /// </summary>
+    /// <returns>带随机后缀的缓存键，各用例互不干扰</returns>
     protected static CacheKey Key() => new($"conformance:{Guid.NewGuid():N}");
 
     /// <summary>
     /// UTF-8 字节
     /// </summary>
+    /// <param name="text">要编码的文本</param>
+    /// <returns>文本的 UTF-8 字节</returns>
     protected static ReadOnlyMemory<byte> Bytes(string text) => Encoding.UTF8.GetBytes(text);
 
     /// <summary>
@@ -835,5 +854,7 @@ public abstract class CacheStoreConformance
     /// <remarks>
     /// 无值抛出
     /// </remarks>
+    /// <param name="value">从存储读到的值</param>
+    /// <returns>按 UTF-8 解码的文本</returns>
     protected static string Text(Maybe<ReadOnlyMemory<byte>> value) => Encoding.UTF8.GetString(value.ValueOrThrow().Span);
 }

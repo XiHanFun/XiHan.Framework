@@ -26,5 +26,6 @@ public sealed record ActivityInputDescriptor(string Name, string Kind, bool Requ
     /// <summary>
     /// 按当前消息作用域渲染说明
     /// </summary>
+    /// <returns>渲染过的副本；没有消息键或目录里没有文案时说明不变</returns>
     public ActivityInputDescriptor Localize() => this with { Description = ActivityDescriptor.Resolve(DescriptionKey) ?? Description };
 }

@@ -119,6 +119,9 @@ public sealed record RabbitMQMessagingOptions
     /// <remarks>
     /// <c>Configuration</c>（绑定 <c>queue</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖 URI 里的用户名与密码）、<c>QueuePrefix</c>、<c>Exchange</c>、<c>PrefetchCount</c>、<c>HealthProbeIntervalSeconds</c>、<c>DelayTiersSeconds</c>（数组，整秒）
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Messaging:RabbitMQ</c> 节读取</param>
+    /// <param name="binding">部署环境给出的 <c>queue</c> 绑定；没有时为无值</param>
+    /// <returns>读出的选项；没有配置的项保持默认值</returns>
     public static RabbitMQMessagingOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -134,6 +137,7 @@ public sealed record RabbitMQMessagingOptions
             UserName = BoundText(binding, "username"),
             Password = BoundText(binding, "password"),
         };
+        // 以下逐项读：配了才覆盖默认值，值不合法时直接抛出配置错误
         if (configuration[$"{ConfigurationSection}:QueuePrefix"] is { } prefix)
         {
             options = options with { QueuePrefix = prefix };
@@ -169,6 +173,9 @@ public sealed record RabbitMQMessagingOptions
     /// <remarks>
     /// 没有绑定、没有该属性或属性空白为 <see langword="null"/>
     /// </remarks>
+    /// <param name="binding">部署环境给出的绑定；没有时为无值</param>
+    /// <param name="key">属性名</param>
+    /// <returns>属性的值；没有给出或空白为 <see langword="null"/></returns>
     private static string? BoundText(Maybe<BindingValue> binding, string key)
         => binding.TryGetValue(out var bound) && bound.Property(key).TryGetValue(out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
 
@@ -178,6 +185,8 @@ public sealed record RabbitMQMessagingOptions
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，AMQP URI（用户信息里可能有口令）、用户名与口令不能明文出现（RFC-0014「选项里的凭据」，ADR-0090）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>总是为真：有成员打印出来</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值

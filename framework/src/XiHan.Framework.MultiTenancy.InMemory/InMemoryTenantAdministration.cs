@@ -13,6 +13,8 @@ namespace XiHan.Framework.MultiTenancy.InMemory;
 /// <remarks>
 /// 写进 <see cref="InMemoryTenantStore"/> 后让分片解析器丢弃这些租户的缓存。单独一个类型而不是由存储实现：分片解析器读存储，存储再依赖解析器会成环（ADR-0160）
 /// </remarks>
+/// <param name="store">租户表</param>
+/// <param name="shards">分片解析器；没有装配分片能力时为 <see langword="null"/></param>
 internal sealed class InMemoryTenantAdministration(InMemoryTenantStore store, ITenantShardResolver? shards) : ITenantAdministration
 {
     /// <summary>

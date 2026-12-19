@@ -35,13 +35,16 @@ public sealed class RecordingDomainEventDispatcher : IDomainEventDispatcher
     public ValueTask<Result> DispatchAsync(IReadOnlyList<IHasDomainEvents> aggregates, string? tenantId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(aggregates);
+        // 用例要求派发失败：直接返回失败，事件不记录也不清空，供用例核对回滚
         if (Failure is { } failure)
         {
             return ValueTask.FromResult<Result>(failure);
         }
 
+        // 记下这一批的事件名与租户：套件自己的事件记它带的名字，其余记类型名
         var names = aggregates.SelectMany(static a => a.DomainEvents).Select(static e => e is ConformanceEvent named ? named.Name : e.GetType().Name).ToList();
         _batches.Add((names, tenantId));
+        // 派发成功的约定：清空各聚合的缓冲，同一个事件不会再派发一次
         foreach (var aggregate in aggregates)
         {
             aggregate.ClearDomainEvents();

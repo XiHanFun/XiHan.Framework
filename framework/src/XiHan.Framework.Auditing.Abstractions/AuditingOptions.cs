@@ -50,6 +50,7 @@ public sealed partial record AuditingOptions
         init
         {
             ArgumentNullException.ThrowIfNull(value);
+            // 逐项校验：有一项写错就整体拒绝，不让写错的排除悄悄失效
             foreach (var entry in value)
             {
                 if (!IsExclusion(entry))
@@ -68,10 +69,13 @@ public sealed partial record AuditingOptions
     /// <remarks>
     /// <c>Exclude</c> 必须写成列表（<c>Exclude:0</c>、<c>Exclude:1</c>……）；写成单个值或某一项不合法都抛出 <see cref="ArgumentException"/>，消息指出配置键与那一项
     /// </remarks>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>审计选项；没有配置的项保持默认值</returns>
     public static AuditingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new AuditingOptions();
+        // 下面两项没有配置时保持默认值；写了值却不合法由读取方法抛出
         if (ConfigurationValues.ReadEnum<AuditSelection>(configuration, $"{ConfigurationSection}:Selection") is { } selection)
         {
             options = options with { Selection = selection };
@@ -90,6 +94,7 @@ public sealed partial record AuditingOptions
         }
 
         var entries = new List<string>();
+        // 按下标逐项读取：遇到空项或写法不对的立即抛出，消息带上它的配置键
         foreach (var child in exclude.GetChildren())
         {
             if (child.Value is not { } entry || !IsExclusion(entry))
@@ -106,6 +111,8 @@ public sealed partial record AuditingOptions
     /// <summary>
     /// 一项排除是否合法：操作 ID，或 <c>*</c> 结尾的非空操作 ID 前缀
     /// </summary>
+    /// <param name="entry">那一项；配置里是空项时为 <see langword="null"/></param>
+    /// <returns>写法合法为真；<see langword="null"/> 为假</returns>
     private static bool IsExclusion(string? entry)
         => entry is not null && (OperationId.IsValid(entry) || ExclusionPrefix().IsMatch(entry));
 
@@ -114,6 +121,7 @@ public sealed partial record AuditingOptions
     /// </summary>
     /// <param name="entry">那一项（可能为空）</param>
     /// <param name="where">配置键或属性名</param>
+    /// <returns>给运维看的英文说明，写明位置、原值与两种合法写法</returns>
     private static string InvalidExclusion(string? entry, string where)
         => $"'{where}' is '{entry}', which is neither an operation ID such as 'orders.list' nor an operation ID prefix ending with '*' such as 'orders.*'.";
 
@@ -123,6 +131,7 @@ public sealed partial record AuditingOptions
     /// <remarks>
     /// 小写字母开头，只含小写字母、数字与连字符，至多一个点，以 <c>*</c> 结尾
     /// </remarks>
+    /// <returns>匹配整段前缀写法（含末尾的 <c>*</c>）的正则</returns>
     [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]*)?\\*\\z")]
     private static partial Regex ExclusionPrefix();
 }

@@ -36,9 +36,11 @@ public sealed class DomainEventTracker
     /// <remarks>
     /// 不收集领域事件的实体与已登记的同一实例都忽略
     /// </remarks>
+    /// <param name="entity">写过的实体</param>
     public void Track(object entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        // 会产生领域事件且第一次见到的实例才登记，顺序就是首次写入的顺序
         if (entity is IHasDomainEvents aggregate && _seen.Add(aggregate))
         {
             _aggregates.Add(aggregate);
@@ -48,6 +50,7 @@ public sealed class DomainEventTracker
     /// <summary>
     /// 带有未派发事件的聚合，按首次写入顺序
     /// </summary>
+    /// <returns>此刻的快照；没有未派发的事件时为空列表</returns>
     public IReadOnlyList<IHasDomainEvents> Pending() => _aggregates.Where(static a => a.DomainEvents.Count > 0).ToList();
 
     /// <summary>

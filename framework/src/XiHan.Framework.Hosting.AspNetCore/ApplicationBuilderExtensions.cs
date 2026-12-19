@@ -39,6 +39,8 @@ public static partial class ApplicationBuilderExtensions
     /// <remarks>
     /// 请求头翻译为调用上下文，端点元数据上的 <see cref="AuthorizationRequirement"/> 与 <see cref="OperationDescriptor"/> 进入上下文（带 <see cref="OperationPayloadBinder"/> 时先绑定载荷），失败结果在响应未开始时以 Problem Details 回写（装配了本地化时 <c>detail</c> 按调用方区域翻译）；成功时用端点元数据上的 <see cref="OperationResponseWriter"/> 在管道结束之后写出：操作端点放下的响应在 Transaction 阶段提交之后才写出（ADR-0375），端点没有执行（幂等回放）时写出上下文里的响应，响应写不出时与端点里写不出一样以 <c>KERNEL_UNEXPECTED_001</c> 的 Problem Details 结束、记一条 Error 日志（ADR-0357）；应用未就绪时返回 503。带 <see cref="PipelineBypassMetadata"/> 的端点（含探针）不经过内核管道。宿主建请求管道时（路由已全部映射）核对端点元数据上的授权要求引用的策略都存在，引用了不存在的策略或未登记的权限码即启动失败（<c>SECURITY_VALIDATION_004</c>，ADR-0080）。放在路由之后
     /// </remarks>
+    /// <param name="app">应用构建器</param>
+    /// <returns>传入的应用构建器，供链式调用</returns>
     public static IApplicationBuilder UseXiHan(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -57,6 +59,10 @@ public static partial class ApplicationBuilderExtensions
     /// <summary>
     /// 一次请求经过内核管道
     /// </summary>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="next">其余的 ASP.NET Core 管道</param>
+    /// <param name="xihan">应用实例</param>
+    /// <param name="logger">日志</param>
     private static async Task InvokeAsync(HttpContext httpContext, RequestDelegate next, App xihan, ILogger logger)
     {
         // 标注了绕过元数据的端点（探针、静态资源等）直接放行，应用未就绪时也要能访问
@@ -93,6 +99,7 @@ public static partial class ApplicationBuilderExtensions
         if (endpoint?.Metadata.GetMetadata<OperationDescriptor>() is { } operation)
         {
             context.SetOperation(operation);
+            // 端点带载荷绑定时只登记来源，读取推迟到 Validate 阶段
             if (endpoint.Metadata.GetMetadata<OperationPayloadBinder>() is { } binder)
             {
                 context.SetOperationPayloadSource(cancellationToken => binder(httpContext, cancellationToken));
@@ -153,6 +160,8 @@ public static partial class ApplicationBuilderExtensions
     /// <c>{prefix}/startup</c>、<c>{prefix}/ready</c>、<c>{prefix}/live</c>。通过返回 200，否则 503；探针不经过内核管道
     /// <c>prefix</c> 取 <c>"/health"</c>
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <returns>作用于三个探针的约定构建器</returns>
     public static IEndpointConventionBuilder MapXiHanHealth(this IEndpointRouteBuilder endpoints)
         => MapXiHanHealth(endpoints, "/health");
 
@@ -162,6 +171,9 @@ public static partial class ApplicationBuilderExtensions
     /// <remarks>
     /// <c>{prefix}/startup</c>、<c>{prefix}/ready</c>、<c>{prefix}/live</c>。通过返回 200，否则 503；探针不经过内核管道，所以只给状态，特性与贡献条目的详情由 <see cref="MapXiHanHealthDetails(IEndpointRouteBuilder)"/> 给出（ADR-0209）。返回的约定构建器作用于这三个探针（如 <c>RequireHost</c>、限流豁免），不影响别的端点
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <param name="prefix">探针路径的前缀</param>
+    /// <returns>作用于三个探针的约定构建器</returns>
     public static IEndpointConventionBuilder MapXiHanHealth(this IEndpointRouteBuilder endpoints, string prefix)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -182,6 +194,8 @@ public static partial class ApplicationBuilderExtensions
     /// <remarks>
     /// 同 <see cref="MapXiHanHealthDetails(IEndpointRouteBuilder, string)"/>
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <returns>作用于详情端点的约定构建器</returns>
     public static IEndpointConventionBuilder MapXiHanHealthDetails(this IEndpointRouteBuilder endpoints)
         => MapXiHanHealthDetails(endpoints, "/health/details");
 
@@ -191,6 +205,9 @@ public static partial class ApplicationBuilderExtensions
     /// <remarks>
     /// <c>GET {pattern}</c> 写出各特性与贡献条目的状态、描述与数据，就绪时 200，否则 503。它经内核管道，返回的约定构建器能加访问要求（如 <c>RequireXiHanPermission</c>），应用未就绪时与其他端点一样是 503。详情会暴露装配了哪些特性与 Provider，不要匿名开放（ADR-0209）
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <param name="pattern">详情端点的路由模板</param>
+    /// <returns>作用于详情端点的约定构建器</returns>
     public static IEndpointConventionBuilder MapXiHanHealthDetails(this IEndpointRouteBuilder endpoints, string pattern)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -205,8 +222,13 @@ public static partial class ApplicationBuilderExtensions
     /// <remarks>
     /// <paramref name="detailed"/> 为假（探针）时只写状态：探针不经管道，谁都能访问，特性与贡献条目的描述和数据会告诉访问者装配了什么
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="app">应用实例</param>
+    /// <param name="probe">从健康快照判断探针是否通过</param>
+    /// <param name="detailed">是否写出各特性与贡献条目的详情</param>
     private static Task WriteHealthAsync(HttpContext httpContext, App app, Func<HealthSnapshot, bool> probe, bool detailed)
     {
+        // 取一次快照，状态码与正文都出自它，前后一致
         var snapshot = app.Health();
         var pass = probe(snapshot);
         var response = new HealthResponse
@@ -241,6 +263,10 @@ public static partial class ApplicationBuilderExtensions
     /// <remarks>
     /// 装配了本地化时 <c>detail</c> 与字段级 <c>errors</c> 按调用方区域翻译并带 <c>Content-Language</c>
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="error">要写出的错误</param>
+    /// <param name="traceId">调用的 trace-id；还没有调用上下文时为空字符串</param>
+    /// <param name="context">调用上下文</param>
     private static async Task WriteProblemAsync(HttpContext httpContext, Error error, string traceId, InvocationContext? context)
     {
         string? detail = null;
@@ -294,6 +320,11 @@ public static partial class ApplicationBuilderExtensions
     /// <summary>
     /// 记录幂等回放时写不出的响应
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="operation">操作 ID</param>
+    /// <param name="traceId">调用的 trace-id</param>
+    /// <param name="code">写给调用方的错误码</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The replayed response of operation '{Operation}' could not be written; invocation '{TraceId}' ends with '{Code}'.")]
     private static partial void LogUnwritableReplay(ILogger logger, Exception exception, string operation, string traceId, string code);
 }

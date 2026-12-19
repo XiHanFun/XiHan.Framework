@@ -60,6 +60,11 @@ public sealed record Error
     /// <remarks>
     /// 调用方已完成校验
     /// </remarks>
+    /// <param name="code">已校验的错误码</param>
+    /// <param name="messageKey">已校验的消息键；自由文本错误为 <see langword="null"/></param>
+    /// <param name="text">已解析的文案；还没有解析时为 <see langword="null"/></param>
+    /// <param name="details">可选的结构化细节</param>
+    /// <param name="inner">可选的内部错误</param>
     private Error(string code, string? messageKey, string? text, IReadOnlyDictionary<string, object?>? details, Error? inner)
     {
         Code = code;
@@ -128,6 +133,7 @@ public sealed record Error
     /// </remarks>
     /// <param name="code">符合 <see cref="ErrorCode"/> 格式的错误码</param>
     /// <param name="text">面向人的说明，不能为空白</param>
+    /// <returns>新建的错误，没有消息键</returns>
     public static Error Literal(string code, string text)
         => Literal(code, text, null, null);
 
@@ -141,6 +147,7 @@ public sealed record Error
     /// <param name="code">符合 <see cref="ErrorCode"/> 格式的错误码</param>
     /// <param name="text">面向人的说明，不能为空白</param>
     /// <param name="details">可选的结构化细节，只允许 JSON 可表示的值</param>
+    /// <returns>新建的错误，没有消息键</returns>
     public static Error Literal(string code, string text, IReadOnlyDictionary<string, object?>? details)
         => Literal(code, text, details, null);
 
@@ -154,6 +161,7 @@ public sealed record Error
     /// <param name="text">面向人的说明，不能为空白</param>
     /// <param name="details">可选的结构化细节，只允许 JSON 可表示的值</param>
     /// <param name="inner">可选的内部错误</param>
+    /// <returns>新建的错误，没有消息键</returns>
     public static Error Literal(string code, string text, IReadOnlyDictionary<string, object?>? details, Error? inner)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
@@ -167,6 +175,9 @@ public sealed record Error
     /// 错误码的 KIND 段必须是 <c>VALIDATION</c>
     /// <c>details</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>VALIDATION</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <returns>新建的错误</returns>
     public static Error Validation(string code, string messageKey)
         => Validation(code, messageKey, null);
 
@@ -176,6 +187,10 @@ public sealed record Error
     /// <remarks>
     /// 错误码的 KIND 段必须是 <c>VALIDATION</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>VALIDATION</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <param name="details">模板参数，同时作为结构化细节；只允许 JSON 可表示的值</param>
+    /// <returns>新建的错误</returns>
     public static Error Validation(string code, string messageKey, IReadOnlyDictionary<string, object?>? details)
         => new(RequireKind(code, "VALIDATION"), messageKey, details);
 
@@ -186,6 +201,9 @@ public sealed record Error
     /// 错误码的 KIND 段必须是 <c>NOTFOUND</c>
     /// <c>details</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>NOTFOUND</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <returns>新建的错误</returns>
     public static Error NotFound(string code, string messageKey)
         => NotFound(code, messageKey, null);
 
@@ -195,6 +213,10 @@ public sealed record Error
     /// <remarks>
     /// 错误码的 KIND 段必须是 <c>NOTFOUND</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>NOTFOUND</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <param name="details">模板参数，同时作为结构化细节；只允许 JSON 可表示的值</param>
+    /// <returns>新建的错误</returns>
     public static Error NotFound(string code, string messageKey, IReadOnlyDictionary<string, object?>? details)
         => new(RequireKind(code, "NOTFOUND"), messageKey, details);
 
@@ -205,6 +227,9 @@ public sealed record Error
     /// 错误码的 KIND 段必须是 <c>CONFLICT</c>
     /// <c>details</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>CONFLICT</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <returns>新建的错误</returns>
     public static Error Conflict(string code, string messageKey)
         => Conflict(code, messageKey, null);
 
@@ -214,6 +239,10 @@ public sealed record Error
     /// <remarks>
     /// 错误码的 KIND 段必须是 <c>CONFLICT</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>CONFLICT</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <param name="details">模板参数，同时作为结构化细节；只允许 JSON 可表示的值</param>
+    /// <returns>新建的错误</returns>
     public static Error Conflict(string code, string messageKey, IReadOnlyDictionary<string, object?>? details)
         => new(RequireKind(code, "CONFLICT"), messageKey, details);
 
@@ -224,6 +253,9 @@ public sealed record Error
     /// 错误码的 KIND 段必须是 <c>DENIED</c>
     /// <c>details</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>DENIED</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <returns>新建的错误</returns>
     public static Error Denied(string code, string messageKey)
         => Denied(code, messageKey, null);
 
@@ -233,6 +265,10 @@ public sealed record Error
     /// <remarks>
     /// 错误码的 KIND 段必须是 <c>DENIED</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>DENIED</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <param name="details">模板参数，同时作为结构化细节；只允许 JSON 可表示的值</param>
+    /// <returns>新建的错误</returns>
     public static Error Denied(string code, string messageKey, IReadOnlyDictionary<string, object?>? details)
         => new(RequireKind(code, "DENIED"), messageKey, details);
 
@@ -243,6 +279,9 @@ public sealed record Error
     /// 错误码的 KIND 段必须是 <c>UNAVAILABLE</c>
     /// <c>details</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>UNAVAILABLE</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <returns>新建的错误</returns>
     public static Error Unavailable(string code, string messageKey)
         => Unavailable(code, messageKey, null);
 
@@ -252,6 +291,10 @@ public sealed record Error
     /// <remarks>
     /// 错误码的 KIND 段必须是 <c>UNAVAILABLE</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>UNAVAILABLE</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <param name="details">模板参数，同时作为结构化细节；只允许 JSON 可表示的值</param>
+    /// <returns>新建的错误</returns>
     public static Error Unavailable(string code, string messageKey, IReadOnlyDictionary<string, object?>? details)
         => new(RequireKind(code, "UNAVAILABLE"), messageKey, details);
 
@@ -262,6 +305,9 @@ public sealed record Error
     /// 错误码的 KIND 段必须是 <c>UNEXPECTED</c>；参数顺序与构造函数、<see cref="Literal(string, string)"/> 一致：先细节、后内部错误（ADR-0137）
     /// <c>details</c> 取 <c>null</c>、<c>inner</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>UNEXPECTED</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <returns>新建的错误</returns>
     public static Error Unexpected(string code, string messageKey)
         => Unexpected(code, messageKey, null, null);
 
@@ -272,6 +318,10 @@ public sealed record Error
     /// 错误码的 KIND 段必须是 <c>UNEXPECTED</c>；参数顺序与构造函数、<see cref="Literal(string, string)"/> 一致：先细节、后内部错误（ADR-0137）
     /// <c>inner</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>UNEXPECTED</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <param name="details">模板参数，同时作为结构化细节；只允许 JSON 可表示的值</param>
+    /// <returns>新建的错误</returns>
     public static Error Unexpected(string code, string messageKey, IReadOnlyDictionary<string, object?>? details)
         => Unexpected(code, messageKey, details, null);
 
@@ -281,6 +331,11 @@ public sealed record Error
     /// <remarks>
     /// 错误码的 KIND 段必须是 <c>UNEXPECTED</c>；参数顺序与构造函数、<see cref="Literal(string, string)"/> 一致：先细节、后内部错误（ADR-0137）
     /// </remarks>
+    /// <param name="code">错误码，KIND 段必须是 <c>UNEXPECTED</c></param>
+    /// <param name="messageKey">消息键，来自所属包的 <c>&lt;领域&gt;Messages</c> 常量</param>
+    /// <param name="details">模板参数，同时作为结构化细节；只允许 JSON 可表示的值</param>
+    /// <param name="inner">可选的内部错误</param>
+    /// <returns>新建的错误</returns>
     public static Error Unexpected(string code, string messageKey, IReadOnlyDictionary<string, object?>? details, Error? inner)
         => new(RequireKind(code, "UNEXPECTED"), messageKey, details, inner);
 
@@ -290,6 +345,8 @@ public sealed record Error
     /// <remarks>
     /// 用于把下层错误归入本层错误码而不丢失译文
     /// </remarks>
+    /// <param name="code">新的错误码，KIND 段不要求与原来相同</param>
+    /// <returns>换了错误码的副本</returns>
     public Error WithCode(string code) => new(ErrorCode.Validate(code), MessageKey, Text, Details, Inner);
 
     /// <summary>
@@ -298,6 +355,8 @@ public sealed record Error
     /// <remarks>
     /// 本地化器按调用方区域解析后调用
     /// </remarks>
+    /// <param name="text">已解析的文案，不能为空白</param>
+    /// <returns>带有文案的副本</returns>
     public Error WithText(string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
@@ -313,6 +372,9 @@ public sealed record Error
     /// <remarks>
     /// 通过时原样返回错误码
     /// </remarks>
+    /// <param name="code">要校验的错误码</param>
+    /// <param name="kind">要求的 KIND 段</param>
+    /// <returns>原样的错误码</returns>
     private static string RequireKind(string code, string kind)
     {
         if (!string.Equals(ErrorCode.KindOf(code), kind, StringComparison.Ordinal))

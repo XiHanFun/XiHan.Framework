@@ -56,6 +56,7 @@ public sealed record RateLimitingOptions
         {
             ArgumentNullException.ThrowIfNull(value);
             var ordered = value.OrderBy(static rule => rule.Name, StringComparer.Ordinal).ToArray();
+            // 已按名字排好序，重名的必然相邻，比相邻两项就能查出
             for (var index = 1; index < ordered.Length; index++)
             {
                 if (string.Equals(ordered[index - 1].Name, ordered[index].Name, StringComparison.Ordinal))
@@ -71,11 +72,14 @@ public sealed record RateLimitingOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>限流选项；没有配置规则时为空列表</returns>
     /// <exception cref="ArgumentException">有未知的键、规则名不合文法、缺少必填的额度或取值非法</exception>
     public static RateLimitingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
+        // 这一节下只认规则节：多出来的键多半是拼错，当场报错
         foreach (var child in section.GetChildren())
         {
             if (!string.Equals(child.Key, RulesSection, StringComparison.OrdinalIgnoreCase))
@@ -96,6 +100,8 @@ public sealed record RateLimitingOptions
     /// <summary>
     /// 读一条规则
     /// </summary>
+    /// <param name="section">一条规则的配置节，节名就是规则名</param>
+    /// <returns>校验过的规则</returns>
     private static RateLimitRule ReadRule(IConfigurationSection section)
     {
         var path = $"{ConfigurationSection}:{RulesSection}:{section.Key}";
@@ -104,6 +110,7 @@ public sealed record RateLimitingOptions
             throw new ArgumentException($"'{path}' is not a valid rate limit rule name: it must start with a lowercase letter, contain only lowercase letters, digits and single hyphens, and be at most {RateLimitRule.MaxNameLength} characters long.");
         }
 
+        // 规则里有不认识的键也当场报错，不让写错的限制悄悄不生效
         foreach (var child in section.GetChildren())
         {
             if (!_ruleKeys.Contains(child.Key))
@@ -112,6 +119,7 @@ public sealed record RateLimitingOptions
             }
         }
 
+        // 额度的前两项必填，突发量可以省略
         var permitLimit = ConfigurationValues.ReadInt32(section, "PermitLimit", 1) ?? throw new ArgumentException($"'{path}:PermitLimit' is required.");
         var period = ConfigurationValues.ReadSeconds(section, "PeriodSeconds") ?? throw new ArgumentException($"'{path}:PeriodSeconds' is required.");
         var burst = ConfigurationValues.ReadInt32(section, "Burst", 1);
@@ -127,6 +135,7 @@ public sealed record RateLimitingOptions
         }
 
         var dimensions = RateLimitDimensions.None;
+        // 把分区维度逐个并成标志位；不认识的与重复的都报错
         foreach (var value in ReadArray(section, "PartitionBy", path))
         {
             if (!_dimensions.TryGetValue(value, out var dimension))
@@ -143,6 +152,7 @@ public sealed record RateLimitingOptions
         }
 
         IReadOnlySet<string>? operations = null;
+        // 写了操作范围就必须是非空的操作 ID 列表；没写则作用于全部操作
         if (section.GetSection("Operations").Exists())
         {
             var ids = ReadArray(section, "Operations", path);
@@ -156,6 +166,7 @@ public sealed record RateLimitingOptions
         }
 
         var protocols = RateLimitRule.DefaultProtocols;
+        // 写了协议就必须是非空的协议名列表；没写则用默认的协议
         if (section.GetSection("Protocols").Exists())
         {
             var names = ReadArray(section, "Protocols", path);
@@ -177,6 +188,10 @@ public sealed record RateLimitingOptions
     /// <remarks>
     /// 缺省为空。写成单个字符串（没有子项、只有值）也算写错：配置的数组是 <c>键:0</c>、<c>键:1</c> 这样的子项
     /// </remarks>
+    /// <param name="section">规则的配置节</param>
+    /// <param name="key">数组的键</param>
+    /// <param name="path">规则的完整配置路径，用于报错</param>
+    /// <returns>数组的各项；没有配置时为空列表</returns>
     private static List<string> ReadArray(IConfigurationSection section, string key, string path)
     {
         var array = section.GetSection(key);
@@ -186,6 +201,7 @@ public sealed record RateLimitingOptions
         }
 
         var values = new List<string>();
+        // 逐项读取，空白的项按配置错误处理
         foreach (var item in array.GetChildren())
         {
             if (string.IsNullOrWhiteSpace(item.Value))

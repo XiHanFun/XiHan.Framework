@@ -43,6 +43,7 @@ public sealed class InMemoryLeaderElection : ILeaderElection
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="clock">时钟</param>
     public InMemoryLeaderElection(TimeProvider clock)
     {
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
@@ -56,6 +57,7 @@ public sealed class InMemoryLeaderElection : ILeaderElection
             throw new ArgumentOutOfRangeException(nameof(timeToLive), timeToLive, "The time to live must be positive.");
         }
 
+        // 核对与登记在同一把锁内，并发竞选时只有一个能拿到
         lock (_lock)
         {
             var now = _clock.GetUtcNow();
@@ -74,6 +76,9 @@ public sealed class InMemoryLeaderElection : ILeaderElection
     /// <summary>
     /// 资源当前是否由 <paramref name="holder"/> 持有且未过期
     /// </summary>
+    /// <param name="resource">资源</param>
+    /// <param name="holder">持有者标识，每次获得租约时新生成</param>
+    /// <returns>由它持有且未过期为真</returns>
     internal bool IsHeldBy(JobName resource, string holder)
     {
         lock (_lock)
@@ -88,6 +93,9 @@ public sealed class InMemoryLeaderElection : ILeaderElection
     /// <remarks>
     /// 不是持有者时为 <see cref="DateTimeOffset.MinValue"/>
     /// </remarks>
+    /// <param name="resource">资源</param>
+    /// <param name="holder">持有者标识</param>
+    /// <returns>到期时刻；不是持有者时为 <c>DateTimeOffset.MinValue</c></returns>
     internal DateTimeOffset ExpiresAt(JobName resource, string holder)
     {
         lock (_lock)
@@ -99,11 +107,16 @@ public sealed class InMemoryLeaderElection : ILeaderElection
     /// <summary>
     /// 续约：仍是未过期的持有者才延长
     /// </summary>
+    /// <param name="resource">资源</param>
+    /// <param name="holder">持有者标识</param>
+    /// <returns>续约成功；已过期或被他人持有时返回冲突错误</returns>
     internal Result Renew(JobName resource, string holder)
     {
+        // 核对持有者与延长期限在同一把锁内，不会把他人的租约续上
         lock (_lock)
         {
             var now = _clock.GetUtcNow();
+            // 没有记录、换了持有者或已过期都算失去租约：不能续，只能重新竞选
             if (!_leases.TryGetValue(resource.Value, out var record) || record.Holder != holder || record.ExpiresAt <= now)
             {
                 return Error.Conflict(SchedulingErrors.LeaseHeld, SchedulingMessages.LeaseHeld, MessageArguments.Of(("resource", resource.Value)));
@@ -120,10 +133,14 @@ public sealed class InMemoryLeaderElection : ILeaderElection
     /// <remarks>
     /// 仍是持有者才删除记录；幂等
     /// </remarks>
+    /// <param name="resource">资源</param>
+    /// <param name="holder">持有者标识</param>
     internal void Release(JobName resource, string holder)
     {
+        // 核对持有者与删除在同一把锁内
         lock (_lock)
         {
+            // 仍由自己持有才删；租约已被他人接手时什么都不做
             if (_leases.TryGetValue(resource.Value, out var record) && record.Holder == holder)
             {
                 _leases.Remove(resource.Value);

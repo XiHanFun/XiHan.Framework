@@ -17,5 +17,7 @@ public interface IJobCalendar
     /// <summary>
     /// <paramref name="at"/> 是否被排除
     /// </summary>
+    /// <param name="at">要判断的时刻</param>
+    /// <returns>被排除（这个时刻不运行）为真</returns>
     bool IsExcluded(DateTimeOffset at);
 }

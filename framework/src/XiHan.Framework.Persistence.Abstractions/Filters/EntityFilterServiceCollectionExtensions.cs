@@ -25,6 +25,8 @@ public static class EntityFilterServiceCollectionExtensions
     /// </remarks>
     /// <typeparam name="TEntity">实体类型</typeparam>
     /// <typeparam name="TFilter">过滤器实现</typeparam>
+    /// <param name="services">服务集合</param>
+    /// <returns>同一个服务集合，便于链式调用</returns>
     public static IServiceCollection AddEntityFilter<TEntity, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFilter>(this IServiceCollection services)
         where TEntity : class
         where TFilter : class, IEntityFilter<TEntity>
@@ -39,6 +41,8 @@ public static class EntityFilterServiceCollectionExtensions
     /// 登记一个暂停观察者
     /// </summary>
     /// <typeparam name="TObserver">观察者实现</typeparam>
+    /// <param name="services">服务集合</param>
+    /// <returns>同一个服务集合，便于链式调用</returns>
     public static IServiceCollection AddEntityFilterBypassObserver<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TObserver>(this IServiceCollection services)
         where TObserver : class, IEntityFilterBypassObserver
     {

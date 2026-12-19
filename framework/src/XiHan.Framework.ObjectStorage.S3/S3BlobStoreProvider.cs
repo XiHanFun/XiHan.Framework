@@ -108,6 +108,9 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
     /// <remarks>
     /// 两个运营方开关都按关闭
     /// </remarks>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="clients">按存储选项建出 S3 客户端的方法</param>
     internal S3BlobStoreProvider(TimeProvider clock, ILoggerFactory loggerFactory, Func<S3ObjectStorageOptions, IAmazonS3> clients)
         : this(clock, loggerFactory, clients, ambientCredentials: false, allowProxy: false)
     {
@@ -116,6 +119,11 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
     /// <summary>
     /// 创建，客户端由 <paramref name="clients"/> 按选项建出，并指定命名实例能否不给密钥、能否配代理
     /// </summary>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="clients">按存储选项建出 S3 客户端的方法</param>
+    /// <param name="ambientCredentials">为真时命名实例可以不给密钥，改用宿主的 AWS 凭据链</param>
+    /// <param name="allowProxy">为真时命名实例可以在设置里配代理</param>
     internal S3BlobStoreProvider(TimeProvider clock, ILoggerFactory loggerFactory, Func<S3ObjectStorageOptions, IAmazonS3> clients, bool ambientCredentials, bool allowProxy)
     {
         _ambientCredentials = ambientCredentials;
@@ -136,6 +144,7 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
         S3ObjectStorageOptions options;
         try
         {
+            // 先核对定义本身，不发请求：设置能解析、有探测用的桶、给了密钥、没有越权配代理
             options = S3ObjectStorageOptions.FromSettings(definition.Settings);
             S3ConditionalWriteProbe.RequireBucket(options, string.Empty);
             RequireCredentials(options, _ambientCredentials);
@@ -143,9 +152,11 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
         }
         catch (ArgumentException exception)
         {
+            // 设置不合法：是定义的问题，把报错作为原因交给调用方
             return BlobStoreFailures.DefinitionInvalid(definition, exception.Message);
         }
 
+        // 每个实例有自己的客户端与条件写入状态，都归这个实例所有
         var client = _clients(options);
         var conditionalWrites = S3ConditionalWriteGate.Create(client, options, multipart: true, _clock, _logger, definition.Name);
         try
@@ -153,6 +164,7 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
             // 每个实例各探一次：命名实例可能指向不同的服务。探明不认、被拒绝或缺桶都不建——不覆盖写入不会落到不认条件写入的服务上，
             // 配置错误在登记实例时就报给调用方；只有暂时连不上照常建出，后台重试，探明之前不覆盖写入由状态拒绝
             var started = await conditionalWrites.StartAsync(cancellationToken).ConfigureAwait(false);
+            // 探明不能用：先停掉探测、释放客户端，再把探测的错误交给调用方
             if (started.IsFailure)
             {
                 await conditionalWrites.DisposeAsync().ConfigureAwait(false);
@@ -181,6 +193,8 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
     /// <remarks>
     /// 设置可以由租户填写：没给密钥时 SDK 走默认凭据链（环境变量、配置文件、实例角色），等于以宿主的身份访问任何它能访问的桶（ADR-0178）。只给一项在读取设置时已经拒绝（两项密钥成对，ADR-0294）
     /// </remarks>
+    /// <param name="options">从设置解析出的选项</param>
+    /// <param name="ambientCredentials">运营方是否允许命名实例用宿主的 AWS 凭据链</param>
     /// <exception cref="ArgumentException">两项密钥都没给而运营方没有打开环境凭据</exception>
     private static void RequireCredentials(S3ObjectStorageOptions options, bool ambientCredentials)
     {
@@ -196,6 +210,8 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
     /// <remarks>
     /// 过出站地址策略的是代理的地址、目标归代理管：策略放行了一个内网正向代理时，填设置的人就能经它到达策略本来拒绝的地址，所以由运营方决定（ADR-0294）。读取设置时已核对成组，有主机就是配了代理；消息只写键名，不带代理的任何取值
     /// </remarks>
+    /// <param name="options">从设置解析出的选项</param>
+    /// <param name="allowProxy">运营方是否允许命名实例配代理</param>
     /// <exception cref="ArgumentException">配了代理而运营方没有打开 <see cref="AllowProxyKey"/></exception>
     private static void RequireProxyAllowed(S3ObjectStorageOptions options, bool allowProxy)
     {
@@ -211,6 +227,9 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
     /// <remarks>
     /// 没配为 <see langword="false"/>；不是布尔值时抛出（<see cref="ConfigurationValues.ReadBoolean"/>）
     /// </remarks>
+    /// <param name="configuration">宿主配置</param>
+    /// <param name="key">开关的配置键</param>
+    /// <returns>开关打开为真；没有配置时为假</returns>
     private static bool SwitchFrom(IConfiguration configuration, string key)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -220,6 +239,8 @@ public sealed class S3BlobStoreProvider : IBlobStoreProvider
     /// <summary>
     /// 按选项建出过出站地址策略的客户端
     /// </summary>
+    /// <param name="addresses">出站地址策略，拦下不允许访问的地址</param>
+    /// <returns>按存储选项建出 S3 客户端的方法</returns>
     private static Func<S3ObjectStorageOptions, IAmazonS3> GuardedClients(OutboundAddressPolicy addresses)
     {
         ArgumentNullException.ThrowIfNull(addresses);

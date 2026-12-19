@@ -19,18 +19,23 @@ public static class WorkflowStatusOrder
     /// <summary>
     /// 定义状态的序号
     /// </summary>
+    /// <param name="status">定义状态</param>
+    /// <returns>序号，越小越靠前</returns>
     public static int Of(WorkflowDefinitionStatus status) => status switch
     {
         WorkflowDefinitionStatus.Draft => 0,
         WorkflowDefinitionStatus.Published => 1,
         WorkflowDefinitionStatus.Disabled => 2,
         WorkflowDefinitionStatus.Archived => 3,
+        // 新增状态时漏了序号会在这里报出来
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, $"The workflow definition status '{status}' has no lifecycle order."),
     };
 
     /// <summary>
     /// 实例状态的序号
     /// </summary>
+    /// <param name="status">实例状态</param>
+    /// <returns>序号，越小越靠前</returns>
     public static int Of(WorkflowInstanceStatus status) => status switch
     {
         WorkflowInstanceStatus.Running => 1,
@@ -39,6 +44,7 @@ public static class WorkflowStatusOrder
         WorkflowInstanceStatus.Canceled => 4,
         WorkflowInstanceStatus.Faulted => 5,
         WorkflowInstanceStatus.Terminated => 6,
+        // 新增状态时漏了序号会在这里报出来
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, $"The workflow instance status '{status}' has no lifecycle order."),
     };
 }

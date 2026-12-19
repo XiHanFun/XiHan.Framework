@@ -23,6 +23,8 @@ public sealed record AIProviderOptions
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="name">Provider 名，须合乎 AI 名字文法</param>
+    /// <param name="kind">Provider 种类，如 <c>openai</c>；统一转成小写</param>
     public AIProviderOptions(string name, string kind)
     {
         Name = AIIdentifiers.ValidateName(name, nameof(name));
@@ -102,6 +104,8 @@ public sealed record AIProviderOptions
     /// <summary>
     /// 是绝对的 http 或 https 地址
     /// </summary>
+    /// <param name="value">待检查的地址</param>
+    /// <returns>是绝对的 http 或 https 地址为真</returns>
     internal static bool IsHttpUrl(Uri value) => value.IsAbsoluteUri && (value.Scheme == Uri.UriSchemeHttp || value.Scheme == Uri.UriSchemeHttps);
 
     /// <summary>
@@ -110,6 +114,8 @@ public sealed record AIProviderOptions
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，API 密钥不能明文出现（RFC-0014「选项里的凭据」）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>总是为真：有成员输出</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值

@@ -82,9 +82,11 @@ public sealed class RewindableTimeProvider : TimeProvider
     /// <remarks>
     /// 前进之后触发到点的计时器，直到没有到点的
     /// </remarks>
+    /// <param name="delta">前进多久，不能为负</param>
     public void Advance(TimeSpan delta)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(delta, TimeSpan.Zero);
+        // 两个时钟在同一把锁内一起前进，读时钟的一方看不到只走了一半
         lock (_gate)
         {
             _now += delta;
@@ -104,6 +106,7 @@ public sealed class RewindableTimeProvider : TimeProvider
     /// <remarks>
     /// 单调时间与计时器不动：已经定好的计时器照原来的间隔到点
     /// </remarks>
+    /// <param name="delta">回拨多久，不能为负</param>
     public void Rewind(TimeSpan delta)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(delta, TimeSpan.Zero);
@@ -116,8 +119,10 @@ public sealed class RewindableTimeProvider : TimeProvider
     /// <summary>
     /// 取一个已到点的计时器并让它离开到点状态
     /// </summary>
+    /// <returns>已到点的计时器；一个都没有时为 <see langword="null"/></returns>
     private ManualTimer? NextDue()
     {
+        // 锁内找到点的计时器并改掉它的到点时刻，同一次到点不会取出两次
         lock (_gate)
         {
             foreach (var timer in _timers)
@@ -140,8 +145,12 @@ public sealed class RewindableTimeProvider : TimeProvider
     /// <remarks>
     /// 由计时器在 <see cref="ITimer.Change"/> 时调用
     /// </remarks>
+    /// <param name="timer">要定时的计时器</param>
+    /// <param name="dueTime">多久之后到点；无限长表示不再到点</param>
+    /// <param name="period">到点之后的周期；无限长或零表示只到点一次</param>
     private void Schedule(ManualTimer timer, TimeSpan dueTime, TimeSpan period)
     {
+        // 到点时刻按单调时间算，之后回拨墙上时钟不影响它
         lock (_gate)
         {
             timer.DueAt = dueTime == Timeout.InfiniteTimeSpan ? null : _elapsed + Math.Max(dueTime.Ticks, 0);
@@ -152,6 +161,7 @@ public sealed class RewindableTimeProvider : TimeProvider
     /// <summary>
     /// 移除计时器
     /// </summary>
+    /// <param name="timer">要移除的计时器</param>
     private void Remove(ManualTimer timer)
     {
         lock (_gate)

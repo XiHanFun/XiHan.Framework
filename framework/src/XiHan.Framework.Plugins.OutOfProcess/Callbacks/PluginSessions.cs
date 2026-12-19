@@ -25,6 +25,8 @@ internal sealed class PluginSessions
     /// <summary>
     /// 签发并登记一个新令牌（32 字节随机数，base64url）
     /// </summary>
+    /// <param name="runtime">令牌代表的插件运行时</param>
+    /// <returns>新签发的令牌</returns>
     public string Issue(PluginRuntime runtime)
     {
         var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
@@ -38,8 +40,10 @@ internal sealed class PluginSessions
     /// <remarks>
     /// 只作废原令牌对得上的会话；不认识的令牌什么都不动
     /// </remarks>
+    /// <param name="token">要作废的令牌；<see langword="null"/> 时什么都不做</param>
     public void Revoke(string? token)
     {
+        // 没有令牌：没有会话可作废
         if (token is null)
         {
             return;
@@ -56,6 +60,9 @@ internal sealed class PluginSessions
     /// <summary>
     /// 按令牌找运行时
     /// </summary>
+    /// <param name="token">插件回调时交来的令牌；没带时为 <see langword="null"/></param>
+    /// <param name="runtime">令牌代表的插件运行时；找不到时不可用</param>
+    /// <returns>令牌有效为真</returns>
     public bool TryResolve(string? token, out PluginRuntime runtime)
     {
         // 字典按散列找候选，散列的比较泄露不了令牌：对方定不了散列的前缀；对得上的候选再与原令牌常数时间比较
@@ -75,6 +82,8 @@ internal sealed class PluginSessions
     /// <remarks>
     /// 按码元取字节，不经编码：元数据里交来的任何字符串都有确定的键，孤立的代理项也不会被换成别的字符
     /// </remarks>
+    /// <param name="token">令牌原文</param>
+    /// <returns>十六进制的散列</returns>
     private static string KeyOf(string token)
     {
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
@@ -95,6 +104,8 @@ internal sealed class PluginSessions
         /// <remarks>
         /// 常数时间比较：耗时只取决于长度，不取决于从哪个字符起不同（<c>handshake.md</c> §4）
         /// </remarks>
+        /// <param name="token">交来的令牌</param>
+        /// <returns>与签发的令牌相同为真</returns>
         public bool Matches(string token)
             => CryptographicOperations.FixedTimeEquals(MemoryMarshal.AsBytes(Token.AsSpan()), MemoryMarshal.AsBytes(token.AsSpan()));
     }

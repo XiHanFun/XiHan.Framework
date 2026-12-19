@@ -72,6 +72,8 @@ public static class BindingResolver
     /// 同名时配置优先于目录
     /// <c>serviceBindingRoot</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="configuration">宿主配置</param>
+    /// <returns>绑定名 → 绑定的值，绑定名区分大小写；没有任何绑定时为空</returns>
     /// <exception cref="FrameworkException">目录里的文件超过 <see cref="MaxFileBytes"/>、一个绑定合计超过 <see cref="MaxBindingBytes"/>、一个绑定的文件多于 <see cref="MaxBindingFiles"/> 个或根目录下的绑定多于 <see cref="MaxBindings"/> 个（<see cref="KernelErrors.BindingTooLarge"/>）</exception>
     public static IReadOnlyDictionary<string, BindingValue> Resolve(IConfiguration configuration)
         => Resolve(configuration, null);
@@ -82,6 +84,9 @@ public static class BindingResolver
     /// <remarks>
     /// 同名时配置优先于目录
     /// </remarks>
+    /// <param name="configuration">宿主配置</param>
+    /// <param name="serviceBindingRoot">Service Binding 根目录；为 <see langword="null"/> 时取环境变量</param>
+    /// <returns>绑定名 → 绑定的值，绑定名区分大小写；没有任何绑定时为空</returns>
     /// <exception cref="FrameworkException">目录里的文件超过 <see cref="MaxFileBytes"/>、一个绑定合计超过 <see cref="MaxBindingBytes"/>、一个绑定的文件多于 <see cref="MaxBindingFiles"/> 个或根目录下的绑定多于 <see cref="MaxBindings"/> 个（<see cref="KernelErrors.BindingTooLarge"/>）</exception>
     public static IReadOnlyDictionary<string, BindingValue> Resolve(IConfiguration configuration, string? serviceBindingRoot)
         => Resolve(configuration, serviceBindingRoot, null);
@@ -95,6 +100,7 @@ public static class BindingResolver
     /// <param name="configuration">宿主配置</param>
     /// <param name="serviceBindingRoot">Service Binding 根目录；<see langword="null"/> 时取环境变量</param>
     /// <param name="names">要解析的绑定名；<see langword="null"/> 时解析全部</param>
+    /// <returns>绑定名 → 绑定的值；点了名却没有来源的不在其中</returns>
     internal static IReadOnlyDictionary<string, BindingValue> Resolve(IConfiguration configuration, string? serviceBindingRoot, IReadOnlyCollection<string>? names)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -114,6 +120,7 @@ public static class BindingResolver
                     throw new FrameworkException(KernelErrors.BindingTooLarge, string.Create(CultureInfo.InvariantCulture, $"The service binding root contains more than {MaxBindings} bindings."));
                 }
 
+                // 数量在上限之内，逐个目录读取
                 foreach (var directory in directories)
                 {
                     var binding = FromDirectory(directory);
@@ -131,6 +138,7 @@ public static class BindingResolver
                 // 按点名的顺序读：插件宿主按清单的顺序报第一个读不出或超限的绑定，与文件系统枚举的先后无关
                 foreach (var name in names)
                 {
+                    // 点了名但目录里没有：跳过，由配置提供或最终缺失
                     if (named.TryGetValue(name, out var directory))
                     {
                         var binding = FromDirectory(directory);
@@ -140,8 +148,10 @@ public static class BindingResolver
             }
         }
 
+        // 再读配置里的绑定，同名时覆盖目录里读到的
         foreach (var section in configuration.GetSection(ConfigurationSection).GetChildren())
         {
+            // 限定了名字时只读点了名的配置节
             if (names is not null && !names.Contains(section.Key))
             {
                 continue;
@@ -161,6 +171,7 @@ public static class BindingResolver
     /// 以 <c>.</c> 开头的不是：挂载工具放的元数据目录（<c>..data</c>、带时间戳的 <c>..&lt;时间&gt;</c>），与绑定目录里以 <c>.</c> 开头的文件同一个口径（ADR-0311）。指向目录的符号链接按目录列出，按它自己的名字判断
     /// </remarks>
     /// <param name="directory">枚举出的子目录路径</param>
+    /// <returns>是绑定目录为真</returns>
     private static bool IsBinding(string directory) => !Path.GetFileName(directory).StartsWith('.');
 
     /// <summary>
@@ -169,6 +180,8 @@ public static class BindingResolver
     /// <remarks>
     /// 节本身的标量值或子键 <c>value</c> 作主值，子键 <c>type</c> 作类型，其余子键作属性
     /// </remarks>
+    /// <param name="section">一个绑定的配置节，节名就是绑定名</param>
+    /// <returns>读出的绑定，没写类型时类型为空串</returns>
     private static BindingValue FromSection(IConfigurationSection section)
     {
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -176,8 +189,10 @@ public static class BindingResolver
         // 允许 "XiHan:Bindings:cache" = "localhost:6379" 这种纯标量写法，没有子键时主值就是节的值
         string? value = section.Value;
 
+        // 逐个子键归类：类型、主值，其余都是属性
         foreach (var child in section.GetChildren())
         {
+            // 没有值的子键（例如还有下一层）不是属性，忽略
             if (child.Value is null)
             {
                 continue;
@@ -206,6 +221,8 @@ public static class BindingResolver
     /// <remarks>
     /// 目录名是绑定名，每个文件是一个属性，<c>type</c> 作类型，<c>uri</c> 同时作主值；子目录不是属性、不读（Secret 卷里的 <c>..data</c> 与带时间戳的目录），指向文件的符号链接读它最终指向的内容。读的文件不多于 <see cref="MaxBindingFiles"/> 个，合计不超过 <see cref="MaxBindingBytes"/>，每个不超过 <see cref="MaxFileBytes"/>
     /// </remarks>
+    /// <param name="directory">绑定目录，目录名就是绑定名</param>
+    /// <returns>读出的绑定，没有类型文件时类型为空串，没有 <c>uri</c> 文件时主值为 <see langword="null"/></returns>
     private static BindingValue FromDirectory(string directory)
     {
         var name = Path.GetFileName(directory);
@@ -224,6 +241,7 @@ public static class BindingResolver
                 continue;
             }
 
+            // 已经数到上限又遇到一个文件：超限，报出这个文件
             if (files.Count == MaxBindingFiles)
             {
                 throw new BindingTooLargeException(name, Path.GetFileName(file), BindingLimit.FileCount);
@@ -264,6 +282,7 @@ public static class BindingResolver
     /// <param name="binding">绑定名</param>
     /// <param name="path">文件路径</param>
     /// <param name="remaining">这个绑定剩余的合计额度，读完扣掉这个文件的字节数</param>
+    /// <returns>文件的全部文本，未修剪</returns>
     private static string ReadBounded(string binding, string path, ref int remaining)
     {
         var limit = Math.Min(MaxFileBytes, remaining);
@@ -285,6 +304,7 @@ public static class BindingResolver
             }
         }
 
+        // 从合计额度里扣掉这个文件，后面的文件只能用剩下的
         remaining -= (int)content.Length;
         content.Position = 0;
         using var reader = new StreamReader(content, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);

@@ -43,6 +43,9 @@ public abstract class WorkflowEngineConformance
     /// <remarks>
     /// <paramref name="configure"/> 登记套件的记录器与活动，必须在宿主构建前应用；<paramref name="configuration"/> 是额外配置
     /// </remarks>
+    /// <param name="configure">登记套件的记录器、活动与处理器的动作</param>
+    /// <param name="configuration">额外的配置项；没有时为 <see langword="null"/></param>
+    /// <returns>已启动的宿主，由用例释放</returns>
     protected abstract Task<WorkflowEngineHost> StartAsync(Action<IServiceCollection> configure, IEnumerable<KeyValuePair<string, string?>>? configuration = null);
 
     /// <summary>
@@ -234,11 +237,13 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task UserTask_AllAndSequential_Policies()
     {
+        // 准备：两份审批定义，一份会签要全部通过，一份按顺序一次一个
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         await host.PublishAsync(Approval("conf-task-all", UserTaskCompletionPolicy.All, "alice", "bob")).ConfigureAwait(false);
         await host.PublishAsync(Approval("conf-task-seq", UserTaskCompletionPolicy.Sequential, "alice", "bob")).ConfigureAwait(false);
 
+        // 会签：第一个人通过后实例仍在运行，输出已并入变量；第二个人也通过才完成
         var all = (await host.StartAsync(new WorkflowName("conf-task-all")).ConfigureAwait(false)).ValueOrThrow();
         var aliceTask = Assert.Single(await host.PendingAsync("alice").ConfigureAwait(false));
         var afterAlice = (await host.CompleteAsync(aliceTask.Id, "alice", UserTaskOutcomes.Approved, new JsonObject { ["alice"] = 1 }).ConfigureAwait(false)).ValueOrThrow();
@@ -248,12 +253,14 @@ public abstract class WorkflowEngineConformance
         var afterBob = (await host.CompleteAsync(bobTask.Id, "bob", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal((WorkflowInstanceStatus.Completed, "approved"), (afterBob.Status, afterBob.Outcome));
 
+        // 会签被拒绝：一个人拒绝即结束，另一个人的待办随之消失
         var rejected = (await host.StartAsync(new WorkflowName("conf-task-all")).ConfigureAwait(false)).ValueOrThrow();
         var bobReject = Assert.Single((await host.PendingAsync("bob").ConfigureAwait(false)).Where(task => task.InstanceId == rejected.Id));
         var afterReject = (await host.CompleteAsync(bobReject.Id, "bob", UserTaskOutcomes.Rejected).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal((WorkflowInstanceStatus.Completed, "rejected"), (afterReject.Status, afterReject.Outcome));
         Assert.Empty((await host.PendingAsync("alice").ConfigureAwait(false)).Where(task => task.InstanceId == rejected.Id));
 
+        // 顺序：先只有第一个人有待办，通过之后第二个人才有
         var sequential = (await host.StartAsync(new WorkflowName("conf-task-seq")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Single((await host.PendingAsync("alice").ConfigureAwait(false)).Where(task => task.InstanceId == sequential.Id));
         Assert.Empty((await host.PendingAsync("bob").ConfigureAwait(false)).Where(task => task.InstanceId == sequential.Id));
@@ -308,6 +315,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task Delay_AndNodeTimeout_ResumeByPolling()
     {
+        // 准备：一份只有延时的流程，一份带超时的用户任务
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var delay = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-delay"))
@@ -324,18 +332,21 @@ public abstract class WorkflowEngineConformance
             .Build();
         await host.PublishAsync(timeout).ConfigureAwait(false);
 
+        // 启动后各自挂起：延时是定时书签，用户任务另有一个超时书签
         var waiting = (await host.StartAsync(new WorkflowName("conf-delay")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(WorkflowInstanceStatus.Running, waiting.Status);
         Assert.Equal(BookmarkKinds.Timer, Assert.Single(await host.BookmarksAsync(waiting.Id).ConfigureAwait(false)).Kind);
         var tasked = (await host.StartAsync(new WorkflowName("conf-timeout")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal([BookmarkKinds.NodeTimeout, BookmarkKinds.UserTask], (await host.BookmarksAsync(tasked.Id).ConfigureAwait(false)).Select(static bookmark => bookmark.Kind).Order(StringComparer.Ordinal));
 
+        // 反复轮询，直到两个实例都结束
         await WaitUntilAsync(async () =>
         {
             await host.PollAsync().ConfigureAwait(false);
             return (await host.InstanceAsync(waiting.Id).ConfigureAwait(false)).IsFinal && (await host.InstanceAsync(tasked.Id).ConfigureAwait(false)).IsFinal;
         }).ConfigureAwait(false);
 
+        // 延时到期后继续往后走；任务超时以 timeout 结果流出，待办随之消失
         Assert.Equal(WorkflowInstanceStatus.Completed, (await host.InstanceAsync(waiting.Id).ConfigureAwait(false)).Status);
         Assert.Contains(log.Executed, entry => entry.InstanceId == waiting.Id && entry.NodeId == "after");
         var timedOut = await host.InstanceAsync(tasked.Id).ConfigureAwait(false);
@@ -352,6 +363,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task Signal_ResumesMatchingBookmarks()
     {
+        // 准备：等待 paid 信号的流程
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-signal"))
@@ -362,9 +374,11 @@ public abstract class WorkflowEngineConformance
             .Build();
         await host.PublishAsync(definition).ConfigureAwait(false);
 
+        // 没有关联 ID 的实例无从匹配信号：启动即故障
         var noCorrelation = await host.StartAsync(new WorkflowName("conf-signal")).ConfigureAwait(false);
         Assert.Equal(WorkflowInstanceStatus.Faulted, noCorrelation.ValueOrThrow().Status);
 
+        // 两个实例各等各的关联：带关联的信号只恢复匹配的那一个，载荷写进变量
         var one = (await host.StartAsync(new WorkflowName("conf-signal"), correlationId: "order-1").ConfigureAwait(false)).ValueOrThrow();
         var two = (await host.StartAsync(new WorkflowName("conf-signal"), correlationId: "order-2").ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(1, (await host.SignalAsync("paid", new JsonObject { ["amount"] = 9 }, "order-1").ConfigureAwait(false)).ValueOrThrow());
@@ -372,6 +386,7 @@ public abstract class WorkflowEngineConformance
         Assert.Equal(WorkflowInstanceStatus.Completed, first.Status);
         Assert.Equal(9, first.Variables["amount"]!.GetValue<int>());
         Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(two.Id).ConfigureAwait(false)).Status);
+        // 名字不对的信号谁也不恢复；不带关联的信号恢复剩下的那个
         Assert.Equal(0, (await host.SignalAsync("other").ConfigureAwait(false)).ValueOrThrow());
         Assert.Equal(1, (await host.SignalAsync("paid").ConfigureAwait(false)).ValueOrThrow());
         Assert.Equal(WorkflowInstanceStatus.Completed, (await host.InstanceAsync(two.Id).ConfigureAwait(false)).Status);
@@ -386,6 +401,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task SubWorkflow_AndForEach_RunChildren()
     {
+        // 准备：子流程把 item 乘以 2，父流程先单独调一次，再对三个元素逐个调一次
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var child = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-child"))
@@ -410,13 +426,16 @@ public abstract class WorkflowEngineConformance
             .Build();
         await host.PublishAsync(parent).ConfigureAwait(false);
 
+        // 启动父流程并等它结束：父流程靠子实例结束的回调往下走
         var instance = (await host.StartAsync(new WorkflowName("conf-parent"), new JsonObject { ["items"] = new JsonArray(1, 2, 3) }, correlationId: "doc-9").ConfigureAwait(false)).ValueOrThrow();
         await WaitUntilAsync(async () => (await host.InstanceAsync(instance.Id).ConfigureAwait(false)).IsFinal).ConfigureAwait(false);
         var done = await host.InstanceAsync(instance.Id).ConfigureAwait(false);
+        // 子实例的变量取了回来：单次调用得到一个，逐项调用汇总成数组
         Assert.Equal(WorkflowInstanceStatus.Completed, done.Status);
         Assert.Equal(42, done.Variables["child"]!["result"]!.GetValue<decimal>());
         Assert.Equal([2m, 4m, 6m], ((JsonArray)done.Variables["results"]!).Select(static item => item!["result"]!.GetValue<decimal>()));
 
+        // 四个子实例都继承了父实例的关联 ID，深度为 1
         var children = await host.ListInstancesAsync(new WorkflowInstanceQuery { ParentInstanceId = instance.Id }).ConfigureAwait(false);
         Assert.Equal(4, children.Count);
         Assert.All(children, child => Assert.Equal((WorkflowInstanceStatus.Completed, "doc-9", 1), (child.Status, child.CorrelationId, child.Depth)));
@@ -484,6 +503,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task Control_SuspendResumeCancelTerminate()
     {
+        // 准备：带补偿的流程，记录节点之后停在 50 毫秒的延时上
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-control"))
@@ -493,16 +513,20 @@ public abstract class WorkflowEngineConformance
             .Build();
         await host.PublishAsync(definition).ConfigureAwait(false);
 
+        // 挂起：运行中转为挂起，再次挂起报状态不允许
         var suspended = (await host.StartAsync(new WorkflowName("conf-control")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(WorkflowInstanceStatus.Suspended, (await host.EngineAsync(engine => engine.SuspendAsync(suspended.Id, "hold", CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow().Status);
         Assert.Equal(WorkflowErrors.InstanceStatus, (await host.EngineAsync(engine => engine.SuspendAsync(suspended.Id, null, CancellationToken.None)).ConfigureAwait(false)).Error?.Code);
+        // 延时到期时实例还挂着：轮询不恢复它，只把到期时刻往后推
         await Task.Delay(100).ConfigureAwait(false);
         await host.PollAsync().ConfigureAwait(false);
         Assert.Equal(WorkflowInstanceStatus.Suspended, (await host.InstanceAsync(suspended.Id).ConfigureAwait(false)).Status);
         var deferred = Assert.Single(await host.BookmarksAsync(suspended.Id).ConfigureAwait(false));
         Assert.True(deferred.DueAt > DateTimeOffset.UtcNow.AddMinutes(1));
+        // 恢复：挂起转回运行中
         Assert.Equal(WorkflowInstanceStatus.Running, (await host.EngineAsync(engine => engine.ResumeInstanceAsync(suspended.Id, CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow().Status);
 
+        // 取消：清掉书签，补偿已完成的节点，正在等待的节点转为已取消
         var canceled = (await host.StartAsync(new WorkflowName("conf-control")).ConfigureAwait(false)).ValueOrThrow();
         var afterCancel = (await host.EngineAsync(engine => engine.CancelAsync(canceled.Id, "stop", CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal((WorkflowInstanceStatus.Canceled, "stop"), (afterCancel.Status, afterCancel.CancellationReason));
@@ -510,13 +534,16 @@ public abstract class WorkflowEngineConformance
         Assert.Equal(["done"], log.Compensated);
         Assert.Contains((await host.NodeInstancesAsync(canceled.Id).ConfigureAwait(false)), node => node.NodeId == "done" && node.Status == WorkflowNodeInstanceStatus.Compensated);
         Assert.Contains((await host.NodeInstancesAsync(canceled.Id).ConfigureAwait(false)), node => node.NodeId == "wait" && node.Status == WorkflowNodeInstanceStatus.Canceled);
+        // 已取消的再取消是幂等的，再挂起则报状态不允许
         Assert.Equal(WorkflowInstanceStatus.Canceled, (await host.EngineAsync(engine => engine.CancelAsync(canceled.Id, null, CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow().Status);
         Assert.Equal(WorkflowErrors.InstanceStatus, (await host.EngineAsync(engine => engine.SuspendAsync(canceled.Id, null, CancellationToken.None)).ConfigureAwait(false)).Error?.Code);
 
+        // 终止：直接结束，不补偿；找不到的实例报不存在
         var terminated = (await host.StartAsync(new WorkflowName("conf-control")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(WorkflowInstanceStatus.Terminated, (await host.EngineAsync(engine => engine.TerminateAsync(terminated.Id, "kill", CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow().Status);
         Assert.Equal(["done"], log.Compensated);
         Assert.Equal(WorkflowErrors.InstanceNotFound, (await host.EngineAsync(engine => engine.CancelAsync("missing", null, CancellationToken.None)).ConfigureAwait(false)).Error?.Code);
+        // 取消与终止各自发布了事件
         Assert.Contains(log.EventsOf(WorkflowTopics.InstanceCanceled), data => data.InstanceId == canceled.Id && data.Reason == "stop");
         Assert.Contains(log.EventsOf(WorkflowTopics.InstanceTerminated), data => data.InstanceId == terminated.Id);
     }
@@ -530,6 +557,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task Definitions_Lifecycle_AndOutcomeHandlers()
     {
+        // 准备：活动类型不存在、转移成环的草稿
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var broken = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-lifecycle"))
@@ -539,6 +567,7 @@ public abstract class WorkflowEngineConformance
         var (draft, published) = await host.InScopeAsync(async sp =>
         {
             var catalog = sp.GetRequiredService<IWorkflowDefinitionCatalog>();
+            // 草稿能建出来，但发布时校验不过，违规里指明是哪个节点的哪个活动类型
             var created = (await catalog.CreateAsync(broken, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal((1, WorkflowDefinitionStatus.Draft), (created.Version, created.Status));
             var rejected = await catalog.PublishAsync(created.Id, CancellationToken.None).ConfigureAwait(false);
@@ -546,6 +575,7 @@ public abstract class WorkflowEngineConformance
             var unknown = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<SchemaViolation>>(rejected.Error!.Details!["errors"]), static issue => issue.MessageKey == WorkflowMessages.DefinitionActivityUnknown);
             Assert.Equal(("$.nodes[1].activityType", (object?)"NoSuchActivity"), (unknown.Path, unknown.Arguments!["type"]));
 
+            // 改成合法的内容后发布成功；已发布的版本不能改，也不能删
             var fixedDraft = created with
             {
                 Nodes = [new WorkflowNode { Id = "start", ActivityType = new ActivityType(ActivityTypes.Start) }, new WorkflowNode { Id = "end", ActivityType = new ActivityType(ActivityTypes.End), Properties = new JsonObject { [EndActivity.OutcomeProperty] = "{{ verdict }}" } }],
@@ -557,6 +587,7 @@ public abstract class WorkflowEngineConformance
             Assert.NotNull(live.PublishedAt);
             Assert.Equal(WorkflowErrors.DefinitionStatus, (await catalog.UpdateAsync(live, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
             Assert.Equal(WorkflowErrors.DefinitionStatus, (await catalog.DeleteAsync(live.Id, CancellationToken.None).ConfigureAwait(false)).Error?.Code);
+            // 新版本从草稿开始，此时按名字找到的仍是已发布的旧版本
             var next = (await catalog.NewVersionAsync(new WorkflowName("conf-lifecycle"), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal((2, WorkflowDefinitionStatus.Draft), (next.Version, next.Status));
             Assert.Equal(live.Id, (await catalog.FindPublishedAsync(new WorkflowName("conf-lifecycle"), null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow().Id);
@@ -564,12 +595,14 @@ public abstract class WorkflowEngineConformance
             return (next, live);
         }).ConfigureAwait(false);
 
+        // 结束节点带出结果并交给结果处理器；处理器失败时实例转为故障
         var ok = (await host.StartAsync(new WorkflowName("conf-lifecycle"), new JsonObject { ["verdict"] = "accepted" }).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal((WorkflowInstanceStatus.Completed, "accepted"), (ok.Status, ok.Outcome));
         var failingHandler = (await host.StartAsync(new WorkflowName("conf-lifecycle"), new JsonObject { ["verdict"] = RecordingOutcomeHandler.FailingOutcome }).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal((WorkflowInstanceStatus.Faulted, "CONFORMANCE_CONFLICT_001"), (failingHandler.Status, failingHandler.Fault?.Code));
         Assert.Equal(["accepted", RecordingOutcomeHandler.FailingOutcome], log.Outcomes);
 
+        // 停用已发布的版本，再次停用报状态不允许；草稿可以删除；找不到的报不存在
         await host.InScopeAsync(async sp =>
         {
             var catalog = sp.GetRequiredService<IWorkflowDefinitionCatalog>();
@@ -579,6 +612,7 @@ public abstract class WorkflowEngineConformance
             Assert.Equal(WorkflowErrors.DefinitionNotFound, (await catalog.PublishAsync("missing", CancellationToken.None).ConfigureAwait(false)).Error?.Code);
             return true;
         }).ConfigureAwait(false);
+        // 没有已发布的版本：按名字启动失败
         Assert.Equal(WorkflowErrors.DefinitionNotFound, (await host.StartAsync(new WorkflowName("conf-lifecycle")).ConfigureAwait(false)).Error?.Code);
     }
 
@@ -588,6 +622,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task RunawayLoop_FaultsInstance()
     {
+        // 准备：把一个波次的节点上限调到 20，流程在两个节点之间死循环
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log), [new KeyValuePair<string, string?>($"{WorkflowOptions.ConfigurationSection}:MaxNodeExecutionsPerBurst", "20")]).ConfigureAwait(false);
         var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-loop"))
@@ -596,6 +631,7 @@ public abstract class WorkflowEngineConformance
             .Build();
         await host.PublishAsync(definition).ConfigureAwait(false);
 
+        // 到上限即故障：不归到某个节点上，也不能重试
         var instance = (await host.StartAsync(new WorkflowName("conf-loop")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(WorkflowInstanceStatus.Faulted, instance.Status);
         Assert.Null(instance.FaultNodeInstanceId);
@@ -648,6 +684,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task EventGateway_TakesFirstSignalOrTimeout()
     {
+        // 准备：等待两个信号之一或超时，按结果走向三个结束节点
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-gateway"))
@@ -659,6 +696,7 @@ public abstract class WorkflowEngineConformance
             .AddTransition("check", "ok", "outcome == 'approved'").AddTransition("check", "no", "outcome == 'rejected'").AddDefaultTransition("check", "late")
             .Build();
         await host.PublishAsync(definition).ConfigureAwait(false);
+        // 两个信号书签加一个定时书签；先到的信号决定出路并带出载荷，其余书签清掉
         var signaled = (await host.StartAsync(new WorkflowName("conf-gateway")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal([BookmarkKinds.Signal, BookmarkKinds.Signal, BookmarkKinds.Timer], (await host.BookmarksAsync(signaled.Id).ConfigureAwait(false)).Select(static bookmark => bookmark.Kind).Order(StringComparer.Ordinal));
         Assert.Equal(1, (await host.SignalAsync("rejected", new JsonObject { ["why"] = "budget" }).ConfigureAwait(false)).ValueOrThrow());
@@ -667,6 +705,7 @@ public abstract class WorkflowEngineConformance
         Assert.Equal("rejected", decided.Variables[EventGatewayActivity.SignalOutput]!.GetValue<string>());
         Assert.Equal("budget", decided.Variables[EventGatewayActivity.PayloadOutput]!["why"]!.GetValue<string>());
         Assert.Empty(await host.BookmarksAsync(signaled.Id).ConfigureAwait(false));
+        // 没有信号的实例等到超时，从超时的出路结束
         var timed = (await host.StartAsync(new WorkflowName("conf-gateway")).ConfigureAwait(false)).ValueOrThrow();
         await WaitUntilAsync(async () =>
         {
@@ -686,6 +725,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task Http_SendsRequests_AndMapsResponses()
     {
+        // 准备：假的 HTTP 处理器代替网络；三个节点依次是成功、容忍失败、不容忍失败
         var log = new ConformanceLog();
         var handler = new StubHttpHandler();
         await using var host = await StartAsync(services =>
@@ -707,15 +747,19 @@ public abstract class WorkflowEngineConformance
             .AddTransition("start", "create").AddTransition("create", "soft").AddTransition("soft", "hard").AddTransition("hard", "end")
             .Build();
         await host.PublishAsync(definition).ConfigureAwait(false);
+        // 前两个节点通过，第三个收到 500 即故障
         var instance = (await host.StartAsync(new WorkflowName("conf-http"), new JsonObject { ["orderId"] = "o-7", ["qty"] = 3 }).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(WorkflowInstanceStatus.Faulted, instance.Status);
         Assert.True(instance.FaultNodeId == "hard", instance.FaultNodeId + ": " + instance.Fault?.Code + " " + instance.Fault?.Message);
+        // 模板已展开到地址、请求体与请求头，响应与输出映射写进了变量
         Assert.Equal(("POST", "https://api.test/orders/o-7", "{\"qty\": 3}", "o-7"), handler.Requests[0]);
         Assert.Equal((200, 21), (instance.Variables["created"]!["status"]!.GetValue<int>(), instance.Variables["created"]!["body"]!["total"]!.GetValue<int>()));
         Assert.Equal(21, instance.Variables["total"]!.GetValue<int>());
         Assert.Equal(500, instance.Variables["soft"]!["status"]!.GetValue<int>());
+        // 容忍失败的节点以 error 标签继续
         var nodes = await host.NodeInstancesAsync(instance.Id).ConfigureAwait(false);
         Assert.Equal("error", nodes.Single(static node => node.NodeId == "soft").Outputs[UserTaskPayloadKeys.Outcome]!.GetValue<string>());
+        // 不支持的 HTTP 方法在发布时就被拒绝
         var invalid = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-http-bad")).AddStart().AddHttp("h", "https://api.test", "TRACE").AddTransition("start", "h").Build();
         var created = await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowDefinitionCatalog>().CreateAsync(invalid, CancellationToken.None)).ConfigureAwait(false);
         var published = await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowDefinitionCatalog>().PublishAsync([created.ValueOrThrow().Id], CancellationToken.None)).ConfigureAwait(false);
@@ -731,6 +775,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task Compensate_ActivityAndOnFault()
     {
+        // 准备：a、b 完成之后，补偿节点只撤销 a
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var explicitly = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-compensate"))
@@ -738,6 +783,7 @@ public abstract class WorkflowEngineConformance
             .AddTransition("start", "a").AddTransition("a", "b").AddTransition("b", "undo").AddTransition("undo", "c").AddTransition("c", "end")
             .Build();
         await host.PublishAsync(explicitly).ConfigureAwait(false);
+        // 只有 a 转为已补偿，b 保持完成，流程继续走到结束
         var compensated = (await host.StartAsync(new WorkflowName("conf-compensate")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(WorkflowInstanceStatus.Completed, compensated.Status);
         Assert.Equal(["a"], log.Compensated);
@@ -745,12 +791,14 @@ public abstract class WorkflowEngineConformance
         Assert.Equal(WorkflowNodeInstanceStatus.Compensated, nodes.Single(static node => node.NodeId == "a").Status);
         Assert.Equal(WorkflowNodeInstanceStatus.Completed, nodes.Single(static node => node.NodeId == "b").Status);
         Assert.Contains(nodes.Single(static node => node.NodeId == "undo").State[CompensateActivity.CompensatedState]!.AsArray(), item => item!.GetValue<string>() == nodes.Single(static node => node.NodeId == "a").Id);
+        // 另一份定义在故障时自动补偿，最后一个节点一直失败
         var onFault = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-compensate-fault"))
             .WithCompensateOnFault()
             .AddStart().AddNode("a", new ActivityType(RecordActivity.TypeName)).AddNode("b", new ActivityType(RecordActivity.TypeName)).AddNode("boom", new ActivityType(RecordActivity.TypeName), configure: node => node.WithProperty(RecordActivity.FailTimesProperty, 9)).AddEnd()
             .AddTransition("start", "a").AddTransition("a", "b").AddTransition("b", "boom").AddTransition("boom", "end")
             .Build();
         await host.PublishAsync(onFault).ConfigureAwait(false);
+        // 实例故障，a 与 b 按完成的逆序补偿
         var faulted = (await host.StartAsync(new WorkflowName("conf-compensate-fault")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(WorkflowInstanceStatus.Faulted, faulted.Status);
         Assert.Equal(["a", "b", "a"], log.Compensated);
@@ -766,6 +814,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task OutputMappings_WriteVariables_AndFailLoudly()
     {
+        // 准备：a 的输出映射成两个变量，b 的映射引用了不存在的名字
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-mapping"))
@@ -776,10 +825,12 @@ public abstract class WorkflowEngineConformance
             .AddTransition("start", "a").AddTransition("a", "b").AddTransition("b", "end")
             .Build();
         await host.PublishAsync(definition).ConfigureAwait(false);
+        // a 的映射写进了变量；b 的映射求值失败，故障落在 b 上
         var instance = (await host.StartAsync(new WorkflowName("conf-mapping")).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal((WorkflowInstanceStatus.Faulted, "b"), (instance.Status, instance.FaultNodeId));
         Assert.Equal(WorkflowErrors.ExpressionInvalid, instance.Fault?.Code);
         Assert.Equal((4, "y=2"), (instance.Variables["doubled"]!.GetValue<decimal>(), instance.Variables["tagged"]!.GetValue<string>()));
+        // 语法不对的映射在发布时就被拒绝
         var invalid = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-mapping-bad")).AddStart().AddNode("a", new ActivityType(RecordActivity.TypeName), configure: node => node.WithOutputMapping("x", "outputs.y +")).AddTransition("start", "a").Build();
         var created = await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowDefinitionCatalog>().CreateAsync(invalid, CancellationToken.None)).ConfigureAwait(false);
         var published = await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowDefinitionCatalog>().PublishAsync([created.ValueOrThrow().Id], CancellationToken.None)).ConfigureAwait(false);
@@ -873,6 +924,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task SignalStart_AndCronStart()
     {
+        // 准备：由 order.created 信号启动的流程
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var bySignal = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-signal-start"))
@@ -881,11 +933,13 @@ public abstract class WorkflowEngineConformance
             .AddTransition("start", "a").AddTransition("a", "end")
             .Build();
         await host.PublishAsync(bySignal).ConfigureAwait(false);
+        // 信号启动一个实例，载荷放进保留的信号变量；没有定义声明的信号不启动任何实例
         Assert.Equal(1, (await host.SignalAsync("order.created", new JsonObject { ["amount"] = 5 }, "ord-9").ConfigureAwait(false)).ValueOrThrow());
         var started = Assert.Single(log.EventsOf(WorkflowTopics.InstanceStarted).Where(static data => data.DefinitionName == "conf-signal-start"));
         var instance = await host.InstanceAsync(started.InstanceId).ConfigureAwait(false);
         Assert.Equal((WorkflowInstanceStatus.Completed, "ord-9", 5), (instance.Status, instance.CorrelationId, instance.Variables[WorkflowReservedNames.SignalVariable]!["amount"]!.GetValue<int>()));
         Assert.Equal(0, (await host.SignalAsync("order.deleted").ConfigureAwait(false)).ValueOrThrow());
+        // 每秒一次的定时启动：发布时就排定一个归定义所有的书签
         var byCron = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-cron-start"))
             .AddNode("start", new ActivityType(ActivityTypes.Start), configure: node => node.WithProperty(StartActivity.CronProperty, "* * * * * *"))
             .AddNode("a", new ActivityType(RecordActivity.TypeName)).AddEnd()
@@ -894,6 +948,7 @@ public abstract class WorkflowEngineConformance
         var published = await host.PublishAsync(byCron).ConfigureAwait(false);
         var timer = Assert.Single(await host.BookmarksAsync(published.Id).ConfigureAwait(false));
         Assert.Equal((BookmarkKinds.DefinitionTimer, published.Id), (timer.Kind, timer.InstanceId));
+        // 轮询到期后启动实例，并换上下一次的书签
         await WaitUntilAsync(async () =>
         {
             await host.PollAsync().ConfigureAwait(false);
@@ -902,6 +957,7 @@ public abstract class WorkflowEngineConformance
         var rescheduled = Assert.Single(await host.BookmarksAsync(published.Id).ConfigureAwait(false));
         Assert.NotEqual(timer.Id, rescheduled.Id);
         Assert.True(rescheduled.DueAt > timer.DueAt);
+        // 停用后书签清掉，不再定时启动
         var disabled = await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowDefinitionCatalog>().DisableAsync([published.Id], CancellationToken.None)).ConfigureAwait(false);
         Assert.Null(disabled[0].Error);
         Assert.Empty(await host.BookmarksAsync(published.Id).ConfigureAwait(false));
@@ -1033,6 +1089,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task ReusePolicy_ConcurrentRejectActiveStarts_CreateOneInstance()
     {
+        // 准备：探针接在存储与锁上；流程停在一小时的延时里，不会自己结束
         var log = new ConformanceLog();
         var probe = new StartRaceProbe();
         await using var host = await StartAsync(services =>
@@ -1046,6 +1103,7 @@ public abstract class WorkflowEngineConformance
             .Build()).ConfigureAwait(false);
         var request = new WorkflowStartRequest { Name = new WorkflowName("conf-start-race"), CorrelationId = "race-1", ReusePolicy = WorkflowReusePolicy.RejectActive };
 
+        // 先让第一个启动停在查重处，等第二个也到达，再一起放行
         var first = StartRaceProbe.Run(StartRaceProbe.Racer.First, () => host.EngineAsync(engine => engine.StartAsync(request, CancellationToken.None)).AsTask());
         await probe.FirstQueried.WaitAsync(WaitTimeout).ConfigureAwait(false);
         var second = StartRaceProbe.Run(StartRaceProbe.Racer.Second, () => host.EngineAsync(engine => engine.StartAsync(request, CancellationToken.None)).AsTask());
@@ -1053,6 +1111,7 @@ public abstract class WorkflowEngineConformance
         probe.Release();
         var results = await Task.WhenAll(first, second).ConfigureAwait(false);
 
+        // 恰好一个成功，另一个报已有未结束的实例，存储里也只有一个
         Assert.Single(results, static result => result.IsSuccess);
         Assert.Single(results, static result => result.Error?.Code == WorkflowErrors.ActiveInstanceExists);
         var instances = await host.ListInstancesAsync(new WorkflowInstanceQuery { DefinitionName = new WorkflowName("conf-start-race"), CorrelationIds = ["race-1"] }).ConfigureAwait(false);
@@ -1159,12 +1218,14 @@ public abstract class WorkflowEngineConformance
             .AddStart().AddExternalTask("pay", "conf.tenant.pay").AddEnd()
             .AddTransition("start", "pay").AddTransition("pay", "end")
             .Build();
+        // 平台、t1、t2 三个分区各发布同样的两份定义
         foreach (var tenant in new[] { null, "t1", "t2" })
         {
             await AsTenantAsync(host, tenant, sp => PublishAsync(sp, approvalDefinition)).ConfigureAwait(false);
             await AsTenantAsync(host, tenant, sp => PublishAsync(sp, externalDefinition)).ConfigureAwait(false);
         }
 
+        // 每个分区各启动一个审批实例，t1 另外启动并领走一个外部任务
         var t1 = (await AsTenantAsync(host, "t1", sp => StartByNameAsync(sp, approvalDefinition.Name.Value)).ConfigureAwait(false)).ValueOrThrow();
         var t2 = (await AsTenantAsync(host, "t2", sp => StartByNameAsync(sp, approvalDefinition.Name.Value)).ConfigureAwait(false)).ValueOrThrow();
         var platform = (await AsTenantAsync(host, null, sp => StartByNameAsync(sp, approvalDefinition.Name.Value)).ConfigureAwait(false)).ValueOrThrow();
@@ -1226,6 +1287,7 @@ public abstract class WorkflowEngineConformance
             }).ConfigureAwait(false);
         }
 
+        // t1 的实例不受影响：仍在运行，变量也没有被改
         Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(t1.Id, "t1").ConfigureAwait(false)).Status);
         Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(t1External.Id, "t1").ConfigureAwait(false)).Status);
         Assert.False((await host.InstanceAsync(t1.Id, "t1").ConfigureAwait(false)).Variables.ContainsKey("x"));
@@ -1296,6 +1358,7 @@ public abstract class WorkflowEngineConformance
         var instance = (await host.StartAsync(new WorkflowName("conf-tx-complete")).ConfigureAwait(false)).ValueOrThrow();
         var task = Assert.Single(await host.PendingAsync("alice").ConfigureAwait(false));
 
+        // 在会回滚的调用里办理最后一个任务：调用之内看到的实例已经完成
         await host.AsTenantAsync(null, async sp =>
         {
             var completed = (await sp.GetRequiredService<IWorkflowTaskService>().CompleteAsync(new UserTaskCompletion(task.Id, "alice")
@@ -1305,6 +1368,7 @@ public abstract class WorkflowEngineConformance
             Assert.Equal(WorkflowInstanceStatus.Completed, completed.Status);
             return true;
         }, rollback: true).ConfigureAwait(false);
+        // 加入调用方事务的 Provider：办理随业务一起回滚，重新办理并提交后才算数
         if (JoinsCallerTransaction)
         {
             Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(instance.Id).ConfigureAwait(false)).Status);
@@ -1316,6 +1380,7 @@ public abstract class WorkflowEngineConformance
             Assert.Equal(WorkflowInstanceStatus.Completed, outcome.Status);
         }
 
+        // 不论是否加入事务，最后都已完成、没有遗留待办，结果处理器收到了结论
         var done = await host.InstanceAsync(instance.Id).ConfigureAwait(false);
         Assert.Equal((WorkflowInstanceStatus.Completed, UserTaskOutcomes.Approved), (done.Status, done.Outcome));
         Assert.Empty(await host.PendingAsync("alice").ConfigureAwait(false));
@@ -1407,9 +1472,11 @@ public abstract class WorkflowEngineConformance
             started[tenant ?? string.Empty] = (await host.StartAsync(new WorkflowName("conf-poll-tenants"), tenantId: tenant).ConfigureAwait(false)).ValueOrThrow().Id;
         }
 
+        // 反复轮询，直到平台与两个启用的租户都结束
         await WaitUntilAsync(async () =>
         {
             await host.PollAsync().ConfigureAwait(false);
+            // 有一个分区还没结束就接着轮询
             foreach (var tenant in new[] { null, "t1", "t2" })
             {
                 if (!(await host.InstanceAsync(started[tenant ?? string.Empty], tenant).ConfigureAwait(false)).IsFinal)
@@ -1420,12 +1487,14 @@ public abstract class WorkflowEngineConformance
 
             return true;
         }).ConfigureAwait(false);
+        // 每个实例都在自己的分区里完成
         foreach (var tenant in new[] { null, "t1", "t2" })
         {
             var done = await host.InstanceAsync(started[tenant ?? string.Empty], tenant).ConfigureAwait(false);
             Assert.Equal((WorkflowInstanceStatus.Completed, tenant), (done.Status, done.TenantId));
         }
 
+        // 停用的租户不参与轮询，它的实例仍停在延时上
         await host.PollAsync().ConfigureAwait(false);
         Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(started[ConformanceTenants.Disabled], ConformanceTenants.Disabled).ConfigureAwait(false)).Status);
     }
@@ -1445,6 +1514,7 @@ public abstract class WorkflowEngineConformance
         var instance = (await host.StartAsync(new WorkflowName("conf-paging")).ConfigureAwait(false)).ValueOrThrow();
         var byName = new WorkflowInstanceQuery { DefinitionName = new WorkflowName("conf-paging") };
 
+        // 分页越界的查询以校验错误返回
         foreach (var (skip, limit) in new[] { (0, 0), (0, WorkflowInstanceQuery.MaxTake + 1), (-1, 10) })
         {
             var rejected = await host.EngineAsync(engine => engine.ListInstancesAsync(byName with { Skip = skip, Take = limit }, CancellationToken.None)).ConfigureAwait(false);
@@ -1452,10 +1522,12 @@ public abstract class WorkflowEngineConformance
             Assert.Equal(WorkflowMessages.InstanceQueryPageInvalid, rejected.Error?.MessageKey);
         }
 
+        // 上下边界本身合法；计数不看分页
         Assert.Equal([instance.Id], (await host.EngineAsync(engine => engine.ListInstancesAsync(byName with { Take = 1 }, CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow().Select(static found => found.Id));
         Assert.Equal([instance.Id], (await host.EngineAsync(engine => engine.ListInstancesAsync(byName with { Take = WorkflowInstanceQuery.MaxTake }, CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow().Select(static found => found.Id));
         Assert.Equal(1, (await host.EngineAsync(engine => engine.CountInstancesAsync(byName with { Skip = -1, Take = 0 }, CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow());
 
+        // 清理的条数越界同样以校验错误返回
         foreach (var limit in new[] { 0, WorkflowInstanceQuery.MaxTake + 1 })
         {
             var rejected = await host.EngineAsync(engine => engine.PurgeAsync(new WorkflowPurgeRequest { EndedBefore = DateTimeOffset.UtcNow.AddSeconds(1), DefinitionName = new WorkflowName("conf-paging"), Limit = limit }, CancellationToken.None)).ConfigureAwait(false);
@@ -1465,6 +1537,7 @@ public abstract class WorkflowEngineConformance
 
         // 被拒绝的清理什么都没删
         Assert.True(await host.InstanceExistsAsync(instance.Id).ConfigureAwait(false));
+        // 合法的清理删掉这一个实例
         Assert.Equal(1, (await host.EngineAsync(engine => engine.PurgeAsync(new WorkflowPurgeRequest { EndedBefore = DateTimeOffset.UtcNow.AddSeconds(1), DefinitionName = new WorkflowName("conf-paging"), Limit = 1 }, CancellationToken.None)).ConfigureAwait(false)).ValueOrThrow());
     }
 
@@ -1479,6 +1552,7 @@ public abstract class WorkflowEngineConformance
     {
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
+        // 准备：一份定义有已发布版与草稿版，另一份只有已发布版
         var expense = await host.PublishAsync(Labeled("conf-catalog-expense", "a") with { DisplayName = "Expense", Category = "finance" }).ConfigureAwait(false);
         var leave = await host.PublishAsync(Labeled("conf-catalog-leave", "a") with { DisplayName = "Leave", Category = "hr" }).ConfigureAwait(false);
         var draft = await host.AsTenantAsync(null, async sp => (await sp.GetRequiredService<IWorkflowDefinitionCatalog>().NewVersionAsync(new WorkflowName("conf-catalog-expense"), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()).ConfigureAwait(false);
@@ -1486,6 +1560,7 @@ public abstract class WorkflowEngineConformance
         await host.AsTenantAsync(null, async sp =>
         {
             var catalog = sp.GetRequiredService<IWorkflowDefinitionCatalog>();
+            // 分页越界以校验错误返回
             foreach (var invalid in new[] { new WorkflowDefinitionQuery { Take = 0 }, new WorkflowDefinitionQuery { Take = WorkflowDefinitionQuery.MaxTake + 1 }, new WorkflowDefinitionQuery { Skip = -1 } })
             {
                 var rejected = await catalog.QueryAsync(invalid, CancellationToken.None).ConfigureAwait(false);
@@ -1493,15 +1568,18 @@ public abstract class WorkflowEngineConformance
                 Assert.Equal(WorkflowMessages.DefinitionQueryPageInvalid, rejected.Error?.MessageKey);
             }
 
+            // 按关键字列出全部：名字升序，同名的新版本在前
             var all = (await catalog.QueryAsync(new WorkflowDefinitionQuery { Keyword = "conf-catalog", Take = WorkflowDefinitionQuery.MaxTake }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal([draft.Id, expense.Id, leave.Id], all.Items.Select(static summary => summary.Id));
             Assert.Equal(3, all.Total);
             Assert.Equal((2, WorkflowDefinitionStatus.Draft, "finance"), (all.Items[0].Version, all.Items[0].Status, all.Items[0].Category));
 
+            // 关键字不分大小写；总数不受分页影响
             var page = (await catalog.QueryAsync(new WorkflowDefinitionQuery { Keyword = "CONF-CATALOG", Skip = 1, Take = 1 }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal(expense.Id, Assert.Single(page.Items).Id);
             Assert.Equal(3, page.Total);
 
+            // 再按状态与分类过滤
             var published = (await catalog.QueryAsync(new WorkflowDefinitionQuery { Keyword = "expense", Status = WorkflowDefinitionStatus.Published }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal((expense.Id, 1L), (Assert.Single(published.Items).Id, published.Total));
             Assert.Equal([leave.Id], (await catalog.QueryAsync(new WorkflowDefinitionQuery { Category = "hr" }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Items.Select(static summary => summary.Id));
@@ -1858,26 +1936,32 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task ReturnedErrors_CarryMessageKeys_ThatResolvePerLocale()
     {
+        // 准备：直接用宿主登记的消息目录解析文案
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var messages = new CatalogMessageResolver(host.Services.GetServices<MessageCatalog>());
+        // 按指定区域解析错误的文案，没有模板即用例失败
         string Resolve(Error error, string locale)
             => messages.TryResolve(error.MessageKey!, locale, error.Details, out var text) ? text : throw new InvalidOperationException($"No '{locale}' template for '{error.MessageKey}'.");
 
+        // 只为触发参数校验的拉取
         ValueTask<Result<IReadOnlyList<ExternalTask>>> FetchAsync(TimeSpan lockDuration, int maxTasks)
             => host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowExternalTaskService>().FetchAsync("conf-l10n", "worker", lockDuration, maxTasks, CancellationToken.None));
 
+        // 锁定时长不为正：消息不带参数
         var lockDuration = (await FetchAsync(TimeSpan.Zero, 1).ConfigureAwait(false)).Error!;
         Assert.Equal((WorkflowErrors.InputInvalid, WorkflowMessages.ExternalTaskLockDurationInvalid), (lockDuration.Code, lockDuration.MessageKey));
         Assert.Null(lockDuration.Details);
         Assert.Equal("外部任务的锁定时长必须为正。", Resolve(lockDuration, "zh-CN"));
         Assert.Equal("The external task lock duration must be positive.", Resolve(lockDuration, "en-US"));
 
+        // 拉取条数越界：实际值与上限都来自消息参数
         var maxTasks = (await FetchAsync(TimeSpan.FromMinutes(1), 0).ConfigureAwait(false)).Error!;
         Assert.Equal((WorkflowErrors.InputInvalid, WorkflowMessages.ExternalTaskMaxTasksInvalid), (maxTasks.Code, maxTasks.MessageKey));
         Assert.Equal($"一次拉取的外部任务数 0 必须在 1 到 {IWorkflowExternalTaskService.MaxTasksPerFetch} 之间。", Resolve(maxTasks, "zh-CN"));
         Assert.Equal($"The number of external tasks to fetch, 0, must be between 1 and {IWorkflowExternalTaskService.MaxTasksPerFetch}.", Resolve(maxTasks, "en-US"));
 
+        // 待办查询既没有指派人也没有实例
         var target = (await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowTaskService>().QueryAsync(new UserTaskQuery(), CancellationToken.None)).ConfigureAwait(false)).Error!;
         Assert.Equal((WorkflowErrors.InputInvalid, WorkflowMessages.TaskQueryTargetMissing), (target.Code, target.MessageKey));
         Assert.Equal("待办查询需要指派人 ID 或实例 ID。", Resolve(target, "zh-CN"));
@@ -2032,6 +2116,7 @@ public abstract class WorkflowEngineConformance
     [Fact]
     public async Task Http_TargetDeniedByTheOutboundAddressPolicy_FaultsTheNode()
     {
+        // 准备：目标是回环地址的 HTTP 节点，地址策略用缺省配置
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("conf-http-denied"))
@@ -2044,6 +2129,7 @@ public abstract class WorkflowEngineConformance
 
         var instance = (await host.StartAsync(new WorkflowName("conf-http-denied")).ConfigureAwait(false)).ValueOrThrow();
 
+        // 故障落在 HTTP 节点上，消息参数里是请求的主机名
         Assert.Equal(WorkflowInstanceStatus.Faulted, instance.Status);
         Assert.Equal("call", instance.FaultNodeId);
         Assert.Equal(WorkflowErrors.ActivityFailed, instance.Fault?.Code);
@@ -2084,6 +2170,9 @@ public abstract class WorkflowEngineConformance
     /// <summary>
     /// 带标签记录节点的定义：开始 → 记录 → 结束
     /// </summary>
+    /// <param name="name">定义名</param>
+    /// <param name="label">记录节点完成时的结果标签</param>
+    /// <returns>还没有发布的定义</returns>
     private static WorkflowDefinition Labeled(string name, string label) => WorkflowDefinitionBuilder.Create(new WorkflowName(name))
         .AddStart().AddNode("a", new ActivityType(RecordActivity.TypeName), configure: node => node.WithProperty(RecordActivity.LabelProperty, label)).AddEnd()
         .AddTransition("start", "a").AddTransition("a", "end")
@@ -2092,6 +2181,8 @@ public abstract class WorkflowEngineConformance
     /// <summary>
     /// 停在一小时延时上的定义：开始 → 等待 → 结束
     /// </summary>
+    /// <param name="name">定义名</param>
+    /// <returns>还没有发布的定义</returns>
     private static WorkflowDefinition Waiting(string name) => WorkflowDefinitionBuilder.Create(new WorkflowName(name))
         .AddStart().AddDelay("wait", TimeSpan.FromHours(1)).AddEnd()
         .AddTransition("start", "wait").AddTransition("wait", "end")
@@ -2100,6 +2191,9 @@ public abstract class WorkflowEngineConformance
     /// <summary>
     /// 在给定作用域里建草稿并发布
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="definition">流程定义</param>
+    /// <returns>发布后的定义</returns>
     private static async ValueTask<WorkflowDefinition> PublishAsync(IServiceProvider services, WorkflowDefinition definition)
     {
         var catalog = services.GetRequiredService<IWorkflowDefinitionCatalog>();
@@ -2110,18 +2204,29 @@ public abstract class WorkflowEngineConformance
     /// <summary>
     /// 在给定作用域里按名字启动最新已发布版本
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="name">定义名</param>
+    /// <returns>启动出的实例；启动不了时为错误</returns>
     private static ValueTask<Result<WorkflowInstance>> StartByNameAsync(IServiceProvider services, string name)
         => services.GetRequiredService<IWorkflowEngine>().StartAsync(new WorkflowStartRequest { Name = new WorkflowName(name) }, CancellationToken.None);
 
     /// <summary>
     /// 以给定租户（空为平台）在一次经管道的调用里执行
     /// </summary>
+    /// <typeparam name="T">执行结果的类型</typeparam>
+    /// <param name="host">套件宿主</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时是平台</param>
+    /// <param name="action">在调用的服务作用域里执行的动作</param>
+    /// <returns>动作的结果</returns>
     private static ValueTask<T> AsTenantAsync<T>(WorkflowEngineHost host, string? tenantId, Func<IServiceProvider, ValueTask<T>> action)
         => host.AsTenantAsync(tenantId, action);
 
     /// <summary>
     /// 带实例级超时的定义：开始 → 记录 → 等一小时
     /// </summary>
+    /// <param name="name">定义名</param>
+    /// <param name="action">实例超时后怎么处理</param>
+    /// <returns>还没有发布的定义</returns>
     private static WorkflowDefinition TimingOut(string name, WorkflowTimeoutAction action) => WorkflowDefinitionBuilder.Create(new WorkflowName(name))
         .WithTimeout(TimeSpan.FromMilliseconds(100), action)
         .AddStart().AddNode("a", new ActivityType(RecordActivity.TypeName)).AddDelay("wait", TimeSpan.FromHours(1)).AddEnd()
@@ -2141,8 +2246,10 @@ public abstract class WorkflowEngineConformance
         /// <inheritdoc />
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            // 先记下方法、地址、正文与 X-Trace 头，供用例核对
             var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             Requests.Add((request.Method.Method, request.RequestUri!.ToString(), body, request.Headers.TryGetValues("X-Trace", out var trace) ? string.Join(",", trace) : null));
+            // /fail 固定返回 500，其余地址都返回同一份 JSON
             if (request.RequestUri.AbsolutePath.EndsWith("/fail", StringComparison.Ordinal))
             {
                 return new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError) { Content = new StringContent("boom") };
@@ -2155,6 +2262,8 @@ public abstract class WorkflowEngineConformance
     /// <summary>
     /// 登记套件的记录器、活动与处理器
     /// </summary>
+    /// <param name="services">服务集合</param>
+    /// <param name="log">套件的记录器</param>
     protected static void Register(IServiceCollection services, ConformanceLog log)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -2173,6 +2282,10 @@ public abstract class WorkflowEngineConformance
     /// <summary>
     /// 一个"开始 → 用户任务 → 决策 → 结束（approved / rejected）"的定义
     /// </summary>
+    /// <param name="name">定义名</param>
+    /// <param name="policy">用户任务的完成策略</param>
+    /// <param name="assignees">指派人，按次序</param>
+    /// <returns>还没有发布的定义</returns>
     protected static WorkflowDefinition Approval(string name, UserTaskCompletionPolicy policy, params IReadOnlyList<string> assignees)
         => WorkflowDefinitionBuilder.Create(new WorkflowName(name))
             .AddVariable("amount", defaultValue: 7)
@@ -2190,11 +2303,14 @@ public abstract class WorkflowEngineConformance
     /// <summary>
     /// 轮询直到条件成立或超时
     /// </summary>
+    /// <param name="condition">要等到成立的条件</param>
     private async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
         var deadline = DateTimeOffset.UtcNow + WaitTimeout;
+        // 每 25 毫秒查一次
         while (!await condition().ConfigureAwait(false))
         {
+            // 超过时限：以超时失败，不无限等下去
             if (DateTimeOffset.UtcNow > deadline)
             {
                 throw new TimeoutException("The workflow did not reach the expected state in time.");

@@ -30,6 +30,8 @@ internal sealed record BindingKind(string Type, string Image, int Port)
     /// <summary>
     /// 按类型找
     /// </summary>
+    /// <param name="type">绑定类型</param>
+    /// <returns>对应的绑定种类；没有该类型时为 <see langword="null"/></returns>
     public static BindingKind? Find(string type) => All.FirstOrDefault(k => string.Equals(k.Type, type, StringComparison.Ordinal));
 
     /// <summary>
@@ -38,11 +40,16 @@ internal sealed record BindingKind(string Type, string Image, int Port)
     /// <remarks>
     /// 形式与各 Provider 读取绑定主值的方式一致：Kafka 是引导地址 <c>host:port</c>，Nacos 是服务地址 URL（路径缺省为上下文路径 <c>/nacos</c>）
     /// </remarks>
+    /// <param name="binding">绑定名，也是 Compose 里的服务名</param>
+    /// <param name="app">应用名，用作数据库名</param>
+    /// <returns>主值文本</returns>
     public string ComposeValue(string binding, string app) => Type switch
     {
+        // 关系型数据库是连接串，口令是本地试跑用的固定值
         "connection:relational" => $"Host={binding};Port={Port};Database={app};Username=xihan;Password=xihan",
         "cache:distributed" or "stream" => $"{binding}:{Port}",
         "queue" => $"amqp://guest:guest@{binding}:{Port}",
+        // 其余类型都是 HTTP 服务
         _ => $"http://{binding}:{Port}",
     };
 

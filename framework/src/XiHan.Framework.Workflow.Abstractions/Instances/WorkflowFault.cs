@@ -47,6 +47,8 @@ public sealed record WorkflowFault(string Code, string Message)
     /// <remarks>
     /// 带消息键的错误存键与参数（按不变文化转成字符串），连同内层错误一起存；自由文本的错误只存文本
     /// </remarks>
+    /// <param name="error">错误</param>
+    /// <returns>可以落进存储的故障</returns>
     public static WorkflowFault From(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -64,6 +66,7 @@ public sealed record WorkflowFault(string Code, string Message)
     /// <remarks>
     /// 调用链里是调用方的区域（<see cref="MessageScope.Current"/>，RFC-0010），调用之外是进程默认区域。有内层原因时以 <c>workflow.fault.caused_by</c> 把内层的文案接在后面；没有消息键时是 <see cref="Message"/> 原文
     /// </remarks>
+    /// <returns>当前区域的文案</returns>
     public string Localize()
     {
         var text = MessageKey is { } key ? key.L(Details()) : Message;
@@ -77,6 +80,7 @@ public sealed record WorkflowFault(string Code, string Message)
     /// <remarks>
     /// 有消息键时是带键、参数与内层的错误，宿主在 Egress 按调用方的区域翻译；没有消息键时是自由文本的错误（线上还原，文本原样）
     /// </remarks>
+    /// <returns>与故障等价的错误</returns>
     public Error ToError()
         => MessageKey is { } key
             ? new Error(Code, key, Details(), Inner?.ToError())
@@ -85,6 +89,7 @@ public sealed record WorkflowFault(string Code, string Message)
     /// <summary>
     /// 参数转成消息参数
     /// </summary>
+    /// <returns>消息参数；没有参数时为 <see langword="null"/></returns>
     private Dictionary<string, object?>? Details()
         => Arguments?.ToDictionary(static pair => pair.Key, static pair => (object?)pair.Value, StringComparer.Ordinal);
 }

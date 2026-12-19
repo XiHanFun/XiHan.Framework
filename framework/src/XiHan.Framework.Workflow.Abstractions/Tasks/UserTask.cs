@@ -116,18 +116,26 @@ public sealed record UserTask
     /// <remarks>
     /// 没有或不是字符串为空
     /// </remarks>
+    /// <param name="payload">书签载荷</param>
+    /// <param name="key">载荷里的键</param>
+    /// <returns>文本；没有为 <see langword="null"/></returns>
     private static string? Text(JsonObject payload, string key)
         => payload.TryGetPropertyValue(key, out var value) && value is JsonValue scalar ? WorkflowValues.AsString(scalar) : null;
 
     /// <summary>
     /// 书签是不是重新提交任务
     /// </summary>
+    /// <param name="bookmark">书签</param>
+    /// <returns>是重新提交任务为真</returns>
     internal static bool IsResubmit(WorkflowBookmark bookmark)
         => bookmark.Payload.TryGetPropertyValue(UserTaskPayloadKeys.Resubmit, out var value) && value is JsonValue scalar && scalar.TryGetValue<bool>(out var flag) && flag;
 
     /// <summary>
     /// 从书签与实例构造
     /// </summary>
+    /// <param name="bookmark">书签</param>
+    /// <param name="instance">流程实例</param>
+    /// <returns>用户任务视图</returns>
     public static UserTask From(WorkflowBookmark bookmark, WorkflowInstance instance)
     {
         ArgumentNullException.ThrowIfNull(bookmark);

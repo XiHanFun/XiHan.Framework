@@ -41,6 +41,8 @@ public sealed class JobDispatcher
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="app">应用，运行经它的调用管道执行</param>
     public JobDispatcher(IServiceProvider services, App app)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -50,6 +52,8 @@ public sealed class JobDispatcher
     /// <summary>
     /// 读取本次调用正在执行的运行
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>正在执行的运行；不是由调度器发起的调用为无值</returns>
     public static Maybe<JobRun> FindRun(InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -59,6 +63,10 @@ public sealed class JobDispatcher
     /// <summary>
     /// 执行一次运行：<paramref name="jobType"/> 是已登记的作业类型（作用域服务）
     /// </summary>
+    /// <param name="run">要执行的运行</param>
+    /// <param name="jobType">作业类型，须已登记为作用域服务</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>作业返回的结果，或由异常翻译成的失败；令牌取消时可能抛出取消异常</returns>
     public async ValueTask<Result> DispatchAsync(JobRun run, Type jobType, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);
@@ -67,14 +75,17 @@ public sealed class JobDispatcher
         await using var scope = _services.CreateAsyncScope();
         var baggage = new Dictionary<string, string>(StringComparer.Ordinal) { [BaggageKeys.Correlation] = run.Id };
         var context = App.CreateContext(scope.ServiceProvider, new InvocationContextOptions { Baggage = baggage }, cancellationToken);
+        // 把运行放进上下文：作业里经 FindRun 能取回它；来源标成作业，供管道与审计区分入口
         context.Set(_runKey, run);
         context.SetOrigin(new InvocationOrigin { Protocol = InvocationProtocols.Job, Target = run.Name.Value });
         try
         {
+            // 经应用的调用管道执行，作业与普通操作走同一套中间件
             return await _app.InvokeAsync(context, async ctx =>
             {
                 var job = (IJob)ctx.Services.GetRequiredService(jobType);
                 var result = await job.RunAsync(run, ctx).ConfigureAwait(false);
+                // 作业返回失败：写进上下文的结局，让管道里的中间件按失败处理，而不是当作正常返回
                 if (result.IsFailure)
                 {
                     ctx.SetOutcome(result);
@@ -83,6 +94,7 @@ public sealed class JobDispatcher
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // 令牌已取消引起的取消异常：原样抛出，由调度引擎归类成取消或超时
             throw;
         }
         catch (Exception exception)

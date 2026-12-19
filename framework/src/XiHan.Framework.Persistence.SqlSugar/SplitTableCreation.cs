@@ -56,8 +56,10 @@ internal static class SplitTableCreation
     /// </remarks>
     public static void Install()
     {
+        // 判断与安装在同一把锁内，并发调用也只装一次
         lock (_installing)
         {
+            // 已经装过：再装会重复执行
             if (_installed)
             {
                 return;
@@ -85,10 +87,12 @@ internal static class SplitTableCreation
     /// 记下一次插入所用的连接
     /// </summary>
     /// <typeparam name="T">分表实体</typeparam>
+    /// <param name="insertable">实体类型为 <typeparamref name="T"/> 的插入构建器</param>
     private static void TrackOwner<T>(object insertable)
         where T : class, new()
     {
         var provider = (InsertableProvider<T>)insertable;
+        // 有要插入的行才记：之后建表时凭同一个实体数组找回连接
         if (provider.InsertObjs is { Length: > 0 } rows)
         {
             _owners.AddOrUpdate(rows, provider.Context);
@@ -102,22 +106,27 @@ internal static class SplitTableCreation
     /// <param name="rows">要插入的行</param>
     private static void Create(Type entityType, object[] rows)
     {
+        // 没记下这批行用的是哪个连接：不插手，由 SqlSugar 自己建表
         if (rows is null || !_owners.TryGetValue(rows, out var owner))
         {
             return;
         }
 
+        // 记录只用一次，取出即删
         _owners.Remove(rows);
         var split = entityType.GetCustomAttribute<SplitTableAttribute>()!;
+        // 这个连接或这个实体不归这里管：由 SqlSugar 自己建表
         if (!Applies(owner.CurrentConnectionConfig, split))
         {
             return;
         }
 
         var helper = owner.SplitHelper(entityType);
+        // 按每行的分表字段算出表名，去重后逐张核对
         foreach (var table in rows.Select(row => helper.GetTableName(split.SplitType, helper.GetValue(split.SplitType, row))).Distinct())
         {
             var ready = _ready.GetOrAdd((owner.CurrentConnectionConfig.ConnectionString, table), static _ => new StrongBox<bool>());
+            // 这张表已核对过：不加锁直接跳过
             if (Volatile.Read(ref ready.Value))
             {
                 continue;
@@ -141,6 +150,9 @@ internal static class SplitTableCreation
     /// <remarks>
     /// 只管施加过 <see cref="SqlSugarConventions.Apply"/> 的连接。SQLite 一类整库只有一个写者，写事务开着时另一个连接建不了表；其余的库没有验证过连接串认不认 <c>Pooling</c>；应用自己定分表规则的，表名要由它的规则定。这几种仍由 SqlSugar 在写入的事务里建
     /// </remarks>
+    /// <param name="config">写入所用连接的配置</param>
+    /// <param name="split">实体上的分表特性</param>
+    /// <returns>由这里建为真；为假时由 SqlSugar 在写入的事务里建</returns>
     private static bool Applies(ConnectionConfig config, SplitTableAttribute split)
         => config.DbType is DbType.PostgreSQL or DbType.SqlServer or DbType.MySql or DbType.MySqlConnector or DbType.Oracle
             && config.ConfigureExternalServices is { ReflectionInoCacheService: DbTypeScopedReflectionCache, SplitTableService: null }

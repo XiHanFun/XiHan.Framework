@@ -68,16 +68,20 @@ public sealed record MultiTenancyOptions
     /// <remarks>
     /// <c>DefaultTenant</c>、<c>RequireTenant</c>、<c>ValidateAgainstStore</c>、<c>TenantClaim</c>；取值不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:MultiTenancy</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static MultiTenancyOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new MultiTenancyOptions();
+        // 以下各项都是写了才覆盖默认值
         if (configuration[$"{ConfigurationSection}:DefaultTenant"] is { } defaultTenant)
         {
             // 空字符串表示显式清除默认租户，而不是一个不合法的 ID
             options = options with { DefaultTenant = defaultTenant.Length == 0 ? null : defaultTenant };
         }
 
+        // 布尔项写了就必须是 true 或 false，否则直接抛配置错误
         if (ConfigurationValues.ReadBoolean(configuration, $"{ConfigurationSection}:RequireTenant") is { } require)
         {
             options = options with { RequireTenant = require };

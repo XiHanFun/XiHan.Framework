@@ -64,6 +64,10 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     /// <remarks>
     /// <paramref name="shards"/> 是可选依赖，容器里没有时为 <see langword="null"/>
     /// </remarks>
+    /// <param name="repository">调用方作用域里的租户仓储，写入随调用方的工作单元提交</param>
+    /// <param name="catalog">租户目录，写入后让它丢弃缓存</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="shards">分片解析器，写入后让它丢弃缓存的分片</param>
     public TenantRecordStore(IRepository<TenantRecord, string> repository, DatabaseTenantStore catalog, ILoggerFactory loggerFactory, ITenantShardResolver? shards = null)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -79,17 +83,23 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     /// <remarks>
     /// 同一租户在同一批里后者覆盖前者（同一行只写一次，各项结果相同）
     /// </remarks>
+    /// <param name="tenants">要新增或覆盖的租户</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     public async ValueTask<IReadOnlyList<Result>> UpsertAsync(IReadOnlyList<TenantInfo> tenants, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tenants);
+        // 空集合：不访问数据库
         if (tenants.Count == 0)
         {
             return [];
         }
 
+        // 第一步：一次查回已有的行；没查到的 ID 再查一遍是不是已删除的
         var ids = tenants.Select(static t => t.Id).Distinct(StringComparer.Ordinal).ToList();
         var existing = (await _repository.FindManyAsync(ids, cancellationToken).ConfigureAwait(false)).ToDictionary(static r => r.Id, StringComparer.Ordinal);
         var retired = await RetiredAsync([.. ids.Where(id => !existing.ContainsKey(id))], cancellationToken).ConfigureAwait(false);
+        // 第二步：给每一项分配槽位。非负数是 updates 的下标，按位取反的负数是 additions 的下标，int.MinValue 表示 ID 已退役
         // 同一租户在一批里只对应一行：已有的更新、没有的新增；后出现的项整份覆盖同一行，各项结果指向同一行的结果
         var rows = new Dictionary<string, int>(StringComparer.Ordinal);
         var updates = new List<TenantRecord>();
@@ -105,6 +115,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
                 continue;
             }
 
+            // 同一批里前面出现过：在同一行上再覆盖一次，沿用它的槽位
             if (rows.TryGetValue(tenant.Id, out var slot))
             {
                 TenantRecordMapping.Apply(slot >= 0 ? updates[slot] : additions[~slot], tenant);
@@ -112,6 +123,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
                 continue;
             }
 
+            // 库里已有：整份覆盖，归入更新
             if (existing.TryGetValue(tenant.Id, out var found))
             {
                 TenantRecordMapping.Apply(found, tenant);
@@ -120,6 +132,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
             }
             else
             {
+                // 库里没有：新建一行，归入新增
                 additions.Add(TenantRecordMapping.ToRecord(tenant));
                 slot = ~(additions.Count - 1);
             }
@@ -128,9 +141,11 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
             slots[index] = slot;
         }
 
+        // 第三步：更新与新增各用一次批量写入
         var updated = updates.Count == 0 ? [] : await _repository.UpdateRangeAsync(updates, cancellationToken).ConfigureAwait(false);
         var added = additions.Count == 0 ? [] : await _repository.AddRangeAsync(additions, cancellationToken).ConfigureAwait(false);
         var results = new Result[tenants.Count];
+        // 第四步：按槽位把批量写入的结果对应回入参的顺序
         for (var index = 0; index < tenants.Count; index++)
         {
             var slot = slots[index];
@@ -139,6 +154,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
                 : slot >= 0 ? updated[slot] : added[~slot];
         }
 
+        // 第五步：写入后立即失效缓存；失败即抛出，调用方的事务随之回滚
         await InvalidateAsync(ids, cancellationToken).ConfigureAwait(false);
         return results;
     }
@@ -149,12 +165,17 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     /// <remarks>
     /// 只查读不到的那些 ID；按查询的取出上限分段
     /// </remarks>
+    /// <param name="ids">要核对的租户 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>其中已删除的租户 ID</returns>
     private async ValueTask<HashSet<string>> RetiredAsync(IReadOnlyList<string> ids, CancellationToken cancellationToken)
     {
         var retired = new HashSet<string>(StringComparer.Ordinal);
+        // 每段不超过查询的取出上限，免得结果被截断
         foreach (var chunk in ids.Chunk(EntityQuery.DefaultMaxTake))
         {
             var query = EntityQuery.All<TenantRecord>().Where(new Specification<TenantRecord>(r => chunk.Contains(r.Id))).Page(0, chunk.Length) with { IncludeDeleted = true };
+            // 查询带上已软删除的行，只有真正删除了的才算墓碑
             foreach (var row in await _repository.ListAsync(query, cancellationToken).ConfigureAwait(false))
             {
                 if (row.IsDeleted)
@@ -173,16 +194,22 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     /// <remarks>
     /// 不存在 → <see cref="MultiTenancyErrors.NotFound"/>，同一批里同一 ID 第二次同样不存在。ID 不合法是编程错误，整批在触库前抛出。删除是软删除，行留作墓碑（ADR-0225）
     /// </remarks>
+    /// <param name="tenantIds">要删除的租户 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     public async ValueTask<IReadOnlyList<Result>> RemoveAsync(IReadOnlyList<string> tenantIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tenantIds);
+        // 空集合：不访问数据库
         if (tenantIds.Count == 0)
         {
             return [];
         }
 
+        // 第一步：校验 ID 并一次查回已有的行
         var ids = tenantIds.Select(TenantIdentifier.Validate).Distinct(StringComparer.Ordinal).ToList();
         var existing = (await _repository.FindManyAsync(ids, cancellationToken).ConfigureAwait(false)).ToDictionary(static r => r.Id, StringComparer.Ordinal);
+        // 第二步：挑出要删的行；槽位是 removals 的下标，-1 表示不存在
         var removals = new List<TenantRecord>();
         var slots = new int[tenantIds.Count];
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -200,6 +227,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
             }
         }
 
+        // 第三步：一次批量删除，再按槽位对应回入参的顺序
         var removed = removals.Count == 0 ? [] : await _repository.RemoveRangeAsync(removals, cancellationToken).ConfigureAwait(false);
         var results = new Result[tenantIds.Count];
         for (var index = 0; index < tenantIds.Count; index++)
@@ -210,6 +238,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
             results[index] = outcome;
         }
 
+        // 第四步：写入后立即失效缓存；失败即抛出，调用方的事务随之回滚
         await InvalidateAsync(ids, cancellationToken).ConfigureAwait(false);
         return results;
     }
@@ -220,6 +249,8 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     /// <remarks>
     /// 目录的失效遇到缓存后端故障时抛出：写入还没提交，调用失败即回滚
     /// </remarks>
+    /// <param name="tenantIds">写过的租户 ID，可以重复</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask InvalidateAsync(IReadOnlyList<string> tenantIds, CancellationToken cancellationToken)
     {
         // 先记下再失效：失效抛出时调用已失败，释放时的第二次失效对回滚无害
@@ -236,11 +267,13 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
+        // 这个作用域没写过租户，或已经释放过
         if (_written.Count == 0)
         {
             return;
         }
 
+        // 先取走再清空：重复释放时不会再失效一遍
         string[] written = [.. _written];
         _written.Clear();
         _shards?.Invalidate(written);
@@ -251,6 +284,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
         }
         catch (FrameworkException exception) when (exception.Code == CachingErrors.StoreUnavailable)
         {
+            // 缓存后端故障：只记日志，别的实例等缓存条目过期后看到变化
             LogInvalidationFailed(_logger, written.Length, exception);
         }
     }
@@ -264,6 +298,7 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     public void Dispose()
     {
         var pending = DisposeAsync();
+        // 没有同步完成才需要阻塞等待
         if (!pending.IsCompletedSuccessfully)
         {
             pending.AsTask().GetAwaiter().GetResult();
@@ -273,6 +308,9 @@ public sealed partial class TenantRecordStore : ITenantAdministration, IAsyncDis
     /// <summary>
     /// 释放时失效失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="count">没能失效的租户数</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Invalidating the cached catalog entries of {Count} tenants after the write failed because the cache is unavailable; other instances see the change once their cached entries expire.")]
     private static partial void LogInvalidationFailed(ILogger logger, int count, Exception exception);
 }

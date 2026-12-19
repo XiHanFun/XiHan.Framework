@@ -55,6 +55,8 @@ public sealed class MessageDataSchemas
     /// <remarks>
     /// 没有登记时无值
     /// </remarks>
+    /// <param name="type">CloudEvents <c>type</c></param>
+    /// <returns>登记的数据模式；没有登记时为无值</returns>
     public Maybe<string> Find(string type)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -68,6 +70,8 @@ public sealed class MessageDataSchemas
     /// <paramref name="type"/> 照 <see cref="MessageEnvelope.Type"/>、<paramref name="dataSchema"/> 照 <see cref="MessageEnvelope.DataSchema"/>：不能为空或只有空白，不核对 URI 语法；两者都不能有孤立的代理项，写不进结构化 JSON 与 binary 的头。
     /// 同一个 <c>type</c> 再登记同一个值只记一次，另一个值抛出 <see cref="ArgumentException"/>；满了再登记新的 <c>type</c> 抛出 <see cref="InvalidOperationException"/>
     /// </remarks>
+    /// <param name="type">CloudEvents <c>type</c></param>
+    /// <param name="dataSchema">数据模式的 URI</param>
     internal void Add(string type, string dataSchema)
     {
         Validate(type, dataSchema);
@@ -92,6 +96,8 @@ public sealed class MessageDataSchemas
     /// <remarks>
     /// 登记（<see cref="Add"/>）与从配置读（<see cref="MessagingOptions.DataSchemas"/>）共用这一条：<paramref name="type"/> 照 <see cref="MessageEnvelope.Type"/>、<paramref name="dataSchema"/> 照 <see cref="MessageEnvelope.DataSchema"/>，不能为空或只有空白；两者都不能有孤立的代理项。不合抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="type">CloudEvents <c>type</c></param>
+    /// <param name="dataSchema">数据模式的 URI</param>
     internal static void Validate(string type, string dataSchema)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);

@@ -79,17 +79,21 @@ public sealed class ForEachActivity : IResumableActivity
     public ValueTask<Result<ActivityOutcome>> ExecuteAsync(ActivityContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 第一步：求出要遍历的数组
         var evaluated = context.EvaluateProperty(ItemsProperty);
+        // 集合表达式语法或求值失败
         if (!evaluated.TryGetValue(out var itemsNode))
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(evaluated.Error!));
         }
 
+        // 求值结果不是数组（含没有值）
         if (itemsNode.OrNull() is not JsonArray items)
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.NotArray(ItemsProperty)));
         }
 
+        // 空集合：没有子实例可等，立即完成
         if (items.Count == 0)
         {
             return ValueTask.FromResult(Result.Success(ActivityOutcome.Complete(ResultOutputs(context, []))));
@@ -102,19 +106,23 @@ public sealed class ForEachActivity : IResumableActivity
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.TooManyItems(ItemsProperty, items.Count, max)));
         }
 
+        // 第二步：把元素快照与进度存进节点状态，之后的回调都按这份快照走，不受变量改动影响
         context.State[ItemsState] = items.DeepClone();
         context.State[CompletedState] = 0;
+        // 要收集结果时才准备结果数组与累计字节数
         if (CollectsResults(context))
         {
             context.State[ResultsState] = new JsonArray();
             context.State[ResultsBytesState] = 0L;
         }
+        // 第三步：并行时一次启动全部，顺序时只启动第一个
         var parallel = context.Property(ParallelProperty, false);
         var count = parallel ? items.Count : 1;
         var children = new List<WorkflowStartRequest>(count);
         for (var index = 0; index < count; index++)
         {
             var child = ChildRequest(context, items, index);
+            // 任一项的启动请求组装失败：节点故障，一个子实例也不启动
             if (!child.TryGetValue(out var request))
             {
                 return ValueTask.FromResult(Result.Failure<ActivityOutcome>(child.Error!));
@@ -123,6 +131,7 @@ public sealed class ForEachActivity : IResumableActivity
             children.Add(request);
         }
 
+        // 记下下一个要启动的下标，然后挂起等子实例回调
         context.State[NextIndexState] = count;
         return ValueTask.FromResult(Result.Success(ActivityOutcome.SuspendWithChildren(children, SubWorkflowActivity.CallbackBookmark(context))));
     }
@@ -131,27 +140,33 @@ public sealed class ForEachActivity : IResumableActivity
     public ValueTask<Result<ActivityOutcome>> ResumeAsync(ActivityResumeContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 节点级超时先到：节点故障
         if (context.IsTimeout)
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.TimedOut(context.Node)));
         }
 
+        // 一个子实例结束了：从回调输入取它的终态，没给时为空串
         var status = context.Inputs.TryGetPropertyValue(WorkflowReservedNames.ChildStatusInput, out var statusNode) && statusNode is JsonValue statusValue ? WorkflowValues.AsString(statusValue) : string.Empty;
+        // 子实例没有正常完成且要求快速失败：整个节点故障，不再启动剩下的
         if (!string.Equals(status, nameof(WorkflowInstanceStatus.Completed), StringComparison.OrdinalIgnoreCase) && context.Property(FailFastProperty, true))
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.ChildFailed(context.Inputs, status)));
         }
 
+        // 收集它的变量；累计超过上限时节点故障
         if (CollectsResults(context) && CollectResult(context) is { } tooLarge)
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(tooLarge));
         }
 
+        // 完成数加一，取出元素快照与下一个要启动的下标
         var completed = WorkflowValues.ConvertOr(context.State[CompletedState], 0) + 1;
         context.State[CompletedState] = completed;
         var items = context.State[ItemsState] as JsonArray ?? [];
         var next = WorkflowValues.ConvertOr(context.State[NextIndexState], items.Count);
 
+        // 全部子实例都结束了：带着收集到的结果完成节点
         if (completed >= items.Count)
         {
             var results = context.State[ResultsState] as JsonArray;
@@ -162,6 +177,7 @@ public sealed class ForEachActivity : IResumableActivity
         if (next < items.Count)
         {
             var child = ChildRequest(context, items, next);
+            // 下一项的启动请求组装失败：节点故障
             if (!child.TryGetValue(out var request))
             {
                 return ValueTask.FromResult(Result.Failure<ActivityOutcome>(child.Error!));
@@ -180,6 +196,8 @@ public sealed class ForEachActivity : IResumableActivity
     /// <remarks>
     /// 没给 <c>ResultVariable</c> 时结果不进变量，也就不存进节点状态
     /// </remarks>
+    /// <param name="context">活动执行的上下文</param>
+    /// <returns>给了 <c>ResultVariable</c> 为真</returns>
     private static bool CollectsResults(ActivityContext context) => !string.IsNullOrWhiteSpace(context.Property<string>(SubWorkflowActivity.ResultVariableProperty));
 
     /// <summary>
@@ -188,11 +206,15 @@ public sealed class ForEachActivity : IResumableActivity
     /// <remarks>
     /// 结果最终写进变量：累计字节数超过 <c>MaxVariablesBytes</c> 即返回错误，不等全部子实例结束才发现。成功为空
     /// </remarks>
+    /// <param name="context">恢复上下文，回调输入里带子实例变量</param>
+    /// <returns>超过上限时的错误；已收下为 <see langword="null"/></returns>
     private static Error? CollectResult(ActivityResumeContext context)
     {
         var variables = context.Inputs.TryGetPropertyValue(WorkflowReservedNames.ChildVariablesInput, out var value) ? value?.DeepClone() : null;
+        // 在已收集的字节数上加这一份的大小；加的 1 是数组里的分隔逗号
         var bytes = WorkflowValues.ConvertOr(context.State[ResultsBytesState], 0L) + WorkflowVariableLimit.Measure(variables) + 1;
         var max = context.Services.GetRequiredService<WorkflowOptions>().MaxVariablesBytes;
+        // 累计超过变量大小上限：现在就失败，不等全部子实例结束
         if (bytes > max)
         {
             return Error.Unexpected(WorkflowErrors.ActivityFailed, WorkflowMessages.VariablesTooLarge, details: MessageArguments.Of(("size", bytes), ("max", max)));
@@ -217,8 +239,13 @@ public sealed class ForEachActivity : IResumableActivity
     /// <summary>
     /// 第 <paramref name="index"/> 个元素的子流程启动请求
     /// </summary>
+    /// <param name="context">活动执行的上下文</param>
+    /// <param name="items">要遍历的元素</param>
+    /// <param name="index">元素下标，从 0 起</param>
+    /// <returns>启动请求；定义名不合法或变量表达式求值失败时为错误</returns>
     private static Result<WorkflowStartRequest> ChildRequest(ActivityContext context, JsonArray items, int index)
     {
+        // 在公共变量之外，给子实例放进当前元素与它的下标
         var itemVariable = context.Property<string>(ItemVariableProperty);
         var extra = new JsonObject
         {
@@ -231,10 +258,14 @@ public sealed class ForEachActivity : IResumableActivity
     /// <summary>
     /// 结果输出：<c>ResultVariable</c> 有值时放各子实例变量的数组
     /// </summary>
+    /// <param name="context">活动执行的上下文</param>
+    /// <param name="results">各子实例变量的数组，按回调到达的次序</param>
+    /// <returns>节点输出；没给 <c>ResultVariable</c> 时为空对象</returns>
     private static JsonObject ResultOutputs(ActivityContext context, JsonArray results)
     {
         var outputs = new JsonObject();
         var resultVariable = context.Property<string>(SubWorkflowActivity.ResultVariableProperty);
+        // 没给接收变量：结果不进实例变量
         if (!string.IsNullOrWhiteSpace(resultVariable))
         {
             outputs[resultVariable] = results;

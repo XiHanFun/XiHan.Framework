@@ -14,6 +14,10 @@ public static class SecretStoreExtensions
     /// <summary>
     /// 读取一个密钥
     /// </summary>
+    /// <param name="store">密钥库</param>
+    /// <param name="name">密钥名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>密钥的值与版本；不存在、无权限或密钥库不可达时返回错误</returns>
     public static async ValueTask<Result<SecretValue>> GetAsync(this ISecretStore store, SecretName name, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);

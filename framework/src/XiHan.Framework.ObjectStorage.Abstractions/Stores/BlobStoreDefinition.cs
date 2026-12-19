@@ -23,10 +23,12 @@ public sealed partial record BlobStoreDefinition
     /// <param name="settings">Provider 的设置</param>
     public BlobStoreDefinition(string name, string provider, IReadOnlyDictionary<string, string> settings)
     {
+        // 实例名不合法是编程错误，直接抛出
         Name = IsValidName(name) ? name : throw new ArgumentException($"Blob store name '{name}' is invalid: it must be 1 to 64 lowercase letters, digits or hyphens, starting with a letter or digit.", nameof(name));
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentNullException.ThrowIfNull(settings);
         Provider = provider;
+        // 复制一份设置，键不区分大小写：之后外面再改传入的字典不影响这个定义
         var copy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in settings)
         {
@@ -55,6 +57,8 @@ public sealed partial record BlobStoreDefinition
     /// <summary>
     /// 实例名是否合法
     /// </summary>
+    /// <param name="name">实例名；为 <see langword="null"/> 时不合法</param>
+    /// <returns>1 到 64 个小写字母、数字或连字符，且以字母或数字开头为真</returns>
     public static bool IsValidName(string? name) => name is not null && NamePattern().IsMatch(name);
 
     /// <summary>
@@ -63,9 +67,12 @@ public sealed partial record BlobStoreDefinition
     /// <remarks>
     /// Provider 名（不区分大小写）与设置（键不区分大小写、值区分）完全相同
     /// </remarks>
+    /// <param name="other">要比较的另一个定义</param>
+    /// <returns>实例名、Provider 名与全部设置都相同为真</returns>
     public bool Describes(BlobStoreDefinition other)
     {
         ArgumentNullException.ThrowIfNull(other);
+        // 设置个数相同且逐项相等，才说明没有多出或缺少的键
         return string.Equals(Name, other.Name, StringComparison.Ordinal)
             && string.Equals(Provider, other.Provider, StringComparison.OrdinalIgnoreCase)
             && Settings.Count == other.Settings.Count
@@ -75,6 +82,7 @@ public sealed partial record BlobStoreDefinition
     /// <summary>
     /// 实例名的匹配
     /// </summary>
+    /// <returns>匹配实例名的正则</returns>
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,63}\\z")]
     private static partial Regex NamePattern();
 }

@@ -36,10 +36,13 @@ public sealed class RemoteCachingOptions
     /// <remarks>
     /// 未配置用默认值；配置了但不是正整数时抛出 <see cref="ArgumentException"/>，与其他选项一致，不静默退回默认值
     /// </remarks>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>远程缓存的选项；没有配置超时时用默认值</returns>
     public static RemoteCachingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var timeout = configuration[$"{ConfigurationSection}:TimeoutMilliseconds"];
+        // 没有配置超时：用默认值
         if (timeout is null)
         {
             return new RemoteCachingOptions();

@@ -145,12 +145,15 @@ public sealed record InboundWebhook
     /// <remarks>
     /// 名字不区分大小写；同名的多个值按收到的先后以 <c>", "</c> 连成一个（RFC 9110 §5.3）；没有这个头时无值
     /// </remarks>
+    /// <param name="name">头的名字，不区分大小写</param>
+    /// <returns>头的值；没有这个头时无值</returns>
     public Maybe<string> Header(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
         string? combined = null;
         foreach (var (key, value) in Headers)
         {
+            // 同名的头可能有多项：接在已有的值后面
             if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
             {
                 combined = combined is null ? value : combined + ", " + value;
@@ -166,6 +169,7 @@ public sealed record InboundWebhook
     /// <remarks>
     /// 按 <c>application/x-www-form-urlencoded</c> 的写法：<c>&amp;</c> 分项、第一个 <c>=</c> 分名与值，<c>+</c> 是空格，再做百分号解码（不合法的 <c>%</c> 序列照原样）；保持原来的先后与重复的名字
     /// </remarks>
+    /// <returns>参数名与值，按原来的先后</returns>
     public IReadOnlyList<KeyValuePair<string, string>> ReadQuery()
         => ParseUrlEncoded(QueryString.StartsWith('?') ? QueryString[1..] : QueryString);
 
@@ -175,6 +179,7 @@ public sealed record InboundWebhook
     /// <remarks>
     /// 请求体按 UTF-8 解码后照 <see cref="ReadQuery"/> 的规则解析，不看 <see cref="ContentType"/>：签名要按原始字节核对的，用 <see cref="Body"/>
     /// </remarks>
+    /// <returns>字段名与值，按原来的先后</returns>
     public IReadOnlyList<KeyValuePair<string, string>> ReadForm() => ParseUrlEncoded(ReadText());
 
     /// <summary>
@@ -183,21 +188,26 @@ public sealed record InboundWebhook
     /// <remarks>
     /// 不合法的字节换成 U+FFFD；签名要按原始字节核对的，用 <see cref="Body"/>
     /// </remarks>
+    /// <returns>请求体的文本</returns>
     public string ReadText() => Encoding.UTF8.GetString(Body.Span);
 
     /// <summary>
     /// 解析 <c>application/x-www-form-urlencoded</c> 文本
     /// </summary>
+    /// <param name="text">表单编码的文本，不含开头的 <c>?</c></param>
+    /// <returns>名与值，按原来的先后；空文本时为空列表</returns>
     private static List<KeyValuePair<string, string>> ParseUrlEncoded(string text)
     {
         var pairs = new List<KeyValuePair<string, string>>();
         foreach (var segment in text.Split('&'))
         {
+            // 连着的或首尾的分隔符之间没有内容，跳过
             if (segment.Length == 0)
             {
                 continue;
             }
 
+            // 没有等号的一段只有名字，值按空串
             var separator = segment.IndexOf('=', StringComparison.Ordinal);
             var name = separator < 0 ? segment : segment[..separator];
             var value = separator < 0 ? string.Empty : segment[(separator + 1)..];
@@ -210,5 +220,7 @@ public sealed record InboundWebhook
     /// <summary>
     /// 表单编码的一段：<c>+</c> 换成空格后百分号解码
     /// </summary>
+    /// <param name="value">一段表单编码的文本</param>
+    /// <returns>解码后的文本</returns>
     private static string Decode(string value) => Uri.UnescapeDataString(value.Replace('+', ' '));
 }

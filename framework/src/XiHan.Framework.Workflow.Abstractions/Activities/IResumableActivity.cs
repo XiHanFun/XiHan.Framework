@@ -17,5 +17,8 @@ public interface IResumableActivity : IActivity
     /// <summary>
     /// 书签被消费后恢复
     /// </summary>
+    /// <param name="context">恢复上下文，带被消费的书签与恢复输入</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>活动的结果：完成、再次挂起、结束或终止实例；失败即节点故障</returns>
     ValueTask<Result<ActivityOutcome>> ResumeAsync(ActivityResumeContext context, CancellationToken cancellationToken);
 }

@@ -56,6 +56,10 @@ internal sealed class OutboxBacklogProbe
     /// <summary>
     /// 创建探针
     /// </summary>
+    /// <param name="databases">发件箱行所在的库：默认库与租户分片库</param>
+    /// <param name="options">发件箱选项，取三个健康阈值</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="logger">日志</param>
     public OutboxBacklogProbe(OutboxDatabases databases, OutboxOptions options, TimeProvider timeProvider, ILogger logger)
     {
         _databases = databases ?? throw new ArgumentNullException(nameof(databases));
@@ -78,6 +82,8 @@ internal sealed class OutboxBacklogProbe
     /// <remarks>
     /// 积压超过阈值返回 <see cref="MessagingErrors.OutboxBacklog"/>，否则死信超过阈值返回 <see cref="MessagingErrors.OutboxDeadLettered"/>，都没超过返回成功；两样都超过时报告积压，死信的数字仍在健康数据里。仓储与工作单元抛出的异常原样传播
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>都没超过阈值为成功；否则为积压或死信的不可用错误</returns>
     public async ValueTask<Result> ProbeAsync(CancellationToken cancellationToken)
     {
         try
@@ -100,9 +106,11 @@ internal sealed class OutboxBacklogProbe
     /// <remarks>
     /// <c>pending</c>、<c>oldestPendingSeconds</c>（没有未投递的行为 <see langword="null"/>）、<c>deadLettered</c> 与 <c>databases</c>；没有可用的数字时为空表
     /// </remarks>
+    /// <returns>字段名到数字</returns>
     public IReadOnlyDictionary<string, object?> Data()
     {
         var data = new Dictionary<string, object?>(StringComparer.Ordinal);
+        // 有一次成功的结果才有数字：从没数过，或上一次读不出时是空表
         if (_backlog is { } backlog)
         {
             data["pending"] = backlog.Pending;
@@ -117,6 +125,8 @@ internal sealed class OutboxBacklogProbe
     /// <summary>
     /// 在每个库上数一遍，各库相加
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>各库相加的积压状态</returns>
     private async ValueTask<OutboxBacklog> CountAsync(CancellationToken cancellationToken)
     {
         var now = _timeProvider.GetUtcNow();
@@ -124,6 +134,7 @@ internal sealed class OutboxBacklogProbe
         long deadLettered = 0;
         DateTimeOffset? oldest = null;
         var databases = await _databases.ListAsync(_logger, cancellationToken).ConfigureAwait(false);
+        // 逐库只读地数一遍，累加到一起；任一个库读不出即整体抛出
         foreach (var shard in databases)
         {
             var counted = await _databases.RunAsync(
@@ -168,12 +179,17 @@ internal sealed class OutboxBacklogProbe
     /// <remarks>
     /// 都为空时为空
     /// </remarks>
+    /// <param name="left">一个时刻；没有为 <see langword="null"/></param>
+    /// <param name="right">另一个时刻；没有为 <see langword="null"/></param>
+    /// <returns>较早的时刻；只有一个时就是它，都没有为 <see langword="null"/></returns>
     private static DateTimeOffset? Earlier(DateTimeOffset? left, DateTimeOffset? right)
         => left is not { } l ? right : right is not { } r ? l : (l <= r ? l : r);
 
     /// <summary>
     /// 把数出的状态与阈值比较
     /// </summary>
+    /// <param name="backlog">这次数出的状态</param>
+    /// <returns>都没超过阈值为成功；否则为积压或死信的不可用错误</returns>
     private Result Evaluate(OutboxBacklog backlog)
     {
         // 积压在前：消息正在发不出去比已经进了死信更急；两样都超过时死信的数字仍在健康数据里
@@ -189,6 +205,7 @@ internal sealed class OutboxBacklogProbe
                     ("maxOldestSeconds", Seconds(_options.HealthMaxPendingAge))));
         }
 
+        // 没有积压再看死信：超过阈值说明有消息已经放弃投递，等人工处理
         if (backlog.DeadLettered > _options.HealthMaxDeadLettered)
         {
             return Error.Unavailable(
@@ -206,5 +223,7 @@ internal sealed class OutboxBacklogProbe
     /// <remarks>
     /// 向下取整：健康数据与错误参数里都用整数秒，不带小数
     /// </remarks>
+    /// <param name="duration">时长</param>
+    /// <returns>整秒数</returns>
     private static long Seconds(TimeSpan duration) => (long)duration.TotalSeconds;
 }

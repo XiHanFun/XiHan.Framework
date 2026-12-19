@@ -27,9 +27,12 @@ public static class StandardProfile
     /// <remarks>
     /// Minimal（内核、宿主、本地化）加持久化、缓存、多租户、安全、消息的内存默认实现
     /// </remarks>
+    /// <param name="builder">应用构建器</param>
+    /// <returns>传入的构建器，便于连写</returns>
     public static AppBuilder UseStandardProfile(this AppBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        // 先装配 Minimal，再加上各子系统的进程内默认实现
         return builder
             .UseMinimalProfile()
             .UseFeature<InMemoryPersistenceFeature>()

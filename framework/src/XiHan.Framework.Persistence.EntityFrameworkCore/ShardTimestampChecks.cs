@@ -64,6 +64,10 @@ internal sealed class ShardTimestampChecks
     /// <remarks>
     /// <paramref name="context"/> 建在 <paramref name="shard"/> 上；<paramref name="placedHere"/> 判定实体是否落在它上面。不符时抛出携带 <see cref="PersistenceErrors.StorageFormatMismatch"/> 的 <see cref="FrameworkException"/>，消息带分片的租户与不符的列、不带连接串
     /// </remarks>
+    /// <param name="context">建在分片上的 DbContext</param>
+    /// <param name="shard">租户分片的绑定值，主值是分片连接串</param>
+    /// <param name="placedHere">判断实体类型是否落在这个分片上，只核对返回真的</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask VerifyAsync(DbContext context, BindingValue shard, Func<Type, bool> placedHere, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -89,6 +93,7 @@ internal sealed class ShardTimestampChecks
                 return;
             }
 
+            // 第一个来核对这个分片的：建一个排队门，后来者共用它
             if (!_pending.TryGetValue(connectionString, out var existing))
             {
                 existing = new Pending();
@@ -106,6 +111,7 @@ internal sealed class ShardTimestampChecks
             await pending.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                // 排队期间前一个已经核对通过：不用再查
                 if (_verified.ContainsKey(connectionString))
                 {
                     return;
@@ -129,11 +135,13 @@ internal sealed class ShardTimestampChecks
             }
             finally
             {
+                // 放下一个等待者进来
                 pending.Gate.Release();
             }
         }
         finally
         {
+            // 先离开排队门的使用者计数，正常返回、抛出与取消都要减
             lock (_gate)
             {
                 // 最后一个使用者离开：没有人再拿着这个门（新来的首绑在锁里会建新的），移除并释放，排队门不随分片数增长
@@ -152,10 +160,13 @@ internal sealed class ShardTimestampChecks
     /// <remarks>
     /// 只由持有这个分片排队门的一方调用，同一分片不会同时记两次。被淘汰的分片只是下次绑定时重新核对一次，语义不变
     /// </remarks>
+    /// <param name="connectionString">核对通过的分片的连接串</param>
     private void Remember(string connectionString)
     {
+        // 记录与先后顺序在同一把锁内一起改，两者始终一致
         lock (_gate)
         {
+            // 已经记过：不重复排进淘汰队列
             if (!_verified.TryAdd(connectionString, 0))
             {
                 return;

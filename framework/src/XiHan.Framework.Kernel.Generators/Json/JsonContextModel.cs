@@ -40,8 +40,10 @@ internal sealed class JsonContextModel
     private JsonContextModel(INamedTypeSymbol type, INamedTypeSymbol? serializable, INamedTypeSymbol? options)
     {
         Type = type;
+        // 上下文类型上只有两种特性有用：登记类型的 JsonSerializable 与给出选项的 JsonSourceGenerationOptions
         foreach (var attribute in type.GetAttributes())
         {
+            // 登记了一个类型：记下它在 Default 上的属性名，特性里指定了名字就用它，否则按默认规则推导
             if (serializable is not null && SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, serializable) && attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is ITypeSymbol registered)
             {
                 var explicitName = attribute.NamedArguments.FirstOrDefault(static a => a.Key == "TypeInfoPropertyName").Value.Value as string;
@@ -49,6 +51,7 @@ internal sealed class JsonContextModel
             }
             else if (options is not null && SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, options))
             {
+                // 序列化选项：只取会影响 Schema 形状的几项，其余忽略
                 foreach (var argument in attribute.NamedArguments)
                 {
                     switch (argument.Key)
@@ -114,15 +117,21 @@ internal sealed class JsonContextModel
     /// <summary>
     /// 该类型若已登记，返回 <c>Default</c> 上的属性名
     /// </summary>
+    /// <param name="type">要查的类型</param>
+    /// <param name="propertyName">登记时的属性名；返回假时没有意义</param>
+    /// <returns>该类型已在这个上下文登记时为真</returns>
     public bool TryGetPropertyName(ITypeSymbol type, out string propertyName) => _properties.TryGetValue(type, out propertyName!);
 
     /// <summary>
     /// 收集编译里全部 <c>JsonSerializerContext</c> 子类
     /// </summary>
+    /// <param name="compilation">当前编译</param>
+    /// <returns>当前项目里声明的上下文，不含引用的程序集；没有引用 System.Text.Json 时为空</returns>
     public static List<JsonContextModel> Collect(Compilation compilation)
     {
         var contexts = new List<JsonContextModel>();
         var baseType = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonSerializerContext");
+        // 编译里找不到基类型：项目没有引用 System.Text.Json，不会有上下文
         if (baseType is null)
         {
             return contexts;
@@ -131,6 +140,7 @@ internal sealed class JsonContextModel
         var serializable = compilation.GetTypeByMetadataName(SerializableAttribute);
         var options = compilation.GetTypeByMetadataName(OptionsAttribute);
 
+        // 用栈遍历当前程序集的全部命名空间，不递归调用
         var stack = new Stack<INamespaceSymbol>();
         stack.Push(compilation.Assembly.GlobalNamespace);
         while (stack.Count > 0)
@@ -138,6 +148,7 @@ internal sealed class JsonContextModel
             var ns = stack.Pop();
             foreach (var member in ns.GetMembers())
             {
+                // 子命名空间继续往下找；派生自 JsonSerializerContext 的顶层类型收进结果
                 switch (member)
                 {
                     case INamespaceSymbol child:
@@ -156,8 +167,12 @@ internal sealed class JsonContextModel
     /// <summary>
     /// 类型是否（间接）派生自基类
     /// </summary>
+    /// <param name="type">要判断的类型</param>
+    /// <param name="baseType">基类，比对时不含类型自身</param>
+    /// <returns>基类链上有 <paramref name="baseType"/> 为真</returns>
     private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol baseType)
     {
+        // 沿基类链逐级向上比对，直到没有基类
         for (var current = type.BaseType; current is not null; current = current.BaseType)
         {
             if (SymbolEqualityComparer.Default.Equals(current, baseType))

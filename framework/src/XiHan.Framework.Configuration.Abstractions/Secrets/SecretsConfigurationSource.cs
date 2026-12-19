@@ -18,6 +18,8 @@ public sealed class SecretsConfigurationSource : IConfigurationSource
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="store">密钥库</param>
+    /// <param name="options">键到密钥名的映射、加载超时与重读间隔等选项</param>
     public SecretsConfigurationSource(ISecretStore store, SecretsConfigurationOptions options)
     {
         Store = store ?? throw new ArgumentNullException(nameof(store));

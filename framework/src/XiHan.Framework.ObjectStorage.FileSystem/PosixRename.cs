@@ -83,9 +83,14 @@ internal static partial class PosixRename
     /// <remarks>
     /// 两个都是完整路径（已经 <see cref="Path.GetFullPath(string)"/> 规范化）、在同一个卷上。返回 <see langword="false"/> 表示卷不支持这种改名、什么都没动，调用方改用普通的替换改名；其余失败照常抛出 <see cref="IOException"/> 或 <see cref="UnauthorizedAccessException"/>，目标被不容许删除共享的句柄打开着时是共享冲突
     /// </remarks>
+    /// <param name="source">要改名的文件的完整路径</param>
+    /// <param name="destination">目标的完整路径</param>
+    /// <returns>已经换上为真；卷不支持这种改名、什么都没动为假</returns>
     public static bool TryReplace(string source, string destination)
     {
+        // 改名经源文件的句柄进行：打开时要带删除权限，并容许别人照常读写
         using var handle = NativeMethods.CreateFileW(Extended(source), DeleteAccess | SynchronizeAccess, ShareAll, 0, OpenExisting, 0, 0);
+        // 源文件打不开：不是卷不支持改名，按错误码抛出
         if (handle.IsInvalid)
         {
             throw Failure(Marshal.GetLastPInvokeError(), source);
@@ -101,17 +106,20 @@ internal static partial class PosixRename
         BinaryPrimitives.WriteUInt32LittleEndian(info, ReplaceWithPosixSemantics);
         BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(lengthOffset), (uint)nameBytes);
         MemoryMarshal.AsBytes(target.AsSpan()).CopyTo(info.AsSpan(nameOffset));
+        // 目标存在时名字当场指向新文件，正在读旧文件的句柄不受影响
         if (NativeMethods.SetFileInformationByHandle(handle, FileRenameInfoEx, info, (uint)info.Length))
         {
             return true;
         }
 
         var error = Marshal.GetLastPInvokeError();
+        // 三种「不支持」的错误码：交给调用方改用普通的替换改名
         if (error is ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction)
         {
             return false;
         }
 
+        // 其余是真正的失败：权限不足、目标被独占打开之类
         throw Failure(error, destination);
     }
 
@@ -121,6 +129,8 @@ internal static partial class PosixRename
     /// <remarks>
     /// 改名经句柄进行，不经 .NET 的路径处理：不加前缀时超过 260 个字符的路径打不开（本机实测 <c>ERROR_PATH_NOT_FOUND</c>）。UNC 路径写成 <c>\\?\UNC\服务器\共享\…</c>，已带前缀的原样返回
     /// </remarks>
+    /// <param name="path">规范化后的完整路径</param>
+    /// <returns>带扩展长度前缀的路径</returns>
     private static string Extended(string path)
         => path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)
             ? path
@@ -132,9 +142,13 @@ internal static partial class PosixRename
     /// <remarks>
     /// 调用方按 <see cref="IOException"/> 与 <see cref="UnauthorizedAccessException"/> 处理，消息只进日志
     /// </remarks>
+    /// <param name="error">Win32 错误码</param>
+    /// <param name="path">出错的路径，写进消息</param>
+    /// <returns>可以直接抛出的异常</returns>
     private static Exception Failure(int error, string path)
     {
         var message = $"Renaming over '{path}' failed with Win32 error {error}.";
+        // 文件或目录不存在、拒绝访问各有对应的异常类型；其余合成 HRESULT 放进 IOException
         return error switch
         {
             ErrorFileNotFound => new FileNotFoundException(message, path),
@@ -152,12 +166,25 @@ internal static partial class PosixRename
         /// <summary>
         /// 打开文件
         /// </summary>
+        /// <param name="fileName">带扩展长度前缀的完整路径</param>
+        /// <param name="desiredAccess">要求的访问权限</param>
+        /// <param name="shareMode">容许别人同时进行的访问</param>
+        /// <param name="securityAttributes">安全属性；0 表示缺省</param>
+        /// <param name="creationDisposition">文件不存在或已存在时怎么办</param>
+        /// <param name="flagsAndAttributes">打开标志与属性；0 表示没有</param>
+        /// <param name="templateFile">模板文件句柄；不用，传 0</param>
+        /// <returns>文件句柄；打不开时是无效句柄，错误码另取</returns>
         [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
         internal static partial SafeFileHandle CreateFileW(string fileName, uint desiredAccess, uint shareMode, nint securityAttributes, uint creationDisposition, uint flagsAndAttributes, nint templateFile);
 
         /// <summary>
         /// 按句柄设置文件信息
         /// </summary>
+        /// <param name="file">源文件的句柄，要带删除权限</param>
+        /// <param name="fileInformationClass">要设置的信息类别</param>
+        /// <param name="fileInformation">按信息类别排好的结构字节</param>
+        /// <param name="bufferSize">结构的字节数</param>
+        /// <returns>成功为真；失败为假，错误码另取</returns>
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static partial bool SetFileInformationByHandle(SafeFileHandle file, int fileInformationClass, byte[] fileInformation, uint bufferSize);

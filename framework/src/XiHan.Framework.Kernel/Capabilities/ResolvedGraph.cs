@@ -55,31 +55,39 @@ public sealed class ResolvedGraph
     /// <summary>
     /// 是否包含清单
     /// </summary>
+    /// <param name="manifestId">清单 ID，区分大小写</param>
+    /// <returns>图里有这份清单为真，被顶替的节点也算在内</returns>
     public bool Contains(string manifestId) => _byId.ContainsKey(manifestId);
 
     /// <summary>
     /// 打印已解析图：一个节点一段，列出提供与依赖的去向
     /// </summary>
+    /// <returns>多行文本，换行用 LF</returns>
     public string Describe()
     {
         var builder = new StringBuilder();
+        // 首行是清单 ID 与版本，后面标出默认实现与被顶替的节点
         foreach (var node in Nodes)
         {
             builder.Append(node.Manifest.Id).Append(' ').Append(node.Manifest.Version);
+            // 默认角色的实现
             if (node.Manifest.Role == ManifestRole.Default)
             {
                 builder.Append(" (default)");
             }
 
+            // 没有任何能力选中它：不会装配
             if (node.IsShadowed)
             {
                 builder.Append(" (shadowed)");
             }
 
             builder.Append('\n');
+            // 逐项列出提供的能力
             foreach (var provided in node.Manifest.Provides)
             {
                 builder.Append("  provides ").Append(provided);
+                // 能力由别的清单提供，本节点的这一项没有被选中
                 if (!node.IsSelectedFor(provided.Id))
                 {
                     builder.Append(" (not selected)");

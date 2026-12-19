@@ -110,14 +110,19 @@ public sealed class UnitOfWorkMiddleware : IPipelineMiddleware
     /// <remarks>
     /// 有事件却没有注册派发器是装配错误，返回 <see cref="PersistenceErrors.EventsUndispatched"/> 而不是静默丢弃
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="unitOfWork">这次调用的工作单元，仍处于活动状态</param>
+    /// <returns>成功（含没有事件）；没有派发器或派发失败时为对应的错误</returns>
     private static async ValueTask<Result> DispatchDomainEventsAsync(InvocationContext context, IUnitOfWork unitOfWork)
     {
         var aggregates = unitOfWork.DomainEvents.Pending();
+        // 没有未派发的事件：直接提交即可
         if (aggregates.Count == 0)
         {
             return Result.Success();
         }
 
+        // 有事件却没有派发器：报错让装配问题暴露出来，并写明是哪个聚合、有几条
         if (context.Services.GetService<IDomainEventDispatcher>() is not { } dispatcher)
         {
             var count = aggregates.Sum(static a => a.DomainEvents.Count);
@@ -125,6 +130,7 @@ public sealed class UnitOfWorkMiddleware : IPipelineMiddleware
         }
 
         var dispatched = await dispatcher.DispatchAsync(aggregates, unitOfWork.Options.TenantId, context.CancellationToken).ConfigureAwait(false);
+        // 派发成功才清掉登记；失败时留着，由调用方回滚整个工作单元
         if (dispatched.IsSuccess)
         {
             unitOfWork.DomainEvents.Clear();

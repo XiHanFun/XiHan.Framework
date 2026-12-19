@@ -23,6 +23,7 @@ public sealed class WorkflowNodeInstanceView
     /// <summary>
     /// 由引擎创建
     /// </summary>
+    /// <param name="nodeInstance">节点实例</param>
     internal WorkflowNodeInstanceView(WorkflowNodeInstance nodeInstance)
     {
         _nodeInstance = nodeInstance;

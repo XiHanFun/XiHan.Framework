@@ -36,6 +36,8 @@ public sealed record DatabaseSecurityOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Security:Database</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static DatabaseSecurityOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);

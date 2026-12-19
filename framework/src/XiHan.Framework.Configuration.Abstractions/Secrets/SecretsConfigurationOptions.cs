@@ -18,6 +18,7 @@ public sealed record SecretsConfigurationOptions
     /// <remarks>
     /// 映射不能为空，配置键不能为空且不区分大小写地不重复，密钥名不能是 <see langword="default"/>。映射复制成只读副本，调用方之后改原字典不影响选项（ADR-0161）
     /// </remarks>
+    /// <param name="mappings">配置键到密钥名的映射</param>
     public SecretsConfigurationOptions(IReadOnlyDictionary<string, SecretName> mappings)
     {
         ArgumentNullException.ThrowIfNull(mappings);

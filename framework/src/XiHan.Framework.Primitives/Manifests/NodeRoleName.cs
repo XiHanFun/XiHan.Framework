@@ -23,11 +23,14 @@ public static partial class NodeRoleName
     /// <summary>
     /// 是否合文法
     /// </summary>
+    /// <param name="value">节点角色名</param>
+    /// <returns>合文法且不超长时为真</returns>
     public static bool IsValid([NotNullWhen(true)] string? value) => value is { Length: <= MaxLength } && Pattern().IsMatch(value);
 
     /// <summary>
     /// 角色名的文法
     /// </summary>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^[a-z][a-z0-9-]*\\z")]
     private static partial Regex Pattern();
 }

@@ -21,6 +21,8 @@ internal sealed class ExpressionException : Exception
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="messageKey">消息键</param>
+    /// <param name="arguments">消息的参数；没有为 <see langword="null"/></param>
     public ExpressionException(string messageKey, IReadOnlyDictionary<string, object?>? arguments = null)
         : base(MessageTemplate.Describe(messageKey, arguments))
     {
@@ -44,8 +46,11 @@ internal sealed class ExpressionException : Exception
     /// <remarks>
     /// 错误会进校验结果、响应和实例故障，表达式、模板与求值时拿到的文本都不原样带出去。长度按 UTF-16 码元计，截断处落在代理对中间时少取一个码元，不留下半个字符
     /// </remarks>
+    /// <param name="text">要带进错误的文本</param>
+    /// <returns>原文或截断后的文本</returns>
     public static string Echo(string text)
     {
+        // 没超过上限：原样带出
         if (text.Length <= MaxEchoLength)
         {
             return text;
@@ -61,6 +66,8 @@ internal sealed class ExpressionException : Exception
     /// <remarks>
     /// 表达式文本经 <see cref="Echo"/> 截断
     /// </remarks>
+    /// <param name="expression">出错的表达式或模板</param>
+    /// <returns>校验错误，带表达式文本与消息的参数</returns>
     public Error ToError(string expression)
     {
         var details = new Dictionary<string, object?>(StringComparer.Ordinal) { ["expression"] = Echo(expression) };

@@ -60,6 +60,8 @@ public sealed record OutboundAddressOptions
     /// <remarks>
     /// 缺省键保持默认值，非法值抛出 <see cref="ArgumentException"/>，宿主启动失败
     /// </remarks>
+    /// <param name="configuration">宿主配置，从根开始</param>
+    /// <returns>放行项，没有配置时全部为不放行</returns>
     public static OutboundAddressOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -80,6 +82,8 @@ public sealed record OutboundAddressOptions
     /// <remarks>
     /// <see cref="IPNetwork"/> 把 <c>10.0.0.1/8</c> 静默掩码成 <c>10.0.0.0/8</c>。在放行项里这多半是手误，悄悄开放整段比报错糟，所以要求主机位为零
     /// </remarks>
+    /// <param name="item">配置里的一项</param>
+    /// <returns>网段</returns>
     private static IPNetwork ParseNetwork(IConfigurationSection item)
         => item.Value is { } text && IPNetwork.TryParse(text, out var network) && IPAddress.Parse(text.AsSpan(0, text.IndexOf('/'))).Equals(network.BaseAddress)
             ? network
@@ -91,6 +95,8 @@ public sealed record OutboundAddressOptions
     /// <remarks>
     /// 写成网址或带端口的条目永远匹配不上，放任不管只会变成运行时被拒绝，这里直接报错
     /// </remarks>
+    /// <param name="item">配置里的一项</param>
+    /// <returns>主机名或 IP 地址文本</returns>
     private static string ParseHost(IConfigurationSection item)
         => item.Value is { Length: > 0 } host && Uri.CheckHostName(host) != UriHostNameType.Unknown ? host : throw new ArgumentException($"'{item.Path}' must be a host name without scheme or port, but was '{item.Value}'.");
 }

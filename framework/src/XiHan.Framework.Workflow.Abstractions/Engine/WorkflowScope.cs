@@ -61,6 +61,11 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="transaction">与调用方事务的关系</param>
+    /// <param name="instanceLock">实例锁</param>
+    /// <param name="scopes">根作用域工厂：自己开调用时建新作用域</param>
+    /// <param name="app">应用：自己开的调用经它的管道执行</param>
+    /// <param name="services">服务提供者</param>
     public WorkflowScope(IWorkflowTransaction transaction, IWorkflowInstanceLock instanceLock, IServiceScopeFactory scopes, App app, IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -96,6 +101,7 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <param name="outcome">操作结果对事务的意义：失败即回滚</param>
     /// <param name="fail">把范围级的失败（拒绝写入、不可达、提交失败）表示成操作的返回值</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>操作自己的返回值；范围级的失败为 <paramref name="fail"/> 表示出来的值</returns>
     public async ValueTask<TResult> RunAsync<TService, TResult>(bool write, string target, Func<ValueTask<TResult>> body, Func<TService, ValueTask<TResult>> nested, Func<TResult, Result> outcome, Func<Error, TResult> fail, CancellationToken cancellationToken)
         where TService : notnull
     {
@@ -121,14 +127,17 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
             return fail(Error.Unavailable(WorkflowErrors.StoreUnavailable, WorkflowMessages.StoreUnitOfWorkMissing));
         }
 
+        // 没有可加入的事务：自己开一次调用，在新作用域里对同一个服务再执行一遍，那里事务是可以加入的
         TResult result = default!;
         var ran = false;
         var invoked = await WorkflowInvocations.InvokeAsync(_scopes, _app, TenantId, target, async services =>
         {
+            // 记下操作跑到了哪一步：后面靠它分清是操作自己失败，还是操作之外（管道、提交）失败
             result = await nested(services.GetRequiredService<TService>()).ConfigureAwait(false);
             ran = true;
             return outcome(result);
         }, cancellationToken).ConfigureAwait(false);
+        // 操作成功且事务已提交
         if (invoked.IsSuccess)
         {
             return result;
@@ -141,6 +150,14 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <summary>
     /// 单个结果的操作：失败即回滚
     /// </summary>
+    /// <typeparam name="TService">操作所在的服务契约</typeparam>
+    /// <typeparam name="T">操作成功时的值</typeparam>
+    /// <param name="write">是否写入：只读事务里写入以拒绝返回</param>
+    /// <param name="target">记进调用来源的操作名</param>
+    /// <param name="body">在调用方事务里执行的操作</param>
+    /// <param name="nested">在自己开的调用里对新作用域的服务执行同一个操作</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>操作的结果；范围级的失败为那个错误</returns>
     public ValueTask<Result<T>> RunAsync<TService, T>(bool write, string target, Func<ValueTask<Result<T>>> body, Func<TService, ValueTask<Result<T>>> nested, CancellationToken cancellationToken)
         where TService : notnull
         => RunAsync(write, target, body, nested, static result => result.IsSuccess ? Result.Success() : Result.Failure(result.Error!), static error => Result.Failure<T>(error), cancellationToken);
@@ -148,6 +165,13 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <summary>
     /// 没有返回值的操作：失败即回滚
     /// </summary>
+    /// <typeparam name="TService">操作所在的服务契约</typeparam>
+    /// <param name="write">是否写入：只读事务里写入以拒绝返回</param>
+    /// <param name="target">记进调用来源的操作名</param>
+    /// <param name="body">在调用方事务里执行的操作</param>
+    /// <param name="nested">在自己开的调用里对新作用域的服务执行同一个操作</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>操作的结果；范围级的失败为那个错误</returns>
     public ValueTask<Result> RunAsync<TService>(bool write, string target, Func<ValueTask<Result>> body, Func<TService, ValueTask<Result>> nested, CancellationToken cancellationToken)
         where TService : notnull
         => RunAsync(write, target, body, nested, static result => result, static error => Result.Failure(error), cancellationToken);
@@ -158,6 +182,14 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <remarks>
     /// 自己开调用时整批一个事务：逐项失败不回滚其余项（失败的项没有写入），提交失败时每一项都报告提交的错误。空集合直接返回空结果，不开调用也不开事务（批量优先第 5 条，ADR-0149）
     /// </remarks>
+    /// <typeparam name="TService">操作所在的服务契约</typeparam>
+    /// <typeparam name="T">每一项成功时的值</typeparam>
+    /// <param name="count">批量的项数</param>
+    /// <param name="target">记进调用来源的操作名</param>
+    /// <param name="body">在调用方事务里执行的批量操作</param>
+    /// <param name="nested">在自己开的调用里对新作用域的服务执行同一个批量操作</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长同序的逐项结果；范围级的失败时每一项都是那个错误</returns>
     public ValueTask<IReadOnlyList<Result<T>>> RunBatchAsync<TService, T>(int count, string target, Func<ValueTask<IReadOnlyList<Result<T>>>> body, Func<TService, ValueTask<IReadOnlyList<Result<T>>>> nested, CancellationToken cancellationToken)
         where TService : notnull
         => count == 0 ? ValueTask.FromResult<IReadOnlyList<Result<T>>>([]) : RunAsync(true, target, body, nested, static _ => Result.Success(), error => (IReadOnlyList<Result<T>>)Enumerable.Repeat(Result.Failure<T>(error), count).ToList(), cancellationToken);
@@ -168,6 +200,13 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <remarks>
     /// 语义同 <see cref="RunBatchAsync{TService, T}"/>
     /// </remarks>
+    /// <typeparam name="TService">操作所在的服务契约</typeparam>
+    /// <param name="count">批量的项数</param>
+    /// <param name="target">记进调用来源的操作名</param>
+    /// <param name="body">在调用方事务里执行的批量操作</param>
+    /// <param name="nested">在自己开的调用里对新作用域的服务执行同一个批量操作</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长同序的逐项结果；范围级的失败时每一项都是那个错误</returns>
     public ValueTask<IReadOnlyList<Result>> RunBatchAsync<TService>(int count, string target, Func<ValueTask<IReadOnlyList<Result>>> body, Func<TService, ValueTask<IReadOnlyList<Result>>> nested, CancellationToken cancellationToken)
         where TService : notnull
         => count == 0 ? ValueTask.FromResult<IReadOnlyList<Result>>([]) : RunAsync(true, target, body, nested, static _ => Result.Success(), error => (IReadOnlyList<Result>)Enumerable.Repeat(Result.Failure(error), count).ToList(), cancellationToken);
@@ -178,33 +217,44 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <remarks>
     /// 本作用域已持有且空闲的锁直接复用（同一事务里先后几次操作同一实例：子流程回调父实例、同一请求里办理两个任务）；正在使用中再取是同一执行流里的重入，等也等不到，直接按等锁超时返回。新取得的锁持有到作用域结束：释放返回的句柄只把锁标为空闲
     /// </remarks>
+    /// <param name="key">锁键：实例 ID、定义 ID，或由定义名、关联 ID 推出的键</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>锁句柄，释放它只把锁标为空闲；重入或等锁超时为 <c>LockTimeout</c> 错误</returns>
     public async ValueTask<Result<IAsyncDisposable>> LockAsync(string key, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        // 第一步：看本作用域是不是已经持有这把锁，判断与标记占用在同一个临界区内
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            // 早先取得过：不必再向 Provider 要
             if (_held.TryGetValue(key, out var held))
             {
+                // 还在外层操作手里：同一执行流重入，等下去只会死锁
                 if (held.InUse)
                 {
                     return new Error(WorkflowErrors.LockTimeout, WorkflowMessages.LockTimeout, MessageArguments.Of(("id", key)));
                 }
 
+                // 空闲：标为使用中，直接复用
                 held.InUse = true;
                 return new Lease(this, held);
             }
         }
 
+        // 第二步：向 Provider 取锁；可能要等，放在临界区之外
         var acquired = await _lock.AcquireAsync(key, cancellationToken).ConfigureAwait(false);
+        // 等锁超时或 Provider 失败：原样交给调用方
         if (!acquired.TryGetValue(out var handle))
         {
             return acquired.Error!;
         }
 
         var entry = new HeldLock(handle) { InUse = true };
+        // 第三步：登记为本作用域持有，作用域结束时统一释放
         lock (_gate)
         {
+            // 作用域还在：登记并交出；已结束则落到下面释放
             if (!_disposed)
             {
                 _held[key] = entry;
@@ -239,8 +289,10 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <summary>
     /// 标记已释放并取走全部持有的锁
     /// </summary>
+    /// <returns>各把锁的 Provider 句柄，由调用方逐个释放</returns>
     private List<IAsyncDisposable> TakeAll()
     {
+        // 标记释放与清空在同一个临界区：之后取到的锁不会再登记进来而没人释放
         lock (_gate)
         {
             _disposed = true;
@@ -253,6 +305,7 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <summary>
     /// 一把持有中的锁
     /// </summary>
+    /// <param name="handle">Provider 的锁句柄</param>
     private sealed class HeldLock(IAsyncDisposable handle)
     {
         /// <summary>
@@ -269,6 +322,8 @@ internal sealed class WorkflowScope : IAsyncDisposable, IDisposable
     /// <summary>
     /// 交给操作的锁句柄：释放只把锁标为空闲
     /// </summary>
+    /// <param name="owner">持有这把锁的范围</param>
+    /// <param name="held">对应的持有记录</param>
     private sealed class Lease(WorkflowScope owner, HeldLock held) : IAsyncDisposable
     {
         /// <inheritdoc />

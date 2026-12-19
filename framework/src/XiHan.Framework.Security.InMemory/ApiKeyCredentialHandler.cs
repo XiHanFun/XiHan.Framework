@@ -14,6 +14,9 @@ namespace XiHan.Framework.Security.InMemory;
 /// <remarks>
 /// 把配置里的主体记录变成 <see cref="Principal"/>（角色声明、租户声明与附加声明）；角色声明类型取 <see cref="SecurityOptions.RoleClaim"/>，租户声明类型取 <see cref="InMemorySecurityOptions.TenantClaim"/>
 /// </remarks>
+/// <param name="store">主体存储</param>
+/// <param name="options">安全选项，取角色声明类型</param>
+/// <param name="inMemoryOptions">内存安全选项，取租户声明类型</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class ApiKeyCredentialHandler(InMemoryPrincipalStore store, SecurityOptions options, InMemorySecurityOptions inMemoryOptions) : ICredentialHandler
 {
@@ -53,6 +56,7 @@ public sealed class ApiKeyCredentialHandler(InMemoryPrincipalStore store, Securi
     public ValueTask<Result<Principal>> AuthenticateAsync(AuthenticationCredential credential, InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(credential);
+        // 没有主体用这个 API Key：按凭据无效拒绝
         if (!_store.FindByApiKey(credential.Value).TryGetValue(out var record))
         {
             return ValueTask.FromResult(Result.Failure<Principal>(Error.Denied(SecurityErrors.InvalidCredential, SecurityMessages.InvalidApiKey)));

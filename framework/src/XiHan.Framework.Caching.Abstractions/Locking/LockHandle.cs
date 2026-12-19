@@ -104,6 +104,8 @@ public abstract class LockHandle : IAsyncDisposable
     /// <remarks>
     /// 仍持有并成功删除返回 <see langword="true"/>；只执行一次，之后返回 <see langword="false"/>。自动续期的句柄先停止续期、在 <paramref name="cancellationToken"/> 内等进行中的一次续约结束，再删除，释放之后不再续期
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>仍持有并成功删除为真；已到期、已被他人持有或重复释放为假</returns>
     public async ValueTask<bool> ReleaseAsync(CancellationToken cancellationToken)
     {
         // 先置位再释放：即使释放失败（锁已到期、令牌不再匹配）也不重试，句柄从此视为无效
@@ -128,6 +130,9 @@ public abstract class LockHandle : IAsyncDisposable
     /// 仍持有时把到期时刻重设为现在加 <paramref name="timeToLive"/> 并返回 <see langword="true"/>；已到期、被他人持有或已调用过释放返回 <see langword="false"/>。原子，锁在续约期间一直被持有（ADR-0215）。
     /// 不带选项获取的句柄照这个约定：返回 <see langword="false"/> 或抛出都不改变句柄，之后照常续约、访问存储。带 <see cref="LockOptions"/> 获取的句柄返回 <see langword="false"/> 或抛出（调用方的取消引起的除外）时失锁、触发 <see cref="Lost"/>，之后再续返回 <see langword="false"/>、不访问存储；它的续约一次只进行一个，成功后更新 <see cref="ExpiresAt"/>（ADR-0369）
     /// </remarks>
+    /// <param name="timeToLive">从现在起重新计算的存活时间，必须为正</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>续上了为真；已不再持有或已释放为假</returns>
     public ValueTask<bool> TryExtendAsync(TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeToLive, TimeSpan.Zero);
@@ -162,6 +167,7 @@ public abstract class LockHandle : IAsyncDisposable
     internal void Keep(LockOptions options, DateTimeOffset expiresAt, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         var keeper = new LockKeeper(this, _lostSignal, options, expiresAt, clock, loggerFactory);
+        // 一个句柄只能交给一个守护者；已经有了说明被两次获取共用，是编程错误
         if (Interlocked.CompareExchange(ref _keeper, keeper, null) is not null)
         {
             throw new InvalidOperationException("The lock handle is already kept by another acquisition with options.");
@@ -176,6 +182,8 @@ public abstract class LockHandle : IAsyncDisposable
     /// <remarks>
     /// 由 <see cref="ReleaseAsync"/> 至多调用一次；仍持有并删除返回 <see langword="true"/>，已到期或令牌不再匹配返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>仍持有并删除为真；已到期或令牌不再匹配为假</returns>
     protected abstract ValueTask<bool> ReleaseCoreAsync(CancellationToken cancellationToken);
 
     /// <summary>
@@ -184,6 +192,9 @@ public abstract class LockHandle : IAsyncDisposable
     /// <remarks>
     /// 由 <see cref="TryExtendAsync"/> 在未释放时调用（带选项获取的句柄另要未失锁）；仍持有并重设返回 <see langword="true"/>，已到期或令牌不再匹配返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="timeToLive">从现在起重新计算的存活时间，为正</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>仍持有并重设为真；已到期或令牌不再匹配为假</returns>
     protected abstract ValueTask<bool> ExtendCoreAsync(TimeSpan timeToLive, CancellationToken cancellationToken);
 
     /// <summary>
@@ -192,6 +203,10 @@ public abstract class LockHandle : IAsyncDisposable
     /// <remarks>
     /// 进入 <paramref name="keeper"/> 的串行区再续约一次
     /// </remarks>
+    /// <param name="keeper">守着这个句柄的守护者</param>
+    /// <param name="timeToLive">从现在起重新计算的存活时间</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>续上了为真；已释放、已失锁或不再持有为假</returns>
     private async ValueTask<bool> ExtendKeptAsync(LockKeeper keeper, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         // 自动与手动的续约串行：本地到期按完成的先后更新，只有这样才不晚于存储侧
@@ -202,6 +217,7 @@ public abstract class LockHandle : IAsyncDisposable
         }
         finally
         {
+            // 无论续约成败都让出串行区，下一个续约才能进来
             LockKeeper.Exit(turn);
         }
     }
@@ -212,6 +228,10 @@ public abstract class LockHandle : IAsyncDisposable
     /// <remarks>
     /// 调用方已进入 <paramref name="keeper"/> 的串行区
     /// </remarks>
+    /// <param name="keeper">守着这个句柄的守护者</param>
+    /// <param name="timeToLive">从现在起重新计算的存活时间</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>续上了为真；已释放、已失锁或不再持有为假</returns>
     private async ValueTask<bool> ExtendOnceAsync(LockKeeper keeper, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         // 释放过或失锁的句柄不再代表持有：即使存储里的条目恰好还在（释放失败、本地先到期），也不能续回来
@@ -238,6 +258,7 @@ public abstract class LockHandle : IAsyncDisposable
             throw;
         }
 
+        // 存储说锁已不属于自己：触发失锁，只有第一次触发的记日志
         if (!extended)
         {
             if (keeper.TrySignalLost())
@@ -248,6 +269,7 @@ public abstract class LockHandle : IAsyncDisposable
             return false;
         }
 
+        // 续上了：把本地到期往后推，从请求发出之前的时刻起算
         keeper.Extended(startedAt + timeToLive);
         // 续约进行时本地先到期：存储里续上了也不改变失锁
         return !keeper.IsLost;

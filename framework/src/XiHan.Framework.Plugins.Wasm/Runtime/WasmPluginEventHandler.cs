@@ -12,6 +12,7 @@ namespace XiHan.Framework.Plugins.Wasm.Runtime;
 /// <remarks>
 /// 按主题登记一次，实际路由由宿主按握手声明决定
 /// </remarks>
+/// <param name="host">Wasm 插件宿主</param>
 internal sealed class WasmPluginEventHandler(WasmPluginHost host) : IMessageHandler
 {
     /// <inheritdoc />

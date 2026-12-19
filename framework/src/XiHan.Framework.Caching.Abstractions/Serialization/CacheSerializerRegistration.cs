@@ -20,6 +20,8 @@ public static class CacheSerializerRegistration
     /// <remarks>
     /// 否则若已注册 <see cref="JsonSerializerOptions"/>，用它注册 <see cref="JsonCacheSerializer"/>，组件经 <see cref="AddTypeInfo"/> 登记的类型元数据并在应用的解析器之后（ADR-0229）；两者都没有返回 <see langword="false"/>，由调用方决定报错或退回反射实现
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <returns>已有或登记好了序列化器为真；没有可用的序列化选项为假</returns>
     public static bool TryAddJsonSerializer(IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -32,11 +34,13 @@ public static class CacheSerializerRegistration
             hasOptions |= descriptor.ServiceType == typeof(JsonSerializerOptions);
         }
 
+        // 应用已经登记了自己的序列化器：不动它
         if (hasSerializer)
         {
             return true;
         }
 
+        // 两者都没有：交给调用方决定报错还是退回反射实现
         if (!hasOptions)
         {
             return false;
@@ -53,11 +57,15 @@ public static class CacheSerializerRegistration
     /// <remarks>
     /// 框架组件把自己的源生成上下文登记在这里，应用的上下文不必认识框架的缓存类型；同一个解析器只登记一次。反射版序列化器本来就认识全部类型，应用自己登记 <see cref="ICacheSerializer"/> 时要自行处理这些类型
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <param name="resolver">组件的类型元数据解析器，通常是源生成上下文</param>
+    /// <returns>传入的 <paramref name="services"/>，便于链式调用</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static IServiceCollection AddTypeInfo(IServiceCollection services, IJsonTypeInfoResolver resolver)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(resolver);
+        // 同一个解析器已经登记过：不重复登记
         foreach (var descriptor in services)
         {
             if (descriptor.ServiceType == typeof(CacheTypeInfoSource) && descriptor.ImplementationInstance is CacheTypeInfoSource existing && ReferenceEquals(existing.Resolver, resolver))
@@ -76,9 +84,13 @@ public static class CacheSerializerRegistration
     /// <remarks>
     /// 应用的解析器在前：同一类型两边都有时按应用的；应用选项没有解析器时原样返回，由 <see cref="JsonCacheSerializer"/> 报告配置错误
     /// </remarks>
+    /// <param name="options">应用登记的序列化选项</param>
+    /// <param name="sources">各组件登记的类型元数据</param>
+    /// <returns>合并后的新选项；没有可合并的时为原选项</returns>
     private static JsonSerializerOptions WithTypeInfo(JsonSerializerOptions options, IEnumerable<CacheTypeInfoSource> sources)
     {
         var resolvers = sources.Select(static source => source.Resolver).ToList();
+        // 没有组件登记过，或应用的选项没有解析器：没有可合并的，原样返回
         if (resolvers.Count == 0 || options.TypeInfoResolver is not { } application)
         {
             return options;

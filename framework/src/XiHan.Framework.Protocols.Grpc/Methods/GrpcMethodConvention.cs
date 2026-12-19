@@ -19,6 +19,8 @@ public static class GrpcMethodConvention
     /// <summary>
     /// 推导方法名
     /// </summary>
+    /// <param name="contract">操作契约</param>
+    /// <returns>服务名取自资源、方法名取自动词</returns>
     public static GrpcMethodName Derive(OperationContract contract)
     {
         ArgumentNullException.ThrowIfNull(contract);
@@ -28,9 +30,12 @@ public static class GrpcMethodConvention
     /// <summary>
     /// 连字符分段的小写标识转 PascalCase
     /// </summary>
+    /// <param name="identifier">连字符分段的小写标识</param>
+    /// <returns>PascalCase 的名字</returns>
     private static string Pascal(string identifier)
     {
         var builder = new StringBuilder(identifier.Length);
+        // 每段首字母大写后拼起来，连字符本身丢掉
         foreach (var segment in identifier.Split('-', StringSplitOptions.RemoveEmptyEntries))
         {
             builder.Append(char.ToUpperInvariant(segment[0])).Append(segment, 1, segment.Length - 1);

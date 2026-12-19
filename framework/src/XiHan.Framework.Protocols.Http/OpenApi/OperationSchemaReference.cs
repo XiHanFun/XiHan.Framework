@@ -31,6 +31,9 @@ public sealed record OperationSchemaReference(string? RequestOperationId = null,
     /// <summary>
     /// 操作 ID 为空放行，否则须符合文法
     /// </summary>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="paramName">出错时报出的参数名</param>
+    /// <returns>原样返回合法的操作 ID；没有给时为 <see langword="null"/></returns>
     private static string? Validate(string? operationId, string paramName)
         => operationId is null || OperationId.IsValid(operationId) ? operationId : throw new ArgumentException($"'{operationId}' is not a valid operation ID.", paramName);
 }

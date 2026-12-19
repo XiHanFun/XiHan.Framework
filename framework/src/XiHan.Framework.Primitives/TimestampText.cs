@@ -42,10 +42,12 @@ public static class TimestampText
     /// </remarks>
     /// <param name="text">载体里的文本</param>
     /// <param name="timestamp">读出的时刻（UTC）；读不出时为 <c>default</c></param>
+    /// <returns>合文法且在可表示的范围内时为真</returns>
     public static bool TryParse([NotNullWhen(true)] string? text, out DateTimeOffset timestamp)
     {
         timestamp = default;
         var span = text.AsSpan();
+        // 日期与时间到秒为止的位置是固定的，逐段核对数字与分隔符
         if (span.Length < MinLength
             || !TryDigits(span[0..4], out var year) || span[4] != '-'
             || !TryDigits(span[5..7], out var month) || span[7] != '-'
@@ -63,6 +65,7 @@ public static class TimestampText
         if (span[position] == '.')
         {
             var start = ++position;
+            // 只留前 7 位（100 纳秒），后面的数位读过但不计入
             while (position < span.Length && char.IsAsciiDigit(span[position]))
             {
                 if (position - start < TickDigits)
@@ -74,22 +77,26 @@ public static class TimestampText
             }
 
             var digits = position - start;
+            // 小数点后一位都没有，或超过九位
             if (digits is 0 or > MaxFractionDigits)
             {
                 return false;
             }
 
+            // 不足 7 位的补零，得到 100 纳秒为单位的值
             for (var padding = Math.Min(digits, TickDigits); padding < TickDigits; padding++)
             {
                 fraction *= 10;
             }
         }
 
+        // 剩下的文本必须恰好是时区偏移
         if (!TryOffset(span[position..], out var offsetMinutes))
         {
             return false;
         }
 
+        // 各段都是数字，再看是不是真实存在的日期与时刻
         if (year < 1 || month is < 1 or > 12 || day < 1 || day > DateTime.DaysInMonth(year, month) || hour > 23 || minute > 59 || second > 59)
         {
             return false;
@@ -110,14 +117,19 @@ public static class TimestampText
     /// <summary>
     /// 偏移：<c>Z</c>、<c>z</c> 或 <c>±HH:MM</c>，之后不能再有字符
     /// </summary>
+    /// <param name="text">秒与小数之后剩下的文本</param>
+    /// <param name="minutes">偏移的分钟数，东为正；不合文法时为 0</param>
+    /// <returns>合文法时为真</returns>
     private static bool TryOffset(ReadOnlySpan<char> text, out long minutes)
     {
         minutes = 0;
+        // 只剩一个字符：必须是 UTC 标记
         if (text.Length == 1)
         {
             return text[0] is 'Z' or 'z';
         }
 
+        // 否则必须是符号、两位小时、冒号、两位分钟
         if (text.Length != 6 || text[0] is not ('+' or '-') || text[3] != ':' || !TryDigits(text[1..3], out var hours) || !TryDigits(text[4..6], out var rest) || hours > 23 || rest > 59)
         {
             return false;
@@ -130,11 +142,15 @@ public static class TimestampText
     /// <summary>
     /// 固定位数的 ASCII 十进制数字
     /// </summary>
+    /// <param name="text">要读的文本，每一位都要是数字</param>
+    /// <param name="value">读出的数值；不全是数字时不可使用</param>
+    /// <returns>全是 ASCII 数字时为真</returns>
     private static bool TryDigits(ReadOnlySpan<char> text, out int value)
     {
         value = 0;
         foreach (var character in text)
         {
+            // 只认 ASCII 数字，其他文字的数字不算
             if (!char.IsAsciiDigit(character))
             {
                 return false;

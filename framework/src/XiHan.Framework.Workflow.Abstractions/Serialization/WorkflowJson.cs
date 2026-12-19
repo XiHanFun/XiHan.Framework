@@ -22,6 +22,8 @@ public static class WorkflowJson
     /// <summary>
     /// 定义 → JSON
     /// </summary>
+    /// <param name="definition">流程定义</param>
+    /// <returns>JSON 文本</returns>
     public static string Serialize(WorkflowDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -34,6 +36,8 @@ public static class WorkflowJson
     /// <remarks>
     /// 不合法返回 <see cref="WorkflowErrors.DefinitionInvalid"/>（ADR-0106 及其修订）：JSON 为 <c>null</c> 是 <see cref="WorkflowMessages.DefinitionJsonNull"/>；语法错误、值的类型不符是 <see cref="WorkflowMessages.DefinitionJsonMalformed"/>（参数 <c>path</c>、<c>line</c>、<c>position</c>，行与字节位置从 1 起）；模型会拒绝的值（缺少必填成员、名字与活动类型的文法、定义 ID、版本、分类长度、超时、节点与转移 ID、变量名、重试策略）在构造模型之前核对，是 <see cref="WorkflowMessages.DefinitionInvalid"/>（参数 <c>count</c>），<c>details.errors</c> 是全部问题（<see cref="Kernel.Validation.SchemaViolation"/>：定义 JSON 里的路径、消息键与参数），与发布时的校验同一形状。核对过的文档构造模型不再抛出；模型的英文异常只兜住编程错误
     /// </remarks>
+    /// <param name="json">定义的 JSON 文本</param>
+    /// <returns>定义；不合法为校验错误</returns>
     public static Result<WorkflowDefinition> DeserializeDefinition(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
@@ -42,12 +46,14 @@ public static class WorkflowJson
             // 先按模型的规则核对：模型以英文异常拒绝的值在这里变成带路径、消息键与参数的问题
             using (var document = JsonDocument.Parse(json))
             {
+                // 文档就是 null：没有定义可读
                 if (document.RootElement.ValueKind == JsonValueKind.Null)
                 {
                     return Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionJsonNull);
                 }
 
                 var issues = WorkflowDefinitionPrecheck.Check(document.RootElement);
+                // 模型会拒绝的值：一次报出全部问题，不构造模型
                 if (issues.Count > 0)
                 {
                     return Error.Validation(WorkflowErrors.DefinitionInvalid, WorkflowMessages.DefinitionInvalid, MessageArguments.Of(("count", issues.Count), ("errors", issues)));
@@ -70,6 +76,8 @@ public static class WorkflowJson
     /// <summary>
     /// 实例 → JSON
     /// </summary>
+    /// <param name="instance">流程实例</param>
+    /// <returns>JSON 文本</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static string Serialize(WorkflowInstance instance)
     {
@@ -83,6 +91,8 @@ public static class WorkflowJson
     /// <remarks>
     /// 不合法抛出 <see cref="JsonException"/>
     /// </remarks>
+    /// <param name="json">实例的 JSON 文本</param>
+    /// <returns>实例</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowInstance DeserializeInstance(string json)
     {
@@ -93,6 +103,8 @@ public static class WorkflowJson
     /// <summary>
     /// 节点实例 → JSON
     /// </summary>
+    /// <param name="nodeInstance">节点实例</param>
+    /// <returns>JSON 文本</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static string Serialize(WorkflowNodeInstance nodeInstance)
     {
@@ -106,6 +118,8 @@ public static class WorkflowJson
     /// <remarks>
     /// 不合法抛出 <see cref="JsonException"/>
     /// </remarks>
+    /// <param name="json">节点实例的 JSON 文本</param>
+    /// <returns>节点实例</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowNodeInstance DeserializeNodeInstance(string json)
     {
@@ -116,6 +130,8 @@ public static class WorkflowJson
     /// <summary>
     /// 书签 → JSON
     /// </summary>
+    /// <param name="bookmark">书签</param>
+    /// <returns>JSON 文本</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static string Serialize(WorkflowBookmark bookmark)
     {
@@ -129,6 +145,8 @@ public static class WorkflowJson
     /// <remarks>
     /// 不合法抛出 <see cref="JsonException"/>
     /// </remarks>
+    /// <param name="json">书签的 JSON 文本</param>
+    /// <returns>书签</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowBookmark DeserializeBookmark(string json)
     {
@@ -139,23 +157,31 @@ public static class WorkflowJson
     /// <summary>
     /// 深拷贝定义（含里面的 JSON 值）
     /// </summary>
+    /// <param name="definition">流程定义</param>
+    /// <returns>互不影响的副本</returns>
     public static WorkflowDefinition Clone(WorkflowDefinition definition) => DeserializeDefinition(Serialize(definition)).ValueOrThrow();
 
     /// <summary>
     /// 深拷贝实例
     /// </summary>
+    /// <param name="instance">流程实例</param>
+    /// <returns>互不影响的副本</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowInstance Clone(WorkflowInstance instance) => DeserializeInstance(Serialize(instance));
 
     /// <summary>
     /// 深拷贝节点实例
     /// </summary>
+    /// <param name="nodeInstance">节点实例</param>
+    /// <returns>互不影响的副本</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowNodeInstance Clone(WorkflowNodeInstance nodeInstance) => DeserializeNodeInstance(Serialize(nodeInstance));
 
     /// <summary>
     /// 深拷贝书签
     /// </summary>
+    /// <param name="bookmark">书签</param>
+    /// <returns>互不影响的副本</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowBookmark Clone(WorkflowBookmark bookmark) => DeserializeBookmark(Serialize(bookmark));
 
@@ -165,16 +191,22 @@ public static class WorkflowJson
     /// <remarks>
     /// <see langword="null"/> 得到空对象
     /// </remarks>
+    /// <param name="value">JSON 对象；可以为 <see langword="null"/></param>
+    /// <returns>没有父节点的副本</returns>
     public static JsonObject CloneObject(JsonObject? value) => value is null ? [] : (JsonObject)value.DeepClone();
 
     /// <summary>
     /// 深拷贝 JSON 值
     /// </summary>
+    /// <param name="value">JSON 值；可以为 <see langword="null"/></param>
+    /// <returns>没有父节点的副本；<see langword="null"/> 得到 <see langword="null"/></returns>
     public static JsonNode? CloneNode(JsonNode? value) => value?.DeepClone();
 
     /// <summary>
     /// 事件数据 → UTF-8 JSON
     /// </summary>
+    /// <param name="data">事件数据</param>
+    /// <returns>UTF-8 编码的 JSON</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static byte[] SerializeEvent(WorkflowEventData data)
     {
@@ -188,6 +220,8 @@ public static class WorkflowJson
     /// <remarks>
     /// 不合法抛出 <see cref="JsonException"/>
     /// </remarks>
+    /// <param name="json">UTF-8 编码的 JSON</param>
+    /// <returns>事件数据</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowEventData DeserializeEvent(ReadOnlySpan<byte> json)
         => JsonSerializer.Deserialize(json, WorkflowJsonContext.Default.WorkflowEventData) ?? throw new JsonException("The event JSON is null.");
@@ -198,6 +232,8 @@ public static class WorkflowJson
     /// <remarks>
     /// <c>code</c>、<c>message</c>、<c>messageKey</c>、<c>arguments</c>、<c>inner</c>（没有的不写）：子流程回调输入 <c>childFault</c> 与变量 <c>lastError</c> 都是这个形状（ADR-0105、ADR-0106）
     /// </remarks>
+    /// <param name="fault">故障</param>
+    /// <returns>JSON 对象</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static JsonObject SerializeFault(WorkflowFault fault)
     {
@@ -211,6 +247,8 @@ public static class WorkflowJson
     /// <remarks>
     /// 读 <c>childFault</c> 输入或 <c>lastError</c> 变量；不是 JSON 对象（没有故障）时为 <see langword="null"/>，对象不合法抛出 <see cref="JsonException"/>。只有 <c>code</c> 与 <c>message</c> 的旧形状照读，<see cref="WorkflowFault.Localize"/> 返回 <c>message</c> 原文
     /// </remarks>
+    /// <param name="node"><c>childFault</c> 输入或 <c>lastError</c> 变量的值</param>
+    /// <returns>故障；不是 JSON 对象时为 <see langword="null"/></returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static WorkflowFault? DeserializeFault(JsonNode? node)
         => node is JsonObject value ? value.Deserialize(WorkflowJsonContext.Default.WorkflowFault) : null;

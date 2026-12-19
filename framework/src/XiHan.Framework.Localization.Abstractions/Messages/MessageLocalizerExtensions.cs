@@ -20,6 +20,11 @@ public static class MessageLocalizerExtensions
     /// <remarks>
     /// 没有模板或占位符缺值时返回键与参数的描述（<see cref="MessageTemplate.Describe(string)"/>）
     /// </remarks>
+    /// <param name="localizer">本地化器</param>
+    /// <param name="key">消息键</param>
+    /// <param name="locale">请求的区域，没有模板时沿回退链继续找</param>
+    /// <param name="arguments">占位符的值；没有参数时为 <see langword="null"/></param>
+    /// <returns>格式化后的文案；解析不出时为键与参数的描述</returns>
     public static string Localize(this IMessageLocalizer localizer, string key, string locale, IReadOnlyDictionary<string, object?>? arguments)
     {
         ArgumentNullException.ThrowIfNull(localizer);
@@ -32,6 +37,11 @@ public static class MessageLocalizerExtensions
     /// <remarks>
     /// 便捷形式见 <c>context.Localize(key, arguments)</c> 与 <c>key.L()</c>
     /// </remarks>
+    /// <param name="localizer">本地化器</param>
+    /// <param name="key">消息键</param>
+    /// <param name="context">调用上下文</param>
+    /// <param name="arguments">占位符的值；没有参数时为 <see langword="null"/></param>
+    /// <returns>格式化后的文案；解析不出时为键与参数的描述</returns>
     public static string Localize(this IMessageLocalizer localizer, string key, InvocationContext context, IReadOnlyDictionary<string, object?>? arguments)
     {
         ArgumentNullException.ThrowIfNull(localizer);
@@ -45,6 +55,10 @@ public static class MessageLocalizerExtensions
     /// <remarks>
     /// 键是 <see cref="Error.MessageKey"/>，参数是 <see cref="Error.Details"/>；自由文本错误或没有模板时无值
     /// </remarks>
+    /// <param name="localizer">本地化器</param>
+    /// <param name="failure">要翻译的错误</param>
+    /// <param name="locale">请求的区域，没有模板时沿回退链继续找</param>
+    /// <returns>翻译后的文案与实际命中的区域；翻译不了时无值</returns>
     public static Maybe<LocalizedText> Resolve(this IMessageLocalizer localizer, Error failure, string locale)
     {
         ArgumentNullException.ThrowIfNull(localizer);
@@ -59,6 +73,10 @@ public static class MessageLocalizerExtensions
     /// <remarks>
     /// 自由文本错误返回其 <see cref="Error.Text"/>，没有模板时返回 <see cref="Error.Message"/>
     /// </remarks>
+    /// <param name="localizer">本地化器</param>
+    /// <param name="failure">要翻译的错误</param>
+    /// <param name="locale">请求的区域，没有模板时沿回退链继续找</param>
+    /// <returns>翻译后的文案；翻译不了时为错误自带的消息</returns>
     public static string Localize(this IMessageLocalizer localizer, Error failure, string locale)
     {
         ArgumentNullException.ThrowIfNull(localizer);
@@ -69,6 +87,10 @@ public static class MessageLocalizerExtensions
     /// <summary>
     /// 把错误翻译成调用上下文里的区域
     /// </summary>
+    /// <param name="localizer">本地化器</param>
+    /// <param name="failure">要翻译的错误</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>翻译后的文案；翻译不了时为错误自带的消息</returns>
     public static string Localize(this IMessageLocalizer localizer, Error failure, InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(localizer);

@@ -22,12 +22,15 @@ public sealed class GrpcOperationTable
     /// <remarks>
     /// 登记表此时必须已定型
     /// </remarks>
+    /// <param name="registry">已定型的操作登记表</param>
+    /// <param name="options">gRPC 协议的选项：包名与方法名覆盖</param>
     public GrpcOperationTable(OperationRegistry registry, GrpcProtocolOptions options)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(options);
         var operations = new List<GrpcOperation>();
         var seen = new Dictionary<string, GrpcOperation>(StringComparer.Ordinal);
+        // 逐个操作建一条：推导方法名、核对重名、把 Schema 映射成 protobuf 描述
         foreach (var descriptor in registry.ExposedTo(Expose.Grpc))
         {
             // 内部稳定性的操作只供进程内调用，不对外发布
@@ -49,9 +52,11 @@ public sealed class GrpcOperationTable
             }
             catch (ArgumentException exception)
             {
+                // 推导出的名字不是合法的 protobuf 标识符：指明是哪个操作，不留下没有名字的方法
                 throw new FrameworkException(GrpcErrors.InvalidMethodName, $"The gRPC method name of operation '{descriptor.Id}' is not valid: {exception.Message}", exception);
             }
 
+            // 两个操作落到同一个方法名：请求分不清归谁，要求显式覆盖其中一个
             if (seen.TryGetValue(method.ToString(), out var existing))
             {
                 throw new FrameworkException(GrpcErrors.DuplicateMethod, $"gRPC method '{method}' is used by both operation '{existing.Descriptor.Id}' and operation '{descriptor.Id}'; override one with '{GrpcProtocolOptions.ConfigurationSection}:Methods:<id>'.");
@@ -66,6 +71,7 @@ public sealed class GrpcOperationTable
             }
             catch (ProtoException exception)
             {
+                // Schema 里有 protobuf 表达不了的写法：指明是哪个操作
                 throw new FrameworkException(GrpcErrors.SchemaUnsupported, $"The schema of operation '{descriptor.Id}' cannot be mapped to protobuf: {exception.Message}", exception);
             }
 
@@ -74,6 +80,7 @@ public sealed class GrpcOperationTable
             operations.Add(operation);
         }
 
+        // 按方法名排序，生成的 .proto 文本不随登记的先后变化
         Operations = operations.OrderBy(static o => o.Method.ToString(), StringComparer.Ordinal).ToList();
         Package = options.Package;
         Proto = ProtoFileBuilder.Build(Operations, Package);

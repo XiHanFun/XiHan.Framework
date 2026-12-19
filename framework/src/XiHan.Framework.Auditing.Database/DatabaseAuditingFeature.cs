@@ -90,6 +90,7 @@ public sealed class DatabaseAuditingFeature : IHostedFeature, IDisposable
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 没有启动过，或循环已经停过：没有可停的
         if (_trail is null || _loop is null)
         {
             return;

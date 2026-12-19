@@ -131,6 +131,13 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 创建运行时
     /// </summary>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="directory">插件目录</param>
+    /// <param name="modulePath">模块文件的绝对路径；发现时被拒的插件为空串</param>
+    /// <param name="permissions">宿主授予的权限</param>
+    /// <param name="mounts">文件系统映射：客体路径到宿主目录</param>
+    /// <param name="host">各插件共用的宿主环境</param>
+    /// <param name="logger">日志</param>
     public WasmPluginRuntime(Manifest manifest, string directory, string modulePath, PluginPermissions permissions, IReadOnlyDictionary<string, string> mounts, WasmHostContext host, ILogger logger)
     {
         Manifest = manifest;
@@ -224,6 +231,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 诊断快照
     /// </summary>
+    /// <returns>此刻的诊断快照</returns>
     public WasmPluginStatus Describe() => new()
     {
         Status = Status,
@@ -236,9 +244,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 以发现时被拒登记：进入 Failed，之后不启动也不重建
     /// </summary>
+    /// <param name="error">拒绝的原因</param>
     public void Reject(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        // 当作已经停止：之后的启动与重建都被挡在外面
         IsRejected = true;
         _stopping = true;
         _lifecycle.Fail(error);
@@ -265,12 +275,16 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 编译模块、实例化并握手；懒激活的插件随即丢弃实例，其余保持实例等待 <see cref="StartAsync"/>
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>握手结果；失败时是说明原因的错误</returns>
     public async Task<Result<HandshakeInfo>> DiscoverAsync(CancellationToken cancellationToken)
     {
+        // 与启动、停止、重建互斥，同一时刻只有一方操作实例
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var launched = await InstantiateAndHandshakeAsync(cancellationToken).ConfigureAwait(false);
+            // 没实例化起来或握手不合格：实例已丢弃，状态已记为 Failed
             if (!launched.TryGetValue(out var info))
             {
                 return launched.Error!;
@@ -287,6 +301,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         finally
         {
+            // 成败都让出互斥量
             _gate.Release();
         }
     }
@@ -297,39 +312,49 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 懒激活的插件什么都不做
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已可服务，或是懒激活的插件为成功；失败时是说明原因的错误</returns>
     public Task<Result> StartAsync(CancellationToken cancellationToken)
         => IsLazy ? Task.FromResult(Result.Success()) : EnsureRunningAsync(cancellationToken);
 
     /// <summary>
     /// 显式停止：不再重建，调用 <c>xihan_stop</c> 后丢弃实例
     /// </summary>
+    /// <param name="reason">停止的原因，随 <c>xihan_stop</c> 告诉插件</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StopAsync(string reason, CancellationToken cancellationToken)
     {
+        // 已经释放：没有实例可停
         if (_disposed)
         {
             return;
         }
 
+        // 先置停止标志并取消退避中的重建与健康轮询，再排队拿锁
         _stopping = true;
         await _lifetime.CancelAsync().ConfigureAwait(false);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 已经配置或启动过的实例：先进入 Draining，再请插件自行收尾
             if (_instance is { } instance && State is LifecycleState.Configured or LifecycleState.Started or LifecycleState.Ready or LifecycleState.Degraded)
             {
                 _lifecycle.Enter(LifecycleState.Draining, null);
                 var stopped = await CallAsync<StopResponse>(instance, "xihan_stop", new StopRequest { GraceSeconds = (uint)Math.Ceiling(_host.Options.CallTimeout.TotalSeconds), Reason = reason }, _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
+                // Stop 调用失败只记日志，照样丢弃实例
                 if (stopped.IsFailure)
                 {
                     LogStopFailed(Logger, Manifest.Id, stopped.Error!.Code);
                 }
             }
 
+            // 丢弃要等调用锁，正在运行的调用先做完
             await DropInstanceAsync().ConfigureAwait(false);
             _lifecycle.Enter(LifecycleState.Stopped, null);
         }
         finally
         {
+            // 成败都让出互斥量
             _gate.Release();
         }
     }
@@ -337,6 +362,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <inheritdoc />
     public async ValueTask<Result<object>> InvokeAsync(string operation, ReadOnlyMemory<byte> payload, InvocationContext context)
     {
+        // 已经停止：不碰锁与实例，直接答不可用
         if (!TryEnter())
         {
             return _lifecycle.Unavailable();
@@ -345,6 +371,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         try
         {
             var acquired = await AcquireAsync(context.CancellationToken).ConfigureAwait(false);
+            // 没有可服务的实例：返回启动失败的原因或不可用
             if (!acquired.TryGetValue(out var instance))
             {
                 return acquired.Error!;
@@ -352,6 +379,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
 
             var request = new InvokeRequest { Operation = operation, Payload = ByteString.CopyFrom(payload.Span), Metadata = PluginMetadata.FromContext(context) };
             var response = await CallAsync<InvokeResponse>(instance, "xihan_invoke", request, Timeout(context), context.Deadline, PluginMetadata.TenantOf(context), context.CancellationToken).ConfigureAwait(false);
+            // 调用没完成（陷阱、超时、实例已换掉等）：把原因返回给这次调用
             if (!response.TryGetValue(out var invoked))
             {
                 return response.Error!;
@@ -365,6 +393,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         finally
         {
+            // 成败都离开：停止的一方在等进行中的调用归零
             Exit();
         }
     }
@@ -372,8 +401,12 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 把一条消息投递给插件
     /// </summary>
+    /// <param name="delivery">收到的投递</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>插件确认为成功；失败时是宿主或插件给出的错误</returns>
     public async ValueTask<Result> DeliverAsync(MessageDelivery delivery, InvocationContext context)
     {
+        // 已经停止：这次投递失败
         if (!TryEnter())
         {
             return _lifecycle.Unavailable();
@@ -382,6 +415,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         try
         {
             var acquired = await AcquireAsync(context.CancellationToken).ConfigureAwait(false);
+            // 没有可服务的实例：这次投递失败
             if (!acquired.TryGetValue(out var instance))
             {
                 return acquired.Error!;
@@ -395,6 +429,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         finally
         {
+            // 成败都离开：停止的一方在等进行中的调用归零
             Exit();
         }
     }
@@ -402,8 +437,16 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 中间件钩子的一个阶段（<c>before</c> / <c>after</c>）
     /// </summary>
+    /// <param name="middleware">清单里的中间件名</param>
+    /// <param name="stage">所在的管道阶段</param>
+    /// <param name="phase">进入下游之前为 <c>before</c>，之后为 <c>after</c></param>
+    /// <param name="context">调用上下文</param>
+    /// <param name="outcome">下游的结果；<c>before</c> 阶段为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>插件的决定；失败时是宿主或插件给出的错误</returns>
     public async ValueTask<Result<MiddlewareResponse>> MiddlewareAsync(string middleware, PipelineStage stage, string phase, InvocationContext context, Result? outcome, CancellationToken cancellationToken)
     {
+        // 已经停止：钩子答不可用，由中间件关闭调用
         if (!TryEnter())
         {
             return _lifecycle.Unavailable();
@@ -412,6 +455,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         try
         {
             var acquired = await AcquireAsync(cancellationToken).ConfigureAwait(false);
+            // 没有可服务的实例：返回启动失败的原因或不可用
             if (!acquired.TryGetValue(out var instance))
             {
                 return acquired.Error!;
@@ -425,6 +469,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
                 Metadata = PluginMetadata.FromContext(context),
                 Operation = context.FindOperation().TryGetValue(out var descriptor) ? descriptor.Id : string.Empty,
             };
+            // 只有 after 阶段带下游的结果
             if (outcome is { } downstream)
             {
                 request.Outcome = PluginErrorMapper.ToStatus(downstream);
@@ -434,6 +479,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         finally
         {
+            // 成败都离开：停止的一方在等进行中的调用归零
             Exit();
         }
     }
@@ -461,14 +507,17 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 停止之后返回假并不登记，调用方直接按不可用返回、不碰调用锁与实例。先加一再看停止标志：与 <see cref="DrainAsync"/> 先置停止标志再看计数配对，两边至少有一边看到对方
     /// </remarks>
+    /// <returns>已登记、可以继续为真；已经停止为假</returns>
     private bool TryEnter()
     {
         Interlocked.Increment(ref _active);
+        // 没在停止：登记有效，离开时由调用方配对 Exit
         if (!_stopping)
         {
             return true;
         }
 
+        // 已经停止：撤回刚才的登记
         Exit();
         return false;
     }
@@ -481,6 +530,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// </remarks>
     private void Exit()
     {
+        // 停止之后最后一个离开的：放行等着释放的一方
         if (Interlocked.Decrement(ref _active) == 0 && _stopping)
         {
             _idle.TrySetResult();
@@ -495,6 +545,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// </remarks>
     public void Dispose()
     {
+        // 重复释放：什么都不做
         if (_disposed)
         {
             return;
@@ -515,6 +566,8 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 没有在运行就按需启动（懒激活、停止后的首次调用）；退避中的重建不被绕过，重建次数用完之后不再重建，直到卸载再加载（<c>lifecycle.md</c> §6）
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>可服务的实例；没有时是说明原因的错误</returns>
     private async Task<Result<WasmInstance>> AcquireAsync(CancellationToken cancellationToken)
     {
         // 实例只读一次：停止、卸载与崩溃处理随时可能把它置空，先判在服务再读第二次可能拿到空，
@@ -530,12 +583,15 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             return _lifecycle.Unavailable();
         }
 
+        // 还没有实例在服务：按需启动，同时到来的调用在互斥量上排队
         var running = await EnsureRunningAsync(cancellationToken).ConfigureAwait(false);
+        // 按需启动没成功：把原因返回给这次调用
         if (running.IsFailure)
         {
             return running.Error!;
         }
 
+        // 启动之后再看一眼：这期间可能又崩溃或被停止
         return Serving() is { } started ? started : _lifecycle.Unavailable();
     }
 
@@ -545,6 +601,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 实例为空或状态不在服务中时为空
     /// </remarks>
+    /// <returns>当前实例；不在服务中时为 <see langword="null"/></returns>
     private WasmInstance? Serving()
     {
         var instance = _instance;
@@ -554,6 +611,8 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 保证实例存在并已 <c>Start</c>：必要时实例化、握手、配置、启动并开始健康轮询
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已可服务为成功；失败时是说明原因的错误</returns>
     private async Task<Result> EnsureRunningAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -565,6 +624,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
                 return _lifecycle.Unavailable();
             }
 
+            // 等锁期间别的调用已经启动好了
             if (IsServing)
             {
                 return Result.Success();
@@ -576,9 +636,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
                 return _lifecycle.Unavailable();
             }
 
+            // 没有实例才重新实例化并握手；发现阶段留着的实例直接往下配置
             if (_instance is null)
             {
                 var launched = await InstantiateAndHandshakeAsync(cancellationToken).ConfigureAwait(false);
+                // 没实例化起来或握手不合格：状态已记为 Failed
                 if (launched.IsFailure)
                 {
                     return launched.Error!;
@@ -596,18 +658,22 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
 
             var configured = await StepAsync<ConfigureResponse>(instance, "xihan_configure", configure, static r => r.Status, "configure", cancellationToken).ConfigureAwait(false);
+            // 配置没成功：实例已丢弃，状态已记为 Failed
             if (configured.IsFailure)
             {
                 return configured;
             }
 
+            // Resolved → Configured，接着启动
             _lifecycle.Enter(LifecycleState.Configured, null);
             var started = await StepAsync<StartResponse>(instance, "xihan_start", new StartRequest(), static r => r.Status, "start", cancellationToken).ConfigureAwait(false);
+            // 启动没成功：实例已丢弃，状态已记为 Failed
             if (started.IsFailure)
             {
                 return started;
             }
 
+            // Configured → Ready：可以服务，开始健康轮询
             _lifecycle.Enter(LifecycleState.Ready, null);
             LogStarted(Logger, Manifest.Id, instance.AbiVersion, _handshake?.Sdk ?? string.Empty);
             StartMonitoring(instance);
@@ -615,6 +681,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         finally
         {
+            // 成败都让出互斥量
             _gate.Release();
         }
     }
@@ -625,11 +692,15 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 成功后实例保持、状态为 Resolved
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>握手结果；失败时是说明原因的错误</returns>
     private async Task<Result<HandshakeInfo>> InstantiateAndHandshakeAsync(CancellationToken cancellationToken)
     {
+        // 模块只编译一次，之后重建实例都用这份编译结果
         if (_module is null)
         {
             var loaded = WasmModule.Load(_host.Engine, ModulePath, Manifest.Id);
+            // 文件读不出、编译不过或不合 ABI：没有模块可用
             if (!loaded.TryGetValue(out var module))
             {
                 _lifecycle.Fail(loaded.Error!);
@@ -637,6 +708,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
 
             var consistency = CheckDeclarations(module);
+            // 清单与模块的导出对不上：释放刚编译的模块
             if (consistency.IsFailure)
             {
                 module.Dispose();
@@ -656,11 +728,13 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         catch (Exception exception) when (exception is WasmtimeException or InvalidOperationException)
         {
+            // 初始化时陷入陷阱，或工作目录不合要求：记为 Failed
             var error = Error.Unexpected(PluginErrors.Crashed, PluginMessages.ModuleTrapped, details: MessageArguments.Of(("id", Manifest.Id), ("trap", exception.Message)));
             _lifecycle.Fail(error);
             return error;
         }
 
+        // 宿主不支持这个 ABI 版本：丢弃实例，记为 Failed
         if (!PluginProtocol.SupportedVersions.Contains(instance.AbiVersion))
         {
             instance.Dispose();
@@ -669,8 +743,10 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             return error;
         }
 
+        // 实例先就位再调用：调用时核对的就是它是不是当前实例
         _instance = instance;
         var handshake = await CallAsync<HandshakeResponse>(instance, "xihan_handshake", BuildHandshake(), _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
+        // 握手调用失败：丢弃实例，记为 Failed
         if (!handshake.TryGetValue(out var response))
         {
             await DropInstanceAsync().ConfigureAwait(false);
@@ -679,11 +755,13 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
 
         var validated = HandshakeValidator.Validate(Manifest, response, _host.Primitives, PluginIsolation.Wasm);
+        // 这个载体承载不了流式操作：按握手不合格处理
         if (validated.TryGetValue(out var info) && info.Operations.Any(static o => o.Streaming))
         {
             validated = new Error(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", Manifest.Id), ("reason", "streaming operations are not supported by the Wasm carrier")));
         }
 
+        // 握手内容不合格：丢弃实例，记为 Failed
         if (!validated.TryGetValue(out info))
         {
             await DropInstanceAsync().ConfigureAwait(false);
@@ -691,6 +769,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             return validated.Error!;
         }
 
+        // 操作与订阅按首次握手登记：重建之后的声明必须与首次相同
         if (_handshake is { } previous && !previous.IsSameAs(info))
         {
             await DropInstanceAsync().ConfigureAwait(false);
@@ -699,6 +778,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             return error;
         }
 
+        // 声明了订阅却没有导出事件入口：消息送不进去
         if (info.Subscriptions.Count > 0 && !_module.HasEventHandler)
         {
             await DropInstanceAsync().ConfigureAwait(false);
@@ -707,6 +787,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             return error;
         }
 
+        // 声明只留首次握手的；状态进入 Resolved
         _handshake ??= info;
         _lifecycle.Enter(LifecycleState.Resolved, null);
         LogHandshake(Logger, Manifest.Id, info.ProtocolVersion, info.Operations.Count, info.Subscriptions.Count);
@@ -719,8 +800,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 贡献了中间件必须导出 <c>xihan_middleware</c>，中间件阶段不得是 <c>handle</c>
     /// </remarks>
+    /// <param name="module">已校验过 ABI 的模块</param>
+    /// <returns>一致为成功；否则是说明原因的错误</returns>
     private Result CheckDeclarations(WasmModule module)
     {
+        // 贡献了中间件却没有导出钩子：调不到它
         if (Manifest.Contributes.Pipeline.Count > 0 && !module.HasMiddleware)
         {
             return new Error(PluginErrors.InvalidModule, PluginMessages.ModuleInvalid, MessageArguments.Of(("id", Manifest.Id), ("reason", "the manifest contributes middleware but the module does not export 'xihan_middleware'")));
@@ -728,6 +812,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
 
         foreach (var contribution in Manifest.Contributes.Pipeline)
         {
+            // handle 阶段执行的是操作本身，不接受插件的中间件
             if (contribution.Stage == PipelineStage.Handle)
             {
                 return new Error(PluginErrors.InvalidModule, PluginMessages.ModuleInvalid, MessageArguments.Of(("id", Manifest.Id), ("reason", $"middleware '{contribution.Middleware}' must not be contributed to the handle stage")));
@@ -740,26 +825,39 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 执行一个生命周期调用（配置 / 启动）：失败丢弃实例并记为 Failed
     /// </summary>
+    /// <typeparam name="TResponse">响应的类型</typeparam>
+    /// <param name="instance">要调用的实例</param>
+    /// <param name="export">导出函数名</param>
+    /// <param name="request">请求</param>
+    /// <param name="status">从响应里取状态</param>
+    /// <param name="phase">阶段名，写进错误</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功；失败时实例已丢弃、状态已是 Failed</returns>
     private async Task<Result> StepAsync<TResponse>(WasmInstance instance, string export, IMessage request, Func<TResponse, Status?> status, string phase, CancellationToken cancellationToken)
         where TResponse : IMessage<TResponse>, new()
     {
         var called = await CallAsync<TResponse>(instance, export, request, _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
         Error error;
+        // 调用完成了，再看插件报的是成功还是失败
         if (called.TryGetValue(out var response))
         {
             var result = PluginErrorMapper.FromStatus(status(response), Manifest.Id, phase);
+            // 插件答成功：可以进入下一步
             if (result.IsSuccess)
             {
                 return result;
             }
 
+            // 插件报失败：它给的错误作为原因带上
             error = Error.Unexpected(PluginErrors.Unexpected, PluginMessages.ProcessFailed, MessageArguments.Of(("id", Manifest.Id), ("phase", phase), ("reason", result.Error!.Code)), result.Error);
         }
         else
         {
+            // 调用本身失败（陷阱、超时等）：用调用的错误
             error = called.Error!;
         }
 
+        // 失败一律丢弃实例并记为 Failed
         await DropInstanceAsync().ConfigureAwait(false);
         _lifecycle.Fail(error);
         return error;
@@ -771,6 +869,15 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 陷阱、超时与无响应都让实例失效（在途的崩溃处理由 <see cref="HandleCrashAsync"/> 负责）。<paramref name="tenant"/> 是宿主随这次调用交给插件的租户，期间的回调与发布只能带它（ADR-0195）
     /// </remarks>
+    /// <typeparam name="TResponse">响应的类型</typeparam>
+    /// <param name="instance">要调用的实例</param>
+    /// <param name="export">导出函数名</param>
+    /// <param name="request">请求</param>
+    /// <param name="timeout">这次调用的时限</param>
+    /// <param name="deadline">调用上下文的截止时间；没有时为 <see langword="null"/></param>
+    /// <param name="tenant">随这次调用交给插件的租户；没有时为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>解码后的响应；失败时是说明原因的错误</returns>
     private async Task<Result<TResponse>> CallAsync<TResponse>(WasmInstance instance, string export, IMessage request, TimeSpan timeout, DateTimeOffset? deadline, string? tenant, CancellationToken cancellationToken)
         where TResponse : IMessage<TResponse>, new()
     {
@@ -784,6 +891,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
 
         WasmCallOutcome outcome;
         var reentrant = _functions.Pump.IsReentrant;
+        // 再入时要调的已经不是当前实例：不能进入
         if (reentrant && !ReferenceEquals(_instance, instance))
         {
             return _lifecycle.Unavailable();
@@ -796,6 +904,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             await _calls.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                // 等锁期间实例已经丢弃或换掉：不能再调用
                 if (!ReferenceEquals(_instance, instance))
                 {
                     return _lifecycle.Unavailable();
@@ -806,6 +915,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
             finally
             {
+                // 成败都放行下一个调用
                 _calls.Release();
             }
         }
@@ -814,6 +924,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         {
             case WasmCallStatus.Success:
                 var decoded = PluginJsonCodec.Decode<TResponse>(outcome.Response);
+                // 响应解析不出：实例不再可信，后台按崩溃重建
                 if (decoded is null)
                 {
                     var invalid = Error.Unexpected(PluginErrors.Unexpected, PluginMessages.ProcessFailed, details: MessageArguments.Of(("id", Manifest.Id), ("phase", export), ("reason", "the response is not a valid JSON message")));
@@ -823,6 +934,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
 
                 return decoded;
             case WasmCallStatus.Exhausted:
+                // 内存给不出来，或响应越界：只让这次调用失败，实例留着
                 return Error.Unavailable(PluginErrors.ResourceExhausted, PluginMessages.SandboxExhausted, MessageArguments.Of(("id", Manifest.Id), ("reason", outcome.Detail)));
             case WasmCallStatus.Timeout:
                 // 中断后客体状态不可信：按崩溃重建，调用方得到超时
@@ -843,6 +955,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 同步前缀立刻执行（崩溃标记要先于调用方拿到结果），之后的延续不带当前异步流——回调流的标记不能漏进健康轮询与崩溃重建，否则它们的调用会被当成再入
     /// </remarks>
+    /// <param name="work">要启动的后台工作</param>
     private static void Background(Func<Task> work)
     {
         using (ExecutionContext.SuppressFlow())
@@ -857,8 +970,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 若该实例仍是当前实例则丢弃、记为 Failed 并按退避重建；启动阶段的失败由各自的路径记下、由宿主排退避重建（<see cref="ScheduleRestart"/>），这里不重复
     /// </remarks>
+    /// <param name="instance">出错的实例</param>
+    /// <param name="error">崩溃的原因</param>
     private async Task HandleCrashAsync(WasmInstance instance, Error error)
     {
+        // 已显式停止：实例由停止的一方丢弃
         if (_stopping)
         {
             return;
@@ -867,6 +983,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            // 已经换了实例，或还在启动阶段：这里不处理
             if (!ReferenceEquals(_instance, instance) || State is LifecycleState.Declared or LifecycleState.Resolved or LifecycleState.Configured)
             {
                 return;
@@ -880,6 +997,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         finally
         {
+            // 让出互斥量：接下来的重建自己要拿这把锁
             _gate.Release();
         }
 
@@ -910,9 +1028,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 开始健康轮询
     /// </summary>
+    /// <param name="instance">要监视的实例</param>
     private void StartMonitoring(WasmInstance instance)
     {
         _monitor?.Dispose();
+        // 运行时停止或实例丢弃时都会取消这次监视
         var monitor = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _monitor = monitor;
         Background(() => HealthLoopAsync(instance, monitor.Token));
@@ -924,9 +1044,12 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 连续失败达到阈值即按崩溃处理
     /// </remarks>
+    /// <param name="instance">要监视的实例</param>
+    /// <param name="token">停止监视时取消</param>
     private async Task HealthLoopAsync(WasmInstance instance, CancellationToken token)
     {
         var failures = 0;
+        // 停止监视或实例已经换掉就结束
         while (!token.IsCancellationRequested && ReferenceEquals(_instance, instance))
         {
             try
@@ -935,6 +1058,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
             catch (OperationCanceledException)
             {
+                // 停止监视：直接结束
                 return;
             }
 
@@ -951,12 +1075,15 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
             finally
             {
+                // 这一轮调用已经离开，不再挡着释放
                 Exit();
             }
 
+            // 探测成功：失败次数重新计
             if (health.TryGetValue(out var response))
             {
                 failures = 0;
+                // 插件自报 Failed 或已显式停止：不再轮询
                 if (!Apply(instance, response))
                 {
                     return;
@@ -964,6 +1091,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
             else if (++failures >= _host.Options.HealthFailures)
             {
+                // 连续失败达到阈值：按崩溃丢弃实例并退避重建
                 LogHealthLost(Logger, Manifest.Id, failures);
                 await HandleCrashAsync(instance, health.Error!).ConfigureAwait(false);
                 return;
@@ -977,8 +1105,12 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 插件自报 Failed 时按崩溃处理。返回是否继续轮询
     /// </remarks>
+    /// <param name="instance">给出这次应答的实例</param>
+    /// <param name="health">健康应答</param>
+    /// <returns>可以继续轮询为真</returns>
     private bool Apply(WasmInstance instance, HealthResponse health)
     {
+        // 已显式停止：健康结果不再改变状态
         if (_stopping)
         {
             return false;
@@ -992,6 +1124,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             return false;
         }
 
+        // 报的是插件能自报的状态才采纳，否则状态不变
         if (state is { } reported)
         {
             _lifecycle.Enter(reported, error);
@@ -1003,6 +1136,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 组装握手请求：没有回调端点，回调经导入函数
     /// </summary>
+    /// <returns>握手请求，实例 ID 每次都不同</returns>
     private HandshakeRequest BuildHandshake()
     {
         var request = new HandshakeRequest
@@ -1022,6 +1156,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// 配置节 JSON、已授予权限（含已映射的文件系统权限）、清单声明的绑定与工作目录。工作目录在实例化时已经准备好，这里只给出路径
     /// </remarks>
+    /// <returns>配置请求；配置节或绑定不合格时是说明原因的错误</returns>
     private Result<ConfigureRequest> BuildConfigure()
         => PluginConfigureRequests.Build(Manifest, _host.Configuration, _host.ServiceBindingRoot, Path.Combine(_host.WorkRoot, Manifest.Id), Logger);
 
@@ -1031,6 +1166,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <remarks>
     /// stdout / stderr 不配置，写入即丢弃：Wasmtime 只能把它们接到文件上，文件大小没有上限（ADR-0186）；插件的日志走 <c>xihan.log</c>
     /// </remarks>
+    /// <returns>这个插件的 WASI 配置</returns>
     private WasiConfiguration BuildWasi()
     {
         var wasi = new WasiConfiguration()
@@ -1047,6 +1183,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
             else if (permission.StartsWith("fs.write:", StringComparison.Ordinal) && Mounts.TryGetValue(permission["fs.write:".Length..], out var writable))
             {
+                // fs.write 的目录以可写方式预开放
                 wasi = wasi.WithPreopenedDirectory(writable, permission["fs.write:".Length..], mutable: true);
             }
         }
@@ -1057,6 +1194,8 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 调用的时限：上下文的剩余时间，没有截止时间时取调用时限
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>这次调用的时限，不超过调用时限</returns>
     private TimeSpan Timeout(InvocationContext context)
         => context.RemainingTime(_host.Clock.GetUtcNow()) is { } remaining && remaining > TimeSpan.Zero && remaining < _host.Options.CallTimeout ? remaining : _host.Options.CallTimeout;
 
@@ -1075,6 +1214,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         finally
         {
+            // 成败都让出调用锁
             _calls.Release();
         }
     }
@@ -1084,6 +1224,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// </summary>
     private void DropInstanceCore()
     {
+        // 先停掉这个实例的健康轮询
         if (_monitor is { } monitor)
         {
             _monitor = null;
@@ -1091,6 +1232,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             monitor.Dispose();
         }
 
+        // 先置空再释放：之后的调用核对不到它，按不可用返回
         var instance = _instance;
         _instance = null;
         instance?.Dispose();
@@ -1099,60 +1241,96 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 记录握手完成
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="protocolVersion">协商出的协议版本</param>
+    /// <param name="operations">声明的操作数</param>
+    /// <param name="subscriptions">声明的订阅数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Wasm plugin {PluginId} completed the handshake with protocol v{ProtocolVersion}: {Operations} operations, {Subscriptions} subscriptions.")]
     private static partial void LogHandshake(ILogger logger, string pluginId, uint protocolVersion, int operations, int subscriptions);
 
     /// <summary>
     /// 记录启动完成
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="abiVersion">模块的 ABI 版本</param>
+    /// <param name="sdk">插件的 SDK 说明；插件没写时为空串</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Wasm plugin {PluginId} started (ABI v{AbiVersion}, sdk {Sdk}).")]
     private static partial void LogStarted(ILogger logger, string pluginId, uint abiVersion, string sdk);
 
     /// <summary>
     /// 记录状态变化
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="state">进入的状态</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Wasm plugin {PluginId} entered {State}.")]
     private static partial void LogState(ILogger logger, string pluginId, LifecycleState state);
 
     /// <summary>
     /// 记录崩溃
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="reason">崩溃的原因</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Wasm plugin {PluginId} crashed: {Reason}")]
     private static partial void LogCrashed(ILogger logger, string pluginId, string reason);
 
     /// <summary>
     /// 记录重建排期
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="delay">多久之后重建</param>
+    /// <param name="attempt">时间窗内的第几次重建</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Wasm plugin {PluginId} will be rebuilt in {Delay} (attempt {Attempt}).")]
     private static partial void LogRestartScheduled(ILogger logger, string pluginId, TimeSpan delay, int attempt);
 
     /// <summary>
     /// 记录重建成功
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="restarts">累计自动重建次数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Wasm plugin {PluginId} rebuilt (total restarts: {Restarts}).")]
     private static partial void LogRestarted(ILogger logger, string pluginId, int restarts);
 
     /// <summary>
     /// 记录重建次数耗尽
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="limit">时间窗内最多自动重建几次</param>
+    /// <param name="window">时间窗</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Wasm plugin {PluginId} reached the restart limit of {Limit} within {Window}; it stays failed until it is reloaded.")]
     private static partial void LogRestartLimit(ILogger logger, string pluginId, int limit, TimeSpan window);
 
     /// <summary>
     /// 记录健康探测连续失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="failures">连续失败的次数</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Wasm plugin {PluginId} failed {Failures} consecutive health probes; rebuilding the instance.")]
     private static partial void LogHealthLost(ILogger logger, string pluginId, int failures);
 
     /// <summary>
     /// 记录 Stop 调用失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="code">停止调用失败的错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stop call to Wasm plugin {PluginId} failed with {Code}; dropping the instance.")]
     private static partial void LogStopFailed(ILogger logger, string pluginId, string code);
 
     /// <summary>
     /// 调用崩溃
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="export">导出函数名</param>
+    /// <param name="detail">失败原因的原文</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Calling '{Export}' of WebAssembly plugin '{PluginId}' crashed: {Detail}")]
     private static partial void LogCallCrashed(ILogger logger, string pluginId, string export, string? detail);
 }

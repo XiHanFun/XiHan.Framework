@@ -23,6 +23,7 @@ public static class DeadlineText
     /// </remarks>
     /// <param name="text">载体里的文本</param>
     /// <param name="deadline">读出的截止时间（UTC）；读不出时为 <c>default</c></param>
+    /// <returns>合文法且在可表示的范围内时为真</returns>
     public static bool TryParse([NotNullWhen(true)] string? text, out DateTimeOffset deadline)
         => TimestampText.TryParse(text, out deadline);
 
@@ -33,5 +34,6 @@ public static class DeadlineText
     /// 先换算成 UTC，再写成七位小数加 <c>+00:00</c>（.NET 的 <c>O</c> 格式，如 <c>2026-11-18T03:25:00.1234567+00:00</c>）；写出的文本 <see cref="TryParse"/> 读得回同一时刻
     /// </remarks>
     /// <param name="deadline">截止时间，偏移不限</param>
+    /// <returns>截止时间的文本</returns>
     public static string Format(DateTimeOffset deadline) => deadline.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 }

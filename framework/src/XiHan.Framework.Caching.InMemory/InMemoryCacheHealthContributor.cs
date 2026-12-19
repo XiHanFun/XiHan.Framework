@@ -34,6 +34,9 @@ public sealed class InMemoryCacheHealthContributor : IHealthContributor
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="store">字节存储，读它的条目数</param>
+    /// <param name="cache">对象缓存，读它的条目数</param>
+    /// <param name="options">内存缓存选项，从中取条目上限</param>
     public InMemoryCacheHealthContributor(InMemoryCacheStore store, InMemoryObjectCache cache, InMemoryCachingOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);

@@ -67,9 +67,12 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <remarks>
     /// 返回恢复的书签数
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>恢复的书签数</returns>
     public async ValueTask<int> PollAsync(CancellationToken cancellationToken = default)
     {
         var resumed = await _poll(cancellationToken).ConfigureAwait(false);
+        // 恢复过程发出的事件也投递掉，用例随后就能核对
         await DrainOutboxAsync(cancellationToken).ConfigureAwait(false);
         return resumed;
     }
@@ -80,8 +83,10 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <remarks>
     /// 没装发件箱时什么也不做。逐轮调用 <see cref="OutboxDispatcher.RunOnceAsync"/> 直到一轮没有可投递的，至多 <see cref="MaxDrainRounds"/> 轮。只投递已提交的行：回滚的事件从没进过发件箱，也就不会送到记录器。发件箱自己的投递循环可能同时投递同一批，记录器按信封 ID 去重
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask DrainOutboxAsync(CancellationToken cancellationToken = default)
     {
+        // 没装发件箱：事件已直接发布，没有可投递的
         if (Services.GetService<OutboxDispatcher>() is not { } dispatcher)
         {
             return;
@@ -100,6 +105,9 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <summary>
     /// 在没有调用的新作用域里执行：引擎、目录与任务服务自己开调用（平台分区）
     /// </summary>
+    /// <typeparam name="T">动作返回值的类型</typeparam>
+    /// <param name="action">在新作用域里执行的动作</param>
+    /// <returns>动作的返回值</returns>
     public async ValueTask<T> InScopeAsync<T>(Func<IServiceProvider, ValueTask<T>> action)
     {
         ArgumentNullException.ThrowIfNull(action);
@@ -120,16 +128,24 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <remarks>
     /// 租户预先写进调用的安全上下文，Transaction 阶段按它开工作单元；宿主不必装配多租户。断言失败不交给管道翻译成意外错误：记下来在调用之外原样抛出。<paramref name="rollback"/> 为真时处理器之后让调用以失败结束（业务回滚）；<paramref name="readOnly"/> 为真时调用带一个动词为 <c>get</c> 的操作描述，Transaction 阶段开只读工作单元
     /// </remarks>
+    /// <typeparam name="T">动作返回值的类型</typeparam>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <param name="action">在调用里执行的动作，收到调用的服务容器</param>
+    /// <param name="rollback">为真时动作成功之后让调用以失败结束，写入随之回滚</param>
+    /// <param name="readOnly">为真时以只读操作的身份调用</param>
+    /// <returns>动作的返回值；回滚的调用也照样返回</returns>
     public async ValueTask<T> AsTenantAsync<T>(string? tenantId, Func<IServiceProvider, ValueTask<T>> action, bool rollback = false, bool readOnly = false)
     {
         ArgumentNullException.ThrowIfNull(action);
         await using var scope = Services.CreateAsyncScope();
         var context = App.CreateContext(scope.ServiceProvider, CancellationToken.None);
+        // 给了租户：写进调用的上下文，之后的存取都落在它的分区
         if (tenantId is not null)
         {
             context.SetTenant(new TenantContext { Id = tenantId });
         }
 
+        // 只读：挂上只读操作的描述，Transaction 阶段据此开只读工作单元
         if (readOnly)
         {
             context.SetOperation(new ReadOnlyProbeOperation());
@@ -145,15 +161,18 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
             }
             catch (Exception exception)
             {
+                // 动作里的异常（含断言失败）先记下，离开管道后再抛
                 failure = ExceptionDispatchInfo.Capture(exception);
             }
 
+            // 动作已经失败就不再另抛，免得盖住真正的原因
             if (rollback && failure is null)
             {
                 // 业务在流程操作之后失败：抛出让 Transaction 阶段回滚这次调用里的全部写入
                 throw new InvalidOperationException("The business operation failed after the workflow operation; the invocation rolls back.");
             }
         }).ConfigureAwait(false);
+        // 先抛出动作里的失败，再核对调用的结果是否与预期一致
         failure?.Throw();
         Assert.Equal(rollback, invoked.IsFailure);
         // 调用已提交或回滚：只有提交了的事件在发件箱里
@@ -164,6 +183,9 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <summary>
     /// 创建并发布定义，返回发布后的定义
     /// </summary>
+    /// <param name="definition">流程定义</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>发布后的定义</returns>
     public async ValueTask<WorkflowDefinition> PublishAsync(WorkflowDefinition definition, string? tenantId = null)
         => (await PublishManyAsync(tenantId, definition).ConfigureAwait(false))[0];
 
@@ -173,6 +195,9 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <remarks>
     /// 以该分区的租户开一次调用：逐个创建，再一次批量发布
     /// </remarks>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <param name="definitions">要创建并发布的定义</param>
+    /// <returns>发布后的定义，次序与入参一致</returns>
     public ValueTask<IReadOnlyList<WorkflowDefinition>> PublishManyAsync(string? tenantId, params IReadOnlyList<WorkflowDefinition> definitions)
     {
         ArgumentNullException.ThrowIfNull(definitions);
@@ -195,6 +220,12 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <remarks>
     /// 没给租户时在没有调用的作用域里启动（引擎自己开调用，平台分区），给了租户时以该租户开一次调用启动
     /// </remarks>
+    /// <param name="name">流程定义的名字</param>
+    /// <param name="variables">启动变量；为 <see langword="null"/> 时不带</param>
+    /// <param name="starterId">发起人 ID；为 <see langword="null"/> 时没有发起人</param>
+    /// <param name="correlationId">业务关联 ID；为 <see langword="null"/> 时不关联</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>启动的实例；启动被拒绝时为错误</returns>
     public ValueTask<Result<WorkflowInstance>> StartAsync(WorkflowName name, JsonObject? variables = null, string? starterId = null, string? correlationId = null, string? tenantId = null)
     {
         var request = new WorkflowStartRequest { Name = name, Variables = variables, StarterId = starterId, CorrelationId = correlationId };
@@ -206,30 +237,45 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <summary>
     /// 读实例（存储里已提交的当前状态）
     /// </summary>
+    /// <param name="id">实例 ID，必须存在</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>存储里的实例</returns>
     public ValueTask<WorkflowInstance> InstanceAsync(string id, string? tenantId = null)
         => AsTenantAsync(tenantId, async sp => (await sp.GetRequiredService<IWorkflowInstanceStore>().FindAsync(tenantId, id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow());
 
     /// <summary>
     /// 实例在不在存储里
     /// </summary>
+    /// <param name="id">实例 ID</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>实例在该分区里存在为真</returns>
     public ValueTask<bool> InstanceExistsAsync(string id, string? tenantId = null)
         => AsTenantAsync(tenantId, async sp => (await sp.GetRequiredService<IWorkflowInstanceStore>().FindAsync(tenantId, id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
 
     /// <summary>
     /// 读实例的节点实例
     /// </summary>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>该实例的全部节点实例</returns>
     public ValueTask<IReadOnlyList<WorkflowNodeInstance>> NodeInstancesAsync(string instanceId, string? tenantId = null)
         => AsTenantAsync(tenantId, async sp => (await sp.GetRequiredService<IWorkflowInstanceStore>().NodeInstancesAsync(tenantId, instanceId, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
 
     /// <summary>
     /// 读实例的书签
     /// </summary>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>该实例的全部书签</returns>
     public ValueTask<IReadOnlyList<WorkflowBookmark>> BookmarksAsync(string instanceId, string? tenantId = null)
         => AsTenantAsync(tenantId, async sp => (await sp.GetRequiredService<IWorkflowBookmarkStore>().ByInstanceAsync(tenantId, instanceId, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
 
     /// <summary>
     /// 按条件列实例
     /// </summary>
+    /// <param name="query">过滤与分页条件</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>符合条件的实例</returns>
     public ValueTask<IReadOnlyList<WorkflowInstance>> ListInstancesAsync(WorkflowInstanceQuery query, string? tenantId = null)
         => AsTenantAsync(tenantId, async sp => (await sp.GetRequiredService<IWorkflowInstanceStore>().ListAsync(tenantId, query, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
 
@@ -239,12 +285,21 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <remarks>
     /// 套件里的待办远少于一页上限，取第一页即是全部
     /// </remarks>
+    /// <param name="assigneeId">指派人 ID</param>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <returns>该指派人的待办</returns>
     public ValueTask<IReadOnlyList<UserTask>> PendingAsync(string assigneeId, string? tenantId = null)
         => AsTenantAsync(tenantId, async sp => (await sp.GetRequiredService<IWorkflowTaskService>().QueryAsync(new UserTaskQuery { AssigneeId = assigneeId, Take = UserTaskQuery.MaxTake }, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Items);
 
     /// <summary>
     /// 完成任务
     /// </summary>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">操作者 ID，必须是任务的指派人</param>
+    /// <param name="outcome">办理结果，须在节点允许的范围内</param>
+    /// <param name="variables">随任务写入实例的变量；为 <see langword="null"/> 时不写</param>
+    /// <param name="comment">办理意见；为 <see langword="null"/> 时没有</param>
+    /// <returns>办理之后的实例；被拒绝时为错误</returns>
     public ValueTask<Result<WorkflowInstance>> CompleteAsync(string taskId, string actorId, string outcome, JsonObject? variables = null, string? comment = null)
         => InScopeAsync(sp => sp.GetRequiredService<IWorkflowTaskService>().CompleteAsync(new UserTaskCompletion(taskId, actorId)
         {
@@ -256,6 +311,10 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <summary>
     /// 转办任务
     /// </summary>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">操作者 ID</param>
+    /// <param name="target">接手的指派人 ID</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     public ValueTask<Result> TransferAsync(string taskId, string actorId, string target)
         => InScopeAsync(sp => sp.GetRequiredService<IWorkflowTaskService>().TransferAsync(new UserTaskTransfer(taskId, actorId)
         {
@@ -265,6 +324,10 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <summary>
     /// 加签
     /// </summary>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">操作者 ID</param>
+    /// <param name="assignees">要加入的指派人 ID</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     public ValueTask<Result> AddAssigneesAsync(string taskId, string actorId, params IReadOnlyList<string> assignees)
         => InScopeAsync(sp => sp.GetRequiredService<IWorkflowTaskService>().AddAssigneesAsync(new UserTaskAddition(taskId, actorId)
         {
@@ -274,12 +337,19 @@ public sealed class WorkflowEngineHost : IAsyncDisposable
     /// <summary>
     /// 发信号
     /// </summary>
+    /// <param name="name">信号名</param>
+    /// <param name="payload">信号载荷；为 <see langword="null"/> 时不带</param>
+    /// <param name="correlationId">只恢复该关联 ID 的等待者；为 <see langword="null"/> 时不限</param>
+    /// <returns>信号恢复与启动的实例数；被拒绝时为错误</returns>
     public ValueTask<Result<int>> SignalAsync(string name, JsonObject? payload = null, string? correlationId = null)
         => InScopeAsync(sp => sp.GetRequiredService<IWorkflowEngine>().SignalAsync(name, payload, correlationId, CancellationToken.None));
 
     /// <summary>
     /// 对引擎执行一个操作
     /// </summary>
+    /// <typeparam name="T">操作返回值的类型</typeparam>
+    /// <param name="action">对引擎执行的操作</param>
+    /// <returns>操作的返回值</returns>
     public ValueTask<T> EngineAsync<T>(Func<IWorkflowEngine, ValueTask<T>> action)
         => InScopeAsync(sp => action(sp.GetRequiredService<IWorkflowEngine>()));
 

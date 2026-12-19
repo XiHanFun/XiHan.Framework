@@ -33,6 +33,7 @@ internal sealed class SqlSugarDataSourceProvider : IDataSourceProvider
     {
         ArgumentNullException.ThrowIfNull(definition);
         cancellationToken.ThrowIfCancellationRequested();
+        // 不是 SqlSugar 认得的数据库类型名：定义不合法
         if (!TryParse(definition.DatabaseType, out var databaseType))
         {
             return ValueTask.FromResult(Result.Failure<IDataSource>(DataSourceFailures.Invalid(definition, $"Database type '{definition.DatabaseType}' is not a SqlSugar DbType name.")));
@@ -47,6 +48,7 @@ internal sealed class SqlSugarDataSourceProvider : IDataSourceProvider
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // 驱动解析不了连接串：同样按定义不合法返回，原因先脱敏
             return ValueTask.FromResult(Result.Failure<IDataSource>(DataSourceFailures.Invalid(definition, ConnectionStrings.Describe(exception, definition.ConnectionString))));
         }
 
@@ -66,6 +68,7 @@ internal sealed class SqlSugarDataSourceProvider : IDataSourceProvider
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // 连不上或查询失败：作为结果返回，原因先脱敏；取消照常抛出
             return Error.Unavailable(PersistenceErrors.DataSourceUnavailable, PersistenceMessages.DataSourceUnavailable, MessageArguments.Of(("name", sugar.Name), ("reason", ConnectionStrings.Describe(exception, sugar.Definition.ConnectionString))));
         }
     }
@@ -76,6 +79,9 @@ internal sealed class SqlSugarDataSourceProvider : IDataSourceProvider
     /// <remarks>
     /// <c>ConfigId</c> 是数据源名；每次操作自动开关连接；不施加实体约定；PostgreSQL 不自动转小写、Oracle 不自动转大写——外部库里的标识符可能是加了引号的大小写混合名，改了大小写就查不到
     /// </remarks>
+    /// <param name="definition">数据源的定义</param>
+    /// <param name="databaseType">已解析出的数据库类型</param>
+    /// <returns>新的连接配置</returns>
     internal static ConnectionConfig CreateConfig(DataSourceDefinition definition, DbType databaseType) => new()
     {
         ConfigId = definition.Name,
@@ -91,6 +97,9 @@ internal sealed class SqlSugarDataSourceProvider : IDataSourceProvider
     /// <remarks>
     /// 只认枚举名（字母，不区分大小写），不认数字与 <see cref="DbType.Custom"/>（它要应用另外提供驱动程序集）
     /// </remarks>
+    /// <param name="databaseType">定义里写的数据库类型名</param>
+    /// <param name="value">解析出的类型；返回假时没有意义</param>
+    /// <returns>是可用的类型名为真</returns>
     internal static bool TryParse(string? databaseType, out DbType value)
     {
         value = default;

@@ -16,6 +16,8 @@ public sealed record ProtoValueType(ProtoKind Kind, ProtoMessage? Message)
     /// <summary>
     /// 标量类型
     /// </summary>
+    /// <param name="kind">标量种类，不能是消息</param>
+    /// <returns>不带消息描述的类型</returns>
     public static ProtoValueType Scalar(ProtoKind kind)
     {
         if (kind == ProtoKind.Message)
@@ -29,6 +31,8 @@ public sealed record ProtoValueType(ProtoKind Kind, ProtoMessage? Message)
     /// <summary>
     /// 消息类型
     /// </summary>
+    /// <param name="message">消息描述</param>
+    /// <returns>带消息描述的类型</returns>
     public static ProtoValueType Of(ProtoMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);

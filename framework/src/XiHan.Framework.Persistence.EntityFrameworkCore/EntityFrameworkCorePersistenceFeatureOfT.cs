@@ -207,6 +207,7 @@ public sealed class EntityFrameworkCorePersistenceFeature<TContext> : IHostedFea
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 探针起过才需要停；停止后清空，重复停止不会再停一次
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -235,8 +236,12 @@ public sealed class EntityFrameworkCorePersistenceFeature<TContext> : IHostedFea
     /// <remarks>
     /// 每个连接一个独立作用域，DbContext 按那个连接建出：开着 <c>EnsureCreated</c> 时先建表（EF Core 按整个模型建表，那个库里多出的空表不用；只用于开发与测试，与默认连接一样），再核对登记到这个连接的实体的时间列（<see cref="VerifyTimestampsAsync"/>）
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="registrations">应用登记的实体及其落点</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task StartNamedAsync(IServiceProvider services, RepositoryRegistrations registrations, CancellationToken cancellationToken)
     {
+        // 找出登记了实体的命名连接，每个连接只处理一次；缺省连接不在其中
         var placed = registrations.Entities
             .Select(static entity => entity.Connection)
             .OfType<string>()
@@ -247,6 +252,7 @@ public sealed class EntityFrameworkCorePersistenceFeature<TContext> : IHostedFea
             // 先绑定再取 DbContext：选项回调按这个连接建
             scope.ServiceProvider.GetRequiredService<ContextConnection>().Bind(connection);
             var context = scope.ServiceProvider.GetRequiredService<TContext>();
+            // 开着自动建表才建；没开时只核对，不动库结构
             if (_options.EnsureCreated)
             {
                 await context.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
@@ -262,6 +268,10 @@ public sealed class EntityFrameworkCorePersistenceFeature<TContext> : IHostedFea
     /// <remarks>
     /// SQLite 上由约定映射成 UTC ticks 整数的列，在库里声明的不是 INTEGER（旧库的文本列，空表也算）或抽样到非整数的值（重建表时没换算），照读会静默读成错误的时刻：这个连接上的不符列一次列出，抛出携带 <see cref="PersistenceErrors.StorageFormatMismatch"/> 的 <see cref="FrameworkException"/>（RFC-0005「EF Core 在 SQLite 上的时间列核对」，ADR-0094）。其余 Provider、库文件还不存在时什么也不做
     /// </remarks>
+    /// <param name="context">建在该连接上的 DbContext</param>
+    /// <param name="connection">连接名，写进错误消息</param>
+    /// <param name="placedHere">判断实体类型是否落在这个连接上，只核对返回真的</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private static async Task VerifyTimestampsAsync(TContext context, string connection, Func<Type, bool> placedHere, CancellationToken cancellationToken)
     {
         var mismatches = await SqliteTimestampCheck.FindMismatchesAsync(context, placedHere, cancellationToken).ConfigureAwait(false);
@@ -278,6 +288,9 @@ public sealed class EntityFrameworkCorePersistenceFeature<TContext> : IHostedFea
     /// <remarks>
     /// 主值换成命名连接的连接串，属性沿用 <see cref="ConnectionBinding"/> 绑定（数据库类型等，没有绑定时为空）
     /// </remarks>
+    /// <param name="binding">本调用原有的连接绑定；可以没有</param>
+    /// <param name="connectionString">命名连接的连接串</param>
+    /// <returns>主值换成命名连接的绑定</returns>
     private static Maybe<BindingValue> NamedBinding(Maybe<BindingValue> binding, string connectionString)
         => Maybe.Some(binding.TryGetValue(out var value)
             ? value with { Value = connectionString }
@@ -289,6 +302,9 @@ public sealed class EntityFrameworkCorePersistenceFeature<TContext> : IHostedFea
     /// <remarks>
     /// 在独立作用域里取应用默认连接的 DbContext 试连；不开工作单元，不经管道。连不上返回 <see cref="PersistenceErrors.StoreUnavailable"/>
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>连得上为成功；连不上时为存储不可用的错误</returns>
     private static async ValueTask<Result> ProbeAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         await using var scope = services.CreateAsyncScope();

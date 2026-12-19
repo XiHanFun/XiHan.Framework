@@ -42,6 +42,9 @@ internal sealed class PollerLeaseProbe
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="options">数据库工作流选项，取其中租约表的连接</param>
+    /// <param name="logger">日志</param>
     public PollerLeaseProbe(IServiceProvider services, DatabaseWorkflowOptions options, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -56,6 +59,8 @@ internal sealed class PollerLeaseProbe
     /// <remarks>
     /// 读到或没读到都算可达，仓储与工作单元抛出的异常原样传播，由探针宿主记成 Degraded
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>读得到就是成功，不管这一行存不存在</returns>
     public ValueTask<Result> ProbeAsync(CancellationToken cancellationToken)
         => UnitOfWorkScope.RunAsync(
             _services,

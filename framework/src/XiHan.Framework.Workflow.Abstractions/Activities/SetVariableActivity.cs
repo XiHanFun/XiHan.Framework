@@ -29,22 +29,26 @@ public sealed class SetVariableActivity : IActivity
     {
         ArgumentNullException.ThrowIfNull(context);
         var outputs = WorkflowJson.CloneObject(context.Property(ValuesProperty) as JsonObject);
+        // 表达式的结果与字面量合成一份输出，同名时以表达式为准
         if (context.Property(ExpressionsProperty) is JsonObject expressions)
         {
             var scope = context.Scope();
             foreach (var (name, expression) in expressions)
             {
+                // 表达式只能写成标量，对象与数组不是表达式
                 if (expression is not JsonValue value)
                 {
                     return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.NotExpression(ExpressionsProperty, name)));
                 }
 
                 var evaluated = context.Evaluator.Evaluate(WorkflowValues.AsString(value), scope);
+                // 任一表达式求值失败：节点故障，一个变量也不写
                 if (!evaluated.TryGetValue(out var result))
                 {
                     return ValueTask.FromResult(Result.Failure<ActivityOutcome>(evaluated.Error!));
                 }
 
+                // 求值为 null 时变量写成 null，而不是不写
                 outputs[name] = result.OrNull()?.DeepClone();
             }
         }

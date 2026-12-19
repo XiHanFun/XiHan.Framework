@@ -247,6 +247,10 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 只在包内与测试里使用（ADR-0266）：构造收 SDK 的客户端，公开出去就把 SDK 的类型带进了本包的公开面。客户端归调用方所有，释放实例什么都不做。不探测条件写入：<see cref="S3ObjectStorageOptions.ConditionalWrites"/> 开启时视作服务认它（由调用方负责），关闭时不覆盖的写入一律返回 <see cref="ObjectStorageErrors.ConditionalWriteUnavailable"/>
     /// </remarks>
+    /// <param name="client">S3 客户端，归调用方所有</param>
+    /// <param name="options">存储选项</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     internal S3BlobStore(IAmazonS3 client, S3ObjectStorageOptions options, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -254,6 +258,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        // 不探测：放行与否只看选项，没有后台重试
         _conditionalWrites = S3ConditionalWriteGate.Unprobed(_client, _options, _clock);
         _owned = false;
     }
@@ -264,6 +269,12 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// <paramref name="owned"/> 为真时客户端与条件写入的状态归本实例所有，释放实例即停止重试、释放客户端（命名实例）；为假时归容器（缺省实例）
     /// </remarks>
+    /// <param name="client">S3 客户端</param>
+    /// <param name="options">存储选项</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="conditionalWrites">条件写入的状态，不覆盖的写入经它放行</param>
+    /// <param name="owned">客户端与条件写入的状态是否归本实例所有</param>
     internal S3BlobStore(IAmazonS3 client, S3ObjectStorageOptions options, TimeProvider clock, ILoggerFactory loggerFactory, S3ConditionalWriteGate conditionalWrites, bool owned)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -285,6 +296,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// </summary>
     public void Dispose()
     {
+        // 归本实例所有才释放；归容器或调用方的由它们自己释放
         if (_owned)
         {
             _conditionalWrites.Cancel();
@@ -311,8 +323,11 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 按本实例的 <see cref="S3ObjectStorageOptions.HealthBucket"/> HEAD 桶或列桶（同缺省健康项），连通之后再看条件写入是否已确认：尚未确认时返回最近一次探测失败的错误（连不上，或启动之后才被拒绝、缺桶），探明不认时返回不认的错误（注册表都记为 Degraded）
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>连得上且条件写入已确认为成功，否则为带原因的错误</returns>
     internal async ValueTask<Result> ProbeAsync(CancellationToken cancellationToken)
     {
+        // 先看连不连得上，连得上再看条件写入的状态
         var reachable = await S3ObjectStorageFeature.ProbeAsync(_client, _options.HealthBucket, cancellationToken).ConfigureAwait(false);
         return reachable.IsFailure ? reachable : _conditionalWrites.Health();
     }
@@ -322,6 +337,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     {
         ArgumentNullException.ThrowIfNull(uploads);
         var results = new List<Result<BlobMetadata>>(uploads.Count);
+        // 逐项独立执行：一项失败只记在自己的结果上，取消在每项之前检查
         foreach (var upload in uploads)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -340,17 +356,20 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             response = await _client.GetObjectAsync(new GetObjectRequest { BucketName = container.Value, Key = key.Value }, cancellationToken).ConfigureAwait(false);
             // 长度取应答头的原值（SDK 解组时读出，缺失时为 -1），不取 HTTP 客户端给的值：那个值缺失时是 0（ADR-0322）
             var described = DescribeObject(container, key, _getObjectAnswer, response.Headers.ContentLength, response.Headers.ContentType, response.ETag, response.LastModified, response.Metadata);
+            // 应答缺了必需的内容：交不出可信的元数据，内容也不交
             if (!described.TryGetValue(out var metadata))
             {
                 return described.Error!;
             }
 
+            // 内容流接手整个响应，读完或释放时才还回 HTTP 连接；置空表示下面的收尾不再释放它
             var content = new BlobContent(metadata, new S3ObjectStream(response, exception => ContentRejected(container, exception), _ => ContentDiscarded(container)));
             response = null;
             return Result.Success(content);
         }
         catch (AmazonS3Exception exception) when (IsNotFound(exception))
         {
+            // 键或桶不存在都算对象不存在
             return NotFound(container, key);
         }
         catch (Exception exception) when (IsUndecodableETag(exception))
@@ -366,6 +385,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
         finally
@@ -388,11 +408,13 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     public async ValueTask<IReadOnlyList<Result<bool>>> DeleteAsync(ContainerName container, IReadOnlyList<BlobKey> keys, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
+        // 空集合：不发任何请求
         if (keys.Count == 0)
         {
             return [];
         }
 
+        // 第一步：逐键定下初步结果
         // S3 的删除不报告对象是否存在过：先逐键 HEAD 定存在性（同一批里重复的键只有第一次算存在），再把存在的键一次批量删除
         var outcomes = new Result<bool>[keys.Count];
         var claimed = new HashSet<string>(StringComparer.Ordinal);
@@ -401,22 +423,27 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         {
             cancellationToken.ThrowIfCancellationRequested();
             var exists = await HeadExistsAsync(container, keys[index], cancellationToken).ConfigureAwait(false);
+            // 查不出在不在：这一项直接失败，不冒险去删
             if (!exists.TryGetValue(out var found))
             {
                 outcomes[index] = Result.Failure<bool>(exists.Error!);
             }
             else if (found && claimed.Add(keys[index].Value))
             {
+                // 存在且是第一次出现：由这一项负责删除，报告为存在过
                 toDelete.Add(keys[index].Value);
                 outcomes[index] = Result.Success(true);
             }
             else
             {
+                // 不存在，或同一批里前面已经有一项负责删它：报告为不存在
                 outcomes[index] = Result.Success(false);
             }
         }
 
+        // 第二步：按键记下删除失败的原因，没记的就是删成了
         var failed = new Dictionary<string, Error>(StringComparer.Ordinal);
+        // 一次请求最多 1000 个键，分批发出
         foreach (var batch in toDelete.Chunk(DeleteBatchSize))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -448,6 +475,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             }
             catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
             {
+                // 整批请求失败：哪些删了说不清，这一批全部记为失败
                 var error = Unavailable(exception);
                 foreach (var key in batch)
                 {
@@ -456,6 +484,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             }
         }
 
+        // 第三步：把删除失败并回逐项结果
         var results = new List<Result<bool>>(keys.Count);
         for (var index = 0; index < keys.Count; index++)
         {
@@ -478,14 +507,21 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 静默模式的应答只列错误项：都认得出是这一批里的哪个键时只记那几项，各报 S3 的错误码，错误项没有错误码时报固定文字、这一批记一条 Warning（ADR-0344）；有一项认不出（没有键，或键不在这一批里），这一批里哪些删成了就说不清，同这一批的请求整个失败，各项报同一个错误，不以空键写进结果（ADR-0313）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="batch">这一批要删的键</param>
+    /// <param name="errors">应答里的错误项；为 <see langword="null"/> 或为空表示全部删成</param>
+    /// <param name="failed">累计各批失败的键与错误，本方法往里添加</param>
     private void RecordDeleteErrors(ContainerName container, string[] batch, List<DeleteError>? errors, Dictionary<string, Error> failed)
     {
+        // 没有错误项：这一批全部删成
         if (errors is not { Count: > 0 })
         {
             return;
         }
 
+        // 错误项都要能对上这一批里的某个键
         var members = new HashSet<string>(batch, StringComparer.Ordinal);
+        // 有一项对不上：整批都按失败记，不猜是哪一个
         if (errors.Any(error => string.IsNullOrEmpty(error.Key) || !members.Contains(error.Key)))
         {
             var unusable = UnusableAnswer(container, "DeleteObjects", DeleteErrorKeyMissingReason);
@@ -503,6 +539,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             LogAnswerUnusable(_logger, "DeleteObjects", container.Value, DeleteErrorCodeMissingReason);
         }
 
+        // 每个错误项只影响它自己的键
         foreach (var error in errors)
         {
             // 服务端给的文字不进错误，错误码足够区分
@@ -522,6 +559,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
 
         try
         {
+            // 向服务端要一页，前缀、页大小与续页标记原样传过去
             var response = await _client.ListObjectsV2Async(new ListObjectsV2Request
             {
                 BucketName = container.Value,
@@ -531,6 +569,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             }, cancellationToken).ConfigureAwait(false);
 
             var items = new List<BlobMetadata>(response.KeyCount ?? 0);
+            // 逐条核对并转成元数据
             foreach (var entry in response.S3Objects ?? [])
             {
                 // 不符合键文法的对象不是本契约的对象，跳过：以 / 结尾的"目录"占位，以及保留前缀下框架自己的对象（如条件写入探测键，ADR-0090）；
@@ -547,6 +586,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                     return UnusableAnswer(container, "ListObjectsV2", ListedObjectETagMissingReason);
                 }
 
+                // 缺修改时间同样是不合规的应答：整页失败
                 if (entry.LastModified is not { } modified)
                 {
                     return UnusableAnswer(container, "ListObjectsV2", ListedObjectLastModifiedMissingReason);
@@ -569,6 +609,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                 });
             }
 
+            // 没有截断就是最后一页，不带续页标记
             string? next = null;
             if (response.IsTruncated == true)
             {
@@ -589,10 +630,12 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
         {
+            // 应答解析不了：整页失败
             return UnusableAnswer(container, "ListObjectsV2", UnparsableReason("ListObjectsV2", exception));
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
     }
@@ -604,6 +647,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         GetObjectResponse? response = null;
         try
         {
+            // HTTP 的范围两端都含，所以末尾要减 1；没指定长度就写成开放的范围，读到末尾
             var byteRange = range.Length is { } length ? new ByteRange(range.Offset, range.Offset + length - 1) : new ByteRange($"bytes={range.Offset.ToString(CultureInfo.InvariantCulture)}-");
             response = await _client.GetObjectAsync(new GetObjectRequest { BucketName = container.Value, Key = key.Value, ByteRange = byteRange }, cancellationToken).ConfigureAwait(false);
 
@@ -614,6 +658,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             }
 
             var described = DescribeObject(container, key, _getObjectAnswer, resolved.TotalLength, response.Headers.ContentType, response.ETag, response.LastModified, response.Metadata);
+            // 应答缺了必需的内容：交不出可信的元数据，内容也不交
             if (!described.TryGetValue(out var metadata))
             {
                 return described.Error!;
@@ -629,6 +674,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             // 起点不在对象内：再 HEAD 一次拿总长写进错误参数（对象此间被删时如实报告不存在）；只取总长，不看 ETag 与修改时间。
             // 总长缺失时不以 0 写进错误参数：这个 HEAD 用到了长度，缺了就是不合规的应答（ADR-0322）
             var head = await HeadObjectAsync(container, key, cancellationToken).ConfigureAwait(false);
+            // 这次 HEAD 也没成：如实返回它的错误
             if (!head.TryGetValue(out var found))
             {
                 return Result.Failure<BlobContent>(head.Error!);
@@ -640,18 +686,22 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (AmazonS3Exception exception) when (IsNotFound(exception))
         {
+            // 键或桶不存在都算对象不存在
             return NotFound(container, key);
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
         {
+            // 应答解析不了：是服务一侧的不合规应答
             return UnusableAnswer(container, "GetObject", UnparsableReason("GetObject", exception));
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
         finally
         {
+            // 没能交出去的响应要释放，它持有 HTTP 连接
             DisposeUndelivered(response);
         }
     }
@@ -678,21 +728,26 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             return refused;
         }
 
+        // 不许覆盖时先查一次，已存在就不必让客户端白传；完成时还会再判一次
         if (!options.Overwrite)
         {
             var existing = await HeadExistsAsync(container, key, cancellationToken).ConfigureAwait(false);
+            // 查不出在不在：不敢当成不存在，直接失败
             if (!existing.TryGetValue(out var found))
             {
                 return Result.Failure<BlobMultipartUpload>(existing.Error!);
             }
 
+            // 对象已存在：不发起上传
             if (found)
             {
                 return Exists(container, key);
             }
         }
 
+        // 是否已经为这次调用建过桶：只建一次，建完仍说桶不存在就按失败返回
         var ensured = false;
+        // 通常一轮就结束；只有桶不存在且允许自动建桶时，建好桶再发起一次
         while (true)
         {
             try
@@ -736,6 +791,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             }
             catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
             {
+                // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
                 return Unavailable(exception);
             }
         }
@@ -753,6 +809,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         FileStream? buffered = null;
         try
         {
+            // 读不出长度的流：先整个落到临时文件，再从头读
             if (!source.CanSeek)
             {
                 buffered = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
@@ -761,6 +818,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                 source = buffered;
             }
 
+            // 从当前位置到末尾就是这一片的长度
             var length = source.Length - source.Position;
             var response = await _client.UploadPartAsync(new UploadPartRequest
             {
@@ -783,18 +841,23 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (AmazonS3Exception exception) when (IsNoSuchUpload(exception))
         {
+            // 服务端说没有这个上传：已经完成、放弃，或从没发起过
             return UploadNotFound(upload);
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
         {
+            // 应答解析不了：这一片可能已在服务端，调用方重传同一编号即可
             return UnusableAnswer(upload.Container, "UploadPart", UnparsableReason("UploadPart", exception));
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
         finally
         {
+            // 收尾：只关自己建的临时文件，调用方的流不动
+            // 关闭的同时由系统删除这个临时文件
             if (buffered is not null)
             {
                 await buffered.DisposeAsync().ConfigureAwait(false);
@@ -813,6 +876,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             var numbers = new HashSet<int>();
             // 这一页的起点：第一页不带标记，按 0 计
             var marker = 0;
+            // 逐页取，直到服务端说没有截断
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -833,11 +897,13 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                     }
 
                     var etag = Unquote(part.ETag);
+                    // ETag 不可用：完成时要拿它核对，不能交出去
                     if (!IsUsableETag(etag))
                     {
                         return UnusableAnswer(upload.Container, "ListParts", ListedPartETagMissingReason);
                     }
 
+                    // 长度为负：应答本身有错
                     if (part.Size is < 0)
                     {
                         return UnusableAnswer(upload.Container, "ListParts", ListedPartSizeNegativeReason);
@@ -861,6 +927,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                     parts.Add(new BlobPart(number, etag, part.Size ?? 0));
                 }
 
+                // 没有截断：这是最后一页
                 if (response.IsTruncated != true)
                 {
                     break;
@@ -873,21 +940,26 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                     return UnusableAnswer(upload.Container, "ListParts", NextPartNumberMarkerMissingReason);
                 }
 
+                // 下一页从这一页的最后一片之后开始
                 marker = next;
             }
 
+            // 按编号升序交出，可以直接当完成清单用
             return Result.Success<IReadOnlyList<BlobPart>>([.. parts.OrderBy(static p => p.PartNumber)]);
         }
         catch (AmazonS3Exception exception) when (IsNoSuchUpload(exception))
         {
+            // 服务端说没有这个上传：已经完成、放弃，或从没发起过
             return UploadNotFound(upload);
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
         {
+            // 应答解析不了：列不全，不交出残缺的清单
             return UnusableAnswer(upload.Container, "ListParts", UnparsableReason("ListParts", exception));
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
     }
@@ -902,6 +974,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             return invalid.Error!;
         }
 
+        // 不许覆盖要靠条件写入保证：没确认服务认条件写入就拒绝完成，上传仍然保留
         if (!upload.Overwrite && await _conditionalWrites.RefuseAsync(upload.Container, upload.Key, cancellationToken).ConfigureAwait(false) is { } refused)
         {
             return refused;
@@ -911,11 +984,13 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         if (!upload.Overwrite)
         {
             var existing = await HeadExistsAsync(upload.Container, upload.Key, cancellationToken).ConfigureAwait(false);
+            // 查不出在不在：不敢当成不存在，直接失败
             if (!existing.TryGetValue(out var found))
             {
                 return Result.Failure<BlobMetadata>(existing.Error!);
             }
 
+            // 对象已存在：不完成，上传仍然保留
             if (found)
             {
                 return Exists(upload.Container, upload.Key);
@@ -931,6 +1006,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                 UploadId = upload.UploadId,
                 PartETags = [.. parts.Select(static p => new PartETag(p.PartNumber, p.ETag))],
             };
+            // 让服务端在落成对象的那一刻再判一次，补上先查再写之间的空档
             if (!upload.Overwrite)
             {
                 request.IfNoneMatch = "*";
@@ -940,14 +1016,17 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.PreconditionFailed)
         {
+            // 条件不成立：HEAD 之后、完成之前别人写了这个键
             return Exists(upload.Container, upload.Key);
         }
         catch (AmazonS3Exception exception) when (IsNoSuchUpload(exception))
         {
+            // 服务端说没有这个上传：已经完成、放弃，或从没发起过
             return UploadNotFound(upload);
         }
         catch (AmazonS3Exception exception) when (exception.ErrorCode is "InvalidPart" or "InvalidPartOrder" or "EntityTooSmall" or "MalformedXML")
         {
+            // 服务端不认这份清单：没上传过、ETag 不符、顺序不对或非末片过小，上传仍然保留
             return Error.Validation(ObjectStorageErrors.PartsInvalid, ObjectStorageMessages.PartsRejected, MessageArguments.Of(("reason", exception.ErrorCode + ": " + exception.Message)));
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
@@ -957,6 +1036,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
 
@@ -984,11 +1064,13 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     public async ValueTask<Result<BlobSignedUrl>> SignAsync(ContainerName container, BlobKey key, BlobUrlRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // 分片上传属于另一个对象：签出来也传不到这个键上，是编程错误
         if (request.Upload is { } upload && (upload.Container != container || upload.Key != key))
         {
             throw new ArgumentException("The multipart upload belongs to another blob.", nameof(request));
         }
 
+        // 组装要签的内容：方法、过期时刻，以及下面几个可选的限定
         var expiresAt = _clock.GetUtcNow() + request.ExpiresIn;
         var presign = new GetPreSignedUrlRequest
         {
@@ -1000,17 +1082,20 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             Protocol = _options.ServiceUrl is { } url && url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? Protocol.HTTP : Protocol.HTTPS,
         };
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // 限定内容类型：它进了签名，客户端上传时必须带同样的头，所以一并告诉调用方
         if (request.ContentType is { } contentType)
         {
             presign.ContentType = contentType;
             headers["Content-Type"] = contentType;
         }
 
+        // 指定了保存的文件名：让服务端应答时带上对应的 Content-Disposition
         if (request.DownloadFileName is { } fileName)
         {
             presign.ResponseHeaderOverrides.ContentDisposition = BlobContentDisposition.Attachment(fileName);
         }
 
+        // 分片地址：只能上传这一个上传里的这一片
         if (request.Upload is { } part)
         {
             presign.UploadId = part.UploadId;
@@ -1019,11 +1104,13 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
 
         try
         {
+            // 签名由 SDK 在本地算出，不访问对象
             var signed = await _client.GetPreSignedURLAsync(presign).ConfigureAwait(false);
             return Result.Success(new BlobSignedUrl { Url = new Uri(signed), Method = request.Method, ExpiresAt = expiresAt, Headers = headers });
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 取凭据之类的步骤失败：签不出来，存储此刻不可用
             return Unavailable(exception);
         }
     }
@@ -1031,16 +1118,22 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <summary>
     /// 解析 <c>Content-Range: bytes 起-止/总长</c>
     /// </summary>
+    /// <param name="header">应答的 <c>Content-Range</c> 头；没有为 <see langword="null"/></param>
+    /// <param name="range">解析出的实际范围；返回假时为 <see langword="null"/>，不要使用</param>
+    /// <returns>解析成功为真</returns>
     private static bool TryParseContentRange(string? header, out BlobContentRange range)
     {
         range = null!;
+        // 没有这个头或单位不是字节：服务端没有按范围应答
         if (header is null || !header.StartsWith("bytes ", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
+        // 两个分隔符把三个数隔开：起、止、总长
         var slash = header.IndexOf('/', StringComparison.Ordinal);
         var dash = header.IndexOf('-', StringComparison.Ordinal);
+        // 三个数都要是非负整数且止不小于起；总长写成 * 的也不认，后面要用它
         if (slash < 0 || dash < 0 || dash > slash
             || !long.TryParse(header.AsSpan(6, dash - 6), NumberStyles.None, CultureInfo.InvariantCulture, out var first)
             || !long.TryParse(header.AsSpan(dash + 1, slash - dash - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var last)
@@ -1050,6 +1143,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             return false;
         }
 
+        // 头里的止点含在内，换算成长度要加 1
         range = new BlobContentRange(first, last - first + 1, total);
         return true;
     }
@@ -1057,6 +1151,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <summary>
     /// 分片上传不存在或已结束
     /// </summary>
+    /// <param name="exception">S3 异常</param>
+    /// <returns>错误码说没有这个上传为真</returns>
     private static bool IsNoSuchUpload(AmazonS3Exception exception) => exception.ErrorCode == "NoSuchUpload";
 
     /// <summary>
@@ -1065,6 +1161,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 照 <see cref="BlobMultipartUpload"/> 构造的公开前置条件先判：1 到 <see cref="MaxUploadIdLength"/> 个字符，不含空白与控制字符。条件写入探测的发起同用它（ADR-0313）
     /// </remarks>
+    /// <param name="uploadId">应答里的上传标识</param>
+    /// <returns>可以拿来构造句柄为真</returns>
     internal static bool IsUsableUploadId([NotNullWhen(true)] string? uploadId)
         => uploadId is { Length: > 0 and <= MaxUploadIdLength } && !uploadId.Any(static ch => char.IsWhiteSpace(ch) || char.IsControl(ch));
 
@@ -1074,6 +1172,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 依据 AWS SDK for .NET 4.0 的实现（ADR-0317）：<c>AmazonS3ResponseHandler.ProcessResponseHandlers</c> 在解组之后、交出应答之前，对不带范围的 <c>GetObject</c> 以 <c>AWSSDKUtils.HexStringToBytes</c> 解码去掉引号的 ETag，它为空或字符数为奇数时抛参数名为 <c>hex</c> 的 <see cref="ArgumentOutOfRangeException"/>，含十六进制数字之外的字符时由 <see cref="Convert.FromHexString(string)"/> 抛 <see cref="FormatException"/>。只认前一种的参数名，不看调用栈：参数名是 SDK 源码里的字面量，裁剪掉栈追踪的运行时（Native AOT）照样带着它（ADR-0322；以前按 <c>Exception.StackTrace</c> 里那一帧的文本识别）。后一种与解组时读头失败的 <see cref="FormatException"/> 分不开，归入 <see cref="IsUnparsableAnswer"/>，同是不合规的应答。用例 <c>S3WholeReadETagTests</c> 钉住这一 SDK 行为
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>是这一种失败为真</returns>
     internal static bool IsUndecodableETag(Exception exception) => exception is ArgumentOutOfRangeException { ParamName: "hex" };
 
     /// <summary>
@@ -1082,6 +1182,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// AWS SDK for .NET 4.0 的异步解组不包装异常：<c>Last-Modified</c> 不是日期、<c>Content-Length</c> 或 <c>x-amz-mp-parts-count</c> 不是数或越界、布尔值的头不是 <c>true</c> / <c>false</c>、XML 里的数不是数，都原样抛出 <see cref="FormatException"/> 或 <see cref="OverflowException"/>（ADR-0317 实测）；响应体不是良构的 XML 时原样抛出 <see cref="XmlException"/>（ADR-0322 实测，ADR-0333 起接住）。只认这三类：<see cref="UriFormatException"/> 来自端点而不是应答，除外；本类发出的请求里的值都已按各自的文法核对过（内容类型见 <see cref="S3ContentTypeHeader"/>），SDK 在请求一侧不会因它们抛出这几类异常（ADR-0322）。SDK 解析出错的应答（4xx、5xx）时自己兜住，抛的是 <see cref="AmazonS3Exception"/>，不经这里
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>是应答解析失败为真</returns>
     internal static bool IsUnparsableAnswer(Exception exception)
         => exception is OverflowException or XmlException || (exception is FormatException && exception is not UriFormatException);
 
@@ -1091,6 +1193,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 应答里的 ETag 带引号（S3 的写法）；缺失时为空串
     /// </remarks>
+    /// <param name="etag">应答里的 ETag</param>
+    /// <returns>去掉引号的 ETag；缺失时为空串</returns>
     internal static string Unquote(string? etag) => (etag ?? string.Empty).Trim('"');
 
     /// <summary>
@@ -1099,6 +1203,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 照 <see cref="BlobPart"/> 构造的公开前置条件判：不为空、不只有空白。对象的 ETag 同用它：<see cref="BlobMetadata.ETag"/> 要能随内容变化，空串与空白做不到（ADR-0313）。条件写入探测里上传分片的应答同用它（ADR-0322）
     /// </remarks>
+    /// <param name="etag">去掉引号之后的 ETag</param>
+    /// <returns>不为空且不全是空白为真</returns>
     internal static bool IsUsableETag(string etag) => !string.IsNullOrWhiteSpace(etag);
 
     /// <summary>
@@ -1107,6 +1213,9 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 固定文本，只带请求名，不带应答里的值与异常的消息（消息里有那个写错的值，ADR-0322）；写坏的 XML 另写明是响应体（ADR-0333）
     /// </remarks>
+    /// <param name="operation">请求名，写进文本</param>
+    /// <param name="exception">异常</param>
+    /// <returns>固定的英文原因，区分响应体与头或元素</returns>
     private static string UnparsableReason(string operation, Exception exception)
         => exception is XmlException
             ? operation + " returned a body the SDK could not parse as XML"
@@ -1118,6 +1227,9 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 记一条 Warning（只带桶名与固定原因），交出携带 <see cref="ObjectStorageErrors.StoreUnavailable"/> 的 <see cref="FrameworkException"/> 由读内容的流抛出：元数据早已交出，流只能以异常报告；SDK 的异常作内层，它的消息不带应答里的值（ADR-0322）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="exception">SDK 核对内容失败时抛出的异常，作内层异常</param>
+    /// <returns>由内容流抛给读取方的异常</returns>
     private FrameworkException ContentRejected(ContainerName container, AmazonClientException exception)
     {
         LogAnswerUnusable(_logger, "GetObject", container.Value, ContentMismatchReason);
@@ -1130,6 +1242,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 释放不抛出（ADR-0333）：只记一条 Warning（桶名与固定原因），这是唯一留下的痕迹。SDK 在已读的字节数等于应答声明的长度时才在释放时核对，所以走到这里的是读够了长度、没读到返回 0 的调用方
     /// </remarks>
+    /// <param name="container">容器</param>
     private void ContentDiscarded(ContainerName container) => LogContentDiscarded(_logger, container.Value);
 
     /// <summary>
@@ -1138,6 +1251,10 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 记一条 Warning（只带请求名与桶名，不带应答里的值），按服务端错误返回 <see cref="ObjectStorageErrors.StoreUnavailable"/>（ADR-0302、ADR-0308、ADR-0313）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="operation">请求名，写进日志</param>
+    /// <param name="reason">缺了什么的固定文本</param>
+    /// <returns>存储不可用的错误，原因就是 <paramref name="reason"/></returns>
     private Error UnusableAnswer(ContainerName container, string operation, string reason)
     {
         LogAnswerUnusable(_logger, operation, container.Value, reason);
@@ -1147,6 +1264,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <summary>
     /// 分片上传不存在或已结束
     /// </summary>
+    /// <param name="upload">找不到的分片上传</param>
+    /// <returns>上传不存在的错误，带容器、键与上传标识</returns>
     private static Error UploadNotFound(BlobMultipartUpload upload)
         => Error.NotFound(ObjectStorageErrors.UploadNotFound, ObjectStorageMessages.UploadNotFound, MessageArguments.Of(("container", upload.Container.Value), ("key", upload.Key.Value), ("upload", upload.UploadId)));
 
@@ -1161,6 +1280,10 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 不覆盖时先经条件写入的状态放行（探明之前、不认或关闭时直接失败，不访问写入目标），再 HEAD（已存在时不必上传内容）、带条件写入，由服务端保证原子。桶不存在且开启 <see cref="S3ObjectStorageOptions.EnsureBuckets"/> 时建桶后重试一次
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="upload">要写入的对象</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写入后的元数据；输入不被接受、对象已存在或存储失败时为错误</returns>
     private async ValueTask<Result<BlobMetadata>> PutOneAsync(ContainerName container, BlobUpload upload, CancellationToken cancellationToken)
     {
         // 内容类型写不出原值时先于一切判定，连不覆盖写入的 Head 也不发：SDK 会在请求发出一半时抛出，或改写之后签名对不上、悄悄存成改写后的值（ADR-0295、ADR-0308）
@@ -1181,14 +1304,17 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             return refused;
         }
 
+        // 不许覆盖时先查一次，已存在就不必上传内容；并发下的最终判定由条件写入完成
         if (!upload.Options.Overwrite)
         {
             var existing = await HeadExistsAsync(container, upload.Key, cancellationToken).ConfigureAwait(false);
+            // 查不出在不在：不敢当成不存在，直接失败
             if (!existing.TryGetValue(out var found))
             {
                 return Result.Failure<BlobMetadata>(existing.Error!);
             }
 
+            // 对象已存在：不上传内容
             if (found)
             {
                 return Exists(container, upload.Key);
@@ -1200,6 +1326,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         FileStream? buffered = null;
         try
         {
+            // 读不出长度的流：先整个落到临时文件，再从头读
             if (!content.CanSeek)
             {
                 buffered = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
@@ -1208,8 +1335,10 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                 content = buffered;
             }
 
+            // 从当前位置到末尾就是对象的长度；建桶后重试时也靠它算回起点
             var length = content.Length - content.Position;
             var ensured = false;
+            // 通常一轮就结束；只有桶不存在且允许自动建桶时，建好桶再写一次
             while (true)
             {
                 try
@@ -1222,6 +1351,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                         AutoCloseStream = false,
                         ContentType = upload.Options.ContentType,
                     };
+                    // 让服务端在写入的那一刻再判一次，补上先查再写之间的空档
                     if (!upload.Options.Overwrite)
                     {
                         request.IfNoneMatch = "*";
@@ -1255,6 +1385,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                 }
                 catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.PreconditionFailed)
                 {
+                    // 条件不成立：HEAD 之后、写入之前别人写了这个键
                     return Exists(container, upload.Key);
                 }
                 catch (AmazonS3Exception exception) when (IsMetadataTooLarge(exception))
@@ -1264,12 +1395,15 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                 }
                 catch (AmazonS3Exception exception) when (!ensured && _options.EnsureBuckets && IsNoSuchBucket(exception))
                 {
+                    // 桶不存在且允许自动建桶：建一次再重试，第二次还说不存在就按失败返回
                     ensured = true;
+                    // 桶建不出来：返回建桶的错误，不再写
                     if (await CreateBucketAsync(container, cancellationToken).ConfigureAwait(false) is { } failed)
                     {
                         return failed;
                     }
 
+                    // 上一次请求可能已经读走一部分内容：退回到起点再发
                     content.Position = content.Length - length;
                 }
             }
@@ -1281,10 +1415,13 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
         finally
         {
+            // 收尾：只关自己建的临时文件，调用方的流不动
+            // 关闭的同时由系统删除这个临时文件
             if (buffered is not null)
             {
                 await buffered.DisposeAsync().ConfigureAwait(false);
@@ -1298,6 +1435,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 它持有 HTTP 连接，必须释放。SDK 释放整读的响应时，读到的长度等于应答声明的长度就核对 MD5：缺 <c>Content-Length</c> 时声明的是 0，内容一个字节没读也要核对，对不上即抛 <see cref="AmazonClientException"/>。这个应答已经判为不可用、内容不交出去，核对的结论没有用处，不让它盖过已经定下的结果（ADR-0322）
     /// </remarks>
+    /// <param name="response">没交出去的应答；已经交出去时为 <see langword="null"/></param>
     private static void DisposeUndelivered(GetObjectResponse? response)
     {
         try
@@ -1316,6 +1454,9 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 上传或桶不存在也成功；其余服务端与网络错误返回 <see cref="ObjectStorageErrors.StoreUnavailable"/>，调用方的取消照常抛出
     /// </remarks>
+    /// <param name="upload">要放弃的上传</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>放弃成功，上传或桶本来就不存在也算；存储失败时为错误</returns>
     private async ValueTask<Result> AbortOneAsync(BlobMultipartUpload upload, CancellationToken cancellationToken)
     {
         try
@@ -1325,6 +1466,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (AmazonS3Exception exception) when (IsNoSuchUpload(exception) || IsNotFound(exception))
         {
+            // 已经不存在：放弃是幂等的，按成功返回
             return Result.Success();
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
@@ -1334,6 +1476,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
     }
@@ -1344,6 +1487,9 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 成功为 <see langword="null"/>；服务端与网络错误为 <see cref="ObjectStorageErrors.StoreUnavailable"/>，应答解析不了同此、<c>reason</c> 点名 <c>PutBucket</c>（成功应答现在没有 SDK 按类型读的值，ADR-0333）；调用方的取消照常抛出。写入与发起分片上传在接住「桶不存在」的 catch 里调它：那里抛出的异常同一个 try 的其余 catch 接不住，所以在这里就转成错误
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>建成为 <see langword="null"/>，否则为错误</returns>
     private async ValueTask<Error?> CreateBucketAsync(ContainerName container, CancellationToken cancellationToken)
     {
         try
@@ -1353,10 +1499,12 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
         {
+            // 应答解析不了：桶建没建成说不清，按失败返回
             return UnusableAnswer(container, "PutBucket", UnparsableReason("PutBucket", exception));
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
     }
@@ -1367,13 +1515,18 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 有一个值解不了时为 <see langword="null"/>，<paramref name="undecodable"/> 是那个值（只用来分辨原因，不进错误与日志）：调用方按不合规的应答返回，不原样交出编码的文本或读成 Latin-1 的乱码（ADR-0333、ADR-0343）
     /// </remarks>
+    /// <param name="metadata">应答里的自定义元数据</param>
+    /// <param name="undecodable">解不了的那个值；全部解开时为空串</param>
+    /// <returns>名到值的映射；有一个值解不了时为 <see langword="null"/></returns>
     private static Dictionary<string, string>? ReadMetadata(MetadataCollection metadata, out string undecodable)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 逐项去掉前缀并解码
         foreach (var key in metadata.Keys)
         {
             var name = key.StartsWith(MetadataPrefix, StringComparison.OrdinalIgnoreCase) ? key[MetadataPrefix.Length..] : key;
             var answered = metadata[key];
+            // 有一个值解不了：整份元数据都不交，不给调用方一个残缺的集合
             if (!S3MetadataHeader.TryDecode(answered, out var value))
             {
                 undecodable = answered;
@@ -1393,11 +1546,14 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 整个是 encoded-word 形状的只有 ASCII 的值（<see cref="S3MetadataHeader.IsEncodedWords"/>，判定同读回时解码的形状）：原样写出读回时被解码，编码写出 Amazon S3 又先解码、存下只有 ASCII 的原值并原样返回（ADR-0343）。按名的序数次序取第一个，同一份元数据每次报同一个名；没有为 <see langword="null"/>
     /// </remarks>
+    /// <param name="metadata">调用方给的自定义元数据</param>
+    /// <returns>名序最小的那个元数据名；都能原样保存时为 <see langword="null"/></returns>
     private static string? FindAlteredMetadataName(IReadOnlyDictionary<string, string> metadata)
     {
         string? first = null;
         foreach (var (name, value) in metadata)
         {
+            // 命中的里面只留名序最小的
             if (S3MetadataHeader.IsEncodedWords(value) && (first is null || string.CompareOrdinal(name, first) < 0))
             {
                 first = name;
@@ -1413,6 +1569,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 缺失的修改时间到不了这里：调用方先判，缺了按不合规的应答返回（ADR-0313）
     /// </remarks>
+    /// <param name="value">SDK 给的修改时间</param>
+    /// <returns>偏移为 0 的时刻</returns>
     private static DateTimeOffset ToTimestamp(DateTime value) => new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
 
     /// <summary>
@@ -1421,19 +1579,31 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// GetObject 与 HeadObject 的应答本该带 ETag、Last-Modified 与 Content-Length（Amazon S3 API Reference）：缺了是不合规的应答，按服务端错误返回，不以空串、最小时刻与 0 填进元数据（ADR-0313、ADR-0322）。<paramref name="length"/> 为负即缺长度：整读与 HEAD 传应答头的原值（缺失时 SDK 给 -1），范围读取传 <c>Content-Range</c> 里的总长
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="answer">是读取还是 HEAD 的应答，决定报错时用哪一组文本</param>
+    /// <param name="length">对象总长；为负表示应答缺长度</param>
+    /// <param name="contentType">应答的内容类型；缺失时取默认值</param>
+    /// <param name="etag">应答的 ETag，可以带引号</param>
+    /// <param name="lastModified">应答的修改时间</param>
+    /// <param name="metadata">应答里的自定义元数据</param>
+    /// <returns>对象的元数据；应答缺了必需的内容时为错误</returns>
     private Result<BlobMetadata> DescribeObject(ContainerName container, BlobKey key, ObjectAnswer answer, long length, string? contentType, string? etag, DateTime? lastModified, MetadataCollection metadata)
     {
         var tag = Unquote(etag);
+        // 没有可用的 ETag：不以空串顶替
         if (!IsUsableETag(tag))
         {
             return UnusableAnswer(container, answer.Operation, answer.ETagMissingReason);
         }
 
+        // 没有修改时间：不以最小时刻顶替
         if (lastModified is not { } modified)
         {
             return UnusableAnswer(container, answer.Operation, answer.LastModifiedMissingReason);
         }
 
+        // 没有长度：不以 0 顶替，否则看上去像空对象
         if (length < 0)
         {
             return UnusableAnswer(container, answer.Operation, answer.ContentLengthMissingReason);
@@ -1462,6 +1632,10 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 不存在为 <see cref="ObjectStorageErrors.BlobNotFound"/>，其余服务端与网络错误为 <see cref="ObjectStorageErrors.StoreUnavailable"/>。不看 ETag、修改时间与长度：只判存在与否、只取总长的调用方各自判它们用到的（ADR-0313）。SDK 解析不了的应答同样是 <see cref="ObjectStorageErrors.StoreUnavailable"/>：SDK 没有交出应答，存在与否也无从判定（ADR-0322）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>SDK 的应答；不存在或存储失败时为错误</returns>
     private async ValueTask<Result<GetObjectMetadataResponse>> HeadObjectAsync(ContainerName container, BlobKey key, CancellationToken cancellationToken)
     {
         try
@@ -1470,14 +1644,17 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         }
         catch (AmazonS3Exception exception) when (IsNotFound(exception))
         {
+            // 键或桶不存在都算对象不存在
             return NotFound(container, key);
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
         {
+            // 应答解析不了：在不在也说不清，按服务一侧的不合规应答返回
             return UnusableAnswer(container, "HeadObject", UnparsableReason("HeadObject", exception));
         }
         catch (Exception exception) when (IsStoreFailure(exception, cancellationToken))
         {
+            // 服务端、网络或超时错误：存储此刻不可用；调用方自己取消的照常抛出
             return Unavailable(exception);
         }
     }
@@ -1488,26 +1665,36 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 在为真，不存在为假，其余失败原样返回。只看应答的状态，应答缺 ETag 或修改时间不影响判定（ADR-0313）
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>存在为真，不存在为假；查询失败时为错误</returns>
     private async ValueTask<Result<bool>> HeadExistsAsync(ContainerName container, BlobKey key, CancellationToken cancellationToken)
     {
         var head = await HeadObjectAsync(container, key, cancellationToken).ConfigureAwait(false);
+        // 有应答就是存在
         if (head.IsSuccess)
         {
             return Result.Success(true);
         }
 
+        // 只有明确的「对象不存在」才算不存在，其余失败不能当成不存在
         return head.Error!.Code == ObjectStorageErrors.BlobNotFound ? Result.Success(false) : Result.Failure<bool>(head.Error);
     }
 
     /// <summary>
     /// 对象或桶不存在
     /// </summary>
+    /// <param name="exception">S3 异常</param>
+    /// <returns>状态或错误码表明对象或桶不存在为真</returns>
     private static bool IsNotFound(AmazonS3Exception exception)
         => exception.StatusCode == HttpStatusCode.NotFound || exception.ErrorCode is "NoSuchKey" or "NotFound" || IsNoSuchBucket(exception);
 
     /// <summary>
     /// 桶不存在
     /// </summary>
+    /// <param name="exception">S3 异常</param>
+    /// <returns>错误码说没有这个桶为真</returns>
     private static bool IsNoSuchBucket(AmazonS3Exception exception) => exception.ErrorCode == "NoSuchBucket";
 
     /// <summary>
@@ -1516,6 +1703,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// S3 回 400 <c>MetadataTooLarge</c>：AWS SDK for .NET 4.0 抛出 <c>ErrorCode</c> 为它的 <see cref="AmazonS3Exception"/>、不重发（ADR-0343 实测）
     /// </remarks>
+    /// <param name="exception">S3 异常</param>
+    /// <returns>错误码说元数据过大为真</returns>
     private static bool IsMetadataTooLarge(AmazonS3Exception exception) => exception.ErrorCode == "MetadataTooLarge";
 
     /// <summary>
@@ -1524,6 +1713,9 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 单次请求超过 <see cref="S3ObjectStorageOptions.RequestTimeout"/> 时 SDK 抛出的是 <see cref="TimeoutException"/>（内层才是取消），与调用方有没有取消无关（ADR-0281）
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>是存储故障为真；调用方取消引起的为假</returns>
     private static bool IsStoreFailure(Exception exception, CancellationToken cancellationToken)
         => exception is AmazonServiceException or AmazonClientException or HttpRequestException or IOException or TimeoutException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested);
@@ -1531,12 +1723,18 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <summary>
     /// 不存在
     /// </summary>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>找不到对象的错误，带容器与键</returns>
     private static Error NotFound(ContainerName container, BlobKey key)
         => Error.NotFound(ObjectStorageErrors.BlobNotFound, ObjectStorageMessages.BlobNotFound, MessageArguments.Of(("container", container.Value), ("key", key.Value)));
 
     /// <summary>
     /// 已存在且不允许覆盖
     /// </summary>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <returns>对象已存在的冲突错误，带容器与键</returns>
     private static Error Exists(ContainerName container, BlobKey key)
         => Error.Conflict(ObjectStorageErrors.BlobExists, ObjectStorageMessages.BlobExists, MessageArguments.Of(("container", container.Value), ("key", key.Value)));
 
@@ -1546,6 +1744,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 见 <see cref="S3ContentTypeHeader"/>；不改写之后照写，由调用方决定换一个写法还是放弃（ADR-0295）
     /// </remarks>
+    /// <param name="contentType">写不出原值的内容类型</param>
+    /// <returns>内容类型不受支持的校验错误</returns>
     private static Error ContentTypeUnsupported(string contentType)
         => Error.Validation(ObjectStorageErrors.ContentTypeUnsupported, ObjectStorageMessages.ContentTypeUnsupported, MessageArguments.Of(("contentType", contentType)));
 
@@ -1555,6 +1755,7 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 没有参数：服务不说是哪一项、上限按什么计（ADR-0343）
     /// </remarks>
+    /// <returns>元数据过大的校验错误</returns>
     private static Error MetadataTooLarge() => Error.Validation(ObjectStorageErrors.MetadataTooLarge, ObjectStorageMessages.MetadataTooLarge);
 
     /// <summary>
@@ -1563,6 +1764,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 参数只有元数据名、不带值：值至多约 2 KB，也可能是业务数据（ADR-0343）
     /// </remarks>
+    /// <param name="name">值会被改写的元数据名</param>
+    /// <returns>元数据值不受支持的校验错误</returns>
     private static Error MetadataValueUnsupported(string name)
         => Error.Validation(ObjectStorageErrors.MetadataValueUnsupported, ObjectStorageMessages.MetadataValueUnsupported, MessageArguments.Of(("name", name)));
 
@@ -1572,6 +1775,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// SDK 的异常消息可能带端点与桶名，而这个错误会返回给调用方：<c>reason</c> 只写类型，完整异常只进日志
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>存储不可用的错误，只带异常类型名</returns>
     private Error Unavailable(Exception exception)
     {
         LogOperationFailed(_logger, exception);
@@ -1582,12 +1787,16 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <summary>
     /// 存储不可用
     /// </summary>
+    /// <param name="reason">原因，不含服务端给的文字</param>
+    /// <returns>存储不可用的错误</returns>
     private static Error Unavailable(string reason)
         => Error.Unavailable(ObjectStorageErrors.StoreUnavailable, ObjectStorageMessages.StoreUnavailable, MessageArguments.Of(("reason", reason)));
 
     /// <summary>
     /// 存储操作失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "An S3 operation of the blob store failed.")]
     private static partial void LogOperationFailed(ILogger logger, Exception exception);
 
@@ -1597,6 +1806,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 不带应答里的值：它可能很长，也可能带控制字符
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="bucket">桶名</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The S3 service answered InitiateMultipartUpload for bucket '{Bucket}' without a usable upload ID.")]
     private static partial void LogUploadIdMissing(ILogger logger, string bucket);
 
@@ -1606,6 +1817,10 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// <c>Reason</c> 是固定文本，不带应答里的值
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="operation">请求名</param>
+    /// <param name="bucket">桶名</param>
+    /// <param name="reason">缺了什么的固定文本</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The S3 service answered {Operation} for bucket '{Bucket}' without the content the blob store needs: {Reason}.")]
     private static partial void LogAnswerUnusable(ILogger logger, string operation, string bucket, string reason);
 
@@ -1615,6 +1830,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <remarks>
     /// 释放不抛出（ADR-0333），这条日志是唯一留下的痕迹；不带应答里的值
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="bucket">桶名</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The S3 service answered GetObject for bucket '{Bucket}' with content that does not match its ETag or checksum; the caller released the stream before reading to its end, so the release did not throw.")]
     private static partial void LogContentDiscarded(ILogger logger, string bucket);
 

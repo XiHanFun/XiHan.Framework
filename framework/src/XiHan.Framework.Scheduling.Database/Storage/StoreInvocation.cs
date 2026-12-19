@@ -56,6 +56,9 @@ internal sealed partial class StoreInvocation
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="app">应用，动作经它的调用管道执行</param>
+    /// <param name="logger">日志</param>
     public StoreInvocation(IServiceProvider services, App app, ILogger logger)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -66,6 +69,10 @@ internal sealed partial class StoreInvocation
     /// <summary>
     /// 在新作用域的管道里执行并取回动作的值
     /// </summary>
+    /// <typeparam name="T">动作返回值的类型</typeparam>
+    /// <param name="action">在管道里执行的动作，参数是本次调用的上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>动作的值；动作失败、提交失败或抛出异常时为失败</returns>
     public async ValueTask<Result<T>> RunAsync<T>(Func<InvocationContext, ValueTask<Result<T>>> action, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(action);
@@ -75,6 +82,7 @@ internal sealed partial class StoreInvocation
         {
             await using var scope = _services.CreateAsyncScope();
             var context = App.CreateContext(scope.ServiceProvider, cancellationToken);
+            // 动作放在管道里执行，由管道的 Transaction 阶段负责提交与回滚
             outcome = await _app.InvokeAsync(context, async ctx =>
             {
                 inner = await action(ctx).ConfigureAwait(false);
@@ -105,9 +113,13 @@ internal sealed partial class StoreInvocation
     /// <summary>
     /// 在新作用域的管道里执行没有返回值的动作
     /// </summary>
+    /// <param name="action">在管道里执行的动作，参数是本次调用的上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>动作成功且已提交为成功，否则为失败</returns>
     public async ValueTask<Result> RunAsync(Func<InvocationContext, ValueTask<Result>> action, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(action);
+        // 借用带值的版本：成功时补一个占位的值，返回前再去掉
         var result = await RunAsync(async ctx =>
         {
             var outcome = await action(ctx).ConfigureAwait(false);
@@ -119,6 +131,9 @@ internal sealed partial class StoreInvocation
     /// <summary>
     /// 取当前调用作用域里的仓储
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="context">调用上下文</param>
+    /// <returns>作用域内的仓储，参与当前调用的事务</returns>
     public static IRepository<TEntity, string> Repository<TEntity>(InvocationContext context)
         where TEntity : class, IEntity<string>
     {
@@ -132,6 +147,8 @@ internal sealed partial class StoreInvocation
     /// <remarks>
     /// 调度子系统自己的错误（作业不存在、运行不存在、已经是存储不可达）原样返回，其余以原错误码为原因、原错误为内部错误包一层
     /// </remarks>
+    /// <param name="cause">原错误</param>
+    /// <returns>存储不可达的错误，或原样的调度错误</returns>
     public static Error Unavailable(Error cause)
     {
         ArgumentNullException.ThrowIfNull(cause);
@@ -146,14 +163,18 @@ internal sealed partial class StoreInvocation
     /// <remarks>
     /// 框架自己的异常带错误码：以它为原因、它转成的错误为内部错误。其余异常的消息是驱动写的，可能带连接串与主机名：原因只写类型全名，完整异常由调用方记进日志
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>存储不可达的错误</returns>
     public static Error Unavailable(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        // 框架自己的异常：带上它的错误码与转成的错误
         if (exception is FrameworkException framework)
         {
             return new Error(SchedulingErrors.StoreUnavailable, SchedulingMessages.StoreUnavailable, MessageArguments.Of(("reason", framework.Code)), framework.ToError());
         }
 
+        // 其余异常：只带类型名，不带消息
         var type = exception.GetType();
         return new Error(SchedulingErrors.StoreUnavailable, SchedulingMessages.StoreUnavailable, MessageArguments.Of(("reason", type.FullName ?? type.Name)));
     }
@@ -161,16 +182,23 @@ internal sealed partial class StoreInvocation
     /// <summary>
     /// 失败归为存储不可达，成功原样返回
     /// </summary>
+    /// <typeparam name="T">值的类型</typeparam>
+    /// <param name="result">存储操作的结果</param>
+    /// <returns>成功原样返回，失败归为存储不可达</returns>
     public static Result<T> OrUnavailable<T>(Result<T> result) => result.IsSuccess ? result : Unavailable(result.Error!);
 
     /// <summary>
     /// 失败归为存储不可达，成功原样返回
     /// </summary>
+    /// <param name="result">存储操作的结果</param>
+    /// <returns>成功原样返回，失败归为存储不可达</returns>
     public static Result OrUnavailable(Result result) => result.IsSuccess ? result : Unavailable(result.Error!);
 
     /// <summary>
     /// 管道之外抛出异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "A scheduling store operation threw outside the pipeline; the store is reported as unavailable.")]
     private static partial void LogInvocationFailed(ILogger logger, Exception exception);
 }

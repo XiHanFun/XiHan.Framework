@@ -72,6 +72,7 @@ public sealed class PermissionRegistry
     /// </remarks>
     /// <param name="ownerId">归属：定义它的特性或插件的清单 ID</param>
     /// <param name="permission">权限</param>
+    /// <returns>登记成功，或说明重复、超出容量的失败</returns>
     public Result Add(string ownerId, PermissionDefinition permission)
     {
         ArgumentNullException.ThrowIfNull(permission);
@@ -86,6 +87,7 @@ public sealed class PermissionRegistry
     /// </remarks>
     /// <param name="ownerId">归属：定义它们的特性或插件的清单 ID，<see cref="RemoveOwnedBy"/> 按它撤回</param>
     /// <param name="permissions">权限</param>
+    /// <returns>整批登记成功，或第一项不合要求的失败</returns>
     public Result AddRange(string ownerId, IReadOnlyList<PermissionDefinition> permissions)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
@@ -108,11 +110,13 @@ public sealed class PermissionRegistry
                 }
             }
 
+            // 按整批判断容量：放不下就一个都不写
             if (_permissions.Count + batch.Count > _capacity)
             {
                 return new Error(KernelErrors.PermissionRegistryFull, KernelMessages.PermissionRegistryFull, MessageArguments.Of(("capacity", _capacity)));
             }
 
+            // 全部通过才写入
             foreach (var permission in permissions)
             {
                 _permissions[permission.Code] = (permission, ownerId);
@@ -125,6 +129,8 @@ public sealed class PermissionRegistry
     /// <summary>
     /// 查找权限
     /// </summary>
+    /// <param name="code">权限码，按全文比较</param>
+    /// <returns>权限定义；没有登记过时无值</returns>
     public Maybe<PermissionDefinition> Find(string code)
     {
         ArgumentNullException.ThrowIfNull(code);
@@ -134,6 +140,7 @@ public sealed class PermissionRegistry
     /// <summary>
     /// 全部权限，按权限码排序
     /// </summary>
+    /// <returns>调用时刻的快照，之后的登记与撤回不会反映进来</returns>
     public IReadOnlyList<PermissionDefinition> All() => _permissions.Values.Select(static e => e.Definition).OrderBy(static p => p.Code, StringComparer.Ordinal).ToList();
 
     /// <summary>
@@ -147,6 +154,7 @@ public sealed class PermissionRegistry
     public int RemoveOwnedBy(string ownerId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
+        // 与登记用同一把锁：先挑出这个归属的码，再逐个删除
         lock (_gate)
         {
             var owned = _permissions.Where(e => string.Equals(e.Value.OwnerId, ownerId, StringComparison.Ordinal)).Select(static e => e.Key).ToList();
@@ -165,8 +173,10 @@ public sealed class PermissionRegistry
     /// <remarks>
     /// 只供 <see cref="Operations.OperationRegistry"/> 在一组操作连同其权限码登记失败时回滚：调用方持有操作登记表的锁，这组权限码登记之后还没有任何操作引用它们
     /// </remarks>
+    /// <param name="permissions">刚登记的那一组权限</param>
     internal void RemoveRange(IReadOnlyList<PermissionDefinition> permissions)
     {
+        // 与登记用同一把锁，整组一起撤回
         lock (_gate)
         {
             foreach (var permission in permissions)

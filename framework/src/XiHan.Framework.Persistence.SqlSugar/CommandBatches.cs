@@ -29,6 +29,7 @@ internal static class CommandBatches
     /// </remarks>
     /// <param name="dbType">命令所在连接的数据库类型</param>
     /// <param name="columns">实体映射的列数</param>
+    /// <returns>行数，从 1 到 <c>MaxRows</c></returns>
     public static int RowsPerWrite(DbType dbType, int columns)
         => Math.Clamp(ParameterBudget(dbType) / Math.Max(columns, 1), 1, MaxRows);
 
@@ -38,6 +39,8 @@ internal static class CommandBatches
     /// <remarks>
     /// 各库的上限减去余量：SQL Server 一次请求 2100；PostgreSQL（Npgsql）、MySQL（服务器端预处理语句）与 Oracle 一条语句 65535；SQLite 一条语句 32766（3.32 起 <c>SQLITE_MAX_VARIABLE_NUMBER</c> 的缺省值）。SqlSugar 在后几种库上把多行写入拆成几条语句，按整条命令算更保守。其他数据库类型没有核对过，按最严的 SQL Server 算
     /// </remarks>
+    /// <param name="dbType">命令所在连接的数据库类型</param>
+    /// <returns>一条命令最多带的参数个数，已留余量</returns>
     public static int ParameterBudget(DbType dbType) => dbType switch
     {
         DbType.PostgreSQL or DbType.MySql or DbType.Oracle => 60_000,
@@ -51,10 +54,15 @@ internal static class CommandBatches
     /// <remarks>
     /// 不超过时原样返回这一个列表；分段是 <see cref="List{T}"/>，SqlSugar 的按对象入口与差异日志入口据此识别为多行
     /// </remarks>
+    /// <typeparam name="T">项的类型</typeparam>
+    /// <param name="items">要切分的列表</param>
+    /// <param name="size">每段最多几项，至少为 1</param>
+    /// <returns>按原顺序切出的各段；空列表给出一个空段</returns>
     public static IEnumerable<List<T>> Split<T>(List<T> items, int size)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentOutOfRangeException.ThrowIfLessThan(size, 1);
+        // 一段就装得下：原样交回，不复制
         if (items.Count <= size)
         {
             yield return items;

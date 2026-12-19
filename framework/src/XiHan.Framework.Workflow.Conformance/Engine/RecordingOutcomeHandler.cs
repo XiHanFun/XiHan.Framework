@@ -28,6 +28,7 @@ public sealed class RecordingOutcomeHandler : IWorkflowOutcomeHandler
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="log">记录器</param>
     public RecordingOutcomeHandler(ConformanceLog log)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));

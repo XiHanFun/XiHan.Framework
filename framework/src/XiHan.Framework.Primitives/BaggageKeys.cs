@@ -58,8 +58,11 @@ public static partial class BaggageKeys
     /// <remarks>
     /// 非空、不超过 <see cref="MaxValueLength"/>、不含控制字符：这些值会写进日志作用域、审计与消息信封，换行能伪造日志行（ADR-0204）。也不含孤立的代理项（<see cref="UnicodeText.HasLoneSurrogate"/>）：值出进程时编成 UTF-8，宽松的编码把它换成 U+FFFD，下游读到的两个不同的值是同一个（ADR-0321）
     /// </remarks>
+    /// <param name="value">键的值</param>
+    /// <returns>可以进入调用上下文时为真</returns>
     public static bool IsAcceptableValue(string? value)
     {
+        // 空值没有意义；过长或编不成 UTF-8 的值出不了进程
         if (string.IsNullOrEmpty(value) || value.Length > MaxValueLength || UnicodeText.HasLoneSurrogate(value))
         {
             return false;
@@ -67,6 +70,7 @@ public static partial class BaggageKeys
 
         foreach (var c in value)
         {
+            // 含控制字符，写进日志能伪造出新的一行
             if (char.IsControl(c))
             {
                 return false;
@@ -79,6 +83,8 @@ public static partial class BaggageKeys
     /// <summary>
     /// 键名是否符合 <c>xihan.&lt;name&gt;</c> 格式（小写字母、数字、连字符）
     /// </summary>
+    /// <param name="key">键名</param>
+    /// <returns>格式正确时为真，不代表已登记</returns>
     public static bool IsWellFormed(string? key) => key is not null && Pattern().IsMatch(key);
 
     /// <summary>
@@ -87,11 +93,14 @@ public static partial class BaggageKeys
     /// <remarks>
     /// 载体的入站只收已登记的键，出站只写已登记的键；未登记的键只在进程内可用（RFC-0003 规则 3）
     /// </remarks>
+    /// <param name="key">键名</param>
+    /// <returns>已登记时为真</returns>
     public static bool IsRegistered(string? key) => key is not null && Registered.Contains(key, StringComparer.Ordinal);
 
     /// <summary>
     /// 键名格式的正则：<c>xihan.</c> 前缀，其后为小写字母开头的小写字母、数字、连字符
     /// </summary>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^xihan\\.[a-z][a-z0-9-]*\\z")]
     private static partial Regex Pattern();
 }

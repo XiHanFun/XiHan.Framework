@@ -85,6 +85,7 @@ public abstract class MessageBrokerConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <returns>新建的特性实例</returns>
     protected abstract IFeature CreateFeature();
 
     /// <summary>
@@ -96,6 +97,7 @@ public abstract class MessageBrokerConformance
     /// <param name="host">被测宿主，由 <see cref="StartAsync"/> 或 <see cref="StartWithSubscriptionsAsync"/> 启动</param>
     /// <param name="topic">主题（不带死信后缀）</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>能解码的死信信封；还没有死信时为空列表</returns>
     protected abstract ValueTask<IReadOnlyList<MessageEnvelope>> ReadDeadLettersAsync(TestHost host, string topic, CancellationToken cancellationToken);
 
     /// <summary>
@@ -107,6 +109,7 @@ public abstract class MessageBrokerConformance
     [Fact]
     public async Task Publish_DeliversEnvelope_WithAttributesExtensionsAndData()
     {
+        // 发布一条各种属性都带上的信封，收到后逐项核对
         var log = new DeliveryLog();
         await using var host = await StartAsync(log).ConfigureAwait(false);
         var envelope = Envelope("evt-1", "orders.placed") with
@@ -202,6 +205,7 @@ public abstract class MessageBrokerConformance
     [Fact]
     public async Task FailingHandler_IsRetriedUpToMaxAttempts_ThenStops()
     {
+        // 一条注定失败、一条正常：坏消息重试到上限就停，不挡后面的消息
         var log = new DeliveryLog();
         log.FailingIds["bad-1"] = 0;
         await using var host = await StartAsync(log).ConfigureAwait(false);
@@ -213,6 +217,7 @@ public abstract class MessageBrokerConformance
         Assert.Equal(Enumerable.Range(1, MaxAttempts), attempts.Select(static r => r.Delivery.Attempt));
         Assert.Single(await log.WaitAsync(static r => r.Delivery.Envelope.Id == "good-1", 1, DeliveryTimeout).ConfigureAwait(false));
 
+        // 再等一会儿：确认到上限之后没有多余的投递
         await Task.Delay(200).ConfigureAwait(false);
         Assert.Equal(MaxAttempts, log.All.Count(static r => r.Delivery.Envelope.Id == "bad-1"));
     }
@@ -287,6 +292,7 @@ public abstract class MessageBrokerConformance
     [Fact]
     public async Task PublishMany_ReportsPerItem_EmptyIsEmpty_AndInvalidTopicRejectsAll()
     {
+        // 先核对正常批量：逐项成功，且按发布顺序到达
         var log = new DeliveryLog();
         await using var host = await StartAsync(log).ConfigureAwait(false);
 
@@ -296,6 +302,7 @@ public abstract class MessageBrokerConformance
         var received = await log.WaitAsync(static r => r.Delivery.Envelope.Id.StartsWith("many-", StringComparison.Ordinal), 2, DeliveryTimeout).ConfigureAwait(false);
         Assert.Equal(["many-1", "many-2"], received.Select(static r => r.Delivery.Envelope.Id));
 
+        // 空集合返回空列表；主题不合法时每一项都是同一个错误
         Assert.Empty(await PublishManyAsync(host, OrdersTopic, []).ConfigureAwait(false));
 
         var rejected = await PublishManyAsync(host, "Not A Topic", [Envelope("x-1", "orders.x"), Envelope("x-2", "orders.x")]).ConfigureAwait(false);
@@ -362,6 +369,7 @@ public abstract class MessageBrokerConformance
     [Fact]
     public async Task Publish_ToATopicNobodySubscribes_Succeeds()
     {
+        // 先发到没人订阅的主题：单条与批量都要成功
         var log = new DeliveryLog();
         await using var host = await StartAsync(log).ConfigureAwait(false);
 
@@ -371,6 +379,7 @@ public abstract class MessageBrokerConformance
         Assert.True(single.IsSuccess, single.ToString());
         Assert.Equal(2, batch.Count);
         Assert.All(batch, static r => Assert.True(r.IsSuccess, r.ToString()));
+        // 再发到订阅了的主题：照常投递，没人订阅的那几条始终不到处理器
         (await PublishAsync(host, OrdersTopic, Envelope("after-nobody", "orders.placed")).ConfigureAwait(false)).ThrowIfFailure();
         Assert.Single(await log.WaitAsync(static r => r.Delivery.Envelope.Id == "after-nobody", 1, DeliveryTimeout).ConfigureAwait(false));
         Assert.DoesNotContain(log.All, static r => r.Delivery.Envelope.Id.StartsWith("nobody-", StringComparison.Ordinal));
@@ -385,6 +394,7 @@ public abstract class MessageBrokerConformance
     [Fact]
     public async Task CompetingAndBroadcast_OnTheSameTopic_EachReceiveTheMessageOnce_AndRetrySeparately()
     {
+        // 同一主题两种方式各订阅一份，等广播接上之后发一条正常的、一条一直失败的
         var log = new DeliveryLog();
         log.FailingIds["both-bad"] = 0;
         await using var host = await StartWithSubscriptionsAsync(log, [new(NoticesTopic, SubscriptionMode.Competing), new(NoticesTopic, SubscriptionMode.Broadcast)]).ConfigureAwait(false);
@@ -399,6 +409,7 @@ public abstract class MessageBrokerConformance
         Assert.Equal(Enumerable.Range(1, MaxAttempts), failed.Where(static r => r.Delivery.Mode == SubscriptionMode.Competing).Select(static r => r.Delivery.Attempt));
         Assert.Equal(Enumerable.Range(1, MaxAttempts), failed.Where(static r => r.Delivery.Mode == SubscriptionMode.Broadcast).Select(static r => r.Delivery.Attempt));
 
+        // 再等一会儿：确认没有多余的投递
         await Task.Delay(300).ConfigureAwait(false);
         Assert.Equal(2, log.All.Count(static r => r.Delivery.Envelope.Id == "both-1"));
         Assert.Equal(2 * MaxAttempts, log.All.Count(static r => r.Delivery.Envelope.Id == "both-bad"));
@@ -422,6 +433,7 @@ public abstract class MessageBrokerConformance
 
         (await PublishAsync(one, NoticesTopic, Envelope("everyone-1", "notices.broadcast")).ConfigureAwait(false)).ThrowIfFailure();
 
+        // 只从一个实例发布了一次，两个实例都要各收到一份，且都是第一次尝试
         foreach (var log in new[] { first, second })
         {
             var received = Assert.Single(await log.WaitAsync(static r => r.Delivery.Envelope.Id == "everyone-1", 1, DeliveryTimeout).ConfigureAwait(false));
@@ -574,19 +586,27 @@ public abstract class MessageBrokerConformance
     /// <remarks>
     /// 每 100 毫秒读一次，超时抛出 <see cref="TimeoutException"/>
     /// </remarks>
+    /// <param name="host">被测宿主</param>
+    /// <param name="topic">主题（不带死信后缀）</param>
+    /// <param name="messageId">消息 ID</param>
+    /// <param name="timeout">最长等多久</param>
+    /// <returns>那一刻读到的全部死信，其中有要等的那条</returns>
     protected async Task<IReadOnlyList<MessageEnvelope>> WaitForDeadLetterAsync(TestHost host, string topic, string messageId, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(messageId);
         var stopwatch = Stopwatch.StartNew();
+        // 反复读死信，直到出现要等的消息或超时
         while (true)
         {
             var deadLetters = await ReadDeadLettersAsync(host, topic, CancellationToken.None).ConfigureAwait(false);
+            // 等到了：连同已有的死信一起返回，供用例核对顺序与内容
             if (deadLetters.Any(e => string.Equals(e.Id, messageId, StringComparison.Ordinal)))
             {
                 return deadLetters;
             }
 
+            // 超时：抛出并带上读到的条数
             if (stopwatch.Elapsed >= timeout)
             {
                 throw new TimeoutException($"Message '{messageId}' did not reach the dead letters of topic '{topic}' within {timeout}; {deadLetters.Count} dead letter(s) were read.");
@@ -599,12 +619,17 @@ public abstract class MessageBrokerConformance
     /// <summary>
     /// 装配并启动宿主：被测特性、两个主题的记录处理器、套件配置（最多投递 2 次）
     /// </summary>
+    /// <param name="log">到达日志</param>
+    /// <returns>已启动的宿主，由调用方释放</returns>
     protected Task<TestHost> StartAsync(DeliveryLog log)
         => StartWithSubscriptionsAsync(log, [new(OrdersTopic, SubscriptionMode.Competing), new(ShipmentsTopic, SubscriptionMode.Competing)]);
 
     /// <summary>
     /// 装配并启动宿主：被测特性、给定订阅的记录处理器、套件配置（最多投递 2 次）
     /// </summary>
+    /// <param name="log">到达日志</param>
+    /// <param name="subscriptions">要登记的订阅</param>
+    /// <returns>已启动的宿主，由调用方释放</returns>
     protected Task<TestHost> StartWithSubscriptionsAsync(DeliveryLog log, IReadOnlyList<MessageSubscription> subscriptions)
     {
         ArgumentNullException.ThrowIfNull(log);
@@ -630,11 +655,14 @@ public abstract class MessageBrokerConformance
     /// <remarks>
     /// 广播只投给在线、已经接上代理的实例；有的代理在启动之后才异步接上（Kafka 的消费组要等分到分区）。反复向 <see cref="NoticesTopic"/> 发预热消息（ID 以 <c>warmup-</c> 开头），直到每个记录器都以广播方式收到一条，超过 <see cref="DeliveryTimeout"/> 抛出 <see cref="TimeoutException"/>。用例断言时按 ID 排除预热消息
     /// </remarks>
+    /// <param name="publisher">负责发预热消息的宿主</param>
+    /// <param name="logs">每个宿主各自的到达日志</param>
     protected async Task WarmUpBroadcastAsync(TestHost publisher, IReadOnlyList<DeliveryLog> logs)
     {
         ArgumentNullException.ThrowIfNull(publisher);
         ArgumentNullException.ThrowIfNull(logs);
         var stopwatch = Stopwatch.StartNew();
+        // 每轮发一条预热消息，再看各个实例是否都收到过；有一个没收到就再来一轮
         for (var round = 0; ; round++)
         {
             (await PublishAsync(publisher, NoticesTopic, Envelope($"warmup-{round}", "notices.warmup")).ConfigureAwait(false)).ThrowIfFailure();
@@ -657,6 +685,10 @@ public abstract class MessageBrokerConformance
     /// <summary>
     /// 在新作用域内发布
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="topic">主题</param>
+    /// <param name="envelope">消息信封</param>
+    /// <returns>发布结果</returns>
     protected static async Task<Result> PublishAsync(TestHost host, string topic, MessageEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -667,6 +699,10 @@ public abstract class MessageBrokerConformance
     /// <summary>
     /// 在新作用域内批量发布
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="topic">主题</param>
+    /// <param name="envelopes">要发布的信封</param>
+    /// <returns>与 <paramref name="envelopes"/> 同序、等长的逐项结果</returns>
     protected static async Task<IReadOnlyList<Result>> PublishManyAsync(TestHost host, string topic, IReadOnlyList<MessageEnvelope> envelopes)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -677,5 +713,8 @@ public abstract class MessageBrokerConformance
     /// <summary>
     /// 套件信封
     /// </summary>
+    /// <param name="id">事件 ID</param>
+    /// <param name="type">事件类型</param>
+    /// <returns>只带必填属性的信封</returns>
     protected static MessageEnvelope Envelope(string id, string type) => new() { Id = id, Source = "/conformance", Type = type };
 }

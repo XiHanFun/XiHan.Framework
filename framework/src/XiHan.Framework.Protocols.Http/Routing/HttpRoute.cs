@@ -47,6 +47,7 @@ public sealed record HttpRoute
         }
         catch (RoutePatternException exception)
         {
+            // 换成带模板原文的参数异常，看得出是哪一条写错了
             throw new ArgumentException($"Route template '{template}' is not valid: {exception.Message}", nameof(template), exception);
         }
 
@@ -70,9 +71,11 @@ public sealed record HttpRoute
     /// <remarks>
     /// ASP.NET Core 匹配时字面段不分大小写、不看参数名：<c>GET /orders/{id}</c> 与 <c>GET /Orders/{no}</c> 会在请求到来时报匹配不唯一。键把字面段写成小写、去掉参数名，留下约束、可选与通配，它们影响匹配
     /// </remarks>
+    /// <returns>只用于比较的文本，不是合法的路由模板</returns>
     internal string MatchKey() => Method + " /" + string.Join('/', RoutePatternFactory.Parse(Template).PathSegments.Select(static segment => string.Concat(segment.Parts.Select(static part => part switch
     {
         RoutePatternLiteralPart literal => literal.Content.ToLowerInvariant(),
+        // 参数名不影响匹配，只留通配、约束与可选标记
         RoutePatternParameterPart parameter => "{" + (parameter.IsCatchAll ? "*" : string.Empty) + string.Concat(parameter.ParameterPolicies.Select(static policy => ":" + policy.Content)) + (parameter.IsOptional ? "?}" : "}"),
         RoutePatternSeparatorPart separator => separator.Content,
         _ => string.Empty,
@@ -81,6 +84,8 @@ public sealed record HttpRoute
     /// <summary>
     /// 解析 <c>METHOD /template</c> 形态的文本
     /// </summary>
+    /// <param name="text">形如 <c>POST /orders:export</c> 的文本</param>
+    /// <returns>解析出的路由；写法不对时抛出参数异常</returns>
     public static HttpRoute Parse(string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);

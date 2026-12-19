@@ -126,6 +126,7 @@ public sealed class PermissionChecker : IPermissionChecker
         foreach (var filter in _filters)
         {
             var allowed = await filter.AllowsAsync(security, permission, cancellationToken).ConfigureAwait(false);
+            // 这个过滤器拦下或判定不了：不再问后面的
             if (allowed.IsFailure || !allowed.ValueOrThrow())
             {
                 return allowed;
@@ -141,25 +142,35 @@ public sealed class PermissionChecker : IPermissionChecker
     /// <remarks>
     /// 用户与它的全部角色一次读出（批量优先），存储没命中时再逐个查授予来源；来源任一命中即返回，避免多余的访问。读取失败立即返回该失败，不当作不持有
     /// </remarks>
+    /// <param name="security">当前调用的主体与租户</param>
+    /// <param name="principalId">主体 ID</param>
+    /// <param name="permission">权限码</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>授予命中为真；授予读不到时为对应的错误</returns>
     private async ValueTask<Result<bool>> IsGrantedAsync(SecurityContext security, string principalId, string permission, CancellationToken cancellationToken)
     {
+        // 第一步：把用户自己与它的每个角色都当作授予主体
         List<GrantSubject> subjects = [GrantSubject.ForUser(principalId)];
         subjects.AddRange(security.Principal.ClaimValues(_options.RoleClaim).Select(GrantSubject.ForRole));
         var stored = await _store.GetManyAsync(subjects, security.Tenant?.Id, cancellationToken).ConfigureAwait(false);
+        // 授予存储读不到：原样返回失败
         if (!stored.TryGetValue(out var grants))
         {
             return stored.Error!;
         }
 
+        // 任一主体的授予命中即可
         if (grants.Any(granted => Matches(granted, permission)))
         {
             return true;
         }
 
+        // 第二步：存储没命中，再逐个问其他授予来源
         // 存储之外的授予（角色继承、委托等）只能加：命中后与存储授予一样经全部过滤器收窄
         foreach (var source in _sources)
         {
             var granted = await source.GetGrantsAsync(security, cancellationToken).ConfigureAwait(false);
+            // 读取失败原样返回，命中返回真；都不是才问下一个来源
             if (granted.IsFailure || Matches(granted.ValueOrThrow(), permission))
             {
                 return granted.Map(static _ => true);
@@ -172,8 +183,12 @@ public sealed class PermissionChecker : IPermissionChecker
     /// <summary>
     /// 授予集合是否命中：通配 <see cref="PermissionGrant.All"/> 或与权限码精确相等（区分大小写）
     /// </summary>
+    /// <param name="grants">一个主体或来源的权限码集合</param>
+    /// <param name="permission">要判定的权限码</param>
+    /// <returns>命中为真</returns>
     private static bool Matches(IReadOnlyCollection<string> grants, string permission)
     {
+        // 通配授予命中任何权限码
         foreach (var grant in grants)
         {
             if (string.Equals(grant, PermissionGrant.All, StringComparison.Ordinal) || string.Equals(grant, permission, StringComparison.Ordinal))

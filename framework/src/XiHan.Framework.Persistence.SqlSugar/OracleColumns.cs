@@ -50,8 +50,10 @@ internal static partial class OracleColumns
     /// </summary>
     /// <param name="client">连到该库的客户端</param>
     /// <param name="table">物理表名，库里的原样（不加引号的名字是大写）</param>
+    /// <returns>按列序的列信息；没有这张表时为空列表</returns>
     public static List<DbColumnInfo> Read(ISqlSugarClient client, string table)
     {
+        // 先查主键列，再逐列组装
         var parameter = new SugarParameter(":t", table);
         var keys = client.Ado.GetDataTable(KeysSql, parameter).Rows.Cast<DataRow>().Select(static row => (string)row["COLUMN_NAME"]).ToHashSet(StringComparer.Ordinal);
         var columns = new List<DbColumnInfo>();
@@ -86,13 +88,19 @@ internal static partial class OracleColumns
     /// <remarks>
     /// 映射对定点数族把长度位当精度、对字符与二进制类型当长度、其余丢掉，所以这里按类型给：字符类型按字符数（<c>CHAR_LENGTH</c>）；有精度的（<c>NUMBER(p,s)</c>）给精度；不带精度的 <c>NUMBER</c> 给 0（<c>DATA_LENGTH</c> 的 22 是存储字节数，当成精度就错了）；其余给字节长度（<c>RAW(16)</c> 是 16，<c>CLOB</c>、<c>DATE</c> 由映射丢掉）
     /// </remarks>
+    /// <param name="row">数据字典里的一行</param>
+    /// <param name="dataType">去掉位数后的类型名</param>
+    /// <param name="precision">精度；没有时为 <see langword="null"/></param>
+    /// <returns>长度位的值，没有意义的为 0</returns>
     private static int LengthOf(DataRow row, string dataType, int? precision)
     {
+        // 字符类型：按字符数给，不按字节数
         if (_characterTypes.Contains(dataType))
         {
             return Integer(row["CHAR_LENGTH"]) ?? 0;
         }
 
+        // 声明了精度的数字类型：给精度
         if (precision is { } digits)
         {
             return digits;
@@ -107,11 +115,14 @@ internal static partial class OracleColumns
     /// <remarks>
     /// 空为 <see langword="null"/>
     /// </remarks>
+    /// <param name="value">数据字典里的数字列</param>
+    /// <returns>整数值；库里为空时为 <see langword="null"/></returns>
     private static int? Integer(object value) => value is DBNull or null ? null : Convert.ToInt32(value, CultureInfo.InvariantCulture);
 
     /// <summary>
     /// 类型名里括号括起来的位数
     /// </summary>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex(@"\(\d+\)")]
     private static partial Regex Digits();
 }

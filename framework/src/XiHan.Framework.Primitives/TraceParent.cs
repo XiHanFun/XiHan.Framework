@@ -75,9 +75,13 @@ public readonly partial record struct TraceParent
     /// <remarks>
     /// 不合法（其他版本、大写十六进制、多余的段、全零的标识）返回 <see langword="false"/>，调用方按没有给出处理
     /// </remarks>
+    /// <param name="text">头的值；没有时为 <see langword="null"/></param>
+    /// <param name="value">解析结果；不合法时为缺省值</param>
+    /// <returns>合法时为真</returns>
     public static bool TryParse([NotNullWhen(true)] string? text, out TraceParent value)
     {
         value = default;
+        // 没有给出，或不合版本 00 的文法
         if (text is null || Grammar().Match(text) is not { Success: true } match)
         {
             return false;
@@ -85,6 +89,7 @@ public readonly partial record struct TraceParent
 
         var traceId = match.Groups["trace"].Value;
         var spanId = match.Groups["span"].Value;
+        // 全零的标识在规范里是无效值
         if (IsAllZeros(traceId) || IsAllZeros(spanId))
         {
             return false;
@@ -99,23 +104,30 @@ public readonly partial record struct TraceParent
     /// <summary>
     /// 写成 <c>00-&lt;trace-id&gt;-&lt;parent-id&gt;-&lt;00|01&gt;</c>
     /// </summary>
+    /// <returns>头的文本；<c>default</c> 时为空字符串</returns>
     public override string ToString()
         => _traceId is null ? string.Empty : $"00-{_traceId}-{_spanId}-{(Sampled ? "01" : "00")}";
 
     /// <summary>
     /// 是否为给定长度的小写十六进制且不全为零
     /// </summary>
+    /// <param name="text">要判断的文本</param>
+    /// <param name="length">要求的长度</param>
+    /// <returns>可以用作标识时为真</returns>
     private static bool IsIdentifier(string text, int length)
         => text.Length == length && text.All(static c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')) && !IsAllZeros(text);
 
     /// <summary>
     /// 是否全为字符 <c>0</c>
     /// </summary>
+    /// <param name="text">要判断的文本</param>
+    /// <returns>全为 <c>0</c> 时为真</returns>
     private static bool IsAllZeros(string text) => text.All(static c => c == '0');
 
     /// <summary>
     /// 版本 00 的 <c>traceparent</c> 文法
     /// </summary>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^00-(?<trace>[0-9a-f]{32})-(?<span>[0-9a-f]{16})-(?<flags>[0-9a-f]{2})\\z")]
     private static partial Regex Grammar();
 }

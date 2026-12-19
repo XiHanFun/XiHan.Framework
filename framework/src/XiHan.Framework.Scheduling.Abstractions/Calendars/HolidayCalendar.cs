@@ -30,6 +30,7 @@ public sealed class HolidayCalendar : IJobCalendar
     /// <remarks>
     /// <c>timeZone</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="dates">要整天排除的日期</param>
     public HolidayCalendar(IEnumerable<DateOnly> dates)
         : this(dates, null)
     {
@@ -38,6 +39,8 @@ public sealed class HolidayCalendar : IJobCalendar
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="dates">要整天排除的日期</param>
+    /// <param name="timeZone">判断用的时区；为 <see langword="null"/> 时按 UTC</param>
     public HolidayCalendar(IEnumerable<DateOnly> dates, TimeZoneInfo? timeZone)
     {
         ArgumentNullException.ThrowIfNull(dates);

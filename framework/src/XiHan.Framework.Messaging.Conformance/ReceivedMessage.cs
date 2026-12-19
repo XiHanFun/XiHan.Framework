@@ -11,6 +11,9 @@ namespace XiHan.Framework.Messaging.Conformance;
 /// <summary>
 /// 套件记录的一次到达：投递、Baggage 快照、追踪 ID 与调用来源
 /// </summary>
+/// <param name="Delivery">处理器收到的投递</param>
+/// <param name="Baggage">到达时调用上下文里 Baggage 的快照</param>
+/// <param name="TraceId">到达时调用的追踪 ID</param>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed record ReceivedMessage(MessageDelivery Delivery, IReadOnlyDictionary<string, string> Baggage, string TraceId)
 {

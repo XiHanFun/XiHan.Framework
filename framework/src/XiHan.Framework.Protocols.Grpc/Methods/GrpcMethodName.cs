@@ -21,6 +21,8 @@ public sealed partial record GrpcMethodName
     /// <remarks>
     /// 名字不合法时抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="service">服务名，protobuf 标识符</param>
+    /// <param name="method">方法名，protobuf 标识符</param>
     public GrpcMethodName(string service, string method)
     {
         Service = ValidateIdentifier(service, nameof(service));
@@ -40,6 +42,8 @@ public sealed partial record GrpcMethodName
     /// <summary>
     /// 解析 <c>Service/Method</c>
     /// </summary>
+    /// <param name="text">形如 <c>Service/Method</c> 的文本，两侧的空白会去掉</param>
+    /// <returns>解析出的方法名；写法不对时抛出参数异常</returns>
     public static GrpcMethodName Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -58,11 +62,15 @@ public sealed partial record GrpcMethodName
     /// <remarks>
     /// <c>{package}.{Service}</c>；没有包名时就是服务名
     /// </remarks>
+    /// <param name="package">protobuf 包名；没有时为 <see langword="null"/> 或空串</param>
+    /// <returns>带包名的服务名</returns>
     public string FullServiceName(string? package) => string.IsNullOrEmpty(package) ? Service : package + "." + Service;
 
     /// <summary>
     /// HTTP/2 路径：<c>/{package}.{Service}/{Method}</c>
     /// </summary>
+    /// <param name="package">protobuf 包名；没有时为 <see langword="null"/> 或空串</param>
+    /// <returns>以斜杠开头的请求路径</returns>
     public string PathFor(string? package) => "/" + FullServiceName(package) + "/" + Method;
 
     /// <inheritdoc />
@@ -71,6 +79,9 @@ public sealed partial record GrpcMethodName
     /// <summary>
     /// 校验 protobuf 标识符
     /// </summary>
+    /// <param name="value">要核对的名字</param>
+    /// <param name="paramName">出错时报出的参数名</param>
+    /// <returns>原样返回合法的名字</returns>
     private static string ValidateIdentifier(string value, string paramName)
     {
         ArgumentNullException.ThrowIfNull(value, paramName);
@@ -85,6 +96,7 @@ public sealed partial record GrpcMethodName
     /// <summary>
     /// protobuf 标识符的匹配
     /// </summary>
+    /// <returns>匹配 protobuf 标识符的正则</returns>
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*\\z")]
     private static partial Regex Identifier();
 }

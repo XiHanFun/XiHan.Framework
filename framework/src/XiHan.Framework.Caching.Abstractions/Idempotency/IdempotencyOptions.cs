@@ -48,11 +48,14 @@ public sealed record IdempotencyOptions
     /// <summary>
     /// 从配置读取：<c>TimeToLiveSeconds</c>、<c>InProgressTimeToLiveSeconds</c>
     /// </summary>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>幂等选项；没有配置的项保持默认值</returns>
     public static IdempotencyOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new IdempotencyOptions();
+        // 两项都是配了才覆盖默认值；写了值却不合法由读取方法抛出
         if (ConfigurationValues.ReadSeconds(section, "TimeToLiveSeconds") is { } timeToLive)
         {
             options = options with { TimeToLive = timeToLive };

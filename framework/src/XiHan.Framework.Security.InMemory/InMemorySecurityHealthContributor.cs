@@ -35,6 +35,8 @@ public sealed class InMemorySecurityHealthContributor : IHealthContributor
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="principals">主体存储；认证能力没有选中本特性时为 <see langword="null"/></param>
+    /// <param name="grants">授予存储；授权能力没有选中本特性时为 <see langword="null"/></param>
     public InMemorySecurityHealthContributor(InMemoryPrincipalStore? principals, InMemoryPermissionGrantStore? grants)
     {
         _principals = principals;
@@ -53,6 +55,7 @@ public sealed class InMemorySecurityHealthContributor : IHealthContributor
             }];
         }
 
+        // 授予存储满了：新的授予会被拒绝
         if (_grants is { } grants && grants.Count >= grants.Capacity)
         {
             return [new ContributorStatus(InMemorySecurityFeature.HealthName, LifecycleState.Degraded)

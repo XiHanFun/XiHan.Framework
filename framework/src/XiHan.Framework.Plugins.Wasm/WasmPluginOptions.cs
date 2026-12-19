@@ -176,6 +176,8 @@ public sealed record WasmPluginOptions
     /// <remarks>
     /// 未配置为空授予
     /// </remarks>
+    /// <param name="manifestId">插件的清单 ID</param>
+    /// <returns>授予的权限；没配置时为空</returns>
     public PluginPermissions GrantsFor(string manifestId)
     {
         ArgumentNullException.ThrowIfNull(manifestId);
@@ -188,6 +190,8 @@ public sealed record WasmPluginOptions
     /// <remarks>
     /// 未配置为空
     /// </remarks>
+    /// <param name="manifestId">插件的清单 ID</param>
+    /// <returns>客体路径到宿主目录的映射；没配置时为空</returns>
     public IReadOnlyDictionary<string, string> MountsFor(string manifestId)
     {
         ArgumentNullException.ThrowIfNull(manifestId);
@@ -197,6 +201,7 @@ public sealed record WasmPluginOptions
     /// <summary>
     /// 工作目录根的绝对路径
     /// </summary>
+    /// <returns>配置的目录；没配置时为临时目录下的缺省根</returns>
     public string ResolveWorkDirectory()
         => WorkDirectory is { } configured ? Path.GetFullPath(configured) : PluginWorkDirectories.DefaultRoot("xihan-plugins-wasm");
 
@@ -206,6 +211,8 @@ public sealed record WasmPluginOptions
     /// <remarks>
     /// 时长以秒为单位（<c>CallTimeoutSeconds</c>、<c>HealthIntervalSeconds</c>、<c>RestartWindowSeconds</c>）或毫秒为单位（<c>EpochIntervalMilliseconds</c>、<c>MiddlewareTimeoutMilliseconds</c>）。取值范围与属性一致：时长是正数，<c>MemoryLimitBytes</c>、<c>StackLimitBytes</c>、<c>MaxTableElements</c>、<c>HealthFailures</c> 是正整数，<c>RestartLimit</c> 是非负整数；不合规的值以带配置键的 <see cref="ArgumentException"/> 拒绝
     /// </remarks>
+    /// <param name="configuration">宿主配置</param>
+    /// <returns>读出的选项；没写的键用缺省值</returns>
     public static WasmPluginOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -224,6 +231,7 @@ public sealed record WasmPluginOptions
             WorkDirectory = section["WorkDirectory"],
         };
 
+        // 以下各键写了才覆盖缺省值
         if (ConfigurationValues.ReadInt64(section, "MemoryLimitBytes", 1) is { } memory)
         {
             options = options with { MemoryLimitBytes = memory };
@@ -239,6 +247,7 @@ public sealed record WasmPluginOptions
             options = options with { MaxTableElements = table };
         }
 
+        // 以毫秒为单位的键由 Positive 读，其余时长以秒为单位
         if (Positive(section, "EpochIntervalMilliseconds") is { } epoch)
         {
             options = options with { EpochInterval = TimeSpan.FromMilliseconds(epoch) };
@@ -269,6 +278,7 @@ public sealed record WasmPluginOptions
             options = options with { HealthFailures = failures };
         }
 
+        // 可以写 0：失败之后不自动重建
         if (ConfigurationValues.ReadInt32(section, "RestartLimit", 0) is { } limit)
         {
             options = options with { RestartLimit = limit };
@@ -283,14 +293,19 @@ public sealed record WasmPluginOptions
     /// <remarks>
     /// 未配置为空，不是正数则以带配置键的 <see cref="ArgumentException"/> 拒绝，范围与属性的校验一致。秒数的键走 <see cref="ConfigurationValues"/>，它没有毫秒的读法
     /// </remarks>
+    /// <param name="section">选项所在的配置节</param>
+    /// <param name="name">键名</param>
+    /// <returns>读出的正数；没写这个键时为 <see langword="null"/></returns>
     private static double? Positive(IConfiguration section, string name)
     {
         var text = section[name];
+        // 没写这个键：由调用方保留缺省值
         if (text is null)
         {
             return null;
         }
 
+        // 写了就必须是有限的正数，不合规的当场拒绝，不悄悄换成缺省值
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value > 0 && double.IsFinite(value)
             ? value
             : throw new ArgumentException($"{ConfigurationSection}:{name} must be a positive number, but was '{text}'.");

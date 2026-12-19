@@ -43,6 +43,7 @@ public sealed class WeeklyCalendar : IJobCalendar
     /// <c>excludedDays</c> 为空时排除周六与周日
     /// <c>timeZone</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="excludedDays">要整天排除的星期；为 <see langword="null"/> 时排除周六与周日</param>
     public WeeklyCalendar(IEnumerable<DayOfWeek>? excludedDays)
         : this(excludedDays, null)
     {
@@ -54,8 +55,11 @@ public sealed class WeeklyCalendar : IJobCalendar
     /// <remarks>
     /// <paramref name="excludedDays"/> 为空时排除周六与周日
     /// </remarks>
+    /// <param name="excludedDays">要整天排除的星期；为 <see langword="null"/> 时排除周六与周日</param>
+    /// <param name="timeZone">判断用的时区；为 <see langword="null"/> 时按 UTC</param>
     public WeeklyCalendar(IEnumerable<DayOfWeek>? excludedDays, TimeZoneInfo? timeZone)
     {
+        // 只有没给集合才用周末作缺省；给了空集合就是哪天都不排除
         _days = excludedDays is null ? [DayOfWeek.Saturday, DayOfWeek.Sunday] : [.. excludedDays];
         _timeZone = timeZone ?? TimeZoneInfo.Utc;
     }

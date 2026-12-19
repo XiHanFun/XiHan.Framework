@@ -16,40 +16,56 @@ internal static class WorkflowDefinitionRules
     /// <summary>
     /// 定义 ID 不为空
     /// </summary>
+    /// <param name="value">定义 ID</param>
+    /// <returns>合法为真；<see langword="null"/> 与空白为假</returns>
     public static bool IsValidDefinitionId([NotNullWhen(true)] string? value) => !string.IsNullOrWhiteSpace(value);
 
     /// <summary>
     /// 版本号至少为 1
     /// </summary>
+    /// <param name="value">版本号</param>
+    /// <returns>合法为真</returns>
     public static bool IsValidVersion(int value) => value >= 1;
 
     /// <summary>
     /// 分类不超过 <see cref="WorkflowDefinition.MaxCategoryLength"/> 个字符
     /// </summary>
+    /// <param name="value">分类；为 <see langword="null"/> 表示不分类</param>
+    /// <returns>合法为真</returns>
     public static bool IsValidCategory(string? value) => value is null || value.Length <= WorkflowDefinition.MaxCategoryLength;
 
     /// <summary>
     /// 超时为空或为正（定义与节点相同）
     /// </summary>
+    /// <param name="value">超时；为 <see langword="null"/> 表示不限时</param>
+    /// <returns>合法为真</returns>
     public static bool IsValidTimeout(TimeSpan? value) => value is null || value > TimeSpan.Zero;
 
     /// <summary>
     /// 变量名不为空
     /// </summary>
+    /// <param name="value">变量名</param>
+    /// <returns>合法为真；<see langword="null"/> 与空白为假</returns>
     public static bool IsValidVariableName([NotNullWhen(true)] string? value) => !string.IsNullOrWhiteSpace(value);
 
     /// <summary>
     /// 最多尝试次数至少为 1
     /// </summary>
+    /// <param name="value">最多尝试次数，含首次执行</param>
+    /// <returns>合法为真</returns>
     public static bool IsValidMaxAttempts(int value) => value >= 1;
 
     /// <summary>
     /// 首次重试延迟不为负
     /// </summary>
+    /// <param name="value">首次重试之前等待的时长</param>
+    /// <returns>合法为真</returns>
     public static bool IsValidFirstDelay(TimeSpan value) => value >= TimeSpan.Zero;
 
     /// <summary>
     /// 退避因子至少为 1
     /// </summary>
+    /// <param name="value">每次重试延迟相对上一次的倍数</param>
+    /// <returns>合法为真；非数为假</returns>
     public static bool IsValidBackoffFactor(double value) => value >= 1;
 }

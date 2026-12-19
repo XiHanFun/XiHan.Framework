@@ -26,6 +26,8 @@ public static class PipelineStageExtensions
     /// <summary>
     /// 清单中的小写阶段名
     /// </summary>
+    /// <param name="stage">管道阶段</param>
+    /// <returns>小写阶段名；不是已定义的阶段时抛出</returns>
     public static string ToManifestName(this PipelineStage stage)
     {
         var index = (int)stage;
@@ -37,6 +39,9 @@ public static class PipelineStageExtensions
     /// <summary>
     /// 从清单中的小写阶段名解析
     /// </summary>
+    /// <param name="name">清单里的阶段名；可以为 <see langword="null"/></param>
+    /// <param name="stage">解析出的阶段；不认识时为缺省值，不可使用</param>
+    /// <returns>认得该名字时为真</returns>
     public static bool TryParse(string? name, out PipelineStage stage)
     {
         var index = name is null ? -1 : Array.IndexOf(_names, name);

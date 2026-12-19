@@ -46,16 +46,20 @@ public sealed class KeywordBlocklistGuardrail : IAIGuardrail
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">护栏选项：关键词、注入模式与是否启用内置规则</param>
     public KeywordBlocklistGuardrail(AIGuardrailOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // 空白的关键词与模式会命中一切，先去掉
         _keywords = options.BlockedKeywords.Where(static keyword => !string.IsNullOrWhiteSpace(keyword)).ToList();
         IEnumerable<string> patterns = options.InjectionPatterns.Where(static pattern => !string.IsNullOrWhiteSpace(pattern));
+        // 启用内置规则时，把它们接在应用配置的模式后面
         if (options.UseBuiltInInjectionHeuristics)
         {
             patterns = patterns.Concat(_builtInInjectionPatterns);
         }
 
+        // 每条正则限时 250 毫秒，防止恶意输入拖住匹配；匹配不分大小写
         _patterns = patterns.Select(static pattern => new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250))).ToArray();
     }
 
@@ -73,13 +77,16 @@ public sealed class KeywordBlocklistGuardrail : IAIGuardrail
             return ValueTask.FromResult(Result.Success(GuardrailVerdict.Allow()));
         }
 
+        // 逐条检查用户消息，命中任意一条规则即拦下
         foreach (var message in inspection.Messages)
         {
+            // 系统提示与模型的历史消息不是用户写的，没有文本的消息无从检查，都跳过
             if (message.Role != ChatRole.User || string.IsNullOrEmpty(message.Text))
             {
                 continue;
             }
 
+            // 先比关键词（不分大小写的包含）：命中时把关键词写进原因
             foreach (var keyword in _keywords)
             {
                 if (message.Text.Contains(keyword, StringComparison.OrdinalIgnoreCase))
@@ -88,6 +95,7 @@ public sealed class KeywordBlocklistGuardrail : IAIGuardrail
                 }
             }
 
+            // 再比注入模式：只说明疑似注入，不透露命中的是哪一条
             foreach (var pattern in _patterns)
             {
                 if (pattern.IsMatch(message.Text))

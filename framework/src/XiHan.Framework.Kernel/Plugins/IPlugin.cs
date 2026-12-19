@@ -26,15 +26,19 @@ public interface IPlugin
     /// <summary>
     /// 配置插件自己的服务与贡献点
     /// </summary>
+    /// <param name="context">插件的装配上下文</param>
     void Configure(PluginContext context);
 
     /// <summary>
     /// 启动
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="cancellationToken">取消令牌</param>
     Task StartAsync(IServiceProvider services, CancellationToken cancellationToken);
 
     /// <summary>
     /// 停止
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     Task StopAsync(CancellationToken cancellationToken);
 }

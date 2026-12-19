@@ -33,6 +33,7 @@ internal sealed class EntityFrameworkCoreEntityCatalog(IServiceProvider services
     public ValueTask<IReadOnlyList<EntityMapping>> ListAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // 已经算好：不加锁直接返回
         if (Volatile.Read(ref _mappings) is { } ready)
         {
             return ValueTask.FromResult(ready);
@@ -41,6 +42,7 @@ internal sealed class EntityFrameworkCoreEntityCatalog(IServiceProvider services
         // 只读模型、不连库，同步算；作用域里只解析 DbContext（可同步释放）
         lock (_gate)
         {
+            // 排队期间别的调用已经算好：直接用它的结果
             if (_mappings is { } computed)
             {
                 return ValueTask.FromResult(computed);
@@ -49,14 +51,17 @@ internal sealed class EntityFrameworkCoreEntityCatalog(IServiceProvider services
             using var scope = services.CreateScope();
             var model = scope.ServiceProvider.GetRequiredService<DbContext>().Model;
             var mappings = new List<EntityMapping>(registrations.Entities.Count);
+            // 逐个已登记的实体，从 EF Core 的模型里查出表名与各列的映射
             foreach (var entity in registrations.Entities)
             {
                 // 登记了却不在模型里：仓储一用就失败的装配错误，这里同样明确报出
                 var entityType = model.FindEntityType(entity.EntityType)
                     ?? throw new InvalidOperationException($"Entity '{entity.EntityType.FullName}' is registered with AddRepository but is not part of the DbContext model.");
+                // 没有映射到表的实体（如视图）用类型名代替表名
                 var table = entityType.GetTableName() ?? entity.EntityType.Name;
                 var store = StoreObjectIdentifier.Table(table, entityType.GetSchema());
                 var columns = entityType.GetProperties()
+                    // 影子属性不是实体上的属性，不列出来
                     .Where(static p => !p.IsShadowProperty())
                     .Select(p => new EntityColumnMapping
                     {

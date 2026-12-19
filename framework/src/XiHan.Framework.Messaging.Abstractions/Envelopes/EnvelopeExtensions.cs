@@ -85,13 +85,18 @@ public static partial class EnvelopeExtensions
     /// <remarks>
     /// 合文法且不是保留名；以前（ADR-0283）文法收得下保留名里不带下划线的九个，要到 <c>CloudEventsFormat.Encode</c> 写出重复的成员时才被拒（ADR-0298）
     /// </remarks>
+    /// <param name="name">要核对的属性名；为 <see langword="null"/> 时不合法</param>
+    /// <returns>可以用作扩展属性名为真</returns>
     public static bool IsValidName(string? name) => name is not null && NamePattern().IsMatch(name) && !IsReservedName(name);
 
     /// <summary>
     /// 是否是保留名
     /// </summary>
+    /// <param name="name">要核对的属性名</param>
+    /// <returns>是保留名为真</returns>
     internal static bool IsReservedName(string name)
     {
+        // 保留名只有十个，逐个精确比较，命中一个即是
         foreach (var reserved in ReservedNames)
         {
             if (string.Equals(name, reserved, StringComparison.Ordinal))
@@ -106,6 +111,7 @@ public static partial class EnvelopeExtensions
     /// <summary>
     /// 扩展属性名文法：小写字母与数字，1 到 20 个字符
     /// </summary>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex("^[a-z0-9]{1,20}\\z")]
     private static partial Regex NamePattern();
 }

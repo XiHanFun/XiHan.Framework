@@ -29,5 +29,6 @@ public interface IFeature
     /// <remarks>
     /// 在依赖解析完成后、按拓扑顺序调用
     /// </remarks>
+    /// <param name="context">装配上下文：服务集合、配置、管道与已解析的绑定</param>
     void Configure(FeatureContext context);
 }

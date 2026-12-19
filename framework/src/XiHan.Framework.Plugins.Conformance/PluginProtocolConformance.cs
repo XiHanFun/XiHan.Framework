@@ -200,17 +200,21 @@ public abstract class PluginProtocolConformance
     [Fact]
     public async Task Lifecycle_ConfigureStartHealthStop_FollowTheProtocol()
     {
+        // 启动插件进程并握手，用例结束时连同进程一起释放
         await using var session = await LaunchAsync().ConfigureAwait(false);
         await StartAsync(session).ConfigureAwait(false);
 
+        // Start 应答之后立即可服务，报出的健康项都在清单里声明过
         var health = await session.Client.HealthAsync(new HealthRequest(), deadline: Deadline()).ConfigureAwait(false);
         Assert.True(_serving.Contains(health.State), $"Health after Start reported {health.State}, want Ready or Degraded.");
         Assert.All(health.Items, item => Assert.Contains(item.Name, session.Manifest.Contributes.Health));
 
+        // 健康流的第一条推送就是当前状态
         using var watch = session.Client.WatchHealth(new HealthRequest(), deadline: Deadline());
         Assert.True(await watch.ResponseStream.MoveNext(CancellationToken.None).ConfigureAwait(false), "WatchHealth must push the current state first.");
         Assert.True(_serving.Contains(watch.ResponseStream.Current.State), $"WatchHealth after Start first pushed {watch.ResponseStream.Current.State}, want Ready or Degraded.");
 
+        // 停止要答成功，进程在宽限内自己退出
         var stopped = await session.Client.StopAsync(new StopRequest { GraceSeconds = 5, Reason = "unload" }, deadline: Deadline()).ConfigureAwait(false);
         Assert.True(stopped.Status?.Ok, "Stop must succeed.");
         Assert.True(await session.Process.WaitForExitAsync(TimeSpan.FromSeconds(5), TimeProvider.System, CancellationToken.None).ConfigureAwait(false), "The plugin must exit within the grace period after Stop.");
@@ -274,11 +278,13 @@ public abstract class PluginProtocolConformance
         await using var session = await LaunchAsync().ConfigureAwait(false);
         await StartAsync(session).ConfigureAwait(false);
 
+        // 逐个调用声明的一元操作，跳过继承者排除的
         foreach (var operation in session.Handshake.Operations.Where(o => !o.Streaming && !ExcludedOperations.Contains(o.Contract.Id)))
         {
             var response = await session.Client.InvokeAsync(InvokeRequest(operation.Contract.Id), deadline: Deadline()).ConfigureAwait(false);
 
             Assert.True(response.Status is not null, $"Operation '{operation.Contract.Id}' must return a status.");
+            // 答成功时，有载荷就必须是合法 JSON
             if (response.Status.Ok)
             {
                 if (response.Payload.Length > 0)
@@ -289,6 +295,7 @@ public abstract class PluginProtocolConformance
             }
             else
             {
+                // 答失败时，错误码必须符合错误码的写法
                 Assert.NotNull(response.Status.Error);
                 Assert.True(ErrorCode.IsValid(response.Status.Error.Code), $"Operation '{operation.Contract.Id}' returned an invalid error code '{response.Status.Error.Code}'.");
             }
@@ -305,18 +312,21 @@ public abstract class PluginProtocolConformance
     public async Task Unavailable_BeforeStart_CallsAndDeliveriesAreRefused()
     {
         await using var session = await LaunchAsync().ConfigureAwait(false);
+        // 只配置不启动：插件停在 Configured，还不可服务
         await ConfigureAsync(session.Client, session.Manifest).ConfigureAwait(false);
 
         // 操作是否声明先于就绪核对
         await ExpectCodeAsync(async () => await session.Client.InvokeAsync(new InvokeRequest { Operation = MissingOperation, Payload = ByteString.CopyFromUtf8("{}") }, deadline: Deadline()).ConfigureAwait(false), StatusCode.Unimplemented, "Invoking an undeclared operation before Start").ConfigureAwait(false);
 
         var details = Details(("id", session.Manifest.Id), ("state", "Configured"));
+        // 已声明的操作都以不可用拒绝，并带出当前状态
         foreach (var operation in session.Response.Operations.Where(o => !ExcludedOperations.Contains(o.Id)))
         {
             var response = await session.Client.InvokeAsync(InvokeRequest(operation.Id), deadline: Deadline()).ConfigureAwait(false);
             ExpectFailure(response.Status, PluginErrors.Unavailable, PluginMessages.ProcessUnavailable, details, $"Operation '{operation.Id}' invoked before Start");
         }
 
+        // 有订阅时，对第一个订阅的投递同样要被拒绝
         if (session.Response.Subscriptions.Count > 0)
         {
             var subscription = session.Response.Subscriptions[0];
@@ -361,6 +371,7 @@ public abstract class PluginProtocolConformance
         await StartAsync(session).ConfigureAwait(false);
 
         var delivered = new List<(string Id, string DataSchema)>();
+        // 依次投递几种写法的 dataschema，每一条都要得到确认
         foreach (var dataSchema in _envelopeDataSchemas)
         {
             var request = EventRequest(subscription!.Topic, TypeOf(subscription), DeliveryMode(subscription.Mode));
@@ -373,10 +384,12 @@ public abstract class PluginProtocolConformance
             delivered.Add((request.Envelope.Id, dataSchema));
         }
 
+        // 再调用回显操作，取回处理器实际拿到的信封
         var echoed = await session.Client.InvokeAsync(new InvokeRequest { Operation = echo, Payload = ByteString.CopyFromUtf8("{}"), Metadata = new InvocationMetadata { TraceParent = TraceParent } }, deadline: Deadline()).ConfigureAwait(false);
         Assert.True(echoed.Status?.Ok, $"Operation '{echo}' that echoes the delivered envelopes must succeed, got {Describe(echoed.Status)}.");
         var received = EchoedEnvelopes.Read(echoed.Payload.Span, out var problem);
         Assert.True(received is not null, $"Operation '{echo}' that echoes the delivered envelopes: {problem}.");
+        // 每条投递过的信封都要能找到，且 dataschema 没有被改写
         foreach (var (id, dataSchema) in delivered)
         {
             Assert.True(received.TryGetValue(id, out var schemas), $"Operation '{echo}' does not list the envelope '{id}' delivered with the data schema '{dataSchema}'.");
@@ -405,17 +418,20 @@ public abstract class PluginProtocolConformance
         // 随机主题不会碰上插件的订阅
         var topic = "conformance.unsubscribed-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
         var details = Details(("id", session.Manifest.Id), ("topic", topic), ("type", EventType), ("mode", PluginSubscriptionModes.Competing));
+        // 方式为空按 competing 处理，两次的失败应当相同
         foreach (var mode in new[] { PluginSubscriptionModes.Competing, string.Empty })
         {
             var response = await session.Client.HandleEventAsync(EventRequest(topic, EventType, mode), deadline: Deadline()).ConfigureAwait(false);
             ExpectFailure(response.Status, KernelNotFound, PluginMessages.EventUnsubscribed, details, $"A delivery to the unsubscribed topic '{topic}' with mode '{mode}'");
         }
 
+        // 方式不认识或没有信封：请求本身不合法，以 gRPC 状态拒绝
         await ExpectCodeAsync(async () => await session.Client.HandleEventAsync(EventRequest(topic, EventType, "bogus"), deadline: Deadline()).ConfigureAwait(false), StatusCode.InvalidArgument, "A delivery with mode 'bogus'").ConfigureAwait(false);
         var withoutEnvelope = EventRequest(topic, EventType, PluginSubscriptionModes.Competing);
         withoutEnvelope.Envelope = null;
         await ExpectCodeAsync(async () => await session.Client.HandleEventAsync(withoutEnvelope, deadline: Deadline()).ConfigureAwait(false), StatusCode.InvalidArgument, "A delivery without an envelope").ConfigureAwait(false);
 
+        // 读不出的时间逐条投递：这里的主题没人订阅，也必须先报时间不合法
         foreach (var time in EnvelopeTimeSamples.Unreadable)
         {
             var unreadable = EventRequest(topic, EventType, PluginSubscriptionModes.Competing);
@@ -436,14 +452,17 @@ public abstract class PluginProtocolConformance
         await using var session = await LaunchAsync().ConfigureAwait(false);
         await StartAsync(session).ConfigureAwait(false);
 
+        // 第一帧不是 start，或一帧没发就关闭：都按参数不合法结束
         await ExpectStreamAsync(session.Client, new StreamFrame { Chunk = ByteString.CopyFromUtf8("{}") }, StatusCode.InvalidArgument, "An InvokeStream whose first frame is a chunk").ConfigureAwait(false);
         await ExpectStreamAsync(session.Client, null, StatusCode.InvalidArgument, "An InvokeStream closed before its first frame").ConfigureAwait(false);
         var operations = new List<string> { MissingOperation };
+        // 插件声明过操作时再加上一个已声明的，结论应与未声明的相同
         if (session.Response.Operations.FirstOrDefault(o => !ExcludedOperations.Contains(o.Id)) is { } declared)
         {
             operations.Add(declared.Id);
         }
 
+        // 第一帧是 start：一律答流式调用没有实现
         foreach (var operation in operations)
         {
             await ExpectStreamAsync(session.Client, new StreamFrame { Start = InvokeRequest(operation) }, StatusCode.Unimplemented, $"An InvokeStream that starts operation '{operation}'").ConfigureAwait(false);
@@ -459,6 +478,7 @@ public abstract class PluginProtocolConformance
     [Fact]
     public async Task Configuration_NotAJsonObject_FailsThePlugin()
     {
+        // 一份根不是对象、一份语法不完整，各用一个新进程
         foreach (var configuration in new[] { "[]", """{"a":""" })
         {
             await using var session = await LaunchAsync().ConfigureAwait(false);
@@ -546,9 +566,11 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 启动进程并读握手行
     /// </summary>
+    /// <returns>已读到握手行的插件进程，由调用方释放</returns>
     private async Task<PluginProcess> StartProcessAsync()
     {
         var manifest = ReadManifest();
+        // 清单的 entry 要能在插件目录里找到可执行文件
         var executable = OutOfProcessPluginHost.ResolveExecutable(PluginDirectory, manifest.Entry ?? string.Empty)
             ?? throw new InvalidOperationException($"The plugin executable '{manifest.Entry}' was not found in '{PluginDirectory}'.");
         var launch = new PluginLaunch(manifest.Id, executable, Path.GetFullPath(PluginDirectory), _token, _hostEndpoints.Value, manifest.Id + "#conformance", 1, "en-US", Timeout);
@@ -559,6 +581,7 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 启动、握手并核对清单
     /// </summary>
+    /// <returns>已握手的会话，由调用方释放</returns>
     private async Task<PluginSession> LaunchAsync()
     {
         var manifest = ReadManifest();
@@ -572,6 +595,7 @@ public abstract class PluginProtocolConformance
         }
         catch
         {
+            // 握手或核对没通过：先停掉进程，再把断言失败抛出
             await process.DisposeAsync().ConfigureAwait(false);
             throw;
         }
@@ -580,6 +604,7 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// Configure 与 Start，都必须成功
     /// </summary>
+    /// <param name="session">已握手的会话</param>
     private async Task StartAsync(PluginSession session)
     {
         await ConfigureAsync(session.Client, session.Manifest).ConfigureAwait(false);
@@ -590,6 +615,8 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 以 <see cref="ConfigurationJson"/> 执行 Configure，必须成功
     /// </summary>
+    /// <param name="client">插件服务客户端</param>
+    /// <param name="manifest">插件清单</param>
     private async Task ConfigureAsync(Plugin.PluginClient client, Manifest manifest)
     {
         var configured = await client.ConfigureAsync(ConfigureRequest(manifest, ConfigurationJson), deadline: Deadline()).ConfigureAwait(false);
@@ -599,6 +626,9 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 组装 Configure 请求：配置节、清单声明的权限与可写的工作目录
     /// </summary>
+    /// <param name="manifest">插件清单，授予的权限与工作目录由它而来</param>
+    /// <param name="configuration">下发的配置节文本，可以故意不合法</param>
+    /// <returns>要发给插件的请求</returns>
     private static ConfigureRequest ConfigureRequest(Manifest manifest, string configuration)
     {
         var workDirectory = Path.Combine(Path.GetTempPath(), "xihan-plugins-conformance", manifest.Id);
@@ -614,6 +644,10 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// <paramref name="noItems"/> 为真时另核对没有健康项：Start 之前报本地状态（<c>lifecycle.md</c> §7.4）
     /// </remarks>
+    /// <param name="client">插件服务客户端</param>
+    /// <param name="when">求健康的时机，写进断言消息</param>
+    /// <param name="noItems">是否要求没有健康项</param>
+    /// <param name="states">可接受的状态</param>
     private async Task ExpectHealthAsync(Plugin.PluginClient client, string when, bool noItems, params ProtoLifecycleState[] states)
     {
         var health = await client.HealthAsync(new HealthRequest(), deadline: Deadline()).ConfigureAwait(false);
@@ -624,6 +658,9 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 以 <paramref name="grace"/> 秒的宽限调 Stop，核对应答 ok、进程在 5 秒内以退出码 0 退出
     /// </summary>
+    /// <param name="session">已握手的会话</param>
+    /// <param name="grace">宽限秒数</param>
+    /// <param name="when">停止的时机，写进断言消息</param>
     private async Task StopAndExitAsync(PluginSession session, uint grace, string when)
     {
         var stopped = await session.Client.StopAsync(new StopRequest { GraceSeconds = grace, Reason = "unload" }, deadline: Deadline()).ConfigureAwait(false);
@@ -639,17 +676,23 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// <paramref name="first"/> 为 <see langword="null"/> 表示不发帧就关闭发送方向；发出第一帧后不关闭发送方向，插件读到第一帧就要作出判定
     /// </remarks>
+    /// <param name="client">插件服务客户端</param>
+    /// <param name="first">要发出的第一帧</param>
+    /// <param name="want">期望的 gRPC 状态码</param>
+    /// <param name="what">正在核对的步骤，写进断言消息</param>
     private async Task ExpectStreamAsync(Plugin.PluginClient client, StreamFrame? first, StatusCode want, string what)
     {
         using var call = client.InvokeStream(deadline: Deadline());
         try
         {
+            // 不发帧就关闭发送方向
             if (first is null)
             {
                 await call.RequestStream.CompleteAsync().ConfigureAwait(false);
             }
             else
             {
+                // 只发第一帧，不关闭发送方向
                 await call.RequestStream.WriteAsync(first).ConfigureAwait(false);
             }
         }
@@ -662,8 +705,10 @@ public abstract class PluginProtocolConformance
             // 同上：写入方向随调用结束而关闭
         }
 
+        // 到读取方向核对结果：流必须以期望的状态码结束
         await ExpectCodeAsync(async () =>
         {
+            // 读到了帧：插件没有按约定结束流
             if (await call.ResponseStream.MoveNext(CancellationToken.None).ConfigureAwait(false))
             {
                 Assert.Fail($"{what} must end with {want}, got a frame {call.ResponseStream.Current}.");
@@ -674,6 +719,7 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 读目录里的清单
     /// </summary>
+    /// <returns>插件清单；读不出时直接抛出</returns>
     private Manifest ReadManifest()
         => ManifestReader.ReadFile(Path.Combine(PluginDirectory, ManifestReader.FileName)).ValueOrThrow();
 
@@ -683,6 +729,8 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// <c>host_endpoint</c> 是端点列表的第一项，只供诊断（<c>handshake.md</c> §3）
     /// </remarks>
+    /// <param name="versions">宿主声明支持的协议版本</param>
+    /// <returns>要发给插件的握手请求</returns>
     private HandshakeRequest HandshakeRequest(IEnumerable<uint> versions)
     {
         var first = _hostEndpoints.Value[0];
@@ -704,6 +752,8 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 载荷取 <see cref="SampleRequests"/>（没有时为 <c>{}</c>）并严格编码，带 traceparent 与已登记的 Baggage
     /// </remarks>
+    /// <param name="operation">操作 ID</param>
+    /// <returns>要发给插件的调用请求</returns>
     private InvokeRequest InvokeRequest(string operation)
     {
         var payload = SampleRequests.TryGetValue(operation, out var sample) ? sample : "{}";
@@ -721,6 +771,10 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 信封带随机 ID 与空对象的数据，<paramref name="mode"/> 是这次投递的方式
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <param name="messageType">消息类型</param>
+    /// <param name="mode">投递方式，可以是空串或不认识的值</param>
+    /// <returns>要发给插件的投递请求</returns>
     private static HandleEventRequest EventRequest(string topic, string messageType, string mode) => new()
     {
         Envelope = new Envelope
@@ -744,6 +798,8 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 订阅没有限定类型时用一个任意的类型
     /// </remarks>
+    /// <param name="subscription">插件声明的订阅</param>
+    /// <returns>投递时用的消息类型</returns>
     private static string TypeOf(Subscription subscription) => string.IsNullOrEmpty(subscription.MessageType) ? EventType : subscription.MessageType;
 
     /// <summary>
@@ -752,11 +808,16 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 宿主总是填写，声明为空即竞争消费
     /// </remarks>
+    /// <param name="declared">订阅里声明的方式</param>
+    /// <returns>投递时用的方式</returns>
     private static string DeliveryMode(string declared) => string.IsNullOrEmpty(declared) ? PluginSubscriptionModes.Competing : declared;
 
     /// <summary>
     /// 核对一次调用以 gRPC 状态 <paramref name="want"/> 结束
     /// </summary>
+    /// <param name="call">要核对的调用</param>
+    /// <param name="want">期望的 gRPC 状态码</param>
+    /// <param name="what">正在核对的步骤，写进断言消息</param>
     private static async Task ExpectCodeAsync(Func<Task> call, StatusCode want, string what)
     {
         try
@@ -765,10 +826,12 @@ public abstract class PluginProtocolConformance
         }
         catch (RpcException exception)
         {
+            // 调用被拒：状态码相符就通过
             Assert.True(exception.StatusCode == want, $"{what} must be refused with {want}, got {exception.StatusCode}: {exception.Status.Detail}");
             return;
         }
 
+        // 走到这里说明调用成功了，没有按约定拒绝
         Assert.Fail($"{what} must be refused with {want}, got gRPC status OK.");
     }
 
@@ -778,6 +841,11 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 码与键相等、<c>text</c> 为空（由宿主按目录翻译，<c>invocation.md</c> §3）、<c>details</c> 按 JSON 值等于 <paramref name="details"/>
     /// </remarks>
+    /// <param name="status">插件应答里的状态</param>
+    /// <param name="code">期望的错误码</param>
+    /// <param name="key">期望的消息键</param>
+    /// <param name="details">期望的细节</param>
+    /// <param name="what">正在核对的步骤，写进断言消息</param>
     private static void ExpectFailure(ProtoStatus? status, string code, string key, JsonObject details, string what)
     {
         Assert.True(status is { Ok: false, Error: not null }, $"{what} must fail with {code} and message key '{key}', got {Describe(status)}.");
@@ -793,6 +861,9 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 成员顺序与空白可以不同，重复成员与多余成员都不相等
     /// </remarks>
+    /// <param name="text">插件给的 <c>details</c> 文本</param>
+    /// <param name="expected">期望的对象</param>
+    /// <returns>两边的 JSON 值相等为真</returns>
     private static bool SameDetails(string text, JsonObject expected)
     {
         try
@@ -802,6 +873,7 @@ public abstract class PluginProtocolConformance
         }
         catch (JsonException)
         {
+            // 不是合法 JSON 或有重复成员：判为不相等
             return false;
         }
     }
@@ -809,6 +881,8 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 期望的 <c>details</c>：成员都是字符串
     /// </summary>
+    /// <param name="members">成员名与字符串值</param>
+    /// <returns>由这些成员组成的对象</returns>
     private static JsonObject Details(params (string Name, string Value)[] members)
     {
         var details = new JsonObject();
@@ -823,6 +897,8 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// 把一个 Status 描述成可读文本：错误码、消息键、文案与细节
     /// </summary>
+    /// <param name="status">要描述的状态；插件没写时为 <see langword="null"/></param>
+    /// <returns>写进断言消息的英文文本</returns>
     private static string Describe(ProtoStatus? status) => status switch
     {
         null => "no status",
@@ -837,16 +913,19 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 与 .NET 宿主一样两项、回环 TCP 在最后：Windows 上是命名管道加回环 TCP，其他系统是 Unix 域套接字加回环 TCP（临时目录的路径写不进列表时换成第二个回环 TCP）。套件不提供 Host 服务，两项都没人监听，只用来让每个用例都考到插件解析列表
     /// </remarks>
+    /// <returns>两项端点，按宿主偏好排序</returns>
     private static IReadOnlyList<PluginEndpoint> CreateHostEndpoints()
     {
         var ports = UnusedPorts(2);
         var suffix = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
         var loopback = new PluginEndpoint(PluginEndpoint.Tcp, $"127.0.0.1:{ports[0]}");
+        // Windows：命名管道在前，回环 TCP 在后
         if (OperatingSystem.IsWindows())
         {
             return [new PluginEndpoint(PluginEndpoint.NamedPipe, @"\\.\pipe\xihan-conformance-" + suffix), loopback];
         }
 
+        // 其他系统：套接字路径能写进列表才用它，否则换成第二个回环 TCP
         var socket = Path.Combine(Path.GetTempPath(), "xihan-conformance-" + suffix, "host.sock");
         return PluginEndpoint.TryParseList($"{PluginEndpoint.Unix} {socket}", out var unix)
             ? [unix[0], loopback]
@@ -859,6 +938,8 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 同时监听端口 0 让系统分配互不相同的端口，再全部关掉
     /// </remarks>
+    /// <param name="count">要几个端口</param>
+    /// <returns>互不相同的端口号</returns>
     private static int[] UnusedPorts(int count)
     {
         var listeners = Enumerable.Range(0, count).Select(static _ => new TcpListener(IPAddress.Loopback, 0)).ToList();
@@ -873,6 +954,7 @@ public abstract class PluginProtocolConformance
         }
         finally
         {
+            // 取到号码后全部关掉，端口随之没人监听
             foreach (var listener in listeners)
             {
                 listener.Dispose();
@@ -883,10 +965,13 @@ public abstract class PluginProtocolConformance
     /// <summary>
     /// base64url，不带填充
     /// </summary>
+    /// <param name="bytes">要编码的字节</param>
+    /// <returns>编码后的文本</returns>
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>
     /// 本次调用的截止时间
     /// </summary>
+    /// <returns>从现在起算的 UTC 截止时间</returns>
     private DateTime Deadline() => DateTime.UtcNow + Timeout;
 }

@@ -15,6 +15,7 @@ internal static class WebAuthnFailures
     /// 响应解析不了（<c>SECURITY_VALIDATION_006</c>）
     /// </summary>
     /// <param name="reason">机读原因，取自 <see cref="WebAuthnReasons"/></param>
+    /// <returns>带原因的错误</returns>
     public static Error Malformed(string reason)
         => Error.Validation(SecurityErrors.WebAuthnResponseMalformed, SecurityMessages.WebAuthnResponseMalformed, MessageArguments.Of(("reason", reason)));
 
@@ -22,6 +23,7 @@ internal static class WebAuthnFailures
     /// 核对不通过（<c>SECURITY_DENIED_005</c>）
     /// </summary>
     /// <param name="reason">机读原因，取自 <see cref="WebAuthnReasons"/></param>
+    /// <returns>带原因的错误</returns>
     public static Error Denied(string reason)
         => Error.Denied(SecurityErrors.WebAuthnVerificationFailed, SecurityMessages.WebAuthnVerificationFailed, MessageArguments.Of(("reason", reason)));
 
@@ -29,6 +31,7 @@ internal static class WebAuthnFailures
     /// 公钥算法不支持（<c>SECURITY_VALIDATION_007</c>）
     /// </summary>
     /// <param name="algorithm">COSE 算法编号</param>
+    /// <returns>带算法编号的错误</returns>
     public static Error UnsupportedAlgorithm(long algorithm)
         => Error.Validation(SecurityErrors.WebAuthnAlgorithmUnsupported, SecurityMessages.WebAuthnAlgorithmUnsupported, MessageArguments.Of(("algorithm", algorithm)));
 
@@ -37,6 +40,7 @@ internal static class WebAuthnFailures
     /// </summary>
     /// <param name="stored">存储的计数</param>
     /// <param name="received">收到的计数</param>
+    /// <returns>带两个计数的错误</returns>
     public static Error CounterRegressed(uint stored, uint received)
         => Error.Denied(SecurityErrors.WebAuthnCounterRegressed, SecurityMessages.WebAuthnCounterRegressed, MessageArguments.Of(("stored", stored), ("received", received)));
 }

@@ -138,6 +138,7 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     public ValueTask BeginAsync(UnitOfWorkOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // 一个工作单元只能开始一次：已开始、已提交或已回滚的都不能再开始
         if (State != UnitOfWorkState.NotStarted)
         {
             throw new FrameworkException(PersistenceErrors.InvalidUnitOfWorkState, $"The unit of work is in state '{State}' and cannot be started again.");
@@ -181,8 +182,12 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     /// <remarks>
     /// 范围与默认连接相同：没有登记到命名连接的实体。核对通过的分片只查一次（<see cref="ShardTimestampChecks"/>）
     /// </remarks>
+    /// <param name="options">开始工作单元的选项</param>
+    /// <param name="shard">DbContext 所在的租户分片</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask BeginOnShardAsync(UnitOfWorkOptions options, BindingValue shard, CancellationToken cancellationToken)
     {
+        // 先核对再激活：核对不过时抛出，工作单元保持未开始
         await _shards.VerifyAsync(Context, shard, type => _registrations.ConnectionOf(type) is null, cancellationToken).ConfigureAwait(false);
         Activate(options);
     }
@@ -190,6 +195,7 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     /// <summary>
     /// 记下选项，进入活动状态
     /// </summary>
+    /// <param name="options">开始工作单元的选项</param>
     private void Activate(UnitOfWorkOptions options)
     {
         _bound = options.Connection;
@@ -205,8 +211,10 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     /// <remarks>
     /// 写入的声明：仓储在每次写入前调用，直接用 <see cref="Context"/> 写入（<c>SaveChanges</c>、<c>ExecuteUpdate</c> 等）之前也要先调用它，写入才在本工作单元的事务里。只读工作单元里抛出携带 <see cref="PersistenceErrors.ReadOnly"/> 的 <see cref="FrameworkException"/> 并把工作单元记为失败，写入不会执行；Transaction 阶段把它转为同码结果
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask EnsureTransactionAsync(CancellationToken cancellationToken)
     {
+        // 还没开始或已经收尾：没有可以开事务的工作单元
         if (State != UnitOfWorkState.Active)
         {
             throw new FrameworkException(PersistenceErrors.NoActiveUnitOfWork, $"The unit of work is in state '{State}' and cannot begin a transaction.");
@@ -226,6 +234,7 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     /// <inheritdoc />
     public async ValueTask<Result> CommitAsync(CancellationToken cancellationToken)
     {
+        // 没开始、已提交或已回滚：没有可以提交的
         if (State != UnitOfWorkState.Active)
         {
             throw new FrameworkException(PersistenceErrors.InvalidUnitOfWorkState, $"The unit of work is in state '{State}' and cannot be committed.");
@@ -265,10 +274,12 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
         }
         catch (DbUpdateConcurrencyException exception)
         {
+            // 保存时并发戳对不上：先回滚，再把冲突作为结果返回
             await RollbackAsync(cancellationToken).ConfigureAwait(false);
             return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.CommitConflict, MessageArguments.Of(("reason", exception.Message)));
         }
 
+        // 走到这里说明写入已落库，或本来就只读过数据
         State = UnitOfWorkState.Committed;
         return Result.Success();
     }
@@ -306,9 +317,12 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     /// <remarks>
     /// 实体登记的落点要与本工作单元的连接一致：绑定了命名连接而实体落在别处，抛出携带 <see cref="PersistenceErrors.UnknownConnection"/> 的 <see cref="FrameworkException"/>；没有绑定而实体登记在命名连接上，抛出携带 <see cref="PersistenceErrors.NotSupported"/> 的 <see cref="FrameworkException"/>
     /// </remarks>
+    /// <param name="entityType">实体类型</param>
+    /// <returns>本作用域的 DbContext；落点不一致时抛出异常，不返回</returns>
     internal DbContext ContextFor(Type entityType)
     {
         var placed = _registrations.ConnectionOf(entityType);
+        // 实体的落点就是本工作单元所在的连接（都为空即都是缺省连接）
         if (string.Equals(placed, _bound, StringComparison.Ordinal))
         {
             return Context;
@@ -330,6 +344,7 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     /// <remarks>
     /// 仓储在写入阶段发现并发新增撞上同一标识、只读工作单元拒绝写入时调用；只记第一次
     /// </remarks>
+    /// <param name="error">要记下的失败，提交时原样返回</param>
     internal void Fail(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -342,10 +357,12 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
     /// <remarks>
     /// 这两个字段只在新增时写入：绕过仓储直接改跟踪实体也不能把行改到别的租户或改掉创建时间
     /// </remarks>
+    /// <param name="tracker">本作用域 DbContext 的变更跟踪器</param>
     private static void KeepStored(ChangeTracker tracker)
     {
         foreach (var entry in tracker.Entries())
         {
+            // 只处理被改过的行；新增与删除的不在此列
             if (entry.State != EntityState.Modified)
             {
                 continue;

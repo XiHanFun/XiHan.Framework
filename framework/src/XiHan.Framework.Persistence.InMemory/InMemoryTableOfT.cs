@@ -13,6 +13,9 @@ namespace XiHan.Framework.Persistence.InMemory;
 /// <remarks>
 /// 表里存的是副本，公开的读取也只交出副本，调用方改动读出的实例碰不到表。写入由工作单元在提交时校验后原子应用：在锁内按每个写过的标识首次读到的状态校验，全部通过才改行
 /// </remarks>
+/// <typeparam name="TEntity">实体类型</typeparam>
+/// <typeparam name="TKey">标识类型</typeparam>
+/// <param name="capacity">最多存多少行</param>
 internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTable
     where TEntity : class, IEntity<TKey>
     where TKey : notnull, IEquatable<TKey>
@@ -72,11 +75,14 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
     /// <summary>
     /// 按标识读取一个副本
     /// </summary>
+    /// <param name="id">实体标识</param>
+    /// <returns>该行的副本；没有时没有值</returns>
     public Maybe<TEntity> Find(TKey id) => Row(id) is { } row ? Maybe.Some(EntityCopy.Of(row)) : default;
 
     /// <summary>
     /// 全表快照：每行一个副本
     /// </summary>
+    /// <returns>调用那一刻全部行的副本</returns>
     public IReadOnlyList<TEntity> Snapshot() => [.. Rows().Select(EntityCopy.Of)];
 
     /// <summary>
@@ -85,6 +91,8 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
     /// <remarks>
     /// 只供仓储内部判定与过滤，不交给调用方，也不修改它
     /// </remarks>
+    /// <param name="id">实体标识</param>
+    /// <returns>表里的行本身；没有时为 <see langword="null"/></returns>
     internal TEntity? Row(TKey id)
     {
         lock (_gate)
@@ -99,6 +107,7 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
     /// <remarks>
     /// 锁内复制出列表；只供仓储内部判定与过滤，不交给调用方，也不修改它们
     /// </remarks>
+    /// <returns>调用那一刻全部行的列表，列表是新的，行是表里的</returns>
     internal IReadOnlyList<TEntity> Rows()
     {
         lock (_gate)
@@ -113,13 +122,20 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
     /// <remarks>
     /// 调用方持有 <see cref="IInMemoryTable.Gate"/>。<paramref name="bases"/> 是每个写过的标识首次读到的已提交状态：当时不存在、如今已有行 → <see cref="PersistenceErrors.Duplicate"/>（并发新增同一标识，后提交者失败）；当时存在、如今已不在 → <see cref="PersistenceErrors.Concurrency"/>；带并发戳的行戳已变 → <see cref="PersistenceErrors.Concurrency"/>。之后按应用后的条数校验容量（<see cref="PersistenceErrors.CapacityExceeded"/>）
     /// </remarks>
+    /// <param name="upserts">要新增或更新的实体，按标识索引</param>
+    /// <param name="removals">要物理删除的标识</param>
+    /// <param name="bases">每个写过的标识首次读到的状态：当时是否有行、行上的并发戳</param>
+    /// <returns>可以应用为成功；标识重复、并发冲突或超出容量时为对应的错误，表没有改动</returns>
     internal Result Validate(IReadOnlyDictionary<TKey, TEntity> upserts, IReadOnlySet<TKey> removals, IReadOnlyDictionary<TKey, (bool Existed, string? Stamp)> bases)
     {
+        // 逐个写过的标识：现在的状态要与当初读到的一致
         foreach (var (key, basis) in bases)
         {
             var exists = _rows.TryGetValue(key, out var current);
+            // 当初没有这一行：是新增
             if (!basis.Existed)
             {
+                // 如今已有：别的工作单元抢先提交了同一标识
                 if (exists)
                 {
                     return Error.Conflict(PersistenceErrors.Duplicate, PersistenceMessages.Duplicate, MessageArguments.Of(("entity", typeof(TEntity).Name), ("id", key)));
@@ -128,11 +144,13 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
                 continue;
             }
 
+            // 当初有、如今没了：被别的工作单元删掉了
             if (!exists)
             {
                 return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.ConcurrencyConflict, MessageArguments.Of(("entity", typeof(TEntity).Name), ("reason", "the row was removed by another unit of work after it was read")));
             }
 
+            // 行还在但并发戳变了：别的工作单元改过它
             if (basis.Stamp is not null && current is IHasConcurrencyStamp stamped && !string.Equals(stamped.ConcurrencyStamp, basis.Stamp, StringComparison.Ordinal))
             {
                 return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.StaleStamp, MessageArguments.Of(("entity", typeof(TEntity).Name), ("id", key)));
@@ -152,8 +170,11 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
     /// <remarks>
     /// 调用方持有 <see cref="IInMemoryTable.Gate"/>，且同一把锁下刚校验过。<paramref name="upserts"/> 里是覆盖层自己的副本，直接成为表里的行
     /// </remarks>
+    /// <param name="upserts">要新增或更新的实体，按标识索引</param>
+    /// <param name="removals">要物理删除的标识</param>
     internal void Apply(IReadOnlyDictionary<TKey, TEntity> upserts, IReadOnlySet<TKey> removals)
     {
+        // 先删后写
         foreach (var key in removals)
         {
             _rows.Remove(key);

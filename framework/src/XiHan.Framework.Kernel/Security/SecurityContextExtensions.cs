@@ -33,6 +33,8 @@ public static class SecurityContextExtensions
     /// <remarks>
     /// 未设置时为 <see cref="SecurityContext.Anonymous"/>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>安全上下文，不会是 <see langword="null"/></returns>
     public static SecurityContext GetSecurity(this InvocationContext context) => context.Find(_key).ValueOr(SecurityContext.Anonymous);
 
     /// <summary>
@@ -41,11 +43,15 @@ public static class SecurityContextExtensions
     /// <remarks>
     /// Authenticate 与 Tenant 阶段调用；之后的阶段不应再改
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="security">安全上下文，覆盖已有的</param>
     public static void SetSecurity(this InvocationContext context, SecurityContext security) => context.Set(_key, security);
 
     /// <summary>
     /// 只替换租户，保留主体
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="tenant">租户；不属于任何租户时为 <see langword="null"/></param>
     public static void SetTenant(this InvocationContext context, TenantContext? tenant)
         => context.Set(_key, context.GetSecurity() with { Tenant = tenant });
 
@@ -55,6 +61,7 @@ public static class SecurityContextExtensions
     /// <remarks>
     /// Tenant 阶段一进入就调用，不论之后解析出租户、裁定为无租户还是拒绝调用：此后安全上下文里的租户就是这次调用唯一可信的租户，观察者（审计等）不再回退到调用方自报的 Baggage（ADR-0191）
     /// </remarks>
+    /// <param name="context">调用上下文</param>
     public static void MarkTenantResolved(this InvocationContext context) => context.Set(_tenantResolvedKey, true);
 
     /// <summary>
@@ -63,6 +70,8 @@ public static class SecurityContextExtensions
     /// <remarks>
     /// 没有装配多租户（没有 Tenant 阶段）时为 <see langword="false"/>
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>已裁定为真</returns>
     public static bool IsTenantResolved(this InvocationContext context) => context.Find(_tenantResolvedKey).ValueOr(false);
 
     /// <summary>
@@ -71,10 +80,13 @@ public static class SecurityContextExtensions
     /// <remarks>
     /// 由进程内开调用的代码在交给管道之前声明（如工作流为平台分区开的调用），调用方无法经 Baggage 或请求声明它。Tenant 阶段对平台调用不问解析器、不补缺省租户、不要求带租户，租户保持为空（ADR-0192）
     /// </remarks>
+    /// <param name="context">调用上下文</param>
     public static void MarkPlatformCall(this InvocationContext context) => context.Set(_platformKey, true);
 
     /// <summary>
     /// 这次调用是否声明为平台调用
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>已声明为平台调用为真</returns>
     public static bool IsPlatformCall(this InvocationContext context) => context.Find(_platformKey).ValueOr(false);
 }

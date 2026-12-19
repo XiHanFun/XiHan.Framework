@@ -47,6 +47,9 @@ internal sealed class LeaseProbe
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="resource">租约资源名，即租约行的主键</param>
+    /// <param name="logger">日志</param>
     public LeaseProbe(IServiceProvider services, string resource, ILogger logger)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -60,6 +63,8 @@ internal sealed class LeaseProbe
     /// <remarks>
     /// 读到或没读到都算可达，仓储与工作单元抛出的异常原样传播，由探针宿主记成 Degraded
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>读得到就是成功，不管这一行存不存在</returns>
     public ValueTask<Result> ProbeAsync(CancellationToken cancellationToken)
         => UnitOfWorkScope.RunAsync(
             _services,

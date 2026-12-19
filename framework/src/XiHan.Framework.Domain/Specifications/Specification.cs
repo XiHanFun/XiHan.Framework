@@ -15,16 +15,22 @@ public static class Specification
     /// <summary>
     /// 恒真规约
     /// </summary>
+    /// <typeparam name="T">判定对象的类型</typeparam>
+    /// <returns>对任何对象都成立的规约，同一类型共用一个实例</returns>
     public static Specification<T> All<T>() => AllOf<T>.Instance;
 
     /// <summary>
     /// 用表达式创建规约
     /// </summary>
+    /// <typeparam name="T">判定对象的类型</typeparam>
+    /// <param name="criteria">判定条件</param>
+    /// <returns>持有这个条件的规约</returns>
     public static Specification<T> Of<T>(Expression<Func<T, bool>> criteria) => new(criteria);
 
     /// <summary>
     /// 按类型缓存恒真规约，避免每次调用 <see cref="All{T}"/> 都新建实例
     /// </summary>
+    /// <typeparam name="T">判定对象的类型</typeparam>
     private static class AllOf<T>
     {
         /// <summary>

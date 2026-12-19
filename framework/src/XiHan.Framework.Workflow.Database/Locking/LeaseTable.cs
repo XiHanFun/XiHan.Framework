@@ -64,14 +64,21 @@ internal sealed partial class LeaseTable
     /// <remarks>
     /// 行不存在就插入；存在且已过期就接管；否则 <see cref="LeaseAttempt.Held"/>。持久化冲突归为 <see cref="LeaseAttempt.Contended"/>，其余失败原样返回
     /// </remarks>
+    /// <param name="id">租约行的标识：实例 ID 或领导权的资源名</param>
+    /// <param name="holder">本次获取的持有者标记</param>
+    /// <param name="lease">租约时长</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>这次尝试的结果；存储失败时为对应的错误</returns>
     public ValueTask<Result<LeaseAttempt>> TryAcquireAsync(string id, string holder, TimeSpan lease, CancellationToken cancellationToken)
         => RunAsync<LeaseAttempt>(async (repository, ct) =>
         {
             var now = _clock.GetUtcNow();
             var found = await repository.FindAsync(id, ct).ConfigureAwait(false);
+            // 还没有这一行：插入即取得租约
             if (!found.TryGetValue(out var row))
             {
                 var added = await repository.AddAsync(new WorkflowLockRecord { Id = id, Holder = holder, ExpiresAt = now + lease }, ct).ConfigureAwait(false);
+                // 插入成功即拿到；标识重复说明别人先插入了，算撞上
                 if (added.IsSuccess)
                 {
                     return LeaseAttempt.Acquired;
@@ -86,9 +93,11 @@ internal sealed partial class LeaseTable
                 return LeaseAttempt.Held;
             }
 
+            // 已过期：换上自己的标记与到期时刻来接管
             row.Holder = holder;
             row.ExpiresAt = now + lease;
             var updated = await repository.UpdateAsync(row, ct).ConfigureAwait(false);
+            // 更新成功即接管；并发戳冲突或行没了说明别人抢先，算撞上
             if (updated.IsSuccess)
             {
                 return LeaseAttempt.Acquired;
@@ -103,10 +112,16 @@ internal sealed partial class LeaseTable
     /// <remarks>
     /// 行仍由 <paramref name="holder"/> 持有时把到期时间推到现在加租约并返回 <see langword="true"/>；行没了或持有者变了返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="id">租约行的标识：实例 ID 或领导权的资源名</param>
+    /// <param name="holder">获取时的持有者标记</param>
+    /// <param name="lease">租约时长，从现在起算</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>续上为真，租约已归别人为假；存储失败时为对应的错误</returns>
     public ValueTask<Result<bool>> RenewAsync(string id, string holder, TimeSpan lease, CancellationToken cancellationToken)
         => RunAsync<bool>(async (repository, ct) =>
         {
             var found = await repository.FindAsync(id, ct).ConfigureAwait(false);
+            // 行没了或换了持有者：租约已归别人，不能续
             if (!found.TryGetValue(out var row) || !string.Equals(row.Holder, holder, StringComparison.Ordinal))
             {
                 return false;
@@ -114,6 +129,7 @@ internal sealed partial class LeaseTable
 
             row.ExpiresAt = _clock.GetUtcNow() + lease;
             var updated = await repository.UpdateAsync(row, ct).ConfigureAwait(false);
+            // 更新成功即续上；写入时撞上别人，视为已经失去
             if (updated.IsSuccess)
             {
                 return true;
@@ -128,11 +144,16 @@ internal sealed partial class LeaseTable
     /// <remarks>
     /// 只删自己持有的行；行没了或持有者变了视为已释放
     /// </remarks>
+    /// <param name="id">租约行的标识：实例 ID 或领导权的资源名</param>
+    /// <param name="holder">获取时的持有者标记</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已释放（含行早就不是自己的）为成功；存储失败时为对应的错误</returns>
     public async ValueTask<Result> ReleaseAsync(string id, string holder, CancellationToken cancellationToken)
     {
         var released = await RunAsync<bool>(async (repository, ct) =>
         {
             var found = await repository.FindAsync(id, ct).ConfigureAwait(false);
+            // 行没了或已归别人：没有可删的，视为已释放
             if (!found.TryGetValue(out var row) || !string.Equals(row.Holder, holder, StringComparison.Ordinal))
             {
                 return true;
@@ -150,6 +171,10 @@ internal sealed partial class LeaseTable
     /// <remarks>
     /// 步骤返回的失败与提交返回的失败（写入阶段的标识重复、并发戳冲突）如实返回，由调用方按竞争处理。异常（连接中断、跨节点同时插入在驱动里抛出的唯一约束冲突）归为存储不可达，由实例锁当作可重试的失败直到等锁超时；调用方取消回滚后照常抛出
     /// </remarks>
+    /// <typeparam name="T">步骤返回值的类型</typeparam>
+    /// <param name="step">要执行的步骤，参数是租约行的仓储与取消令牌</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>步骤的结果；提交失败或抛出异常时为失败</returns>
     private ValueTask<Result<T>> RunAsync<T>(Func<IRepository<WorkflowLockRecord, string>, CancellationToken, ValueTask<Result<T>>> step, CancellationToken cancellationToken)
         => UnitOfWorkScope.RunAsync(
             _services,
@@ -165,6 +190,8 @@ internal sealed partial class LeaseTable
     /// <remarks>
     /// 完整异常只进日志
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>存储不可达的错误</returns>
     private Error Unavailable(Exception exception)
     {
         LogStepThrew(_logger, exception);
@@ -174,12 +201,16 @@ internal sealed partial class LeaseTable
     /// <summary>
     /// 是否是与别的节点的竞争：并发戳冲突或行已被删
     /// </summary>
+    /// <param name="error">写入失败的错误</param>
+    /// <returns>是竞争造成的为真</returns>
     private static bool IsRace(Error error)
         => error.Code is PersistenceErrors.Concurrency or PersistenceErrors.NotFound;
 
     /// <summary>
     /// 租约步骤里租约表抛出异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "A workflow lease step threw; the store is reported as unavailable.")]
     private static partial void LogStepThrew(ILogger logger, Exception exception);
 }

@@ -21,5 +21,6 @@ public interface IWebhookSourceFilter
     /// <param name="kind">接收方类型</param>
     /// <param name="address">连接的对端地址（宿主启用转发头处理时为改写后的客户端地址，IPv4 映射的 IPv6 已还原为 IPv4）；没有对端时为 <see langword="null"/></param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>放行为真</returns>
     ValueTask<bool> AllowsAsync(string kind, IPAddress? address, CancellationToken cancellationToken);
 }

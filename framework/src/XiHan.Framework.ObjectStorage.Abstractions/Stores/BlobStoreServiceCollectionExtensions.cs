@@ -26,12 +26,17 @@ public static class BlobStoreServiceCollectionExtensions
     /// <remarks>
     /// 并确保 <see cref="BlobStores"/> 已登记为单例与健康项贡献者。配置定义的实例从 <paramref name="configuration"/> 读（先登记的那次为准，特性都传宿主配置）
     /// </remarks>
+    /// <typeparam name="TProvider">Provider 类型，登记为单例</typeparam>
+    /// <param name="services">服务集合</param>
+    /// <param name="configuration">宿主配置，从中读命名实例的定义</param>
+    /// <returns>同一个服务集合</returns>
     public static IServiceCollection AddBlobStoreProvider<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProvider>(this IServiceCollection services, IConfiguration configuration)
         where TProvider : class, IBlobStoreProvider
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IBlobStoreProvider, TProvider>());
+        // 注册表只登记一次：多个存储包先后调用时共用先登记的那一个，它会收集到全部 Provider
         if (!services.Any(static d => d.ServiceType == typeof(BlobStores)))
         {
             services.AddSingleton(sp => new BlobStores(sp.GetServices<IBlobStoreProvider>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>(), configuration));

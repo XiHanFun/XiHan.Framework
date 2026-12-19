@@ -107,11 +107,17 @@ public sealed class DatabaseMessageLocalizer : IMessageLocalizer, IMessageResolv
     /// <summary>
     /// 整份替换快照
     /// </summary>
+    /// <param name="overlay">新的快照</param>
     internal void Apply(TranslationOverlay overlay) => _overlay = overlay;
 
     /// <summary>
     /// 沿回退链找模板：每个候选区域先看数据库快照，再看全部目录
     /// </summary>
+    /// <param name="key">消息键</param>
+    /// <param name="locale">请求的区域，没有模板时沿回退链继续找</param>
+    /// <param name="template">找到的模板；没有找到时为空字符串</param>
+    /// <param name="resolvedLocale">实际命中的区域；没有找到时为空字符串</param>
+    /// <returns>找到为真</returns>
     private bool TryFind(string key, string locale, out string template, out string resolvedLocale)
     {
         // 翻译与目录各取一份快照：并发的重新加载、登记与撤回不会让同一次查找前后看到不同的内容
@@ -119,12 +125,14 @@ public sealed class DatabaseMessageLocalizer : IMessageLocalizer, IMessageResolv
         var catalogs = _catalogs.Catalogs;
         foreach (var candidate in Options.FallbackChain(locale))
         {
+            // 数据库里有这个区域的翻译：盖过目录里的同一条
             if (overlay.TryGet(key, candidate, out template))
             {
                 resolvedLocale = candidate;
                 return true;
             }
 
+            // 数据库里没有：按登记顺序看目录，先找到的优先
             for (var index = 0; index < catalogs.Count; index++)
             {
                 if (catalogs[index].Find(key, candidate).TryGetValue(out var found))

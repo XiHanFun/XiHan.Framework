@@ -38,6 +38,12 @@ public sealed record BlobUrlRequest
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="method">地址对应的 HTTP 方法</param>
+    /// <param name="expiresIn">有效期，1 秒到 7 天；为 <see langword="null"/> 时取缺省 30 分钟</param>
+    /// <param name="contentType">上传时限定的内容类型；为 <see langword="null"/> 时不限定</param>
+    /// <param name="downloadFileName">下载时保存的文件名；为 <see langword="null"/> 时不带</param>
+    /// <param name="upload">所属的分片上传；不是分片地址时为 <see langword="null"/></param>
+    /// <param name="partNumber">分片编号；不是分片地址时为 <see langword="null"/></param>
     private BlobUrlRequest(BlobUrlMethod method, TimeSpan? expiresIn, string? contentType, string? downloadFileName, BlobMultipartUpload? upload, int? partNumber)
     {
         var lifetime = expiresIn ?? DefaultExpiresIn;
@@ -99,6 +105,7 @@ public sealed record BlobUrlRequest
     /// <remarks>
     /// <c>expiresIn</c> 取 <c>null</c>、<c>downloadFileName</c> 取 <c>null</c>
     /// </remarks>
+    /// <returns>下载地址的签名请求</returns>
     public static BlobUrlRequest ForDownload()
         => ForDownload(null, null);
 
@@ -109,6 +116,7 @@ public sealed record BlobUrlRequest
     /// <c>downloadFileName</c> 取 <c>null</c>
     /// </remarks>
     /// <param name="expiresIn">有效期；缺省 30 分钟</param>
+    /// <returns>下载地址的签名请求</returns>
     public static BlobUrlRequest ForDownload(TimeSpan? expiresIn)
         => ForDownload(expiresIn, null);
 
@@ -117,6 +125,7 @@ public sealed record BlobUrlRequest
     /// </summary>
     /// <param name="expiresIn">有效期；缺省 30 分钟</param>
     /// <param name="downloadFileName">保存的文件名，不全是空白、不含控制字符与孤立的代理项、UTF-8 编码后不超过 <see cref="MaxDownloadFileNameBytes"/> 字节（ADR-0219、ADR-0282、ADR-0316）；缺省不带 <c>Content-Disposition</c></param>
+    /// <returns>下载地址的签名请求</returns>
     public static BlobUrlRequest ForDownload(TimeSpan? expiresIn, string? downloadFileName)
         => new(BlobUrlMethod.Get, expiresIn, null, FileNameOrNull(downloadFileName), null, null);
 
@@ -126,6 +135,7 @@ public sealed record BlobUrlRequest
     /// <remarks>
     /// <c>expiresIn</c> 取 <c>null</c>、<c>contentType</c> 取 <c>null</c>
     /// </remarks>
+    /// <returns>上传地址的签名请求</returns>
     public static BlobUrlRequest ForUpload()
         => ForUpload(null, null);
 
@@ -136,6 +146,7 @@ public sealed record BlobUrlRequest
     /// <c>contentType</c> 取 <c>null</c>
     /// </remarks>
     /// <param name="expiresIn">有效期；缺省 30 分钟</param>
+    /// <returns>上传地址的签名请求</returns>
     public static BlobUrlRequest ForUpload(TimeSpan? expiresIn)
         => ForUpload(expiresIn, null);
 
@@ -144,6 +155,7 @@ public sealed record BlobUrlRequest
     /// </summary>
     /// <param name="expiresIn">有效期；缺省 30 分钟</param>
     /// <param name="contentType">客户端必须发送的内容类型，须满足 <see cref="BlobPutOptions.IsValidContentType"/>（ADR-0219）；缺省不限定</param>
+    /// <returns>上传地址的签名请求</returns>
     public static BlobUrlRequest ForUpload(TimeSpan? expiresIn, string? contentType)
         => new(BlobUrlMethod.Put, expiresIn, ContentTypeOrNull(contentType), null, null, null);
 
@@ -156,6 +168,7 @@ public sealed record BlobUrlRequest
     /// </remarks>
     /// <param name="upload">分片上传</param>
     /// <param name="partNumber">编号</param>
+    /// <returns>分片上传地址的签名请求</returns>
     public static BlobUrlRequest ForPart(BlobMultipartUpload upload, int partNumber)
         => ForPart(upload, partNumber, null);
 
@@ -168,6 +181,7 @@ public sealed record BlobUrlRequest
     /// <param name="upload">分片上传</param>
     /// <param name="partNumber">编号</param>
     /// <param name="expiresIn">有效期；缺省 30 分钟</param>
+    /// <returns>分片上传地址的签名请求</returns>
     public static BlobUrlRequest ForPart(BlobMultipartUpload upload, int partNumber, TimeSpan? expiresIn)
     {
         ArgumentNullException.ThrowIfNull(upload);
@@ -180,6 +194,8 @@ public sealed record BlobUrlRequest
     /// <remarks>
     /// 宿主签名的规范串以换行分隔各限定项，值里带换行就能把一项挪成另一项；S3 的响应头覆盖也会把它写进头（ADR-0219）
     /// </remarks>
+    /// <param name="contentType">内容类型；为 <see langword="null"/> 表示不限定</param>
+    /// <returns>原样返回的内容类型；没有给时为 <see langword="null"/></returns>
     private static string? ContentTypeOrNull(string? contentType)
         => contentType is null || BlobPutOptions.IsValidContentType(contentType)
             ? contentType
@@ -191,8 +207,11 @@ public sealed record BlobUrlRequest
     /// <remarks>
     /// 它进签名的规范串与 <c>Content-Disposition</c> 头，换行同样能挪动限定项或拆出别的头（ADR-0219）。长度按 UTF-8 字节计（ADR-0282）。孤立的代理项编不成 UTF-8，宽松编码会把它签成另一个文件名（ADR-0316）
     /// </remarks>
+    /// <param name="fileName">保存的文件名；为 <see langword="null"/> 表示不带</param>
+    /// <returns>原样返回的文件名；没有给时为 <see langword="null"/></returns>
     private static string? FileNameOrNull(string? fileName)
     {
+        // 没有指定文件名：签出的地址不带 Content-Disposition
         if (fileName is null)
         {
             return null;

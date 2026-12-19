@@ -80,6 +80,8 @@ public sealed record SnowflakeOptions
     /// <remarks>
     /// <c>Epoch</c>（ISO 8601）、<c>WorkerId</c>、<c>ClockDriftToleranceMilliseconds</c>、<c>LeaseTimeToLiveSeconds</c>；缺省键沿用默认值，非法值抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Persistence:Snowflake</c> 节读取</param>
+    /// <returns>读出的选项；没配置的项保持默认值</returns>
     public static SnowflakeOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -95,12 +97,14 @@ public sealed record SnowflakeOptions
                 : throw new ArgumentException($"'{ConfigurationSection}:Epoch' must be an ISO 8601 date-time, but was '{epoch}'.");
         }
 
+        // 配了机器位就是固定分配；没配则由租约来源在启动时分配
         if (ConfigurationValues.ReadInt32(section, "WorkerId", 0, SnowflakeId.MaxWorkerId) is { } workerId)
         {
             options = options with { WorkerId = workerId };
         }
 
         var tolerance = section["ClockDriftToleranceMilliseconds"];
+        // 回拨容忍上限是非负整数毫秒，0 表示一点回拨都不等
         if (tolerance is not null)
         {
             options = int.TryParse(tolerance, NumberStyles.None, CultureInfo.InvariantCulture, out var value)

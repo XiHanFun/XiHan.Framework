@@ -36,6 +36,7 @@ internal sealed class OperationCall(OperationInvoker invoker, OperationDescripto
     /// 要在进入管道时取：处理器在同一个上下文上再发起的调用会换掉上下文里的处理器
     /// </remarks>
     /// <param name="context">调用上下文</param>
+    /// <returns>这次管道调用的 XGI 调用；不是 XGI 入口的调用时为 <see langword="null"/></returns>
     public static OperationCall? Find(InvocationContext context) => App.FindHandler(context)?.Target as OperationCall;
 
     /// <summary>
@@ -54,6 +55,7 @@ internal sealed class OperationCall(OperationInvoker invoker, OperationDescripto
     public void Encode(InvocationContext context)
     {
         var outcome = context.FindOutcome().ValueOr(Result.Success());
+        // 只有成功才有响应要编码；失败在管道之后直接按错误组装
         if (outcome.IsSuccess)
         {
             _encoded = invoker.ToResponse(context, descriptor, outcome);
@@ -68,6 +70,7 @@ internal sealed class OperationCall(OperationInvoker invoker, OperationDescripto
     /// </remarks>
     /// <param name="context">调用上下文</param>
     /// <param name="outcome">管道交出的结果</param>
+    /// <returns>操作的响应：结果与编码后的响应载荷</returns>
     public OperationResponse Complete(InvocationContext context, Result outcome)
         => outcome.IsSuccess && _encoded is { } encoded ? encoded : invoker.ToResponse(context, descriptor, outcome);
 }

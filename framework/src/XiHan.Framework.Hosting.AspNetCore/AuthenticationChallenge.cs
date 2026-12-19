@@ -31,11 +31,13 @@ internal static class AuthenticationChallenge
     /// <param name="error">响应的错误</param>
     /// <param name="presented">请求出示的凭据；没有为无值</param>
     /// <param name="schemes">已装配认证处理器的方案名，按登记顺序</param>
+    /// <returns>每个 <c>WWW-Authenticate</c> 头的值；没有可给的质询时为空集合</returns>
     public static IReadOnlyList<string> For(Error error, Maybe<AuthenticationCredential> presented, IEnumerable<string> schemes)
     {
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(schemes);
         var stepUp = ProblemResponse.IsStepUpRequired(error);
+        // 不是要让客户端重新认证的错误，不带质询
         if (!stepUp && !ProblemResponse.IsAuthenticationFailure(error))
         {
             return [];
@@ -43,9 +45,11 @@ internal static class AuthenticationChallenge
 
         // 方案名不区分大小写：按处理器登记的写法输出（出示的凭据可能写成 bearer）
         var registered = schemes.Where(static s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // 凭据无效或要二次验证：只质询出示过的那个方案，告诉客户端问题出在哪
         if ((stepUp || string.Equals(error.Code, SecurityErrors.InvalidCredential, StringComparison.Ordinal)) && presented.TryGetValue(out var credential))
         {
             var scheme = registered.FirstOrDefault(s => string.Equals(s, credential.Scheme, StringComparison.OrdinalIgnoreCase)) ?? credential.Scheme;
+            // 错误参数是 Bearer 方案的约定，其他方案只给方案名
             if (!string.Equals(scheme, BearerScheme, StringComparison.OrdinalIgnoreCase))
             {
                 return [scheme];
@@ -54,6 +58,7 @@ internal static class AuthenticationChallenge
             return [stepUp ? scheme + " error=\"insufficient_user_authentication\"" + MaxAgeParameter(error) : $"{scheme} error=\"invalid_token\""];
         }
 
+        // 没有出示凭据：把能用的方案都列出来
         return registered;
     }
 
@@ -63,8 +68,11 @@ internal static class AuthenticationChallenge
     /// <remarks>
     /// 错误详情的 <c>maxAge</c> 是整数时写成带引号的十进制（与 RFC 9470 §3 的示例同形），没有或不是整数时不写
     /// </remarks>
+    /// <param name="error">需要二次验证的错误</param>
+    /// <returns>以逗号开头的参数文本；没有可用的值时为空字符串</returns>
     private static string MaxAgeParameter(Error error)
     {
+        // 错误没有带有效期，质询里不写
         if (error.Details is not { } details || !details.TryGetValue("maxAge", out var value))
         {
             return string.Empty;

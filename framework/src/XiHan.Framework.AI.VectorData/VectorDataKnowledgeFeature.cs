@@ -72,6 +72,7 @@ public sealed class VectorDataKnowledgeFeature : IHostedFeature
         ArgumentNullException.ThrowIfNull(context);
         context.Services.AddAI(context.Configuration);
         _providesKnowledge = context.Node.IsSelectedFor(AICapabilities.Knowledge);
+        // ai.knowledge 选了别的 Provider：只登记 AI 共用服务，不登记本存储与健康项
         if (!_providesKnowledge)
         {
             return;
@@ -111,6 +112,7 @@ public sealed class VectorDataKnowledgeFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 启动时起过健康循环才需要停
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);

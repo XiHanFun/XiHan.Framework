@@ -46,6 +46,8 @@ public sealed record KernelOptions
     /// <remarks>
     /// 缺省键保持默认值，非法值抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">宿主配置，从根开始</param>
+    /// <returns>内核选项，没有配置的键为默认值</returns>
     public static KernelOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);

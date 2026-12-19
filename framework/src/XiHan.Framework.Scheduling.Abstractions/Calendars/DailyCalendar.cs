@@ -26,6 +26,8 @@ public sealed class DailyCalendar : IJobCalendar
     /// <paramref name="from"/> 与 <paramref name="to"/> 相等是编程错误
     /// <c>timeZone</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="from">排除时段的开始时间（含）</param>
+    /// <param name="to">排除时段的结束时间（不含）</param>
     public DailyCalendar(TimeOnly from, TimeOnly to)
         : this(from, to, null)
     {
@@ -37,8 +39,12 @@ public sealed class DailyCalendar : IJobCalendar
     /// <remarks>
     /// <paramref name="from"/> 与 <paramref name="to"/> 相等是编程错误
     /// </remarks>
+    /// <param name="from">排除时段的开始时间（含）</param>
+    /// <param name="to">排除时段的结束时间（不含）</param>
+    /// <param name="timeZone">判断用的时区；为 <see langword="null"/> 时按 UTC</param>
     public DailyCalendar(TimeOnly from, TimeOnly to, TimeZoneInfo? timeZone)
     {
+        // 两端相等时看不出是排除全天还是什么都不排除，直接拒绝
         if (from == to)
         {
             throw new ArgumentException("The excluded range must not be empty.", nameof(to));

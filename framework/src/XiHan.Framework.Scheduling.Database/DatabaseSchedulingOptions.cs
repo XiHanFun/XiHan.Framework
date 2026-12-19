@@ -36,10 +36,13 @@ public sealed record DatabaseSchedulingOptions
     /// <summary>
     /// 从配置读取：<c>HealthProbeIntervalSeconds</c>
     /// </summary>
+    /// <param name="configuration">应用配置</param>
+    /// <returns>选项；没有配置的键保留默认值</returns>
     public static DatabaseSchedulingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new DatabaseSchedulingOptions();
+        // 配置了才覆盖默认值
         if (ConfigurationValues.ReadSeconds(configuration.GetSection(ConfigurationSection), "HealthProbeIntervalSeconds") is { } probe)
         {
             options = options with { HealthProbeInterval = probe };

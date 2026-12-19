@@ -23,6 +23,8 @@ public static partial class TenantIdentifier
     /// <summary>
     /// 是否合法
     /// </summary>
+    /// <param name="tenantId">待检查的租户 ID</param>
+    /// <returns>合法为真；<see langword="null"/> 或不合文法为假</returns>
     public static bool IsValid(string? tenantId) => tenantId is not null && Pattern().IsMatch(tenantId);
 
     /// <summary>
@@ -31,6 +33,8 @@ public static partial class TenantIdentifier
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="tenantId">待校验的租户 ID</param>
+    /// <returns>原样返回的 <paramref name="tenantId"/></returns>
     public static string Validate(string tenantId)
     {
         ArgumentNullException.ThrowIfNull(tenantId);
@@ -45,6 +49,7 @@ public static partial class TenantIdentifier
     /// <remarks>
     /// 首字符限定小写字母或数字，总长不超过 <see cref="MaxLength"/>；以 <c>\z</c> 结尾，<c>$</c> 会放过结尾的换行
     /// </remarks>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,63}\\z")]
     private static partial Regex Pattern();
 }

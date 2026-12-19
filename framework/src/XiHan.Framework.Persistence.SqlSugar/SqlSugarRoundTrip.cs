@@ -41,6 +41,7 @@ internal static class SqlSugarRoundTrip
     /// <summary>
     /// 探测用的语句
     /// </summary>
+    /// <param name="dbType">连接的数据库类型</param>
     /// <returns>语句；这种数据库没有通用的语句时为 <see langword="null"/></returns>
     private static string? Statement(DbType dbType) => dbType switch
     {
@@ -58,14 +59,18 @@ internal static class SqlSugarRoundTrip
     /// <remarks>
     /// 不碰调用方的客户端：它可能开着事务，超时后这里还可能在跑，不能和作用域的释放抢同一个连接
     /// </remarks>
+    /// <param name="config">连接配置，只读取</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private static async Task ExecuteAsync(ConnectionConfig config, CancellationToken cancellationToken)
     {
         using var client = new SqlSugarClient(config);
         var statement = Statement(config.DbType);
         var connection = client.Ado.Connection;
+        // 连接有异步接口：打开与执行都带上令牌
         if (connection is DbConnection database)
         {
             await database.OpenAsync(cancellationToken).ConfigureAwait(false);
+            // 这种数据库有通用的语句才执行，否则能打开就算通
             if (statement is not null)
             {
                 await using var command = database.CreateCommand();
@@ -77,8 +82,10 @@ internal static class SqlSugarRoundTrip
             return;
         }
 
+        // 只有同步接口：开始前看一次是否已取消，之后中断不了
         cancellationToken.ThrowIfCancellationRequested();
         connection.Open();
+        // 这种数据库有通用的语句才执行，否则能打开就算通
         if (statement is not null)
         {
             using var command = connection.CreateCommand();

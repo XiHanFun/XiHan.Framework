@@ -16,6 +16,9 @@ internal static class EntityCopy
     /// <summary>
     /// 复制一个实体
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="entity">要复制的实体</param>
+    /// <returns>新的实例；引用类型的属性与原实例指向同一对象</returns>
     public static TEntity Of<TEntity>(TEntity entity)
         where TEntity : class
     {
@@ -26,6 +29,8 @@ internal static class EntityCopy
     /// <summary>
     /// <see cref="object.MemberwiseClone"/> 的访问器
     /// </summary>
+    /// <param name="instance">要复制的实例</param>
+    /// <returns>浅复制出的新实例</returns>
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "MemberwiseClone")]
     private static extern object MemberwiseClone(object instance);
 }

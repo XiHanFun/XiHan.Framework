@@ -75,8 +75,10 @@ internal static class PluginContributions
     /// <param name="manifest">插件清单（已由清单读取器核对过权限码文法与重复）</param>
     /// <param name="handshake">成功的握手</param>
     /// <param name="invoker">代理操作执行时转交的插件运行时</param>
+    /// <returns>全部登记进去为成功；失败时什么都没有留下</returns>
     public static Result Register(OperationRegistry registry, MessageCatalogRegistry? catalogs, Manifest manifest, HandshakeInfo handshake, IPluginInvoker invoker)
     {
+        // 先登记目录；配置阶段还没有目录登记表，跳过
         if (catalogs is not null)
         {
             try
@@ -85,6 +87,7 @@ internal static class PluginContributions
             }
             catch (FrameworkException exception)
             {
+                // 与同名目录冲突等：转成失败返回，操作还没有登记
                 return exception.ToError();
             }
         }
@@ -93,6 +96,7 @@ internal static class PluginContributions
             manifest.Id,
             handshake.Operations.Select(operation => (OperationDescriptor)new ProxyOperationDescriptor(operation.Contract, manifest.Id, invoker, operation.Schema)).ToList(),
             manifest.Contributes.Permissions.Select(static code => new PermissionDefinition(code, code)).ToList());
+        // 操作或权限码登记不进去：撤回刚登记的目录，不留半组
         if (registered.IsFailure)
         {
             catalogs?.RemoveOwnedBy(manifest.Id);

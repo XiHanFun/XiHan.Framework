@@ -46,6 +46,8 @@ public static class OperationInvocationExtensions
     /// <remarks>
     /// 调用器与宿主在管道开始前设置
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="descriptor">操作描述符</param>
     public static void SetOperation(this InvocationContext context, OperationDescriptor descriptor) => context.Set(_operationKey, descriptor);
 
     /// <summary>
@@ -54,6 +56,8 @@ public static class OperationInvocationExtensions
     /// <remarks>
     /// 不是操作调用时无值
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>操作描述；不是操作调用时无值</returns>
     public static Maybe<OperationDescriptor> FindOperation(this InvocationContext context) => context.Find(_operationKey);
 
     /// <summary>
@@ -62,6 +66,8 @@ public static class OperationInvocationExtensions
     /// <remarks>
     /// 调用器与宿主在管道开始前设置，Validate 阶段据此校验 Schema 并解码
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="payload">UTF-8 JSON 载荷，空表示 <c>{}</c></param>
     public static void SetOperationPayload(this InvocationContext context, ReadOnlyMemory<byte> payload) => context.Set(_payloadKey, payload);
 
     /// <summary>
@@ -70,6 +76,8 @@ public static class OperationInvocationExtensions
     /// <remarks>
     /// 类型化调用没有载荷时无值
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>载荷；没有放进过时无值</returns>
     public static Maybe<ReadOnlyMemory<byte>> FindOperationPayload(this InvocationContext context) => context.Find(_payloadKey);
 
     /// <summary>
@@ -78,6 +86,8 @@ public static class OperationInvocationExtensions
     /// <remarks>
     /// 宿主在管道开始前设置，代替进管道前就读请求体：Validate 阶段（Authorize 之后）才读，没有认证、没有权限或被限流的调用不会让宿主缓冲请求体（ADR-0176）
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="source">读取载荷的方法，最多调用一次</param>
     public static void SetOperationPayloadSource(this InvocationContext context, OperationPayloadSource source)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -91,25 +101,31 @@ public static class OperationInvocationExtensions
     /// <remarks>
     /// 已有载荷直接返回；没有而有载荷来源时读一次并放进上下文（之后再调用直接返回它）；读取失败返回该失败；两者都没有时无值。Validate 阶段先调用它；关掉内置中间件、没有 Validate 阶段时，由执行操作的一方调用
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>载荷，两种来源都没有时成功且无值；读取失败时为该失败</returns>
     public static async ValueTask<Result<Maybe<ReadOnlyMemory<byte>>>> ResolveOperationPayloadAsync(this InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 已经有载荷：调用器直接给的，或前面已读过一次
         if (context.Find(_payloadKey).TryGetValue(out var present))
         {
             return Maybe.Some(present);
         }
 
+        // 没有载荷也没有来源：类型化调用或宿主自己绑定，没有可读的内容
         if (!context.Find(_payloadSourceKey).TryGetValue(out var source))
         {
             return Maybe.None<ReadOnlyMemory<byte>>();
         }
 
         var read = await source(context.CancellationToken).ConfigureAwait(false);
+        // 宿主读不出请求体：把原因作为这次调用的失败
         if (!read.TryGetValue(out var payload))
         {
             return read.Error!;
         }
 
+        // 记进上下文，后面的阶段不再重复读
         context.Set(_payloadKey, payload);
         return Maybe.Some(payload);
     }
@@ -117,20 +133,28 @@ public static class OperationInvocationExtensions
     /// <summary>
     /// 记录解码后的请求对象，供 Validate 等后续阶段检查
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="request">解码后的请求对象</param>
     public static void SetOperationRequest(this InvocationContext context, object request) => context.Set(_requestKey, request);
 
     /// <summary>
     /// 取解码后的请求对象
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>请求对象；还没解码时无值</returns>
     public static Maybe<object> FindOperationRequest(this InvocationContext context) => context.Find(_requestKey);
 
     /// <summary>
     /// 记录执行成功的响应对象
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="response">执行成功的响应对象</param>
     public static void SetOperationResponse(this InvocationContext context, object response) => context.Set(_responseKey, response);
 
     /// <summary>
     /// 取执行成功的响应对象
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>响应对象；没有执行成功时无值</returns>
     public static Maybe<object> FindOperationResponse(this InvocationContext context) => context.Find(_responseKey);
 }

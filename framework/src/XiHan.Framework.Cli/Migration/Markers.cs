@@ -22,6 +22,10 @@ internal static class Markers
     /// <summary>
     /// 节点前是否已有该规则、该文案的标记
     /// </summary>
+    /// <param name="node">要检查的节点</param>
+    /// <param name="rule">规则编号</param>
+    /// <param name="message">标记文案</param>
+    /// <returns>已有相同的标记时为真</returns>
     public static bool Has(SyntaxNode node, string rule, string message)
         => node.GetLeadingTrivia().Any(trivia => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) && trivia.ToString() == Line(rule, message));
 
@@ -31,11 +35,17 @@ internal static class Markers
     /// <remarks>
     /// 不带注释前缀；XML 注释里用
     /// </remarks>
+    /// <param name="rule">规则编号</param>
+    /// <param name="message">标记文案</param>
+    /// <returns>不带注释前缀的标记文本</returns>
     public static string Text(string rule, string message) => $"{Prefix}({rule}): {message}";
 
     /// <summary>
     /// 标记行文本（C# 单行注释）
     /// </summary>
+    /// <param name="rule">规则编号</param>
+    /// <param name="message">标记文案</param>
+    /// <returns>带 <c>//</c> 前缀的一行文本</returns>
     public static string Line(string rule, string message) => "// " + Text(rule, message);
 
     /// <summary>
@@ -44,9 +54,16 @@ internal static class Markers
     /// <remarks>
     /// 已有同规则同文案的标记时原样返回
     /// </remarks>
+    /// <typeparam name="TNode">节点类型</typeparam>
+    /// <param name="node">要标记的节点</param>
+    /// <param name="rule">规则编号</param>
+    /// <param name="message">标记文案</param>
+    /// <param name="newLine">文件使用的换行符</param>
+    /// <returns>前面带上标记的节点；已有相同标记时为原节点</returns>
     public static TNode With<TNode>(TNode node, string rule, string message, string newLine)
         where TNode : SyntaxNode
     {
+        // 再跑一遍迁移时标记已在，不重复插入
         if (Has(node, rule, message))
         {
             return node;

@@ -21,15 +21,19 @@ public static class BlobContentDisposition
     /// <remarks>
     /// ASCII 回退把非 ASCII、引号、反斜杠与控制字符换成下划线
     /// </remarks>
+    /// <param name="fileName">浏览器保存时用的文件名，不能为空白</param>
+    /// <returns>完整的头值</returns>
     public static string Attachment(string fileName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        // 先算 ASCII 回退名给不认 filename* 的旧客户端用：头里放不下或会破坏引号的字符都换成下划线
         var fallback = new StringBuilder(fileName.Length);
         foreach (var ch in fileName)
         {
             fallback.Append(ch is < ' ' or > '~' or '"' or '\\' ? '_' : ch);
         }
 
+        // 原文件名以 UTF-8 百分号编码放进 filename*，认得它的客户端优先取它
         return $"attachment; filename=\"{fallback}\"; filename*=UTF-8''{Uri.EscapeDataString(fileName)}";
     }
 }

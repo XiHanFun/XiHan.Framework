@@ -47,10 +47,13 @@ public sealed record Ip2RegionOptions
     /// <summary>
     /// 从配置读取：<c>V4Database</c>、<c>V6Database</c>
     /// </summary>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Security:Ip2Region</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static Ip2RegionOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new Ip2RegionOptions();
+        // 写了路径才覆盖默认值
         if (configuration[$"{ConfigurationSection}:V4Database"] is { } v4)
         {
             options = options with { V4Database = v4 };
@@ -67,5 +70,7 @@ public sealed record Ip2RegionOptions
     /// <summary>
     /// 把路径解析为绝对路径：已是绝对路径的原样返回，否则按 <see cref="AppContext.BaseDirectory"/> 拼接
     /// </summary>
+    /// <param name="path">数据库文件的路径</param>
+    /// <returns>绝对路径</returns>
     internal static string Resolve(string path) => Path.IsPathRooted(path) ? path : Path.Combine(AppContext.BaseDirectory, path);
 }

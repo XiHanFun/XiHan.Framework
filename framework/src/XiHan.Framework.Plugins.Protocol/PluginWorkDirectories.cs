@@ -22,6 +22,7 @@ internal static class PluginWorkDirectories
     /// 缺省的根：临时目录下按用户分开的目录
     /// </summary>
     /// <param name="name">宿主的目录名前缀，如 <c>xihan-plugins</c></param>
+    /// <returns>根目录的完整路径；这里只算出路径，不创建</returns>
     public static string DefaultRoot(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -37,6 +38,7 @@ internal static class PluginWorkDirectories
     /// <param name="root">工作目录根</param>
     /// <param name="manifestId">插件的清单 ID</param>
     /// <param name="defaultRoot">根是不是缺省的那个</param>
+    /// <returns>这个插件的工作目录，已存在</returns>
     public static string Prepare(string root, string manifestId, bool defaultRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
@@ -49,6 +51,7 @@ internal static class PluginWorkDirectories
             return directory;
         }
 
+        // 缺省的根在所有用户共享的临时目录里，要先确认是私有的
         if (defaultRoot)
         {
             EnsurePrivate(root);
@@ -58,6 +61,7 @@ internal static class PluginWorkDirectories
             Directory.CreateDirectory(root);
         }
 
+        // 已经存在的保留原样，只在新建时定权限
         if (!Directory.Exists(directory))
         {
             Directory.CreateDirectory(directory, Private);
@@ -72,9 +76,11 @@ internal static class PluginWorkDirectories
     /// <remarks>
     /// 不存在就以 0700 新建；存在就核对它是不是真实目录、权限是不是 0700
     /// </remarks>
+    /// <param name="root">工作目录根</param>
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private static void EnsurePrivate(string root)
     {
+        // 还不存在：自己建，权限从一开始就是私有的
         if (!Directory.Exists(root) && !File.Exists(root))
         {
             Directory.CreateDirectory(root, Private);
@@ -94,9 +100,11 @@ internal static class PluginWorkDirectories
     /// <remarks>
     /// 字母、数字、点、下划线、连字符原样，其余换成下划线；取不到用户名时为 <c>user</c>
     /// </remarks>
+    /// <returns>可以放进目录名的用户名</returns>
     private static string UserSegment()
     {
         var name = Environment.UserName;
+        // 取不到用户名：用固定的名字
         if (string.IsNullOrWhiteSpace(name))
         {
             return "user";

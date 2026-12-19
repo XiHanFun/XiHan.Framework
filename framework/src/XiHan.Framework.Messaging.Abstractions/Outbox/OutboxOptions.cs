@@ -168,6 +168,8 @@ public sealed record OutboxOptions
     /// <remarks>
     /// <see cref="RetryDelay"/> 乘以 2 的（失败次数减一）次方，不超过 <see cref="MaxRetryDelay"/>：次数再多、上限再大都饱和在上限，不溢出（RFC-0009「发件箱」，ADR-0283；以前把指数截在 30，上限大于 <see cref="RetryDelay"/> 的 2 的 30 次方倍时到不了上限）
     /// </remarks>
+    /// <param name="attempts">已经失败的次数，从 1 起</param>
+    /// <returns>到下一次尝试要等的时间</returns>
     public TimeSpan RetryDelayAfter(int attempts)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(attempts, 1);
@@ -191,11 +193,14 @@ public sealed record OutboxOptions
     /// <remarks>
     /// 键：<c>PollIntervalSeconds</c>、<c>BatchSize</c>、<c>MaxAttempts</c>、<c>RetryDelaySeconds</c>、<c>MaxRetryDelaySeconds</c>、<c>DispatchedRetentionSeconds</c>、<c>IncludeShards</c>、<c>ShardRefreshIntervalSeconds</c>、<c>HealthProbeIntervalSeconds</c>、<c>HealthMaxPending</c>、<c>HealthMaxPendingAgeSeconds</c>、<c>HealthMaxDeadLettered</c>；非法值抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Messaging:Outbox</c> 节读取</param>
+    /// <returns>读出的选项；没有配置的项保持默认值</returns>
     public static OutboxOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new OutboxOptions();
+        // 以下逐项读：配了才覆盖默认值，值不合法时直接抛出配置错误
         if (ConfigurationValues.ReadSeconds(section, "PollIntervalSeconds") is { } interval)
         {
             options = options with { PollInterval = interval };
@@ -207,6 +212,7 @@ public sealed record OutboxOptions
             options = options with { BatchSize = batch };
         }
 
+        // 尝试上限、退避间隔与退避上限
         if (ConfigurationValues.ReadInt32(section, "MaxAttempts", 1) is { } attempts)
         {
             options = options with { MaxAttempts = attempts };
@@ -222,11 +228,13 @@ public sealed record OutboxOptions
             options = options with { MaxRetryDelay = maxRetry };
         }
 
+        // 已投递行的保留期可以配成 0：投递成功即删除
         if (ConfigurationValues.ReadSeconds(section, "DispatchedRetentionSeconds", allowZero: true) is { } retention)
         {
             options = options with { DispatchedRetention = retention };
         }
 
+        // 是否纳入租户分片库，以及多久重读一次分片清单
         if (ConfigurationValues.ReadBoolean(section, "IncludeShards") is { } shards)
         {
             options = options with { IncludeShards = shards };
@@ -237,6 +245,7 @@ public sealed record OutboxOptions
             options = options with { ShardRefreshInterval = refresh };
         }
 
+        // 健康项的探测间隔与三个阈值
         if (ConfigurationValues.ReadSeconds(section, "HealthProbeIntervalSeconds") is { } probe)
         {
             options = options with { HealthProbeInterval = probe };

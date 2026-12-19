@@ -75,6 +75,8 @@ public sealed record WorkflowDefinitionSummary
     /// <summary>
     /// 从整份定义取摘要
     /// </summary>
+    /// <param name="definition">流程定义</param>
+    /// <returns>新的摘要，不含节点与转移</returns>
     public static WorkflowDefinitionSummary From(WorkflowDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);

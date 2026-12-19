@@ -37,6 +37,7 @@ internal sealed class InvokeCommand : ICommand
     public async ValueTask<int> ExecuteAsync(CommandContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 没有写操作 ID
         if (context.Arguments.Count == 0)
         {
             return await CommandLineFailure.WriteAsync(context, Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeOperationMissing), CommandLineExitCodes.Usage).ConfigureAwait(false);
@@ -44,11 +45,13 @@ internal sealed class InvokeCommand : ICommand
 
         var id = context.Arguments[0];
         var registry = context.Services.GetRequiredService<OperationRegistry>();
+        // 不存在、没有暴露给命令行与仅供内部使用的操作报同一个错误，不透露操作是否存在
         if (!registry.Find(id).TryGetValue(out var descriptor) || !descriptor.Contract.IsExposedTo(Expose.CommandLine) || descriptor.Contract.Stability == Stability.Internal)
         {
             return await CommandLineFailure.WriteAsync(context, Error.NotFound(CommandLineErrors.OperationNotExposed, CommandLineMessages.OperationNotExposed, MessageArguments.Of(("id", id))), null).ConfigureAwait(false);
         }
 
+        // 先备好载荷，再建调用上下文，两步出错都是用法错误，不会发起调用
         var payload = await PayloadAsync(context, descriptor).ConfigureAwait(false);
         if (!payload.TryGetValue(out var bytes))
         {
@@ -56,6 +59,7 @@ internal sealed class InvokeCommand : ICommand
         }
 
         var invocation = CommandLineInvocation.Create(context, id);
+        // 超时或凭据选项写得不对，建不出调用上下文
         if (!invocation.TryGetValue(out var invocationContext))
         {
             return await CommandLineFailure.WriteAsync(context, invocation.Error!, CommandLineExitCodes.Usage).ConfigureAwait(false);
@@ -68,12 +72,15 @@ internal sealed class InvokeCommand : ICommand
             await context.Error.WriteLineAsync(invocationContext.Localize(CommandLineMessages.OperationDeprecated, MessageArguments.Of(("id", id)))).ConfigureAwait(false);
         }
 
+        // 与其他协议一样经操作调用器执行，认证、授权与校验都在管道里
         var response = await context.Services.GetRequiredService<IOperationInvoker>().InvokeAsync(invocationContext, new OperationRequest(id, bytes)).ConfigureAwait(false);
+        // 调用失败：写到 stderr，退出码按错误的 KIND 映射
         if (!response.IsSuccess)
         {
             return await CommandLineFailure.WriteAsync(context.Error, response.Error!, context.Services, invocationContext).ConfigureAwait(false);
         }
 
+        // 响应的 JSON 原样写到 stdout，供管道里的下一个命令读取
         await context.Output.WriteLineAsync(Encoding.UTF8.GetString(response.Payload.Span)).ConfigureAwait(false);
         return CommandLineExitCodes.Success;
     }
@@ -84,6 +91,9 @@ internal sealed class InvokeCommand : ICommand
     /// <remarks>
     /// <c>--json</c> 优先，其次 <c>--data</c> 文件，否则由字段选项拼成对象（没有任何字段时为空对象）
     /// </remarks>
+    /// <param name="context">命令环境</param>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>UTF-8 编码的 JSON 对象；读不到或不合法时为用法错误</returns>
     private static async ValueTask<Result<ReadOnlyMemory<byte>>> PayloadAsync(CommandContext context, OperationDescriptor descriptor)
     {
         if (context.Option("json").TryGetValue(out var json))
@@ -96,6 +106,7 @@ internal sealed class InvokeCommand : ICommand
             }
             catch (EncoderFallbackException)
             {
+                // 文本里有孤立的代理项，编不成 UTF-8
                 return Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeJsonInvalid, MessageArguments.Of(("reason", "the text has a lone surrogate and cannot be encoded as UTF-8")));
             }
 
@@ -114,17 +125,21 @@ internal sealed class InvokeCommand : ICommand
             return ObjectOrError(await File.ReadAllBytesAsync(path, context.CancellationToken).ConfigureAwait(false));
         }
 
+        // 既没有 --json 也没有 --data：把其余选项当作字段拼成对象
         return FieldOptionPayload.Write(context.CommandLine, descriptor.Schema);
     }
 
     /// <summary>
     /// 必须是 JSON 对象
     /// </summary>
+    /// <param name="json">载荷的 UTF-8 字节</param>
+    /// <returns>原样的字节；不是 JSON 对象时为用法错误</returns>
     private static Result<ReadOnlyMemory<byte>> ObjectOrError(byte[] json)
     {
         try
         {
             using var document = JsonDocument.Parse(json);
+            // 数组与标量不能对应到操作的请求
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeJsonInvalid, MessageArguments.Of(("reason", "the root must be an object")));
@@ -132,6 +147,7 @@ internal sealed class InvokeCommand : ICommand
         }
         catch (JsonException exception)
         {
+            // 不是合法的 JSON
             return Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeJsonInvalid, MessageArguments.Of(("reason", exception.Message)));
         }
 

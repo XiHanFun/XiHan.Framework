@@ -19,6 +19,7 @@ internal static class CapabilityResolver
     /// </summary>
     /// <param name="manifests">参与装配的全部清单，包含内核清单</param>
     /// <param name="providerSelections">显式指定的提供者：能力 ID → 清单 ID</param>
+    /// <returns>依赖在前的节点序列与每项能力选中的提供者</returns>
     /// <exception cref="FrameworkException">
     /// <see cref="KernelErrors.DuplicateManifest"/>、<see cref="KernelErrors.MissingCapability"/>、<see cref="KernelErrors.CapabilityVersionConflict"/>、
     /// <see cref="KernelErrors.AmbiguousProvider"/>、<see cref="KernelErrors.CircularCapability"/>
@@ -28,6 +29,7 @@ internal static class CapabilityResolver
         ArgumentNullException.ThrowIfNull(manifests);
         providerSelections ??= new Dictionary<string, string>(StringComparer.Ordinal);
 
+        // 每份清单建一个节点，同时核对清单 ID 不重复
         var nodes = new Dictionary<string, ResolvedNode>(StringComparer.Ordinal);
         foreach (var manifest in manifests)
         {
@@ -46,6 +48,7 @@ internal static class CapabilityResolver
             foreach (var requirement in node.Manifest.Requires)
             {
                 var provider = Select(node, requirement, nodes.Values, providerSelections);
+                // 可选依赖没有可用的提供者：只记为缺失，不建边，继续处理下一条
                 if (provider is null)
                 {
                     node.AddMissingOptional(requirement);
@@ -63,6 +66,7 @@ internal static class CapabilityResolver
                      .SelectMany(static n => n.Manifest.Provides.Select(p => (p.Id, Node: n)))
                      .GroupBy(static x => x.Id, StringComparer.Ordinal))
         {
+            // 前面没人用到的能力才在这里选，已选过的保持原结果
             if (!providers.ContainsKey(group.Key))
             {
                 providers[group.Key] = Choose(group.Key, group.Select(static x => x.Node).ToList(), selections: providerSelections, what: $"Capability '{group.Key}'");
@@ -76,6 +80,7 @@ internal static class CapabilityResolver
             provider.AddSelected(capabilityId, demanded.Contains(capabilityId) || providerSelections.ContainsKey(capabilityId));
         }
 
+        // 最后按依赖关系排序：被依赖的节点先装配
         var ordered = Sort(manifests.Select(m => nodes[m.Id]).ToList());
         return new ResolvedGraph(ordered, providers);
     }
@@ -97,6 +102,7 @@ internal static class CapabilityResolver
         var sameId = all.Where(n => n.Manifest.Provides.Any(p => string.Equals(p.Id, requirement.Id, StringComparison.Ordinal))).ToList();
         var candidates = sameId.Where(n => n.Manifest.Provides.Any(requirement.IsSatisfiedBy)).ToList();
 
+        // 配置或代码指定了提供者：只认它，不再按候选数与角色挑选
         if (selections.TryGetValue(requirement.Id, out var selectedId))
         {
             var selected = candidates.FirstOrDefault(n => string.Equals(n.Manifest.Id, selectedId, StringComparison.Ordinal));
@@ -116,13 +122,16 @@ internal static class CapabilityResolver
             return null;
         }
 
+        // 没有版本匹配的提供者：分可选、版本不符、完全没有三种情况处理
         if (candidates.Count == 0)
         {
+            // 可选依赖允许缺失，由调用方记录下来
             if (requirement.Optional)
             {
                 return null;
             }
 
+            // 有清单提供同名能力但接口版本不同：报版本冲突，并列出各自提供的版本
             if (sameId.Count > 0)
             {
                 var offered = string.Join(", ", sameId.Select(n => $"'{n.Manifest.Id}' provides '{n.Manifest.Provides.First(p => p.Id == requirement.Id)}'"));
@@ -145,8 +154,10 @@ internal static class CapabilityResolver
     /// <param name="candidates">提供该能力且版本匹配的节点</param>
     /// <param name="selections">显式指定的提供者；<see langword="null"/> 表示调用方已处理过配置指定</param>
     /// <param name="what">错误信息的主语，描述是谁需要这个能力</param>
+    /// <returns>选中的提供者节点；指定的不在候选里、或有多个候选分不出时抛异常</returns>
     private static ResolvedNode Choose(string capabilityId, IReadOnlyList<ResolvedNode> candidates, IReadOnlyDictionary<string, string>? selections, string what)
     {
+        // 指定了提供者：必须在候选里，指向别处属于配置错误，直接失败
         if (selections is not null && selections.TryGetValue(capabilityId, out var selectedId))
         {
             var selected = candidates.FirstOrDefault(n => string.Equals(n.Manifest.Id, selectedId, StringComparison.Ordinal));
@@ -163,6 +174,7 @@ internal static class CapabilityResolver
         // default 角色只在没有任何显式 Provider 时参与竞争；有显式 Provider 时 default 被顶替
         var explicitProviders = candidates.Where(static n => n.Manifest.Role != ManifestRole.Default).ToList();
         var pool = explicitProviders.Count > 0 ? explicitProviders : candidates;
+        // 只剩一个候选：没有歧义，直接选中
         if (pool.Count == 1)
         {
             return pool[0];
@@ -176,6 +188,8 @@ internal static class CapabilityResolver
     /// <summary>
     /// 对节点做深度优先拓扑排序：被依赖者在前，输入顺序作为同层次的次序，保证结果确定
     /// </summary>
+    /// <param name="nodes">全部节点，顺序为清单的传入顺序</param>
+    /// <returns>依赖在前、依赖者在后的节点序列</returns>
     private static List<ResolvedNode> Sort(List<ResolvedNode> nodes)
     {
         var ordered = new List<ResolvedNode>(nodes.Count);
@@ -202,6 +216,7 @@ internal static class CapabilityResolver
     /// <param name="ordered">输出序列</param>
     private static void Visit(ResolvedNode node, HashSet<ResolvedNode> visited, List<ResolvedNode> path, List<ResolvedNode> ordered)
     {
+        // 已经输出过：其他节点先依赖到了它，不重复处理
         if (visited.Contains(node))
         {
             return;
@@ -215,6 +230,7 @@ internal static class CapabilityResolver
             throw new FrameworkException(KernelErrors.CircularCapability, $"Capability dependencies form a cycle: {string.Join(" -> ", cycle)}.");
         }
 
+        // 先把自身压入当前路径，再逐个访问依赖，最后输出自身
         path.Add(node);
         foreach (var dependency in node.Dependencies)
         {
@@ -232,6 +248,8 @@ internal static class CapabilityResolver
     /// <remarks>
     /// 空列表输出 <c>none</c>
     /// </remarks>
+    /// <param name="nodes">要列出的节点</param>
+    /// <returns>逗号分隔、带单引号的清单 ID</returns>
     private static string Describe(IEnumerable<ResolvedNode> nodes)
     {
         var ids = nodes.Select(static n => $"'{n.Manifest.Id}'").ToList();

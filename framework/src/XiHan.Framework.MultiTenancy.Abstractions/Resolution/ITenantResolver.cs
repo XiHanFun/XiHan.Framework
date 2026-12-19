@@ -26,5 +26,7 @@ public interface ITenantResolver
     /// </list>
     /// 取消与截止时间在 <see cref="InvocationContext.CancellationToken"/> 上，与操作的处理器、作业一样不另传令牌（ADR-0263）
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>候选租户 ID；给不出时无值，拒绝时为对应的错误</returns>
     ValueTask<Result<Maybe<string>>> ResolveAsync(InvocationContext context);
 }

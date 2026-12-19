@@ -32,6 +32,7 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">工作流选项，缓存上限取自 <c>ExpressionCacheSize</c></param>
     public WorkflowExpressionEvaluator(WorkflowOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -49,6 +50,7 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
         }
         catch (ExpressionException exception)
         {
+            // 语法错误换成校验错误返回，不向外抛
             return exception.ToError(expression);
         }
     }
@@ -65,6 +67,7 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <param name="expression">表达式</param>
     /// <param name="scope">作用域</param>
     /// <param name="work">累计的工作量</param>
+    /// <returns>求值结果，结果是 null 时为无值；出错为校验错误</returns>
     internal Result<Maybe<JsonNode>> Evaluate(string expression, ExpressionScope scope, out long work)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -79,6 +82,7 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     public Result<bool> EvaluateCondition(string expression, ExpressionScope scope)
     {
         var evaluated = Evaluate(expression, scope);
+        // 语法或求值出错：原样交出
         if (!evaluated.TryGetValue(out var value))
         {
             return evaluated.Error!;
@@ -105,6 +109,7 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <param name="source">模板</param>
     /// <param name="scope">作用域</param>
     /// <param name="work">累计的工作量</param>
+    /// <returns>渲染后的文本；出错为校验错误</returns>
     internal Result<string> Render(string source, ExpressionScope scope, out long work)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -121,6 +126,9 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <remarks>
     /// 语法与求值的错误都带这段表达式
     /// </remarks>
+    /// <param name="expression">表达式文本</param>
+    /// <param name="run">这次求值的状态</param>
+    /// <returns>求值结果，结果是 null 时为无值；出错为校验错误</returns>
     private Result<Maybe<JsonNode>> Evaluate(string expression, ExpressionRun run)
     {
         try
@@ -130,6 +138,7 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
         }
         catch (ExpressionException exception)
         {
+            // 语法与求值的错误都换成校验错误返回，不向外抛
             return exception.ToError(expression);
         }
     }
@@ -137,26 +146,33 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <summary>
     /// 在一次渲染的状态上渲染
     /// </summary>
+    /// <param name="source">模板文本</param>
+    /// <param name="run">这次渲染的状态，全部占位共用</param>
+    /// <returns>渲染后的文本；出错为校验错误</returns>
     private Result<string> Render(string source, ExpressionRun run)
     {
         var builder = new StringBuilder(source.Length);
         var position = 0;
+        // 一轮处理一段字面文本与紧跟着的一个占位
         while (position < source.Length)
         {
             var open = source.IndexOf("{{", position, StringComparison.Ordinal);
             var literal = (open < 0 ? source.Length : open) - position;
+            // 接上这段字面文本会超过长度上限
             if (TooLong(source, builder.Length, literal) is { } literalTooLong)
             {
                 return literalTooLong;
             }
 
             builder.Append(source, position, literal);
+            // 后面没有占位了：字面文本已经接完
             if (open < 0)
             {
                 break;
             }
 
             var close = FindClose(source, open + 2);
+            // 有 {{ 而没有配对的 }}
             if (close < 0)
             {
                 return Error.Validation(WorkflowErrors.ExpressionInvalid, WorkflowMessages.ExpressionUnterminatedPlaceholder, MessageArguments.Of(("expression", ExpressionException.Echo(source))));
@@ -164,6 +180,7 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
 
             var expression = source[(open + 2)..close].Trim();
             var evaluated = Evaluate(expression, run);
+            // 占位里的表达式出错：整个模板失败，不留空
             if (!evaluated.TryGetValue(out var value))
             {
                 return evaluated.Error!;
@@ -177,9 +194,11 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
             }
             catch (ExpressionException exception)
             {
+                // 读取量超过这次渲染的上限
                 return exception.ToError(source);
             }
 
+            // 接上这个占位的文本会超过长度上限
             if (TooLong(source, builder.Length, text.Length) is { } placeholderTooLong)
             {
                 return placeholderTooLong;
@@ -198,6 +217,10 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <remarks>
     /// 占位的结果可以是整个变量的 JSON 文本，一个模板里重复几百次就能把内存耗尽：字面文本与每个占位的文本接上去之前都按累计长度核对，上限与 <c>+</c> 拼接相同（ADR-0287）。超过时返回错误，<c>length</c> 是接上这一段之后的长度，<c>expression</c> 是截断的模板
     /// </remarks>
+    /// <param name="source">模板文本，写进错误</param>
+    /// <param name="rendered">已渲染的长度（UTF-16 码元）</param>
+    /// <param name="next">要接上的一段的长度（UTF-16 码元）</param>
+    /// <returns>超过上限的错误；没超过为 <see langword="null"/></returns>
     private static Error? TooLong(string source, int rendered, int next)
     {
         var length = (long)rendered + next;
@@ -209,32 +232,41 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <summary>
     /// 找占位的 <c>}}</c>，跳过引号里的
     /// </summary>
+    /// <param name="template">模板文本</param>
+    /// <param name="start">占位内容开始的位置</param>
+    /// <returns><c>}}</c> 的位置；没有为 -1</returns>
     private static int FindClose(string template, int start)
     {
         char? quote = null;
+        // 逐个字符看，用 quote 记住是否在字符串里、要等哪种引号
         for (var i = start; i < template.Length; i++)
         {
             var c = template[i];
+            // 在字符串里：只认转义与配对的引号，}} 当普通字符
             if (quote is not null)
             {
+                // 转义：跳过后面的字符，转义的引号不会结束字符串
                 if (c == '\\')
                 {
                     i++;
                 }
                 else if (c == quote)
                 {
+                    // 配对的引号：字符串结束
                     quote = null;
                 }
 
                 continue;
             }
 
+            // 字符串开始
             if (c is '\'' or '"')
             {
                 quote = c;
             }
             else if (c == '}' && i + 1 < template.Length && template[i + 1] == '}')
             {
+                // 字符串之外的 }}：占位到此为止
                 return i;
             }
         }
@@ -248,14 +280,18 @@ public sealed class WorkflowExpressionEvaluator : IWorkflowExpressionEvaluator
     /// <remarks>
     /// 缓存超过上限整体清空（表达式集合通常很小，清空比淘汰便宜）
     /// </remarks>
+    /// <param name="expression">表达式文本</param>
+    /// <returns>编译结果；语法错误抛出 <c>ExpressionException</c></returns>
     private CompiledExpression Get(string expression)
     {
+        // 编译过：直接使用
         if (_cache.TryGetValue(expression, out var compiled))
         {
             return compiled;
         }
 
         compiled = ExpressionCompiler.Compile(expression);
+        // 缓存已满：清空后重新积累
         if (_cache.Count >= _cacheSize)
         {
             _cache.Clear();

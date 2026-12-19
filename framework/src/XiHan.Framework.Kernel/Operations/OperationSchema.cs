@@ -42,6 +42,9 @@ public sealed record OperationSchema
     /// <summary>
     /// 校验文本是 JSON 对象
     /// </summary>
+    /// <param name="schema">Schema 文本</param>
+    /// <param name="paramName">抛出异常时用的参数名</param>
+    /// <returns>原来的文本；不合法时抛出，不会返回</returns>
     private static string Validate(string schema, string paramName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema, paramName);
@@ -55,6 +58,7 @@ public sealed record OperationSchema
         }
         catch (JsonException exception)
         {
+            // 不是合法 JSON：换成指明参数的异常，原异常保留在内层
             throw new ArgumentException($"The schema is not valid JSON: {exception.Message}", paramName, exception);
         }
 

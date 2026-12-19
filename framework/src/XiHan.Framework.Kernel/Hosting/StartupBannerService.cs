@@ -54,11 +54,13 @@ internal sealed class StartupBannerService(IServiceProvider services) : IHostedL
     internal void Write(TextWriter standardOutput, bool outputRedirected, TextWriter standardError, bool errorRedirected, bool noColor)
     {
         var options = services.GetRequiredService<StartupBannerOptions>();
+        // 选项关闭：什么也不打印
         if (!options.Enabled)
         {
             return;
         }
 
+        // 选项指定了写入器就写到那里，否则写标准输出
         var output = options.Output ?? standardOutput;
         var environment = services.GetService<IHostEnvironment>();
         var text = StartupBanner.Render(environment?.ApplicationName, options.ApplicationVersion, environment?.EnvironmentName, services.GetService<IMessageResolver>(), !noColor && UseColor(output, standardOutput, outputRedirected, standardError, errorRedirected));
@@ -73,8 +75,15 @@ internal sealed class StartupBannerService(IServiceProvider services) : IHostedL
     /// <remarks>
     /// 只有写到没有重定向的控制台才上色：写到文件、管道或容器日志时转义序列会成乱码。应用指定的其他写入器一律不上色
     /// </remarks>
+    /// <param name="output">实际写到的写入器</param>
+    /// <param name="standardOutput">标准输出</param>
+    /// <param name="outputRedirected">标准输出是否被重定向</param>
+    /// <param name="standardError">标准错误</param>
+    /// <param name="errorRedirected">标准错误是否被重定向</param>
+    /// <returns>可以上色为真</returns>
     private static bool UseColor(TextWriter output, TextWriter standardOutput, bool outputRedirected, TextWriter standardError, bool errorRedirected)
     {
+        // 写的是标准输出：看它有没有被重定向
         if (ReferenceEquals(output, standardOutput))
         {
             return !outputRedirected;

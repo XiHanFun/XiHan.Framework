@@ -17,6 +17,8 @@ public sealed class BlobContent : IAsyncDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="metadata">对象的元数据</param>
+    /// <param name="content">内容流；归本对象所有，释放本对象时关闭</param>
     public BlobContent(BlobMetadata metadata, Stream content)
     {
         Metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
@@ -26,6 +28,9 @@ public sealed class BlobContent : IAsyncDisposable
     /// <summary>
     /// 创建范围读取的结果：<paramref name="content"/> 只含 <paramref name="range"/> 的字节，<see cref="BlobMetadata.Length"/> 仍是对象总长
     /// </summary>
+    /// <param name="metadata">对象的元数据，长度是对象总长</param>
+    /// <param name="content">只含该范围字节的内容流；归本对象所有，释放本对象时关闭</param>
+    /// <param name="range">实际返回的字节范围</param>
     public BlobContent(BlobMetadata metadata, Stream content, BlobContentRange range)
         : this(metadata, content)
     {

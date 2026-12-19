@@ -17,6 +17,7 @@ internal sealed class GrantSetEntry
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="permissions">生效的权限码</param>
     public GrantSetEntry(string[] permissions)
     {
         Permissions = permissions ?? throw new ArgumentNullException(nameof(permissions));

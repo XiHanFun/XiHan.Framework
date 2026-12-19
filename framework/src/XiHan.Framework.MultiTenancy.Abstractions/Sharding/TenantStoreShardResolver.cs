@@ -30,6 +30,8 @@ public sealed partial class TenantStoreShardResolver : ITenantShardResolver
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="store">租户存储</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public TenantStoreShardResolver(ITenantStore store, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -79,17 +81,22 @@ public sealed partial class TenantStoreShardResolver : ITenantShardResolver
     /// <remarks>
     /// 没有连接串即无分片
     /// </remarks>
+    /// <param name="tenant">租户信息</param>
+    /// <returns>租户的分片；没有连接串时无值</returns>
     public static Maybe<TenantShard> FromProperties(TenantInfo tenant)
     {
         ArgumentNullException.ThrowIfNull(tenant);
+        // 没写连接串：共库租户，用默认连接
         if (!tenant.Properties.TryGetValue(TenantShardKeys.ConnectionString, out var connectionString) || string.IsNullOrWhiteSpace(connectionString))
         {
             return Maybe.None<TenantShard>();
         }
 
+        // 带分片属性前缀的键去掉前缀后收进来，其余是租户自己的属性
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in tenant.Properties)
         {
+            // 只有前缀、没有名字的键跳过
             if (key.StartsWith(TenantShardKeys.PropertyPrefix, StringComparison.Ordinal) && key.Length > TenantShardKeys.PropertyPrefix.Length)
             {
                 properties[key[TenantShardKeys.PropertyPrefix.Length..]] = value;
@@ -103,6 +110,9 @@ public sealed partial class TenantStoreShardResolver : ITenantShardResolver
     /// <summary>
     /// 查租户存储失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="tenantId">租户 ID</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolving the shard of tenant '{TenantId}' failed: the tenant store returned '{ErrorCode}'.")]
     private static partial void LogStoreFailed(ILogger logger, string tenantId, string errorCode);
 }

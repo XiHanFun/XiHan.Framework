@@ -154,6 +154,12 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">Kafka 选项：连接、主题前缀、消费组与延迟档位</param>
+    /// <param name="messaging">消息选项：最多投递次数与死信后缀</param>
+    /// <param name="instance">本实例的标识，用在广播订阅的消费组名里</param>
+    /// <param name="app">应用，进入服务状态之前不派发</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public KafkaMessageBroker(KafkaMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory)
         : this(options, messaging, instance, app, timeProvider, loggerFactory, null, null, static config => new ConsumerBuilder<string?, byte[]>(config).Build())
     {
@@ -165,6 +171,14 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 委托为 <see langword="null"/> 时按选项连接与创建
     /// </remarks>
+    /// <param name="options">Kafka 选项：连接、主题前缀、消费组与延迟档位</param>
+    /// <param name="messaging">消息选项：最多投递次数与死信后缀</param>
+    /// <param name="instance">本实例的标识，用在广播订阅的消费组名里</param>
+    /// <param name="app">应用，进入服务状态之前不派发</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="connect">建立生产者的委托；为 <see langword="null"/> 时按选项连接</param>
+    /// <param name="createConsumer">创建订阅消费者的委托；为 <see langword="null"/> 时按给出的配置创建</param>
     internal KafkaMessageBroker(KafkaMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory, Func<IProducer<string?, byte[]>>? connect, Func<ConsumerConfig, IConsumer<string?, byte[]>>? createConsumer)
         : this(options, messaging, instance, app, timeProvider, loggerFactory, connect, createConsumer, null)
     {
@@ -176,6 +190,15 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 生产者与订阅消费者的委托为 <see langword="null"/> 时按选项连接与创建；延迟消费者的委托为 <see langword="null"/> 时不转发延迟主题
     /// </remarks>
+    /// <param name="options">Kafka 选项：连接、主题前缀、消费组与延迟档位</param>
+    /// <param name="messaging">消息选项：最多投递次数与死信后缀</param>
+    /// <param name="instance">本实例的标识，用在广播订阅的消费组名里</param>
+    /// <param name="app">应用，进入服务状态之前不派发</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="connect">建立生产者的委托；为 <see langword="null"/> 时按选项连接</param>
+    /// <param name="createConsumer">创建订阅消费者的委托；为 <see langword="null"/> 时按给出的配置创建</param>
+    /// <param name="createDelayConsumer">创建转发延迟主题的消费者的委托；为 <see langword="null"/> 时不转发</param>
     internal KafkaMessageBroker(KafkaMessagingOptions options, MessagingOptions messaging, MessagingInstance instance, App app, TimeProvider timeProvider, ILoggerFactory loggerFactory, Func<IProducer<string?, byte[]>>? connect, Func<ConsumerConfig, IConsumer<string?, byte[]>>? createConsumer, Func<ConsumerConfig, IConsumer<string?, byte[]>>? createDelayConsumer)
     {
         _createDelayConsumer = createDelayConsumer;
@@ -201,8 +224,11 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 以生产者的句柄建一个从属管理客户端描述集群——复用生产者已有的连接，只取节点与控制器，不拉主题元数据。生产者还没建立时返回 <see cref="MessagingErrors.BrokerUnavailable"/>；集群不可达时抛出 <see cref="KafkaException"/>，由探针宿主记成 Degraded
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>集群可达为成功；生产者还没有建立时为不可用错误</returns>
     internal async ValueTask<Result> ProbeAsync(CancellationToken cancellationToken)
     {
+        // 生产者还没有建立：没有连接可探，直接报不可用
         if (_producer is not { } producer)
         {
             return Error.Unavailable(MessagingErrors.BrokerUnavailable, MessagingMessages.BrokerUnavailable, MessageArguments.Of(("reason", "The producer has not been created.")));
@@ -219,8 +245,10 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 连不上视为失败，不降级运行。可重复调用
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     internal Task ConnectAsync(CancellationToken cancellationToken)
     {
+        // 已经连上：不重复建生产者
         if (_producer is not null)
         {
             return Task.CompletedTask;
@@ -233,6 +261,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         }
         catch (KafkaException exception)
         {
+            // 连不上：转成代理不可用的框架异常抛出，不降级运行
             throw Unavailable("Failed to connect to Kafka", exception);
         }
 
@@ -253,6 +282,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     {
         ArgumentNullException.ThrowIfNull(envelopes);
         TopicName.Validate(topic);
+        // 空集合：不触代理
         if (envelopes.Count == 0)
         {
             return [];
@@ -281,6 +311,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
 
             _producer!.Flush(cancellationToken);
+            // 逐条等投递报告：有一条出错就让整批失败，已经落盘的收不回来
             foreach (var report in reports)
             {
                 var delivered = await report.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -294,6 +325,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         }
         catch (KafkaException exception)
         {
+            // 交给本地队列时就失败（如队列已满）：同样整批失败
             throw Unavailable($"Failed to publish to topic '{kafkaTopic}'", exception);
         }
 
@@ -313,6 +345,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         await ConnectAsync(cancellationToken).ConfigureAwait(false);
         _dispatch = dispatch;
         _stopping = new CancellationTokenSource();
+        // 每个订阅一个消费者与一条消费循环，订阅方式决定消费组与起始位点
         foreach (var subscription in subscriptions)
         {
             try
@@ -330,6 +363,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
             catch (KafkaException exception)
             {
+                // 有一个订阅失败即启动失败，不带着缺失的订阅运行
                 throw Unavailable($"Failed to subscribe to topic '{subscription.Topic}' ({subscription.Mode})", exception);
             }
         }
@@ -341,11 +375,13 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 先发停止信号，各个循环同时开始退出
         if (_stopping is not null)
         {
             await _stopping.CancelAsync().ConfigureAwait(false);
         }
 
+        // 逐个等循环退出、离开消费组并释放消费者
         foreach (var (consumer, loop) in _consumers)
         {
             try
@@ -354,6 +390,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                // 循环以异常结束只记日志，接着停其余的；调用方自己等不及时照常抛出取消
                 LogStopFailed(_logger, exception);
             }
 
@@ -364,6 +401,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
             catch (KafkaException exception)
             {
+                // 离开消费组失败只记日志，消费者照样释放
                 LogStopFailed(_logger, exception);
             }
 
@@ -379,6 +417,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     public async ValueTask<Result> ReplayAsync(string topic, DateTimeOffset since, CancellationToken cancellationToken)
     {
         TopicName.Validate(topic);
+        // 代理还没有启动：没有派发委托，读到了也无处投递
         if (_dispatch is null)
         {
             return Error.Unavailable(MessagingErrors.BrokerUnavailable, MessagingMessages.BrokerUnavailable, MessageArguments.Of(("reason", "the broker has not been started")));
@@ -415,10 +454,12 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
 
             consumer.Assign(starts.Where(start => pending.ContainsKey(start.TopicPartition)));
+            // 逐条读出并投递，直到每个分区都读到调用时的高水位
             while (pending.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var consumed = consumer.Consume(_operationTimeout);
+                // 这段等待里没有取到消息：接着取
                 if (consumed?.Message is null)
                 {
                     continue;
@@ -454,6 +495,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     public async ValueTask DisposeAsync()
     {
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
+        // 先把本地队列里剩下的消息发出去再释放生产者，至多等一个操作超时
         if (_producer is not null)
         {
             try
@@ -462,6 +504,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
             catch (KafkaException exception)
             {
+                // 没能发完只记日志，生产者照样释放
                 LogStopFailed(_logger, exception);
             }
 
@@ -485,6 +528,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     {
         ArgumentNullException.ThrowIfNull(messages);
         TopicName.Validate(topic);
+        // 空集合：不触代理
         if (messages.Count == 0)
         {
             return [];
@@ -499,8 +543,10 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         var now = _timeProvider.GetUtcNow();
         var due = new List<int>();
         var delayed = new List<(string KafkaTopic, Message<string?, byte[]> Message)>();
+        // 分成两拨：已经到期的走普通发布，没到期的写进档位对应的延迟主题
         for (var index = 0; index < messages.Count; index++)
         {
+            // 选得出档位即还没到期；先记成功，后面落盘失败会整批抛出，这个结果不会返回
             if (MessageDelayTiers.Select(_options.DelayTiers, messages[index].NotBefore - now) is { } tier)
             {
                 var envelope = messages[index].Envelope;
@@ -513,6 +559,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
         }
 
+        // 到期的一次批量发布，结果放回各自在入参里的位置
         if (due.Count > 0)
         {
             var published = await PublishManyAsync(topic, [.. due.Select(index => messages[index].Envelope)], cancellationToken).ConfigureAwait(false);
@@ -539,6 +586,12 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 键与值原样，消息头带内容类型、主题与最早投递时刻；时间戳是写入时应用的时钟，档位里的停留从它算起
     /// </remarks>
+    /// <param name="key">分区键；没有为 <see langword="null"/></param>
+    /// <param name="body">编码后的信封</param>
+    /// <param name="topic">到期之后要进的主题（不带前缀）</param>
+    /// <param name="notBefore">最早投递时刻的 Unix 毫秒数</param>
+    /// <param name="now">当前时刻</param>
+    /// <returns>可以写进延迟主题的消息</returns>
     private static Message<string?, byte[]> DelayedMessage(string? key, byte[] body, string topic, long notBefore, DateTimeOffset now) => new()
     {
         Key = key,
@@ -558,6 +611,8 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 消息头按毫秒携带最早投递时刻：向上取整之后只会晚到、不会早到
     /// </remarks>
+    /// <param name="instant">要换算的时刻</param>
+    /// <returns>从 Unix 纪元起的毫秒数</returns>
     internal static long UnixMillisecondsCeiling(DateTimeOffset instant)
     {
         var ticks = instant.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
@@ -571,6 +626,8 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 主题文法不以 <c>_</c> 开头，不会与应用的主题重名
     /// </remarks>
+    /// <param name="tier">档位</param>
+    /// <returns>带前缀的 Kafka 主题名</returns>
     internal string DelayTopicOf(TimeSpan tier) => _options.TopicPrefix + DelayTopicMarker + ((long)tier.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
@@ -587,8 +644,10 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 每个实例一个消费者，消费组 <c>&lt;ConsumerGroup&gt;:delay</c>（竞争），没有已提交位点时从最早位点开始；没有给出创建延迟消费者的委托时不转发
     /// </remarks>
+    /// <param name="stopping">停止令牌</param>
     private void StartForwarding(CancellationToken stopping)
     {
+        // 没有创建延迟消费者的委托：本实例不转发
         if (_createDelayConsumer is null)
         {
             return;
@@ -611,6 +670,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         }
         catch (KafkaException exception)
         {
+            // 订阅延迟主题失败即启动失败，不带着没人转发的排期运行
             throw Unavailable("Failed to subscribe to the delay topics", exception);
         }
     }
@@ -621,9 +681,12 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 一条档位消息在 <c>时间戳 + 档位</c> 之前不处理：暂停它所在的分区、把位点退回这条，到时恢复，别的分区照常走。到了时间按剩余延迟转发，得到投递报告之后才提交位点；没有完成时回退到这条，等 <see cref="KafkaMessagingOptions.RedeliveryDelay"/> 再来。只有停止信号让它退出
     /// </remarks>
+    /// <param name="consumer">订阅了全部延迟主题的消费者</param>
+    /// <param name="stopping">停止令牌</param>
     private async Task ForwardLoopAsync(IConsumer<string?, byte[]> consumer, CancellationToken stopping)
     {
         var paused = new Dictionary<TopicPartition, DateTimeOffset>();
+        // 每一圈：恢复到时间的分区，取一条；没到时间就停下它的分区，到了就转发并提交
         while (!stopping.IsCancellationRequested)
         {
             var now = _timeProvider.GetUtcNow();
@@ -638,11 +701,13 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
             catch (ConsumeException exception)
             {
+                // 这一次取消息出错：记日志，接着取
                 LogConsumeFailed(_logger, DelayTopicPattern, exception);
                 continue;
             }
             catch (KafkaException exception)
             {
+                // 消费者本身的错误：等一会儿再取，等待期间收到停止信号就退出
                 LogConsumeFailed(_logger, DelayTopicPattern, exception);
                 if (!await WaitAsync(stopping).ConfigureAwait(false))
                 {
@@ -652,6 +717,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
                 continue;
             }
 
+            // 等待时间内没有消息：回到开头，恢复到时间的分区
             if (consumed?.Message is null)
             {
                 continue;
@@ -681,11 +747,14 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
+                // 转发途中收到停止信号：不提交，重启后重新转发
                 break;
             }
             catch (Exception exception)
             {
+                // 转发没有完成：不提交，回退到这条消息，等一会儿再来
                 LogRedelivering(_logger, consumed.TopicPartitionOffset.ToString(), consumed.Topic, _options.RedeliveryDelay, exception);
+                // 等待期间收到停止信号：退出循环
                 if (!await RewindAsync(consumer, consumed, consumed.Topic, stopping).ConfigureAwait(false))
                 {
                     break;
@@ -712,9 +781,13 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 分区已被再均衡收回时恢复失败：记日志、不再跟踪它，新的主人会重新判定
     /// </remarks>
+    /// <param name="consumer">订阅了全部延迟主题的消费者</param>
+    /// <param name="paused">暂停中的分区与各自的恢复时刻；到时间的从中移除</param>
+    /// <param name="now">当前时刻</param>
     private void ResumeDue(IConsumer<string?, byte[]> consumer, Dictionary<TopicPartition, DateTimeOffset> paused, DateTimeOffset now)
     {
         List<TopicPartition> ready = [.. paused.Where(pair => pair.Value <= now).Select(static pair => pair.Key)];
+        // 没有到时间的分区
         if (ready.Count == 0)
         {
             return;
@@ -731,6 +804,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         }
         catch (KafkaException exception)
         {
+            // 分区已不归本实例：只记日志，不再跟踪
             LogConsumeFailed(_logger, DelayTopicPattern, exception);
         }
     }
@@ -741,11 +815,15 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 到期即写进目标主题（尝试号 1，键与值原样），没到写进下一个档位；缺少主题或最早投递时刻的消息记 Error 后丢弃，由调用方提交过去
     /// </remarks>
+    /// <param name="consumed">一条停留时间已到的档位消息</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task ForwardAsync(ConsumeResult<string?, byte[]> consumed, CancellationToken cancellationToken)
     {
         var headers = consumed.Message.Headers;
+        // 从消息头取目标主题与最早投递时刻；时刻解析不了或超出可表示的范围视为没有
         var topic = headers is not null && headers.TryGetLastBytes(TopicHeader, out var topicBytes) ? Encoding.UTF8.GetString(topicBytes) : null;
         long? notBefore = headers is not null && headers.TryGetLastBytes(NotBeforeHeader, out var notBeforeBytes) && long.TryParse(Encoding.UTF8.GetString(notBeforeBytes), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds() ? parsed : null;
+        // 不知道转到哪个主题、什么时候投递：记 Error 后按处理完返回，位点照常提交
         if (topic is null || !TopicName.IsValid(topic) || notBefore is not { } due)
         {
             LogUnroutable(_logger, consumed.TopicPartitionOffset.ToString());
@@ -753,12 +831,14 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         }
 
         var now = _timeProvider.GetUtcNow();
+        // 还没到最早投递时刻：写进下一个档位接着等
         if (MessageDelayTiers.Select(_options.DelayTiers, DateTimeOffset.FromUnixTimeMilliseconds(due) - now) is { } tier)
         {
             await ProduceAsync(DelayTopicOf(tier), DelayedMessage(consumed.Message.Key, consumed.Message.Value, topic, due, now), cancellationToken).ConfigureAwait(false);
             return;
         }
 
+        // 已经到期：写进目标主题，尝试号从 1 起，与直接发布的消息相同
         var message = new Message<string?, byte[]>
         {
             Key = consumed.Message.Key,
@@ -778,6 +858,8 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 不是本前缀下的延迟主题时为空
     /// </remarks>
+    /// <param name="kafkaTopic">带前缀的 Kafka 主题名</param>
+    /// <returns>档位；不是延迟主题的名字时为 <see langword="null"/></returns>
     private TimeSpan? TierOf(string kafkaTopic)
     {
         var prefix = _options.TopicPrefix + DelayTopicMarker;
@@ -792,9 +874,14 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 取消息、投递、提交（广播订阅不提交）；投递没有完成时不提交、回退到这条消息，等待后重新投递；只有停止信号让它退出
     /// </remarks>
+    /// <param name="consumer">这个订阅的消费者</param>
+    /// <param name="subscription">主题与订阅方式</param>
+    /// <param name="dispatch">把一次投递交给处理器的委托</param>
+    /// <param name="stopping">停止令牌</param>
     private async Task ConsumeLoopAsync(IConsumer<string?, byte[]> consumer, MessageSubscription subscription, MessageDispatch dispatch, CancellationToken stopping)
     {
         var topic = subscription.Topic;
+        // 每一圈处理一条：取出，投递到有了结论，再提交位点
         while (!stopping.IsCancellationRequested)
         {
             ConsumeResult<string?, byte[]> consumed;
@@ -804,6 +891,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
             }
             catch (OperationCanceledException)
             {
+                // 停止信号打断了等待：退出循环
                 break;
             }
             catch (ConsumeException exception)
@@ -824,6 +912,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
                 continue;
             }
 
+            // 没有取到消息：接着取
             if (consumed?.Message is null)
             {
                 continue;
@@ -877,6 +966,11 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 回退失败（分区已被再均衡收回）时记日志：位点没有提交，分区的新主人会从上次提交处重新投递。停止信号到来返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="consumer">消费者</param>
+    /// <param name="consumed">没有投递完成的消息</param>
+    /// <param name="topic">主题，只用于日志</param>
+    /// <param name="stopping">停止令牌</param>
+    /// <returns>等够了、可以接着取为真；收到停止信号为假</returns>
     private async Task<bool> RewindAsync(IConsumer<string?, byte[]> consumer, ConsumeResult<string?, byte[]> consumed, string topic, CancellationToken stopping)
     {
         try
@@ -885,6 +979,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         }
         catch (KafkaException exception)
         {
+            // 分区已不归本实例：只记日志，由新的主人重新投递
             LogConsumeFailed(_logger, topic, exception);
         }
 
@@ -897,8 +992,11 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 停止信号到来返回 <see langword="false"/>。续体总在线程池上异步执行：计时器到点或停止信号到来时，循环不在触发它们的线程上继续，之后的阻塞 <c>Consume</c> 不会占住那个线程
     /// </remarks>
+    /// <param name="stopping">停止令牌</param>
+    /// <returns>等够了为真；收到停止信号为假</returns>
     private async Task<bool> WaitAsync(CancellationToken stopping)
     {
+        // 计时器与停止信号谁先到谁决定结果
         var elapsed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var timer = _timeProvider.CreateTimer(static state => ((TaskCompletionSource<bool>)state!).TrySetResult(true), elapsed, _options.RedeliveryDelay, Timeout.InfiniteTimeSpan);
         await using var registration = stopping.Register(static state => ((TaskCompletionSource<bool>)state!).TrySetResult(false), elapsed);
@@ -911,6 +1009,10 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 解码失败进死信；否则在原位重试到上限，仍失败进死信。广播订阅没有死信：两种情况都丢弃并记日志。每次尝试之前都等应用进入服务状态；被停止打断的投递以 <see cref="OperationCanceledException"/> 抛出，不重试、不进死信、不提交位点
     /// </remarks>
+    /// <param name="subscription">消息来自的订阅：主题与订阅方式</param>
+    /// <param name="consumed">收到的消息</param>
+    /// <param name="dispatch">把一次投递交给处理器的委托</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task DeliverAsync(MessageSubscription subscription, ConsumeResult<string?, byte[]> consumed, MessageDispatch dispatch, CancellationToken cancellationToken)
     {
         var topic = subscription.Topic;
@@ -965,12 +1067,16 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <summary>
     /// 发布一条并等待投递报告
     /// </summary>
+    /// <param name="kafkaTopic">带前缀的 Kafka 主题名</param>
+    /// <param name="message">要发布的消息</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task ProduceAsync(string kafkaTopic, Message<string?, byte[]> message, CancellationToken cancellationToken)
     {
         await ConnectAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var report = await _producer!.ProduceAsync(kafkaTopic, message, cancellationToken).ConfigureAwait(false);
+            // 没有落盘或说不准：按发布失败处理，由调用方重来
             if (report.Status != PersistenceStatus.Persisted)
             {
                 throw new FrameworkException(MessagingErrors.BrokerUnavailable, $"Failed to publish to topic '{kafkaTopic}': the message was not persisted ({report.Status}).");
@@ -978,6 +1084,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
         }
         catch (KafkaException exception)
         {
+            // 投递出错：转成代理不可用的框架异常
             throw Unavailable($"Failed to publish to topic '{kafkaTopic}'", exception);
         }
     }
@@ -988,6 +1095,10 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 值是编码后的信封，键是分区键扩展属性（没有则为空，由 Kafka 分配分区），头带内容类型与尝试次数
     /// </remarks>
+    /// <param name="envelope">消息信封</param>
+    /// <param name="body">编码后的信封</param>
+    /// <param name="attempt">尝试次数，写进消息头</param>
+    /// <returns>可以直接发布的消息</returns>
     private static Message<string?, byte[]> ToMessage(MessageEnvelope envelope, byte[] body, int attempt) => new()
     {
         Key = envelope.Extension(EnvelopeExtensions.PartitionKey).TryGetValue(out var key) ? key : null,
@@ -1002,8 +1113,10 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <summary>
     /// 共用的客户端配置：引导地址加透传属性
     /// </summary>
+    /// <returns>一份新的客户端配置</returns>
     private ClientConfig ClientConfig()
     {
+        // 拷贝透传属性再写引导地址：不改动选项里的字典，引导地址以选项为准
         var config = new ClientConfig(new Dictionary<string, string>(_options.Properties, StringComparer.Ordinal)) { BootstrapServers = _options.BootstrapServers };
         return config;
     }
@@ -1011,6 +1124,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <summary>
     /// 取一次元数据确认集群可达，再创建生产者
     /// </summary>
+    /// <returns>新建的生产者，由代理释放</returns>
     private IProducer<string?, byte[]> ConnectProducer()
     {
         using (var admin = new AdminClientBuilder(ClientConfig()).Build())
@@ -1024,6 +1138,7 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <summary>
     /// 生产者配置：幂等、全副本确认
     /// </summary>
+    /// <returns>生产者配置</returns>
     private ProducerConfig ProducerConfig() => new(ClientConfig()) { EnableIdempotence = true, Acks = Acks.All };
 
     /// <summary>
@@ -1032,6 +1147,9 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 手动提交、允许自动建主题；没有已提交位点时从 <paramref name="reset"/> 开始：竞争订阅与重放从最早位点（订阅前发布的消息也要收到），广播订阅从最新位点（不回放历史）
     /// </remarks>
+    /// <param name="groupId">消费组</param>
+    /// <param name="reset">没有已提交位点时从哪里开始</param>
+    /// <returns>消费者配置</returns>
     private ConsumerConfig ConsumerConfig(string groupId, AutoOffsetReset reset) => new(ClientConfig())
     {
         GroupId = groupId,
@@ -1044,6 +1162,8 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <summary>
     /// 主题名：前缀加主题
     /// </summary>
+    /// <param name="topic">主题（不带前缀）</param>
+    /// <returns>带前缀的 Kafka 主题名</returns>
     private string TopicOf(string topic) => _options.TopicPrefix + topic;
 
     /// <summary>
@@ -1052,6 +1172,9 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 框架异常的消息会进发件箱行与错误（ADR-0108）：只写框架自己的文字，代理的异常放在 <see cref="Exception.InnerException"/>
     /// </remarks>
+    /// <param name="what">英文说明：什么操作失败，不带句号</param>
+    /// <param name="exception">异常</param>
+    /// <returns>携带代理不可用错误码的框架异常</returns>
     private static FrameworkException Unavailable(string what, Exception exception)
         => new(MessagingErrors.BrokerUnavailable, $"{what}.", exception);
 
@@ -1061,27 +1184,55 @@ public sealed partial class KafkaMessageBroker : IMessageBroker, IMessageReplaye
     /// <remarks>
     /// 不是本框架排期写进档位的消息（被外部写进了延迟主题），无从转发；位点照常提交
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="position">消息所在的主题、分区与位点</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The message at {Position} on a delay topic has no valid topic or not-before header and was discarded.")]
     private static partial void LogUnroutable(ILogger logger, string position);
 
+    /// <summary>
+    /// 记录取消息、定位或提交位点时的一次客户端错误
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="topic">出错时在处理的主题；转发循环里是延迟主题名或订阅延迟主题的正则</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Consuming topic {Topic} failed; the consumer keeps running.")]
     private static partial void LogConsumeFailed(ILogger logger, string topic, Exception exception);
 
+    /// <summary>
+    /// 记录一条消息没有投递或转发完成，稍后重新处理
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="position">消息所在的主题、分区与位点</param>
+    /// <param name="topic">主题；转发循环里是延迟主题名</param>
+    /// <param name="delay">多久之后重新处理</param>
+    /// <param name="exception">让投递没有完成的异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Delivering message at {Position} on topic {Topic} did not complete; it was not committed and is redelivered after {Delay}.")]
     private static partial void LogRedelivering(ILogger logger, string position, string topic, TimeSpan delay, Exception exception);
 
+    /// <summary>
+    /// 记录停止消费者或释放生产者时的错误
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "An error occurred while stopping the Kafka consumer.")]
     private static partial void LogStopFailed(ILogger logger, Exception exception);
 
     /// <summary>
     /// 投递报告失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="topic">带前缀的 Kafka 主题名</param>
+    /// <param name="code">客户端的错误码</param>
+    /// <param name="reason">代理给出的原文</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Delivering to Kafka topic '{Topic}' failed with {Code}: {Reason}")]
     private static partial void LogDeliveryFailed(ILogger logger, string topic, string code, string reason);
 
     /// <summary>
     /// 重放失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="topic">主题</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Replaying Kafka topic '{Topic}' failed.")]
     private static partial void LogReplayFailed(ILogger logger, string topic, Exception exception);
 }

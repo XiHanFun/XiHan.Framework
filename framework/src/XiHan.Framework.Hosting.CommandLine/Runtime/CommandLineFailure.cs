@@ -31,6 +31,7 @@ public static class CommandLineFailure
     /// <param name="services">服务；用于取本地化器</param>
     /// <param name="context">失败所属的调用上下文（区域与 trace-id）；没有发起调用时为空</param>
     /// <param name="exitCode">覆盖按 KIND 映射的退出码（用法错误用 <see cref="CommandLineExitCodes.Usage"/>）</param>
+    /// <returns>进程退出码</returns>
     public static async Task<int> WriteAsync(TextWriter error, Error failure, IServiceProvider services, InvocationContext? context, int? exitCode = null)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -48,6 +49,7 @@ public static class CommandLineFailure
     /// <param name="command">命令环境：标准错误、服务与命令行选项</param>
     /// <param name="failure">失败</param>
     /// <param name="exitCode">覆盖按 KIND 映射的退出码（用法错误用 <see cref="CommandLineExitCodes.Usage"/>）；为空时按 KIND 映射</param>
+    /// <returns>进程退出码</returns>
     public static async Task<int> WriteAsync(CommandContext command, Error failure, int? exitCode)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -62,6 +64,13 @@ public static class CommandLineFailure
     /// <remarks>
     /// 区域的先后：调用上下文里的区域，其次命令行给出的区域（经协商），都没有时为默认区域
     /// </remarks>
+    /// <param name="error">标准错误的写入器</param>
+    /// <param name="failure">要写出的失败</param>
+    /// <param name="services">服务提供者</param>
+    /// <param name="context">调用上下文</param>
+    /// <param name="locale">命令行给出的规范化区域；没给或不合法时为 <see langword="null"/></param>
+    /// <param name="exitCode">覆盖按 KIND 映射的退出码；为 <see langword="null"/> 时按 KIND 映射</param>
+    /// <returns>进程退出码</returns>
     private static async Task<int> WriteCoreAsync(TextWriter error, Error failure, IServiceProvider services, InvocationContext? context, string? locale, int? exitCode)
     {
         // 本地化是可选能力：没有装配时 detail 就是代码里的英文消息。命令行给出的区域与调用写进 Baggage 的是同一个规范化的值、同样协商，
@@ -80,6 +89,7 @@ public static class CommandLineFailure
             writer.WriteStartObject();
             writer.WriteString("code", failure.Code);
             writer.WriteString("detail", detail);
+            // 发起过调用才有 trace-id，供到日志里对应
             if (context is not null)
             {
                 writer.WriteString("traceId", context.TraceId);

@@ -34,6 +34,7 @@ internal sealed class InMemoryEntityCatalog(RepositoryRegistrations registration
     public ValueTask<IReadOnlyList<EntityMapping>> ListAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // 已经算好：不加锁直接返回
         if (Volatile.Read(ref _mappings) is { } ready)
         {
             return ValueTask.FromResult(ready);
@@ -45,6 +46,7 @@ internal sealed class InMemoryEntityCatalog(RepositoryRegistrations registration
             if (_mappings is null)
             {
                 var mappings = new List<EntityMapping>(registrations.Entities.Count);
+                // 逐个已登记的实体，按公开可写的非集合属性推出列，表名就是类型名
                 foreach (var entity in registrations.Entities)
                 {
                     var columns = entity.EntityType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
@@ -71,12 +73,17 @@ internal sealed class InMemoryEntityCatalog(RepositoryRegistrations registration
     /// <summary>
     /// 是否是集合（字符串与字节数组不算）
     /// </summary>
+    /// <param name="type">属性类型</param>
+    /// <returns>是集合为真，这种属性不算列</returns>
     private static bool IsCollection(Type type) => type != typeof(string) && type != typeof(byte[]) && typeof(IEnumerable).IsAssignableFrom(type);
 
     /// <summary>
     /// 属性的值是否可空
     /// </summary>
+    /// <param name="property">属性</param>
+    /// <returns>可以为空为真</returns>
     private bool IsNullable(PropertyInfo property)
+        // 值类型看是不是 Nullable；引用类型看可空标注，没有标注的按可空处理
         => property.PropertyType.IsValueType
             ? Nullable.GetUnderlyingType(property.PropertyType) is not null
             : _nullability.Create(property).WriteState != NullabilityState.NotNull;

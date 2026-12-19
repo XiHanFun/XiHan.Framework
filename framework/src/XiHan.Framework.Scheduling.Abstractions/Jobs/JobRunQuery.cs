@@ -30,6 +30,7 @@ public sealed record JobRunQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>修订号；目前的条件都属于修订 1</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -115,10 +116,13 @@ public sealed record JobRunQuery
     /// <summary>
     /// 记录是否匹配全部过滤项（不含分页）
     /// </summary>
+    /// <param name="record">要判断的运行记录</param>
+    /// <returns>全部过滤项都满足为真</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public bool Matches(JobRunRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
+        // 各条件之间是「且」，没设置的条件不参与；时间范围含起点、不含终点
         return (Job is null || record.Job == Job.Value)
             && (States is not { Count: > 0 } || States.Contains(record.State))
             && (From is null || record.ScheduledAt >= From.Value)

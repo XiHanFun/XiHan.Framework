@@ -42,6 +42,10 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="options">数据库授权选项，取缓存的存活时间</param>
+    /// <param name="cache">底层缓存；多实例共用同一个后端时失效对所有实例生效</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public DatabasePermissionGrantStore(IServiceProvider services, DatabaseSecurityOptions options, ICache cache, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -70,12 +74,15 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
             keys[index] = new GenerationCacheKey(ScopeOf(subjects[index]), tenant ?? string.Empty);
         }
 
+        // 先读缓存，未命中的主体合成一次查库并写回
         var read = await _cache.GetOrLoadManyAsync(keys, (missing, ct) => LoadAsync(missing, tenant, ct), cancellationToken).ConfigureAwait(false);
+        // 查库失败：原样返回存储不可达，不当作没有授予
         if (!read.TryGetValue(out var entries))
         {
             return read.Error!;
         }
 
+        // 按入参的顺序取出每个主体的权限码
         var results = new IReadOnlyCollection<string>[entries.Count];
         for (var index = 0; index < entries.Count; index++)
         {
@@ -91,9 +98,12 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
     /// <remarks>
     /// 主体在所有租户下的条目都作废；空集合什么也不做。清空全部用 <see cref="InvalidateAllAsync"/>（ADR-0160）。缓存后端故障时抛出：失效没有传到别的实例，调用方据此拒绝写入
     /// </remarks>
+    /// <param name="subjects">授予有变化的主体</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public ValueTask InvalidateAsync(IReadOnlyList<GrantSubject> subjects, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(subjects);
+        // 空集合：不触缓存
         if (subjects.Count == 0)
         {
             return ValueTask.CompletedTask;
@@ -114,6 +124,7 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
     /// <remarks>
     /// 缓存后端故障时抛出
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public ValueTask InvalidateAllAsync(CancellationToken cancellationToken) => _cache.InvalidateAllAsync(cancellationToken);
 
     /// <summary>
@@ -122,6 +133,8 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
     /// <remarks>
     /// 种类只有 <c>user</c> / <c>role</c>、不含冒号，拼上 ID 不会与别的主体相同；ID 区分大小写
     /// </remarks>
+    /// <param name="subject">主体</param>
+    /// <returns>缓存范围的文本</returns>
     private static string ScopeOf(GrantSubject subject) => subject.Kind + ":" + subject.Id;
 
     /// <summary>
@@ -130,9 +143,14 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
     /// <remarks>
     /// 缓存区按未命中的位置调用；结果与 <paramref name="missing"/> 顺序一一对应，查不到行的主体是空集合
     /// </remarks>
+    /// <param name="missing">缓存里没有的位置，范围是主体、条目是租户</param>
+    /// <param name="tenant">调用的租户；平台调用为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与 <paramref name="missing"/> 一一对应的缓存值；数据库故障时为对应的错误</returns>
     private async ValueTask<Result<IReadOnlyList<GrantSetEntry>>> LoadAsync(IReadOnlyList<GenerationCacheKey> missing, string? tenant, CancellationToken cancellationToken)
     {
         var subjects = new List<GrantSubject>(missing.Count);
+        // 从缓存范围还原主体：第一个冒号之前是种类，之后是 ID
         foreach (var key in missing)
         {
             var separator = key.Scope.IndexOf(':', StringComparison.Ordinal);
@@ -140,8 +158,10 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
             subjects.Add(subject);
         }
 
+        // 一次查回全部主体生效的行；按 ID 排序让分页读取不重不漏
         var query = EntityQuery.All<PermissionGrantRecord>().Where(GrantRows.EffectiveForAny(subjects, tenant)).OrderBy(static r => r.Id);
         var read = await _invocation.ReadAsync((repository, ct) => GrantRows.ListAllAsync(repository, query, ct), cancellationToken).ConfigureAwait(false);
+        // 数据库故障：原样返回存储不可达
         if (!read.TryGetValue(out var rows))
         {
             return read.Error!;
@@ -154,6 +174,7 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
             .Where(row => wanted.Contains(row.Subject))
             .GroupBy(static row => row.Subject)
             .ToDictionary(static g => g.Key, static g => g.Select(static row => row.Permission).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
+        // 按请求的顺序填回，没有行的主体是空集合
         var entries = new GrantSetEntry[subjects.Count];
         for (var index = 0; index < subjects.Count; index++)
         {

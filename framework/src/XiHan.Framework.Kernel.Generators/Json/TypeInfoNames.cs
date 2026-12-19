@@ -18,6 +18,8 @@ internal static class TypeInfoNames
     /// <summary>
     /// 推导默认属性名
     /// </summary>
+    /// <param name="type">登记的类型</param>
+    /// <returns>推导出的属性名，如 <c>ListString</c>、<c>UserArray</c></returns>
     public static string DefaultPropertyName(ITypeSymbol type)
     {
         var builder = new StringBuilder();
@@ -28,8 +30,11 @@ internal static class TypeInfoNames
     /// <summary>
     /// 递归拼接类型名
     /// </summary>
+    /// <param name="builder">输出</param>
+    /// <param name="type">当前要拼接的类型</param>
     private static void Append(StringBuilder builder, ITypeSymbol type)
     {
+        // 数组、可空值类型与泛型逐层展开，其余直接写名字
         switch (type)
         {
             case IArrayTypeSymbol array:
@@ -42,6 +47,7 @@ internal static class TypeInfoNames
                 return;
             case INamedTypeSymbol { IsGenericType: true } named:
                 builder.Append(named.Name);
+                // 泛型参数紧接在类型名后面，没有连接词
                 foreach (var argument in named.TypeArguments)
                 {
                     Append(builder, argument);
@@ -57,6 +63,8 @@ internal static class TypeInfoNames
     /// <summary>
     /// 非泛型、非数组类型的名字：基元类型用 CLR 名（<c>Int32</c>、<c>String</c>），其余取类型名
     /// </summary>
+    /// <param name="type">非泛型、非数组的类型</param>
+    /// <returns>类型的简短名字，不含命名空间</returns>
     public static string SimpleName(ITypeSymbol type) => type.SpecialType switch
     {
         SpecialType.System_Boolean => "Boolean",

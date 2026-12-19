@@ -68,11 +68,14 @@ public sealed record DatabaseAuditingOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>数据库审计选项；没有配置的项保持默认值</returns>
     public static DatabaseAuditingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new DatabaseAuditingOptions();
         var section = configuration.GetSection(ConfigurationSection);
+        // 以下每一项都是配了才覆盖默认值；写了值却不合法由读取方法抛出
         if (ConfigurationValues.ReadInt32(section, "QueueCapacity", 1) is { } capacity)
         {
             options = options with { QueueCapacity = capacity };

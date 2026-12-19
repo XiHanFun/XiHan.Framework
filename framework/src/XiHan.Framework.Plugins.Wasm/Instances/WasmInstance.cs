@@ -91,9 +91,11 @@ internal sealed class WasmInstance : IDisposable
             _linker.DefineFunction(WasmModule.ImportModule, "invoke", (Caller caller, int ptr, int len) => functions.Invoke(caller, ptr, len));
             _linker.DefineFunction(WasmModule.ImportModule, "publish", (Caller caller, int ptr, int len) => functions.Publish(caller, ptr, len));
 
+            // 从这里起会运行客体代码：实例化与初始化都受启动时限约束
             SetDeadline(startupTimeout);
             var instance = _linker.Instantiate(_store, module.Module);
             _memory = instance.GetMemory("memory") ?? throw new InvalidOperationException("The module does not export 'memory'.");
+            // 模块导出了初始化入口才调，整个实例只调一次
             if (module.HasInitialize)
             {
                 instance.GetAction("_initialize")?.Invoke();
@@ -109,6 +111,7 @@ internal sealed class WasmInstance : IDisposable
         }
         catch
         {
+            // 没建成：释放已经建好的部分，异常照常抛出
             _linker.Dispose();
             _store.Dispose();
             throw;
@@ -123,6 +126,8 @@ internal sealed class WasmInstance : IDisposable
     /// <summary>
     /// 模块是否导出该调用
     /// </summary>
+    /// <param name="export">导出函数名</param>
+    /// <returns>导出了为真</returns>
     public bool Supports(string export) => _calls.ContainsKey(export);
 
     /// <summary>
@@ -131,6 +136,10 @@ internal sealed class WasmInstance : IDisposable
     /// <remarks>
     /// 设截止时间、在当前线程上登记执行线程，把请求写进客体内存，调用导出，读回响应并释放
     /// </remarks>
+    /// <param name="export">导出函数名</param>
+    /// <param name="request">请求的 UTF-8 JSON 字节</param>
+    /// <param name="timeout">这次调用的时限</param>
+    /// <returns>调用的结果；超时、陷阱等失败都写在结果里</returns>
     public WasmCallOutcome Call(string export, ReadOnlyMemory<byte> request, TimeSpan timeout)
         => _pump.Run(() => CallCore(export, request, timeout));
 
@@ -140,19 +149,28 @@ internal sealed class WasmInstance : IDisposable
     /// <remarks>
     /// 外层调用的导入函数等待期间、在执行线程上调用导出；不另设截止时间，受外层调用的截止时间约束
     /// </remarks>
+    /// <param name="export">导出函数名</param>
+    /// <param name="request">请求的 UTF-8 JSON 字节</param>
+    /// <returns>调用的结果；陷阱等失败都写在结果里</returns>
     public WasmCallOutcome CallNested(string export, ReadOnlyMemory<byte> request)
         => CallCore(export, request, null);
 
     /// <summary>
     /// 调用导出并按内存约定交换请求与响应
     /// </summary>
+    /// <param name="export">导出函数名</param>
+    /// <param name="request">请求的 UTF-8 JSON 字节</param>
+    /// <param name="timeout">时限；<see langword="null"/> 时沿用外层调用已经设好的</param>
+    /// <returns>调用的结果</returns>
     private WasmCallOutcome CallCore(string export, ReadOnlyMemory<byte> request, TimeSpan? timeout)
     {
+        // 模块没有导出这个调用
         if (!_calls.TryGetValue(export, out var call))
         {
             return WasmCallOutcome.Failed(WasmCallStatus.Faulted, $"the module does not export '{export}'");
         }
 
+        // 外层调用才设时限，再入沿用外层的
         if (timeout is { } limit)
         {
             SetDeadline(limit);
@@ -161,9 +179,11 @@ internal sealed class WasmInstance : IDisposable
         try
         {
             var pointer = 0;
+            // 有请求才向客体要内存
             if (request.Length > 0)
             {
                 pointer = _alloc(request.Length);
+                // 客体给的地址不可信：为空或越界都当作内存耗尽
                 if (pointer <= 0 || pointer + request.Length > _memory.GetLength())
                 {
                     return WasmCallOutcome.Failed(WasmCallStatus.Exhausted, $"xihan_alloc could not provide {request.Length} bytes for the request");
@@ -172,7 +192,9 @@ internal sealed class WasmInstance : IDisposable
                 request.Span.CopyTo(_memory.GetSpan(pointer, request.Length));
             }
 
+            // 响应打包成一个 64 位整数：高 32 位是地址，低 32 位是长度
             var packed = call(pointer, request.Length);
+            // 返回 0：客体没有给出响应
             if (packed == 0)
             {
                 return WasmCallOutcome.Failed(WasmCallStatus.NoResponse, $"'{export}' returned no response");
@@ -180,23 +202,27 @@ internal sealed class WasmInstance : IDisposable
 
             var responsePointer = (int)(packed >> 32);
             var responseLength = (int)(packed & 0xFFFF_FFFF);
+            // 响应的地址与长度同样由客体给出，先核对在内存范围内
             if (responsePointer <= 0 || responseLength < 0 || responsePointer + (long)responseLength > _memory.GetLength())
             {
                 return WasmCallOutcome.Failed(WasmCallStatus.Exhausted, $"'{export}' returned a response outside the linear memory");
             }
 
+            // 先复制到托管内存，再让客体释放那一块
             var response = _memory.GetSpan(responsePointer, responseLength).ToArray();
             _free(responsePointer, responseLength);
             return WasmCallOutcome.Succeeded(response);
         }
         catch (TrapException exception)
         {
+            // 陷阱：被 epoch 中断的是超时，其余是客体代码出错
             return exception.Type == TrapCode.Interrupt
                 ? WasmCallOutcome.Failed(WasmCallStatus.Timeout, exception.Message, exception.Type.ToString())
                 : WasmCallOutcome.Failed(WasmCallStatus.Trapped, $"{exception.Type}: {exception.Message}", exception.Type.ToString());
         }
         catch (WasmtimeException exception)
         {
+            // 运行时报出的其他故障
             return WasmCallOutcome.Failed(WasmCallStatus.Faulted, exception.Message, exception.GetType().FullName);
         }
     }
@@ -211,6 +237,7 @@ internal sealed class WasmInstance : IDisposable
     /// <summary>
     /// 把时限换算成 epoch 配额：至少 1 个刻度
     /// </summary>
+    /// <param name="timeout">时限</param>
     private void SetDeadline(TimeSpan timeout)
         => _store.SetEpochDeadline((ulong)Math.Max(1, Math.Ceiling(timeout / _epochInterval)));
 }

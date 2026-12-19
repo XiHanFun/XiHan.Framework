@@ -58,6 +58,7 @@ public sealed class SqlSugarDataSource : IDataSource, IDisposable
     /// <remarks>
     /// 探测与读库结构用它：每次一份新的连接配置，不碰 <see cref="Client"/> 所在调用链上可能开着的事务
     /// </remarks>
+    /// <returns>新的客户端，由调用方释放</returns>
     internal SqlSugarClient CreateClient() => new(SqlSugarDataSourceProvider.CreateConfig(Definition, SugarType));
 
     /// <inheritdoc />
@@ -66,5 +67,6 @@ public sealed class SqlSugarDataSource : IDataSource, IDisposable
     /// <summary>
     /// 名字与数据库类型，不含连接串
     /// </summary>
+    /// <returns>名字与数据库类型的文本，可以放进日志</returns>
     public override string ToString() => $"SqlSugarDataSource {{ Name = {Name}, DatabaseType = {DatabaseType} }}";
 }

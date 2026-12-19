@@ -17,6 +17,10 @@ public sealed class EntityIndex
     /// <summary>
     /// 由解析过程创建
     /// </summary>
+    /// <param name="name">索引名，已按长度与重名校验</param>
+    /// <param name="properties">列对应的属性名，顺序即索引的列序</param>
+    /// <param name="isUnique">是否唯一索引</param>
+    /// <param name="excludesDeleted">是否只约束未删除的行（部分唯一索引）</param>
     internal EntityIndex(string name, IReadOnlyList<string> properties, bool isUnique, bool excludesDeleted)
     {
         Name = name;

@@ -17,6 +17,11 @@ public static class PermissionGrantStoreExtensions
     /// <remarks>
     /// 等于只含这个主体的 <see cref="IPermissionGrantStore.GetManyAsync"/>；要读多个主体时直接调批量方法，不要在循环里调它
     /// </remarks>
+    /// <param name="store">授予存储</param>
+    /// <param name="subject">要查的主体</param>
+    /// <param name="tenantId">当前调用的租户；不带租户时为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>这个主体的权限码集合；存储不可达时为对应的错误</returns>
     public static async ValueTask<Result<IReadOnlyCollection<string>>> GetGrantsAsync(this IPermissionGrantStore store, GrantSubject subject, string? tenantId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);

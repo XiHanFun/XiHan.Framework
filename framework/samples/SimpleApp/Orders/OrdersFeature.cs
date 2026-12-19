@@ -67,6 +67,7 @@ public sealed class OrdersFeature : IFeature
     /// 登记订单仓储、<see cref="OrderPlaced"/> 领域事件的消息映射、事件计数器、<see cref="Topic"/> 的消息处理器、清单里声明的三个权限
     /// 以及两个操作契约
     /// </remarks>
+    /// <param name="context">特性的配置上下文</param>
     public void Configure(FeatureContext context)
     {
         // 仓储登记由 Persistence.Generators 从实体类生成（Order : IAggregateRoot<Guid>）

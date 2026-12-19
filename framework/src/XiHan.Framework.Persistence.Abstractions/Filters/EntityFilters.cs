@@ -82,17 +82,22 @@ public sealed partial class EntityFilters
     /// </remarks>
     /// <typeparam name="TEntity">实体类型</typeparam>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>各过滤器条件取与的规约；不限制时为 <see langword="null"/></returns>
     public async ValueTask<ISpecification<TEntity>?> CriteriaAsync<TEntity>(CancellationToken cancellationToken)
         where TEntity : class
     {
+        // 先取本作用域解析好的各过滤器条件；首次取用才真正调用过滤器
         var resolved = await ResolveAsync<TEntity>(cancellationToken).ConfigureAwait(false);
+        // 实体没有登记过滤器：不限制
         if (resolved.Count == 0)
         {
             return null;
         }
 
+        // 读缓存、合并与写缓存在同一把锁内，暂停状态不会在中途改变
         lock (_gate)
         {
+            // 上次合并之后没有暂停或恢复过：直接用缓存
             if (_combined.TryGetValue(typeof(TEntity), out var cached) && cached.Version == _version)
             {
                 return (ISpecification<TEntity>?)cached.Specification;
@@ -112,17 +117,20 @@ public sealed partial class EntityFilters
     /// </remarks>
     /// <param name="name">过滤器名</param>
     /// <param name="reason">暂停的原因，进日志与审计</param>
+    /// <returns>释放它即恢复这一层暂停；重复释放只恢复一次</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> 或 <paramref name="reason"/> 为空白</exception>
     public IDisposable Suspend(string name, string reason)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        // 第一步：层数加一，并推进版本，让合并好的条件作废重算
         lock (_gate)
         {
             _suspended[name] = _suspended.GetValueOrDefault(name) + 1;
             _version++;
         }
 
+        // 第二步：记日志并同步通知观察者，谁为什么绕过了过滤都留痕
         LogSuspended(_logger, name, reason);
         var invocation = _services.GetService<IInvocationAccessor>() is { } accessor ? accessor.Current : default;
         foreach (var observer in _services.GetServices<IEntityFilterBypassObserver>())
@@ -136,6 +144,8 @@ public sealed partial class EntityFilters
     /// <summary>
     /// 过滤器在本作用域里是否暂停着
     /// </summary>
+    /// <param name="name">过滤器名</param>
+    /// <returns>至少有一层暂停还没恢复为真</returns>
     public bool IsSuspended(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -148,12 +158,16 @@ public sealed partial class EntityFilters
     /// <summary>
     /// 按当前暂停状态合并各过滤器的条件
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="resolved">各过滤器的名字与条件</param>
+    /// <returns>取与之后的规约；没有剩下任何限制时为 <see langword="null"/></returns>
     private Specification<TEntity>? Combine<TEntity>(IReadOnlyList<(string Name, EntityFilterCriteria<TEntity> Criteria)> resolved)
         where TEntity : class
     {
         Specification<TEntity>? combined = null;
         foreach (var (name, criteria) in resolved)
         {
+            // 暂停着的过滤器与声明不限制的过滤器不参与合并
             if (_suspended.ContainsKey(name) || criteria.IsUnrestricted)
             {
                 continue;
@@ -165,6 +179,7 @@ public sealed partial class EntityFilters
                 return Nothing<TEntity>.Instance;
             }
 
+            // 第一个有规约的作为起点，之后的逐个取与
             var specification = criteria.Specification!;
             combined = combined is null ? new Specification<TEntity>(specification.Criteria) : combined.And(specification);
         }
@@ -175,11 +190,16 @@ public sealed partial class EntityFilters
     /// <summary>
     /// 解析实体的全部过滤器，一个作用域只解析一次
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>各过滤器的名字与条件</returns>
     private Task<IReadOnlyList<(string Name, EntityFilterCriteria<TEntity> Criteria)>> ResolveAsync<TEntity>(CancellationToken cancellationToken)
         where TEntity : class
     {
+        // 查缓存与放入任务在同一把锁内，并发取用不会各解析一遍
         lock (_gate)
         {
+            // 已经解析过或正在解析：共用同一个任务
             if (_resolved.TryGetValue(typeof(TEntity), out var existing))
             {
                 return (Task<IReadOnlyList<(string, EntityFilterCriteria<TEntity>)>>)existing;
@@ -195,26 +215,34 @@ public sealed partial class EntityFilters
     /// <summary>
     /// 逐个调用实体的过滤器
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>各过滤器的名字与条件，按登记顺序；没有登记时为空列表</returns>
     private async Task<IReadOnlyList<(string Name, EntityFilterCriteria<TEntity> Criteria)>> LoadAsync<TEntity>(CancellationToken cancellationToken)
         where TEntity : class
     {
         var filters = _services.GetServices<IEntityFilter<TEntity>>().ToList();
+        // 实体没有登记过滤器：不必建上下文
         if (filters.Count == 0)
         {
             return [];
         }
 
+        // 把当前调用交给过滤器，它据此判断调用方能看哪些行；不在调用里时用默认值
         var context = new EntityFilterContext(_services, _services.GetService<IInvocationAccessor>() is { } accessor ? accessor.Current : default);
         var resolved = new List<(string, EntityFilterCriteria<TEntity>)>(filters.Count);
+        // 逐个取条件：任何一个失败都整体抛出，不会漏掉一道过滤继续查
         foreach (var filter in filters)
         {
             var name = filter.Name;
+            // 名字用来暂停与排错，空白属于实现错误
             if (string.IsNullOrWhiteSpace(name))
             {
                 throw new InvalidOperationException($"An entity filter of '{typeof(TEntity).Name}' ({filter.GetType().FullName}) has a blank name.");
             }
 
             var result = await filter.ResolveAsync(context, cancellationToken).ConfigureAwait(false);
+            // 过滤器自己返回了失败：带着它的名字与错误抛出，由上层转为结果
             if (!result.TryGetValue(out var criteria))
             {
                 throw new EntityFilterException(name, result.Error!);
@@ -229,21 +257,28 @@ public sealed partial class EntityFilters
     /// <summary>
     /// 暂停记一条日志
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="filter">过滤器名</param>
+    /// <param name="reason">暂停的原因</param>
     [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Entity filter '{Filter}' suspended: {Reason}")]
     private static partial void LogSuspended(ILogger logger, string filter, string reason);
 
     /// <summary>
     /// 恢复一层暂停
     /// </summary>
+    /// <param name="name">过滤器名</param>
     private void Resume(string name)
     {
+        // 减层数与推进版本在同一把锁内
         lock (_gate)
         {
+            // 已经没有暂停：不必恢复
             if (!_suspended.TryGetValue(name, out var depth))
             {
                 return;
             }
 
+            // 最后一层：恢复生效；还有外层暂停时只减一层
             if (depth <= 1)
             {
                 _suspended.Remove(name);
@@ -253,6 +288,7 @@ public sealed partial class EntityFilters
                 _suspended[name] = depth - 1;
             }
 
+            // 推进版本，让合并好的条件作废重算
             _version++;
         }
     }
@@ -275,6 +311,7 @@ public sealed partial class EntityFilters
         /// <inheritdoc />
         public void Dispose()
         {
+            // 原子地标记已恢复，只有第一次释放减层数
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 owner.Resume(name);
@@ -285,6 +322,7 @@ public sealed partial class EntityFilters
     /// <summary>
     /// 恒假的规约
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
     private static class Nothing<TEntity>
         where TEntity : class
     {

@@ -21,5 +21,8 @@ public interface IInvocationAuthenticationFilter
     /// <remarks>
     /// 上下文是以本次请求建的调用上下文，其安全上下文已写入该主体；取消在 <c>context.CancellationToken</c> 上（请求中止即取消），不另传令牌（ADR-0263）
     /// </remarks>
+    /// <param name="principal">已通过认证的主体</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>成功时继续；失败时本次认证以该错误失败</returns>
     ValueTask<Result> AuthenticatedAsync(Principal principal, InvocationContext context);
 }

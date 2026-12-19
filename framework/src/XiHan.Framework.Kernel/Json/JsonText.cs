@@ -56,6 +56,7 @@ public static class JsonText
         string? duplicate = null;
         try
         {
+            // 逐个记号读：语法由读取器检查，嵌套、文本合法性与重复成员在这里检查
             while (reader.Read())
             {
                 var depth = reader.CurrentDepth;
@@ -63,17 +64,20 @@ public static class JsonText
                 {
                     case JsonTokenType.StartObject:
                     case JsonTokenType.StartArray:
+                        // 这个容器已是第 65 层：超过规范的 64 层
                         if (depth == MaxDepth)
                         {
                             return Syntax(JsonTextProblemKind.NestingTooDeep);
                         }
 
+                        // 层数超过已分配的格子：按两倍扩容
                         if (depth == levels.Length)
                         {
                             Array.Resize(ref levels, depth * 2);
                         }
 
                         ref var level = ref levels[depth];
+                        // 数组：从第 0 项开始数，没有成员名要记
                         if (reader.TokenType == JsonTokenType.StartArray)
                         {
                             level.Index = 0;
@@ -82,17 +86,20 @@ public static class JsonText
 
                         // 对象的下标记成 -1：拼路径时按成员名写
                         level.Index = -1;
+                        // 这一层还没有集合，或留下的集合装过太多名字：换一个新的
                         if (level.Names is null || level.Names.Count > ReusedNames)
                         {
                             level.Names = new HashSet<string>(StringComparer.Ordinal);
                         }
                         else
                         {
+                            // 同一层的上一个对象用过的集合清空后复用
                             level.Names.Clear();
                         }
 
                         break;
                     case JsonTokenType.PropertyName:
+                        // 成员名本身不是合法文本：属于语法错误，立即返回
                         if (FindTextProblem(ref reader) is { } nameProblem)
                         {
                             return Syntax(nameProblem);
@@ -102,6 +109,7 @@ public static class JsonText
                         var name = reader.GetString()!;
                         ref var owner = ref levels[depth - 1];
                         owner.Name = name;
+                        // 重复的成员名只记第一处，继续往下读：后面若有语法错误要优先报
                         if (!owner.Names!.Add(name) && duplicate is null)
                         {
                             duplicate = JsonPath.Member(PathOf(levels, depth - 1), name);
@@ -109,6 +117,7 @@ public static class JsonText
 
                         break;
                     case JsonTokenType.String:
+                        // 字符串值不是合法文本：同样是语法错误
                         if (FindTextProblem(ref reader) is { } valueProblem)
                         {
                             return Syntax(valueProblem);
@@ -125,9 +134,11 @@ public static class JsonText
         }
         catch (JsonException)
         {
+            // 读取器发现语法错误
             return Syntax(JsonTextProblemKind.Syntax);
         }
 
+        // 语法没有问题：有重复成员就报第一处，否则通过
         return duplicate is null ? Maybe.None<JsonTextProblem>() : Maybe.Some(new JsonTextProblem { Kind = JsonTextProblemKind.DuplicateMember, Path = duplicate });
     }
 
@@ -143,6 +154,7 @@ public static class JsonText
     private static JsonTextProblemKind? FindTextProblem(ref Utf8JsonReader reader)
     {
         var value = reader.ValueSpan;
+        // 原始字节不是合法的 UTF-8
         if (!Utf8.IsValid(value))
         {
             return JsonTextProblemKind.InvalidUtf8;
@@ -167,6 +179,7 @@ public static class JsonText
         }
         finally
         {
+            // 缓冲是租来的，无论结果如何都要归还
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
@@ -177,6 +190,8 @@ public static class JsonText
     /// <remarks>
     /// 各语言的解析器报告语法错误的位置不同，路径一律是 <c>$</c>
     /// </remarks>
+    /// <param name="kind">语法错误的种类</param>
+    /// <returns>带种类、路径为 <c>$</c> 的问题</returns>
     private static Maybe<JsonTextProblem> Syntax(JsonTextProblemKind kind) => Maybe.Some(new JsonTextProblem { Kind = kind, Path = JsonPath.Root });
 
     /// <summary>
@@ -185,6 +200,9 @@ public static class JsonText
     /// <remarks>
     /// 由外向里，对象按正在读的成员名、数组按正在读的下标逐层拼出
     /// </remarks>
+    /// <param name="levels">各层容器的状态，由外向里</param>
+    /// <param name="depth">容器所在的层，0 是最外层</param>
+    /// <returns>该容器的路径</returns>
     private static string PathOf(Level[] levels, int depth)
     {
         var path = JsonPath.Root;
@@ -199,8 +217,11 @@ public static class JsonText
     /// <summary>
     /// 一个值读完：所在的是数组时下标前移
     /// </summary>
+    /// <param name="levels">各层容器的状态，由外向里</param>
+    /// <param name="depth">刚读完的值所在容器的层；为负表示读完的是根值</param>
     private static void Advance(Level[] levels, int depth)
     {
+        // 所在的是数组才需要移动下标；对象靠下一个成员名定位，根值没有容器
         if (depth >= 0 && levels[depth].Index >= 0)
         {
             levels[depth].Index++;

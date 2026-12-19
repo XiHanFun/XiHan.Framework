@@ -29,6 +29,7 @@ public sealed record TenantQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>修订号，目前固定为 1</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -69,6 +70,7 @@ public sealed record TenantQuery
     /// 存储在读之前调用；续页令牌是否有效只有给出它的存储知道，由存储自己校验
     /// </remarks>
     /// <param name="supportedRevision">Provider 编译时取到的 <see cref="Revision"/>，先于其余校验核对</param>
+    /// <returns>合法为成功；用到了不认识的条件或每页条数越界时为对应的错误</returns>
     public Result Validate(int supportedRevision)
     {
         // 先核对修订号：用到了 Provider 不认识的条件时，其余校验无从谈起

@@ -26,5 +26,7 @@ public interface IAuditSink
     /// </list>
     /// Observe 阶段仍会兜住抛出的异常并记一条 Error 日志，那是实现缺陷，不改变调用结果
     /// </remarks>
+    /// <param name="auditEvent">审计事件，不能为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
     ValueTask WriteAsync(AuditEvent auditEvent, CancellationToken cancellationToken);
 }

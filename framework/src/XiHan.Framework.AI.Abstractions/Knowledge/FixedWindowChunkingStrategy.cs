@@ -18,6 +18,7 @@ public sealed class FixedWindowChunkingStrategy : IChunkingStrategy
     public IReadOnlyList<string> Chunk(string text, ChunkingOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // 空白文本没有可检索的内容：不产生块
         if (string.IsNullOrWhiteSpace(text))
         {
             return [];
@@ -25,6 +26,7 @@ public sealed class FixedWindowChunkingStrategy : IChunkingStrategy
 
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var size = options.MaxChunkSize;
+        // 相邻窗口起点的间距是大小减重叠；重叠最多取大小减一，保证每次至少前进一个码位
         var step = size - Math.Min(options.Overlap, size - 1);
         var chunks = new List<string>();
 
@@ -34,6 +36,7 @@ public sealed class FixedWindowChunkingStrategy : IChunkingStrategy
         while (true)
         {
             // 去空白在切分之后：只裁这一块的两端，下一个窗口仍从原文的位置算起
+            // 裁完是空的窗口丢弃
             var piece = normalized.AsSpan(start, end - start).Trim();
             if (!piece.IsEmpty)
             {
@@ -57,8 +60,13 @@ public sealed class FixedWindowChunkingStrategy : IChunkingStrategy
     /// <remarks>
     /// 成对的代理项算一个码位、占两个码元；落单的代理项各算一个。走到文本结尾为止
     /// </remarks>
+    /// <param name="text">文本</param>
+    /// <param name="index">起点，UTF-16 码元下标</param>
+    /// <param name="count">要走的码位数</param>
+    /// <returns>新的下标，不超过文本长度</returns>
     private static int Advance(string text, int index, int count)
     {
+        // 遇到成对的代理项一次跨两个码元，其余跨一个
         while (count > 0 && index < text.Length)
         {
             index += char.IsHighSurrogate(text[index]) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]) ? 2 : 1;

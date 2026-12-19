@@ -27,10 +27,13 @@ internal sealed partial class SplitTableTemplate
     private SplitTableTemplate(string template)
     {
         Template = template;
+        // 逻辑名：去掉占位符与首尾下划线；什么都不剩时用模板本身
         var logical = Placeholder().Replace(template, string.Empty).Trim('_');
         LogicalName = logical.Length > 0 ? logical : template;
+        // 物理表名的正则：占位符换成固定位数的数字，其余原样匹配
         var builder = new StringBuilder("^");
         var last = 0;
+        // 逐个占位符：先拼它前面的固定文字，再拼年份四位或月日两位
         foreach (Match match in Placeholder().Matches(template))
         {
             builder.Append(Regex.Escape(template[last..match.Index]));
@@ -56,6 +59,8 @@ internal sealed partial class SplitTableTemplate
     /// <summary>
     /// 按实体映射出的表名建模板
     /// </summary>
+    /// <param name="template">实体映射出的表名模板</param>
+    /// <returns>建好的模板</returns>
     public static SplitTableTemplate Create(string template)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(template);
@@ -65,16 +70,20 @@ internal sealed partial class SplitTableTemplate
     /// <summary>
     /// 物理表名是否属于这个模板
     /// </summary>
+    /// <param name="table">库里的物理表名</param>
+    /// <returns>属于这个模板为真</returns>
     public bool Matches(string table) => _pattern.IsMatch(table);
 
     /// <summary>
     /// 模板与逻辑名
     /// </summary>
+    /// <returns>模板与逻辑名的文本，供日志与调试看</returns>
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Template} -> {LogicalName}");
 
     /// <summary>
     /// 日期占位符的匹配
     /// </summary>
+    /// <returns>编译期生成的正则，占位符的种类在第一个组里</returns>
     [GeneratedRegex(@"\{(year|month|day)\}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();
 }

@@ -17,5 +17,8 @@ public interface IWorkflowOutcomeHandler
     /// <summary>
     /// 处理结果
     /// </summary>
+    /// <param name="context">结果处理器的上下文，带结束节点声明的结果</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>处理成功为成功；失败即节点故障，后面的处理器不再执行</returns>
     ValueTask<Result> HandleAsync(WorkflowOutcomeContext context, CancellationToken cancellationToken);
 }

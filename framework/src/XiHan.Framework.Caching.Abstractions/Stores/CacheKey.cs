@@ -45,6 +45,7 @@ public readonly record struct CacheKey
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">键的文本</param>
     public CacheKey(string value)
     {
         _value = Validate(value);
@@ -64,6 +65,8 @@ public readonly record struct CacheKey
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>；会抛出的转换不做成隐式（RFC-0001「标识值」）
     /// </remarks>
+    /// <param name="value">键的文本</param>
+    /// <returns>校验过的缓存键</returns>
     public static explicit operator CacheKey(string value) => new(value);
 
     /// <summary>
@@ -72,6 +75,8 @@ public readonly record struct CacheKey
     /// <remarks>
     /// 长度按 UTF-8 字节计，不按 <see cref="string.Length"/>
     /// </remarks>
+    /// <param name="value">要判断的文本</param>
+    /// <returns>合法为真：非空，没有空白、控制字符与孤立的代理项，UTF-8 编码后不超过上限</returns>
     public static bool IsValid(string? value)
     {
         // 每个码元至少编成一个字节：码元数已经超过上限的不必再数字节。
@@ -101,6 +106,8 @@ public readonly record struct CacheKey
     /// <remarks>
     /// 与键同文法（上限同样按 UTF-8 字节计），但可以为空（空前缀表示全部，ADR-0055）
     /// </remarks>
+    /// <param name="value">要判断的前缀；空字符串合法，<see langword="null"/> 不合法</param>
+    /// <returns>空字符串或符合键的文法为真</returns>
     public static bool IsValidPrefix(string? value) => value is not null && (value.Length == 0 || IsValid(value));
 
     /// <summary>
@@ -109,6 +116,8 @@ public readonly record struct CacheKey
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">要校验的文本</param>
+    /// <returns>原样返回 <paramref name="value"/>；不合法时抛出</returns>
     public static string Validate(string value)
     {
         ArgumentNullException.ThrowIfNull(value);

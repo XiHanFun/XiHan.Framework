@@ -14,6 +14,7 @@ namespace XiHan.Framework.Caching.Conformance;
 /// <remarks>
 /// 锁的等待与续期用例用它观察每一次「不存在才写」与「比较后重设到期」的结果，在假时钟推进之间同步；其余操作原样转给被测存储
 /// </remarks>
+/// <param name="inner">被包装的被测存储</param>
 internal sealed class ObservedCacheStore(ICacheStore inner) : ICacheStore
 {
     /// <summary>
@@ -78,6 +79,7 @@ internal sealed class ObservedCacheStore(ICacheStore inner) : ICacheStore
     /// <summary>
     /// 等下一次「不存在才写」的结果
     /// </summary>
+    /// <returns>写入成功为真，键已存在为假；等太久时抛出取消异常</returns>
     public async Task<bool> NextAddAsync()
     {
         using var patience = new CancellationTokenSource(_patience);
@@ -87,6 +89,7 @@ internal sealed class ObservedCacheStore(ICacheStore inner) : ICacheStore
     /// <summary>
     /// 等下一次「比较后重设到期」的结果
     /// </summary>
+    /// <returns>重设成功为真；没有重设或模拟的存储不可达为假；等太久时抛出取消异常</returns>
     public async Task<bool> NextRefreshAsync()
     {
         using var patience = new CancellationTokenSource(_patience);
@@ -126,11 +129,13 @@ internal sealed class ObservedCacheStore(ICacheStore inner) : ICacheStore
     public async ValueTask<bool> TryRefreshAsync(CacheKey key, ReadOnlyMemory<byte> expectedValue, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _refreshCalls);
+        // 用例要求挂起：等用例放行或调用被取消，模拟迟迟不回应的存储
         if (_holdRefresh is { } hold)
         {
             await hold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // 用例要求失败：记下一次未成功的续约，再抛出存储不可达
         if (_failRefresh)
         {
             _refreshes.Writer.TryWrite(false);

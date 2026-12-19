@@ -94,31 +94,41 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <summary>
     /// 校验每个操作、解析序列化上下文并输出源文件
     /// </summary>
+    /// <param name="context">源生成上下文，用来报诊断与添加源文件</param>
+    /// <param name="candidates">标了 <c>[Operation]</c> 的类与它们的特性</param>
+    /// <param name="compilation">当前编译</param>
+    /// <param name="rootNamespace">项目的根命名空间；没有配置时为 <see langword="null"/>，改用程序集名</param>
     private static void Emit(SourceProductionContext context, ImmutableArray<(INamedTypeSymbol Symbol, AttributeData Attribute)> candidates, Compilation compilation, string? rootNamespace)
     {
+        // 项目里没有标 [Operation] 的类：不生成任何文件
         if (candidates.IsDefaultOrEmpty)
         {
             return;
         }
 
+        // 第一步：准备共用的输入，包括操作接口的符号、项目里的序列化上下文与程序集级缺省暴露协议
         var operationInterface = compilation.GetTypeByMetadataName(OperationInterfaceName);
         var contexts = JsonContextModel.Collect(compilation);
         var defaultExpose = AssemblyDefaultExpose(compilation);
+        // 第二步：按类型名排序后逐个校验，保证生成结果与声明顺序无关
         var models = new List<OperationModel>();
         foreach (var (symbol, attribute) in candidates.OrderBy(static c => c.Symbol.ToDisplayString(), StringComparer.Ordinal))
         {
             var model = CreateModel(context, symbol, attribute, operationInterface, contexts, defaultExpose);
+            // 校验没通过的已经报过诊断，跳过它，其他操作照常生成
             if (model is not null)
             {
                 models.Add(model);
             }
         }
 
+        // 没有一个操作通过校验：不生成文件
         if (models.Count == 0)
         {
             return;
         }
 
+        // 第三步：为每个操作生成请求与响应的 JSON Schema
         foreach (var model in models)
         {
             // Schema 在渲染之前生成：生成途中发现的 System.Text.Json 不支持的字典键要报到操作上，一个操作每种键类型报一次
@@ -133,6 +143,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             }
         }
 
+        // 第四步：渲染登记代码并加入编译
         var ns = Sanitize(rootNamespace ?? compilation.AssemblyName ?? "Generated");
         context.AddSource("GeneratedOperations.g.cs", SourceText.From(Render(ns, models), Encoding.UTF8));
     }
@@ -143,6 +154,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// <c>[assembly: OperationDefaults(Expose = ...)]</c> 的值；没有该特性（或没写 <c>Expose</c>）时为 <see langword="null"/>
     /// </remarks>
+    /// <param name="compilation">当前编译</param>
+    /// <returns><c>Expose</c> 的整数值；没有声明程序集缺省时为 <see langword="null"/></returns>
     private static int? AssemblyDefaultExpose(Compilation compilation)
     {
         // 按符号比对特性，与 IOperation<,> 的解析一致；没有引用内核时编译里没有这个特性，也就没有程序集缺省
@@ -152,6 +165,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return null;
         }
 
+        // 在程序集特性里找 OperationDefaults，它最多出现一次
         foreach (var attribute in compilation.Assembly.GetAttributes())
         {
             if (!SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, defaults))
@@ -173,16 +187,25 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// 有问题的操作报诊断并跳过。没写 <c>Expose</c> 的操作取程序集缺省 <paramref name="defaultExpose"/>，再没有就是全部协议
     /// </remarks>
+    /// <param name="context">源生成上下文，用来报诊断</param>
+    /// <param name="symbol">标了 <c>[Operation]</c> 的类</param>
+    /// <param name="attribute">类上的 <c>[Operation]</c> 特性</param>
+    /// <param name="operationInterface"><c>IOperation&lt;,&gt;</c> 的符号；编译里没有时为 <see langword="null"/></param>
+    /// <param name="contexts">项目里的全部序列化上下文</param>
+    /// <param name="defaultExpose">程序集级缺省暴露协议的整数值；没有声明时为 <see langword="null"/></param>
+    /// <returns>校验通过的操作模型；有错误时为 <see langword="null"/>，原因已作为诊断报告</returns>
     private static OperationModel? CreateModel(SourceProductionContext context, INamedTypeSymbol symbol, AttributeData attribute, INamedTypeSymbol? operationInterface, List<JsonContextModel> contexts, int? defaultExpose)
     {
         var location = symbol.Locations.FirstOrDefault() ?? Location.None;
         var id = attribute.ConstructorArguments.Length == 1 ? attribute.ConstructorArguments[0].Value as string : null;
+        // 第一关：ID 必须符合 resource.verb 文法
         if (id is null || !_operationId.IsMatch(id))
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.InvalidOperationId, location, id ?? string.Empty, symbol.Name));
             return null;
         }
 
+        // 第二关：类必须实现 IOperation<TRequest, TResponse>，请求与响应类型从接口的类型参数取得
         var implemented = operationInterface is null
             ? null
             : symbol.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, operationInterface));
@@ -192,6 +215,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return null;
         }
 
+        // 读出特性上的可选项，没写的保持缺省值
         var stability = 0;
         int? explicitExpose = null;
         string? policy = null;
@@ -227,6 +251,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             }
         }
 
+        // 第三关：核对各选项的取值，把运行期才会抛出的错误提前报出来
         // 写操作的动词不能声明只读：契约构造会在运行期抛出，这里提前到编译期
         var verb = id.Substring(id.IndexOf('.') + 1);
         if (readOnly && verb is "create" or "update" or "delete")
@@ -249,18 +274,22 @@ public sealed class OperationGenerator : IIncrementalGenerator
             return null;
         }
 
+        // 既没写 Expose 也没有程序集缺省：只给警告提醒会暴露到全部协议，操作照常生成
         if (explicitExpose is null && defaultExpose is null)
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.ImplicitExposeAll, location, id));
         }
 
+        // 暴露协议的取值顺序：操作自己写的、程序集缺省、全部协议
         var expose = explicitExpose ?? defaultExpose ?? ExposeAll;
+        // 声明了 HTTP 路由却没有暴露到 HTTP：两处声明矛盾
         if (httpRoute is not null && (expose & ExposeHttp) == 0)
         {
             context.ReportDiagnostic(Diagnostic.Create(GeneratorRules.HttpRouteWithoutHttp, location, id));
             return null;
         }
 
+        // 第四关：请求与响应类型都要在某个序列化上下文里登记过，否则生成的代码没有类型信息可用
         var model = new OperationModel(symbol, id, stability, expose, policy, permission, readOnly, stepUpMaxAge, httpRoute, implemented.TypeArguments[0], implemented.TypeArguments[1]);
         if (!Resolve(contexts, model.RequestType, out var requestContext, out var requestProperty))
         {
@@ -284,8 +313,14 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <summary>
     /// 在全部上下文里找登记了该类型的那个
     /// </summary>
+    /// <param name="contexts">项目里的全部序列化上下文</param>
+    /// <param name="type">请求或响应类型</param>
+    /// <param name="found">登记了该类型的上下文；没找到时为 <see langword="null"/></param>
+    /// <param name="property">该类型在上下文 <c>Default</c> 上的属性名；没找到时为 <see langword="null"/></param>
+    /// <returns>找到为真</returns>
     private static bool Resolve(List<JsonContextModel> contexts, ITypeSymbol type, out JsonContextModel? found, out string? property)
     {
+        // 多个上下文都登记了同一类型时取第一个
         foreach (var candidate in contexts)
         {
             if (candidate.TryGetPropertyName(type, out var name))
@@ -304,8 +339,12 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <summary>
     /// 渲染源文件
     /// </summary>
+    /// <param name="ns">生成代码的命名空间</param>
+    /// <param name="models">校验通过且已生成 Schema 的操作</param>
+    /// <returns>完整的 C# 源文件文本</returns>
     private static string Render(string ns, List<OperationModel> models)
     {
+        // 文件头、命名空间与静态类的开头
         var builder = new StringBuilder();
         builder.AppendLine("// <auto-generated/>");
         builder.AppendLine("// 由 XiHan.Framework.Kernel.Generators 从 [Operation] 生成：操作登记代码与请求/响应 JSON Schema。");
@@ -324,10 +363,12 @@ public sealed class OperationGenerator : IIncrementalGenerator
 
         var methodNames = new List<string>();
         var usedNames = new HashSet<string>(StringComparer.Ordinal);
+        // 每个操作一个 Add<类名> 扩展方法，内容是带契约、类型信息与 Schema 的 AddOperation 调用
         foreach (var model in models)
         {
             var methodName = "Add" + model.OperationType.Name;
             var index = 2;
+            // 不同命名空间下的同名类会撞方法名：从 2 开始加序号
             while (!usedNames.Add(methodName))
             {
                 methodName = "Add" + model.OperationType.Name + index++;
@@ -347,6 +388,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             builder.AppendLine();
         }
 
+        // 最后是登记全部操作的入口，依次调用上面生成的方法
         builder.AppendLine("    /// <summary>");
         builder.AppendLine("    /// 登记本程序集的全部操作。");
         builder.AppendLine("    /// </summary>");
@@ -369,8 +411,11 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// 构造函数只收 ID，其余字段写成初始化器且只写非缺省值：契约以后加字段只加 <c>init</c> 属性，已生成的代码照常运行（ADR-0136）
     /// </remarks>
+    /// <param name="model">操作模型</param>
+    /// <returns><c>new OperationContract("…")</c> 表达式，有非缺省字段时带初始化器</returns>
     private static string ContractExpression(OperationModel model)
     {
+        // 逐个字段判断：取缺省值的不写，其余加进初始化器
         var members = new List<string>();
         if (model.Stability != 0)
         {
@@ -407,6 +452,7 @@ public sealed class OperationGenerator : IIncrementalGenerator
             members.Add("HttpRoute = " + Literal(model.HttpRoute));
         }
 
+        // 没有任何非缺省字段时只写构造函数调用
         var construction = "new global::XiHan.Framework.Kernel.Operations.OperationContract(" + Literal(model.Id) + ")";
         return members.Count == 0 ? construction : construction + " { " + string.Join(", ", members) + " }";
     }
@@ -417,6 +463,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// 认识的值写成员名；不认识的值（新生成器配旧内核时不会出现，留作兜底）写成强转
     /// </remarks>
+    /// <param name="value">稳定性的整数值</param>
+    /// <returns>可直接写进生成代码的表达式</returns>
     private static string StabilityExpression(int value)
         => value >= 0 && value < _stabilityMembers.Length
             ? "global::XiHan.Framework.Primitives.Stability." + _stabilityMembers[value]
@@ -428,21 +476,27 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// 全部五个协议写 <c>All</c>，没有写 <c>None</c>，其余按位写成成员名的按位或；认识不了的位写成强转
     /// </remarks>
+    /// <param name="value">暴露协议的整数值</param>
+    /// <returns>可直接写进生成代码的表达式</returns>
     private static string ExposeExpression(int value)
     {
         const string Prefix = "global::XiHan.Framework.Kernel.Operations.Expose.";
+        // 没有暴露到任何协议
         if (value == 0)
         {
             return Prefix + "None";
         }
 
+        // 五个协议全部暴露，写成 All 更易读
         if (value == ExposeAll)
         {
             return Prefix + "All";
         }
 
+        // 逐位拆出认识的协议，剩下的位单独处理
         var known = _exposeMembers.Where(member => (value & member.Bit) == member.Bit).Select(static member => Prefix + member.Name).ToList();
         var rest = value & ~ExposeAll;
+        // 有不认识的位：保留数值，不丢掉声明
         if (rest != 0)
         {
             known.Add("(global::XiHan.Framework.Kernel.Operations.Expose)" + rest);
@@ -457,6 +511,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// 在完整格式上追加可空标注：保留关键字转义（<c>@event</c>）与特殊类型关键字（<c>int</c>、<c>string</c>），整体替换杂项选项会把转义丢掉，命名空间或类型名是关键字时生成的代码编不过
     /// </remarks>
+    /// <param name="type">要写进生成代码的类型</param>
+    /// <returns>可直接写进生成代码的类型名</returns>
     private static string Display(ITypeSymbol type)
         => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
 
@@ -466,11 +522,15 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// 序列化上下文的属性名来自类型名或 <c>TypeInfoPropertyName</c>，可能正好是关键字（<c>@class</c> 类型的属性名是 <c>class</c>）
     /// </remarks>
+    /// <param name="name">上下文 <c>Default</c> 上的属性名或命名空间的一段</param>
+    /// <returns>可用作标识符的名字</returns>
     private static string Identifier(string name) => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
 
     /// <summary>
     /// C# 字符串字面量（逐字字符串，双写引号）
     /// </summary>
+    /// <param name="value">原始文本</param>
+    /// <returns>带引号的逐字字符串</returns>
     private static string Literal(string value) => "@\"" + value.Replace("\"", "\"\"") + "\"";
 
     /// <summary>
@@ -479,6 +539,8 @@ public sealed class OperationGenerator : IIncrementalGenerator
     /// <remarks>
     /// 去掉不能出现在标识符里的字符，数字开头或空段补 <c>_</c>，C# 关键字段加 <c>@</c>（<c>Demo.event</c> → <c>Demo.@event</c>）
     /// </remarks>
+    /// <param name="value">根命名空间或程序集名</param>
+    /// <returns>合法的命名空间名</returns>
     private static string Sanitize(string value)
     {
         var parts = value.Split('.').Select(static part =>

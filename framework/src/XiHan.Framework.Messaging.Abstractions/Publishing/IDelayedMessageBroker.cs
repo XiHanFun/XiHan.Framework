@@ -18,6 +18,10 @@ public interface IDelayedMessageBroker
     /// <summary>
     /// 排期一条消息
     /// </summary>
+    /// <param name="topic">主题</param>
+    /// <param name="message">要排期的消息：信封与最早投递时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>代理已收下为成功；排期已满时为失败</returns>
     ValueTask<Result> ScheduleAsync(string topic, ScheduledMessage message, CancellationToken cancellationToken);
 
     /// <summary>
@@ -26,5 +30,9 @@ public interface IDelayedMessageBroker
     /// <remarks>
     /// 结果与入参同序、等长，空集合不触代理
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <param name="messages">要排期的消息，每条各带最早投递时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与 <paramref name="messages"/> 同序、等长的逐项结果</returns>
     ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken);
 }

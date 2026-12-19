@@ -39,6 +39,7 @@ public sealed class DatabaseWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// <summary>
     /// 创建（作用域服务）
     /// </summary>
+    /// <param name="services">服务提供者</param>
     public DatabaseWorkflowDefinitionStore(IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -143,5 +144,6 @@ public sealed class DatabaseWorkflowDefinitionStore : IWorkflowDefinitionStore
     /// <summary>
     /// 核对分区与工作单元的租户一致
     /// </summary>
+    /// <param name="tenantId">分区的租户 ID；平台为 <see langword="null"/></param>
     private void Enter(string? tenantId) => StorePartition.Ensure(_unitOfWork, tenantId);
 }

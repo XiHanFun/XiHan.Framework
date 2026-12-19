@@ -79,19 +79,23 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
     /// <remarks>
     /// Windows 用只允许当前用户的命名管道，其他系统用临时目录下一个私有目录里的 Unix 域套接字（目录在启动时新建，权限 0700，ADR-0202）；临时目录的路径含空白或 <c>;</c> 时写不进端点列表，不提供这一项。名字随机，不与其他宿主冲突。回环 TCP 绑定 <c>127.0.0.1</c>、端口由系统分配
     /// </remarks>
+    /// <returns>已占住端口、还没开始监听的服务器，由调用方释放</returns>
     public static PluginCallbackServer Reserve()
     {
         var endpoints = new List<PluginEndpoint>(2);
         var name = "xihan-host-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
+        // Windows：命名管道排在首位
         if (OperatingSystem.IsWindows())
         {
             endpoints.Add(new PluginEndpoint(PluginEndpoint.NamedPipe, PipePrefix + name));
         }
         else if (PluginEndpoint.TryParseList($"{PluginEndpoint.Unix} {Path.Combine(Path.GetTempPath(), name, SocketFileName)}", out var unix))
         {
+            // 其他系统：套接字路径写得进端点列表才提供这一项
             endpoints.Add(unix[0]);
         }
 
+        // 回环 TCP 总排在最后，端口此刻就占住
         var socket = SocketTransportOptions.CreateDefaultBoundListenSocket(new IPEndPoint(IPAddress.Loopback, 0));
         try
         {
@@ -100,6 +104,7 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
         }
         catch
         {
+            // 没建成：不留着套接字占住端口
             socket.Dispose();
             throw;
         }
@@ -119,8 +124,10 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(loggerFactory);
+        // 占住的套接字只有一个，已经交出或释放就不能再启动
         var reserved = _reserved ?? throw new InvalidOperationException("The callback server has already been started or disposed.");
         var reservedEndPoint = (IPEndPoint)reserved.LocalEndPoint!;
+        // 用到 Unix 域套接字才建私有目录，并记下是自己建的，释放时据此删除
         if (Unix() is { } unix && !OperatingSystem.IsWindows())
         {
             CreatePrivateDirectory(Path.GetDirectoryName(unix.Address)!);
@@ -143,6 +150,7 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
 
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
+            // 每个端点各开一个监听，都只收 HTTP/2 明文
             foreach (var endpoint in Endpoints)
             {
                 switch (endpoint.Network)
@@ -159,6 +167,7 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
                 }
             }
         });
+        // 日志用宿主的工厂；回调先过会话拦截器，再进入 Host 服务
         builder.Services.AddSingleton(loggerFactory);
         builder.Services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         builder.Services.AddRoutingCore();
@@ -182,6 +191,7 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
+        // 启动过才需要停：先停止监听，再释放应用
         if (_app is { } app)
         {
             _app = null;
@@ -192,6 +202,7 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
         // 没有启动过（宿主在附着之前就释放了）时端口还占着
         Interlocked.Exchange(ref _reserved, null)?.Dispose();
 
+        // 只清理自己建的私有目录
         if (Unix() is { } unix && _ownsDirectory)
         {
             _ownsDirectory = false;
@@ -224,6 +235,7 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
     /// <remarks>
     /// Windows 上与临时目录路径写不进列表时没有
     /// </remarks>
+    /// <returns>Unix 域套接字端点；没有时为 <see langword="null"/></returns>
     private PluginEndpoint? Unix() => Endpoints.FirstOrDefault(static e => e.Network == PluginEndpoint.Unix);
 
     /// <summary>
@@ -232,9 +244,11 @@ internal sealed class PluginCallbackServer : IAsyncDisposable
     /// <remarks>
     /// 名字随机；已经存在就不用：可能是别的用户抢先建的、或指向别处的链接（handshake.md §4，ADR-0202）
     /// </remarks>
+    /// <param name="directory">要新建的目录</param>
     [UnsupportedOSPlatform("windows")]
     private static void CreatePrivateDirectory(string directory)
     {
+        // 已经存在：不能确认是本宿主建的，拒绝启动
         if (Directory.Exists(directory) || File.Exists(directory))
         {
             throw new InvalidOperationException($"The callback socket directory '{directory}' already exists; it must be created by this host.");

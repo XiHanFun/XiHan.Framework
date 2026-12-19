@@ -82,6 +82,7 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
         var name = dataSource?.Name ?? DataSourceDefinition.DefaultName;
         return await ReadAsync(dataSource, (client, token) =>
         {
+            // 先读出全部表并把分表折叠，请求的名字按折叠后的表名找
             var folded = Fold(client, templates);
             // 同名只读一次：重复的名字各自返回同一结构
             var read = new Dictionary<string, TableSchema>(StringComparer.Ordinal);
@@ -89,12 +90,14 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
             foreach (var requested in tables)
             {
                 var table = Resolve(folded, requested);
+                // 没有这张表，或只差大小写而有歧义：该项按不存在返回，不影响其他项
                 if (table is null)
                 {
                     results.Add(Error.NotFound(PersistenceErrors.TableNotFound, PersistenceMessages.TableNotFound, MessageArguments.Of(("dataSource", name), ("table", requested))));
                     continue;
                 }
 
+                // 这张表还没读过：读它的列并记下
                 if (!read.TryGetValue(table.Name, out var schema))
                 {
                     token.ThrowIfCancellationRequested();
@@ -117,12 +120,19 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
     /// <remarks>
     /// 缺省连接：在独立作用域里取应用的客户端再 <c>CopyNew</c>——应用注册的 <c>SqlSugarScope</c> 在本调用链上可能开着事务，PostgreSQL 系语句失败会中止那个事务，读结构不能在里面做。运行时数据源：先按当前定义登记（定义不合法、登记已满、不支持按注册表的错误返回），再另建客户端，不碰共享客户端
     /// </remarks>
+    /// <typeparam name="T">读取结果的类型</typeparam>
+    /// <param name="dataSource">数据源的定义；为 <see langword="null"/> 时读应用的缺省连接</param>
+    /// <param name="read">在客户端上执行的读取</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>读取结果；登记不了数据源或读取失败时为对应的错误</returns>
     private async Task<Result<T>> ReadAsync<T>(DataSourceDefinition? dataSource, Func<SqlSugarClient, CancellationToken, T> read, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // 指定了运行时数据源：连它自己的库
         if (dataSource is not null)
         {
             var registered = await dataSources.GetOrAddAsync(dataSource, cancellationToken).ConfigureAwait(false);
+            // 登记不了：注册表的错误原样返回
             if (!registered.TryGetValue(out var source))
             {
                 return registered.Error!;
@@ -133,6 +143,7 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
             return Run(client, read, dataSource.Name, dataSource.ConnectionString, cancellationToken);
         }
 
+        // 没有指定：读应用的缺省连接
         await using var scope = services.CreateAsyncScope();
         using var copy = scope.ServiceProvider.GetRequiredService<ISqlSugarClient>().CopyNew();
         // 库结构以主库为准：迁移刚跑完时从库可能还没复制到
@@ -146,6 +157,13 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
     /// <remarks>
     /// 只翻译连接与查询类的异常（驱动的 <see cref="DbException"/>、SqlSugar 包装的异常、I/O 与超时）；编程错误原样抛出，不变成「连不上」。原因脱敏后才进错误
     /// </remarks>
+    /// <typeparam name="T">读取结果的类型</typeparam>
+    /// <param name="client">已建好的客户端</param>
+    /// <param name="read">在客户端上执行的读取</param>
+    /// <param name="name">数据源的名字，写进错误消息</param>
+    /// <param name="connectionString">连接串，只用来从错误原因里去掉机密</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>读取结果；连接或查询失败时为数据源不可用的错误</returns>
     private static Result<T> Run<T>(SqlSugarClient client, Func<SqlSugarClient, CancellationToken, T> read, string name, string connectionString, CancellationToken cancellationToken)
     {
         try
@@ -154,6 +172,7 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
         }
         catch (Exception exception) when (exception is DbException or SqlSugarException or IOException or TimeoutException)
         {
+            // 连接或查询失败：作为结果返回，原因先脱敏
             return Error.Unavailable(PersistenceErrors.DataSourceUnavailable, PersistenceMessages.SchemaReadFailed, MessageArguments.Of(("name", name), ("reason", ConnectionStrings.Describe(exception, connectionString))));
         }
     }
@@ -161,19 +180,25 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
     /// <summary>
     /// 读出全部表并把分表折叠成逻辑表，按名字排序
     /// </summary>
+    /// <param name="client">读库结构的客户端</param>
+    /// <param name="templates">分表实体的表名模板</param>
+    /// <returns>折叠后的表，按名字排序</returns>
     private static List<TableInfo> Fold(SqlSugarClient client, IReadOnlyList<SplitTableTemplate> templates)
     {
         var tables = new List<TableInfo>();
         var splits = new Dictionary<SplitTableTemplate, List<DbTableInfo>>();
+        // 逐张物理表：认得出模板的归进对应的分表组，其余自成一张表
         foreach (var table in client.DbMaintenance.GetTableInfoList(false))
         {
             var template = templates.FirstOrDefault(t => t.Matches(table.Name));
+            // 不符合任何模板：是普通表
             if (template is null)
             {
                 tables.Add(new TableInfo { Name = table.Name, Comment = NullIfBlank(table.Description), PhysicalTables = [table.Name] });
                 continue;
             }
 
+            // 这个模板的第一张分表：先建组
             if (!splits.TryGetValue(template, out var physical))
             {
                 splits[template] = physical = [];
@@ -182,6 +207,7 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
             physical.Add(table);
         }
 
+        // 每组分表折叠成一张逻辑表
         foreach (var (template, physical) in splits)
         {
             // 新到旧：日期部分是定宽数字，表名倒序即时间倒序；注释与列取最新的物理表
@@ -189,6 +215,7 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
             tables.Add(new TableInfo { Name = template.LogicalName, Comment = NullIfBlank(physical[0].Description), PhysicalTables = [.. physical.Select(static p => p.Name)], IsSplit = true });
         }
 
+        // 先不分大小写排，只差大小写的再按序数分先后，顺序才固定
         tables.Sort(static (left, right) =>
         {
             var compared = StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
@@ -203,13 +230,18 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
     /// <remarks>
     /// 只差大小写的两张表（PostgreSQL 加引号的名字）不区分大小写时有歧义，只认精确的名字
     /// </remarks>
+    /// <param name="tables">折叠后的表</param>
+    /// <param name="name">请求的表名</param>
+    /// <returns>找到的表；没有或有歧义时为 <see langword="null"/></returns>
     private static TableInfo? Resolve(List<TableInfo> tables, string name)
     {
+        // 名字完全一致：直接用它
         if (tables.Find(t => string.Equals(t.Name, name, StringComparison.Ordinal)) is { } exact)
         {
             return exact;
         }
 
+        // 最多取两个就能判断是不是唯一
         var candidates = tables.Where(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
         return candidates.Count == 1 ? candidates[0] : null;
     }
@@ -220,6 +252,9 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
     /// <remarks>
     /// Oracle 查数据字典（<see cref="OracleColumns"/>），别的数据库用 SqlSugar 的读列
     /// </remarks>
+    /// <param name="client">读库结构的客户端</param>
+    /// <param name="table">物理表名</param>
+    /// <returns>列信息，按数据库给出的顺序</returns>
     private static List<DbColumnInfo> ReadColumns(SqlSugarClient client, string table)
         => client.CurrentConnectionConfig.DbType == DbType.Oracle
             ? OracleColumns.Read(client, table)
@@ -231,8 +266,12 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
     /// <remarks>
     /// 定点数族的长度是精度、小数位取 <c>DecimalDigits</c>；字符与二进制类型的长度是声明的长度（0 与负数——<c>nvarchar(max)</c>——为 null）；其余类型没有长度。SQLite 对 <c>INTEGER PRIMARY KEY</c> 报告可空，主键列一律报告为不可空
     /// </remarks>
+    /// <param name="column">SqlSugar 读出的列信息</param>
+    /// <param name="ordinal">列在表里的序号，从 0 起</param>
+    /// <returns>中立的列</returns>
     private static ColumnInfo Map(DbColumnInfo column, int ordinal)
     {
+        // 去掉类型名里的括号部分，再看它属于定点数还是字符与二进制
         var dataType = column.DataType ?? string.Empty;
         var baseType = dataType.Split('(')[0].Trim();
         var isPrecision = _precisionTypes.Contains(baseType);
@@ -256,5 +295,7 @@ internal sealed class SqlSugarSchemaReader(IServiceProvider services, DataSource
     /// <summary>
     /// 空白为 <see langword="null"/>
     /// </summary>
+    /// <param name="value">文本</param>
+    /// <returns>原文本；空白时为 <see langword="null"/></returns>
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

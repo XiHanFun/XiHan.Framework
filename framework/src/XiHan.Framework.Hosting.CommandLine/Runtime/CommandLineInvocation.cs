@@ -43,6 +43,7 @@ public static class CommandLineInvocation
     /// </remarks>
     /// <param name="context">命令环境</param>
     /// <param name="operationId">被调用的操作 ID，记为调用来源的请求目标</param>
+    /// <returns>调用上下文；选项不合法时为用法错误</returns>
     public static Result<InvocationContext> Create(CommandContext context, string operationId)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -58,12 +59,14 @@ public static class CommandLineInvocation
     /// <param name="context">命令环境</param>
     /// <param name="services">本次调用的服务作用域</param>
     /// <param name="operationId">被调用的操作 ID，记为调用来源的请求目标</param>
+    /// <returns>调用上下文；选项不合法时为用法错误</returns>
     public static Result<InvocationContext> Create(CommandContext context, IServiceProvider services, string operationId)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(operationId);
         var baggage = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 给了哪个选项就把哪个键写进 Baggage，没给的不写
         if (context.Option("tenant").TryGetValue(out var tenant))
         {
             baggage[BaggageKeys.Tenant] = tenant;
@@ -80,8 +83,10 @@ public static class CommandLineInvocation
         }
 
         DateTimeOffset? deadline = null;
+        // --timeout 是从现在起的秒数，换算成绝对的截止时间
         if (context.Option("timeout").TryGetValue(out var timeout))
         {
+            // 不是数字、不大于 0 或无穷大
             if (!double.TryParse(timeout, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || seconds <= 0 || double.IsInfinity(seconds))
             {
                 return Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeTimeoutInvalid);
@@ -91,12 +96,14 @@ public static class CommandLineInvocation
         }
 
         var invocation = App.CreateContext(services, new InvocationContextOptions { Deadline = deadline, Baggage = baggage }, context.CancellationToken);
+        // 记下调用来自命令行以及调的是哪个操作
         invocation.SetOrigin(new InvocationOrigin { Protocol = InvocationProtocols.CommandLine, Target = operationId });
 
         // 凭据只做格式拆分，不在这里验证；解释交给安全子系统的 Authenticate 阶段
         var authorization = context.Option("authorization").ValueOr(Environment.GetEnvironmentVariable(AuthorizationVariable) ?? string.Empty);
         if (!string.IsNullOrWhiteSpace(authorization))
         {
+            // 凭据要写成「方案 值」，拆不开按用法错误处理
             if (!AuthenticationCredential.TryParse(authorization, out var credential))
             {
                 return Error.Validation(CommandLineErrors.UsageInvalid, CommandLineMessages.InvokeAuthorizationInvalid);
@@ -114,6 +121,8 @@ public static class CommandLineInvocation
     /// <remarks>
     /// <c>--locale</c> 是合法的区域名时交出规范形式；没给或不合法时无值，按默认区域。调用写进 Baggage 的与没有发起调用的失败翻译用的是同一个值（ADR-0325）
     /// </remarks>
+    /// <param name="context">命令环境</param>
+    /// <returns>规范化的区域名；没给或不合法时无值</returns>
     internal static Maybe<string> FindLocale(CommandContext context)
         => context.Option("locale").TryGetValue(out var locale) && LocaleName.IsValid(locale) ? Maybe.Some(LocaleName.Normalize(locale)) : default;
 }

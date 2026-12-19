@@ -20,21 +20,26 @@ internal class HostPlatform
     /// <summary>
     /// 按当前操作系统选择读取路径
     /// </summary>
+    /// <returns>当前操作系统的读取路径；不是 Windows 或 Linux 时为只用 BCL 的通用实现</returns>
     public static HostPlatform Create()
     {
+        // Windows 有注册表与 kernel32 可读，单独一套实现
         if (OperatingSystem.IsWindows())
         {
             return new WindowsHostPlatform();
         }
 
+        // Linux 从根目录读 /proc 与 /sys；其他系统只给 BCL 读得到的项
         return OperatingSystem.IsLinux() ? new LinuxHostPlatform("/") : new HostPlatform();
     }
 
     /// <summary>
     /// 平台名
     /// </summary>
+    /// <returns><c>windows</c>、<c>linux</c>、<c>macos</c>、<c>freebsd</c> 之一，其他系统为 <c>other</c></returns>
     public static string PlatformName()
     {
+        // 按操作系统逐个判断，都不是时归为 other
         if (OperatingSystem.IsWindows())
         {
             return "windows";
@@ -56,6 +61,7 @@ internal class HostPlatform
     /// <summary>
     /// 处理器的静态信息
     /// </summary>
+    /// <returns>架构与逻辑核心数；型号、频率等由具体平台补充</returns>
     public virtual ProcessorInfo ReadProcessor() => new()
     {
         Architecture = RuntimeInformation.OSArchitecture,
@@ -65,21 +71,25 @@ internal class HostPlatform
     /// <summary>
     /// 系统 CPU 的累计时间
     /// </summary>
+    /// <returns>累计的空闲与总时间；平台不支持时为 <see langword="null"/></returns>
     public virtual CpuTimes? ReadCpuTimes() => null;
 
     /// <summary>
     /// 本进程的累计处理器时间
     /// </summary>
+    /// <returns>本进程自启动以来占用的处理器时间</returns>
     public virtual TimeSpan ReadProcessCpuTime() => Environment.CpuUsage.TotalTime;
 
     /// <summary>
     /// 物理内存
     /// </summary>
+    /// <returns>物理内存信息；通用实现的各项都是 <see langword="null"/></returns>
     public virtual MemoryInfo ReadMemory() => new();
 
     /// <summary>
     /// 系统运行时长
     /// </summary>
+    /// <returns>系统启动至今的时长；平台读不到时为 <see langword="null"/></returns>
     public virtual TimeSpan? ReadSystemUptime() => TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     /// <summary>
@@ -88,6 +98,7 @@ internal class HostPlatform
     /// <remarks>
     /// 就绪的固定、可移动与网络盘
     /// </remarks>
+    /// <returns>磁盘列表；一个都读不到时为空列表</returns>
     public virtual IReadOnlyList<DiskInfo> ReadDisks()
     {
         DriveInfo[] drives;
@@ -97,10 +108,12 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 连盘符都列不出来：当作没有磁盘，不让整次读取失败
             return [];
         }
 
         var disks = new List<DiskInfo>();
+        // 光驱、内存盘等类型不列；未就绪或读不到容量的由 Describe 返回空跳过
         foreach (var drive in drives)
         {
             if (drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Network && Describe(drive, device: null, format: null) is { } disk)
@@ -115,11 +128,13 @@ internal class HostPlatform
     /// <summary>
     /// 显卡
     /// </summary>
+    /// <returns>显卡列表；通用实现为空列表</returns>
     public virtual IReadOnlyList<GpuInfo> ReadGpus() => [];
 
     /// <summary>
     /// 主板、整机与 BIOS
     /// </summary>
+    /// <returns>主板、整机与 BIOS 信息；通用实现的各项都是 <see langword="null"/></returns>
     public virtual BoardInfo ReadBoard() => new();
 
     /// <summary>
@@ -128,12 +143,14 @@ internal class HostPlatform
     /// <remarks>
     /// 不含速率，速率由采样器补上
     /// </remarks>
+    /// <returns>网卡列表；一块都读不到时为空列表</returns>
     public virtual IReadOnlyList<NetworkInterfaceInfo> ReadNetworkInterfaces()
         => [.. Interfaces().Select(static nic => Describe(nic)).OfType<NetworkInterfaceInfo>()];
 
     /// <summary>
     /// 每块网卡的累计收发字节数
     /// </summary>
+    /// <returns>每块网卡一项；读不到统计的网卡收发字节数为 <see langword="null"/></returns>
     public virtual IReadOnlyList<NetworkCounters> ReadNetworkCounters()
         => [.. Interfaces().Select(static nic => Statistics(nic) is { } statistics
             ? new NetworkCounters(nic.Id, Readings.Optional(() => statistics.BytesReceived), Readings.Optional(() => statistics.BytesSent))
@@ -145,11 +162,16 @@ internal class HostPlatform
     /// <remarks>
     /// 未就绪或读不到容量为 <see langword="null"/>
     /// </remarks>
+    /// <param name="drive">挂载点或盘符</param>
+    /// <param name="device">设备路径；平台没有时为 <see langword="null"/></param>
+    /// <param name="format">文件系统；为 <see langword="null"/> 时向系统读取</param>
+    /// <returns>容量信息；未就绪或读不到容量时为 <see langword="null"/></returns>
     protected static DiskInfo? Describe(DriveInfo drive, string? device, string? format)
     {
         ArgumentNullException.ThrowIfNull(drive);
         try
         {
+            // 没插介质的盘或容量为零的虚拟文件系统：不算磁盘
             if (!drive.IsReady || drive.TotalSize <= 0)
             {
                 return null;
@@ -170,6 +192,7 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 查询途中被拔出或没有权限：跳过这个挂载点
             return null;
         }
     }
@@ -177,6 +200,7 @@ internal class HostPlatform
     /// <summary>
     /// 全部网卡
     /// </summary>
+    /// <returns>全部网卡；列不出来时为空数组</returns>
     private static NetworkInterface[] Interfaces()
     {
         try
@@ -185,6 +209,7 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 平台不支持或系统调用失败：当作没有网卡
             return [];
         }
     }
@@ -192,6 +217,8 @@ internal class HostPlatform
     /// <summary>
     /// 网卡的收发统计
     /// </summary>
+    /// <param name="nic">网卡</param>
+    /// <returns>收发统计；读不到时为 <see langword="null"/></returns>
     private static IPInterfaceStatistics? Statistics(NetworkInterface nic)
     {
         try
@@ -200,6 +227,7 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 读不到统计：只影响流量各项，网卡仍然列出
             return null;
         }
     }
@@ -207,6 +235,8 @@ internal class HostPlatform
     /// <summary>
     /// 网卡的 IP 配置
     /// </summary>
+    /// <param name="nic">网卡</param>
+    /// <returns>IP 配置；读不到时为 <see langword="null"/></returns>
     private static IPInterfaceProperties? Properties(NetworkInterface nic)
     {
         try
@@ -215,6 +245,7 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 读不到 IP 配置：只影响地址、网关与 DNS，网卡仍然列出
             return null;
         }
     }
@@ -225,10 +256,13 @@ internal class HostPlatform
     /// <remarks>
     /// 连 ID 与名称都读不到时为 <see langword="null"/>
     /// </remarks>
+    /// <param name="nic">网卡</param>
+    /// <returns>网卡信息，不含速率；连 ID 与名称都读不到时为 <see langword="null"/></returns>
     private static NetworkInterfaceInfo? Describe(NetworkInterface nic)
     {
         try
         {
+            // 先取 IP 配置与统计，两者各自可能缺失，缺哪部分就留空哪部分
             var properties = Properties(nic);
             var statistics = Statistics(nic);
             IReadOnlyList<UnicastIPAddressInformation> unicast = properties is null ? [] : Addresses(() => properties.UnicastAddresses, static a => a);
@@ -239,6 +273,7 @@ internal class HostPlatform
                 Description = Readings.Text(() => nic.Description),
                 Type = Readings.Optional(() => nic.NetworkInterfaceType) ?? NetworkInterfaceType.Unknown,
                 Status = Readings.Optional(() => nic.OperationalStatus) ?? OperationalStatus.Unknown,
+                // 有的系统用负数表示速率未知：只收非负值
                 SpeedBitsPerSecond = Readings.Optional(() => nic.Speed) is >= 0 and var speed ? speed : null,
                 PhysicalAddress = PhysicalAddressOf(nic),
                 IPv4Addresses = [.. unicast.Where(static a => a.Address.AddressFamily == AddressFamily.InterNetwork).Select(WithPrefix)],
@@ -254,6 +289,7 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 只有 ID 与名称没有单独容错，走到这里即网卡无法识别
             return null;
         }
     }
@@ -261,6 +297,11 @@ internal class HostPlatform
     /// <summary>
     /// 读一组地址，平台不支持时为空列表
     /// </summary>
+    /// <typeparam name="TSource">系统给出的地址类型</typeparam>
+    /// <typeparam name="TResult">转换后的类型</typeparam>
+    /// <param name="read">读取系统里的地址集合</param>
+    /// <param name="select">把一个地址转换成结果</param>
+    /// <returns>转换后的列表；读不到时为空列表</returns>
     private static IReadOnlyList<TResult> Addresses<TSource, TResult>(Func<IEnumerable<TSource>> read, Func<TSource, TResult> select)
     {
         try
@@ -269,6 +310,7 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 这一组地址读不到：给空列表，不影响其他组
             return [];
         }
     }
@@ -276,6 +318,8 @@ internal class HostPlatform
     /// <summary>
     /// 冒号分隔的物理地址
     /// </summary>
+    /// <param name="nic">网卡</param>
+    /// <returns>如 <c>00:1A:2B:3C:4D:5E</c>；读不到或网卡没有物理地址时为 <see langword="null"/></returns>
     private static string? PhysicalAddressOf(NetworkInterface nic)
     {
         byte[] bytes;
@@ -285,9 +329,11 @@ internal class HostPlatform
         }
         catch (Exception exception) when (Readings.IsUnreadable(exception))
         {
+            // 读不到物理地址：只影响这一项
             return null;
         }
 
+        // 回环等虚拟网卡的物理地址长度为零，按没有处理
         return bytes.Length > 0 ? string.Join(':', bytes.Select(static b => b.ToString("X2", CultureInfo.InvariantCulture))) : null;
     }
 
@@ -297,6 +343,8 @@ internal class HostPlatform
     /// <remarks>
     /// 平台读不到前缀长度时只给地址
     /// </remarks>
+    /// <param name="address">单播地址</param>
+    /// <returns><c>地址/前缀长度</c>；读不到前缀长度时只有地址</returns>
     private static string WithPrefix(UnicastIPAddressInformation address)
         => Readings.Optional(() => address.PrefixLength) is { } prefix ? $"{address.Address}/{prefix.ToString(CultureInfo.InvariantCulture)}" : address.Address.ToString();
 }

@@ -33,6 +33,8 @@ public sealed record InMemoryPersistenceOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Persistence:InMemory</c> 节读取</param>
+    /// <returns>读出的选项；没配置的项保持默认值</returns>
     public static InMemoryPersistenceOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);

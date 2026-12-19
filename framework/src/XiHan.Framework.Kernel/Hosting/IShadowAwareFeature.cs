@@ -17,5 +17,6 @@ public interface IShadowAwareFeature : IFeature
     /// <summary>
     /// 被顶替时登记与能力选择无关的服务
     /// </summary>
+    /// <param name="context">装配上下文；此时没有核对过清单声明的绑定</param>
     void ConfigureShadowed(FeatureContext context);
 }

@@ -56,8 +56,12 @@ public sealed class InternalApiUsageAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// 检查调用、构造与成员引用：目标成员来自其他程序集且自身标注 Internal 时报告
     /// </summary>
+    /// <param name="context">操作的分析上下文</param>
+    /// <param name="attribute"><c>[ApiLevel]</c> 特性的类型符号</param>
+    /// <param name="assembly">正在编译的程序集</param>
     private static void AnalyzeOperation(OperationAnalysisContext context, INamedTypeSymbol attribute, IAssemblySymbol assembly)
     {
+        // 从三种操作里取出被使用的成员，其余操作不检查
         ISymbol? member = context.Operation switch
         {
             IInvocationOperation invocation => invocation.TargetMethod,
@@ -86,6 +90,9 @@ public sealed class InternalApiUsageAnalyzer : DiagnosticAnalyzer
     /// <remarks>
     /// 类型或其包含类型标注 Internal 且来自其他程序集时报告
     /// </remarks>
+    /// <param name="context">语法节点的分析上下文</param>
+    /// <param name="attribute"><c>[ApiLevel]</c> 特性的类型符号</param>
+    /// <param name="assembly">正在编译的程序集</param>
     private static void AnalyzeTypeSyntax(SyntaxNodeAnalysisContext context, INamedTypeSymbol attribute, IAssemblySymbol assembly)
     {
         // var 是隐式类型关键字，不是对某个类型名的引用
@@ -94,12 +101,14 @@ public sealed class InternalApiUsageAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        // 名字指的不是类型，或类型就在本程序集里
         if (context.SemanticModel.GetSymbolInfo(context.Node, context.CancellationToken).Symbol is not INamedTypeSymbol type || IsSameAssembly(type, assembly))
         {
             return;
         }
 
         var original = type.OriginalDefinition;
+        // 类型自身或外层类型标了 Internal，在程序集之外不能用
         if (Rules.IsInternalType(original, attribute))
         {
             context.ReportDiagnostic(Diagnostic.Create(Rules.InternalApiUsage, context.Node.GetLocation(), original.ToDisplayString(Rules.DisplayFormat)));
@@ -112,6 +121,9 @@ public sealed class InternalApiUsageAnalyzer : DiagnosticAnalyzer
     /// <remarks>
     /// 没有归属程序集的符号（数组、指针等）视为同程序集，不报告
     /// </remarks>
+    /// <param name="symbol">要判断的符号</param>
+    /// <param name="assembly">正在编译的程序集</param>
+    /// <returns>属于当前程序集或没有归属时为真</returns>
     private static bool IsSameAssembly(ISymbol symbol, IAssemblySymbol assembly)
         => symbol.ContainingAssembly is null || SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, assembly);
 }

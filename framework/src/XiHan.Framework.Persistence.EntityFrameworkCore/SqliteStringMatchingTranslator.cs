@@ -76,6 +76,7 @@ internal sealed class SqliteStringMatchingTranslator : IMethodCallTranslatorPlug
         }
         else
         {
+            // 不是标记方法：返回空，交给 EF Core 的其他翻译器
             return null;
         }
 
@@ -94,16 +95,19 @@ internal sealed class SqliteStringMatchingTranslator : IMethodCallTranslatorPlug
 
         // 参数、列或表达式：在 SQL 里转义，再拼上通配符；SQL 文本里只有参数名或列，没有实参的值
         var pattern = part;
+        // 按固定顺序嵌套三层 replace，转义符自己最先替换
         foreach (var (from, to) in _escapes)
         {
             pattern = _sql.Function("replace", [pattern, _sql.Constant(from, mapping), _sql.Constant(to, mapping)], nullable: true, argumentsPropagateNullability: [true, true, true], typeof(string), mapping);
         }
 
+        // 需要匹配任意前文时在最前面拼上通配符
         if (wildcards.Leading)
         {
             pattern = _sql.Add(_sql.Constant(AnyText, mapping), pattern, mapping);
         }
 
+        // 需要匹配任意后文时在最后面拼上通配符
         if (wildcards.Trailing)
         {
             pattern = _sql.Add(pattern, _sql.Constant(AnyText, mapping), mapping);
@@ -117,6 +121,8 @@ internal sealed class SqliteStringMatchingTranslator : IMethodCallTranslatorPlug
     /// <summary>
     /// 转义常量里的 <c>LIKE</c> 特殊字符
     /// </summary>
+    /// <param name="text">常量原文</param>
+    /// <returns>转义后的文本，里面的通配符按普通字符匹配</returns>
     private static string Escape(string text)
     {
         foreach (var (from, to) in _escapes)

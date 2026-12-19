@@ -38,6 +38,9 @@ internal sealed class WasmModule : IDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="module">编译后的模块</param>
+    /// <param name="calls">模块导出的全部调用</param>
+    /// <param name="hasInitialize">是否导出初始化入口</param>
     private WasmModule(Module module, IReadOnlyList<string> calls, bool hasInitialize)
     {
         Module = module;
@@ -76,6 +79,10 @@ internal sealed class WasmModule : IDisposable
     /// <remarks>
     /// <c>.wasm</c> 二进制；<c>.wat</c> 文本只为示例与测试
     /// </remarks>
+    /// <param name="engine">引擎</param>
+    /// <param name="path">模块文件的路径</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <returns>校验过的模块，由调用方释放；失败时是说明原因的错误</returns>
     public static Result<WasmModule> Load(Engine engine, string path, string pluginId)
     {
         Module module;
@@ -87,10 +94,12 @@ internal sealed class WasmModule : IDisposable
         }
         catch (Exception exception) when (exception is WasmtimeException or IOException or UnauthorizedAccessException)
         {
+            // 文件读不出，或编译不过
             return Invalid(pluginId, exception.Message);
         }
 
         var validated = Validate(module, pluginId);
+        // 不合 ABI：释放已经编译的模块
         if (validated.IsFailure)
         {
             module.Dispose();
@@ -106,19 +115,25 @@ internal sealed class WasmModule : IDisposable
     /// <summary>
     /// 校验：reactor 形态、内存导出、必需与可选导出的签名、导入只来自 <c>xihan</c> 与 WASI
     /// </summary>
+    /// <param name="module">编译后的模块</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <returns>校验过的模块；不合格时是说明原因的错误</returns>
     private static Result<WasmModule> Validate(Module module, string pluginId)
     {
         var exports = module.Exports.ToDictionary(static e => e.Name, static e => e, StringComparer.Ordinal);
+        // 命令形态的模块运行一次就结束，插件要能反复调用
         if (exports.ContainsKey("_start"))
         {
             return Invalid(pluginId, "command modules exporting '_start' are not accepted; build a WASI reactor");
         }
 
+        // 请求与响应都经线性内存交换，必须导出它
         if (!exports.TryGetValue("memory", out var memory) || memory is not MemoryExport)
         {
             return Invalid(pluginId, "the module must export its linear memory as 'memory'");
         }
 
+        // ABI 版本、分配与释放三个导出缺一不可，签名也要相符
         if (!HasFunction(exports, "xihan_abi_version", [], [ValueKind.Int32]))
         {
             return Invalid(pluginId, "missing export 'xihan_abi_version' () -> i32");
@@ -135,6 +150,7 @@ internal sealed class WasmModule : IDisposable
         }
 
         var calls = new List<string>();
+        // 必需的调用：缺一个就不接受
         foreach (var name in RequiredCalls)
         {
             if (!HasFunction(exports, name, [ValueKind.Int32, ValueKind.Int32], [ValueKind.Int64]))
@@ -147,6 +163,7 @@ internal sealed class WasmModule : IDisposable
 
         foreach (var name in OptionalCalls)
         {
+            // 可选的调用：没有导出就跳过，导出了签名必须相符
             if (!exports.ContainsKey(name))
             {
                 continue;
@@ -160,7 +177,9 @@ internal sealed class WasmModule : IDisposable
             calls.Add(name);
         }
 
+        // 无参数、无返回值的才算初始化入口
         var hasInitialize = exports.TryGetValue("_initialize", out var initialize) && initialize is FunctionExport { Parameters.Count: 0, Results.Count: 0 };
+        // 核对导入：只能来自 WASI 或宿主提供的 xihan
         foreach (var import in module.Imports)
         {
             if (import.ModuleName == WasiModule)
@@ -168,11 +187,13 @@ internal sealed class WasmModule : IDisposable
                 continue;
             }
 
+            // 来自别处的导入，宿主给不了
             if (import.ModuleName != ImportModule || import is not FunctionImport function)
             {
                 return Invalid(pluginId, $"import '{import.ModuleName}.{import.Name}' is not provided by the host");
             }
 
+            // xihan 只提供这三个函数，签名也要相符
             var ok = function.Name switch
             {
                 "log" => Matches(function.Parameters, function.Results, [ValueKind.Int32, ValueKind.Int32, ValueKind.Int32], []),
@@ -191,18 +212,31 @@ internal sealed class WasmModule : IDisposable
     /// <summary>
     /// 名字对应的导出是给定签名的函数
     /// </summary>
+    /// <param name="exports">模块的导出，按名字</param>
+    /// <param name="name">导出名</param>
+    /// <param name="parameters">期望的参数类型</param>
+    /// <param name="results">期望的返回类型</param>
+    /// <returns>存在且签名相符为真</returns>
     private static bool HasFunction(Dictionary<string, Export> exports, string name, ValueKind[] parameters, ValueKind[] results)
         => exports.TryGetValue(name, out var export) && export is FunctionExport function && Matches(function.Parameters, function.Results, parameters, results);
 
     /// <summary>
     /// 签名相符
     /// </summary>
+    /// <param name="parameters">实际的参数类型</param>
+    /// <param name="results">实际的返回类型</param>
+    /// <param name="expectedParameters">期望的参数类型</param>
+    /// <param name="expectedResults">期望的返回类型</param>
+    /// <returns>完全相同为真</returns>
     private static bool Matches(IReadOnlyList<ValueKind> parameters, IReadOnlyList<ValueKind> results, ValueKind[] expectedParameters, ValueKind[] expectedResults)
         => parameters.SequenceEqual(expectedParameters) && results.SequenceEqual(expectedResults);
 
     /// <summary>
     /// 模块不合法
     /// </summary>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="reason">哪里不合格，写进错误</param>
+    /// <returns>模块不合法的错误</returns>
     private static Error Invalid(string pluginId, string reason)
         => new(PluginErrors.InvalidModule, PluginMessages.ModuleInvalid, MessageArguments.Of(("id", pluginId), ("reason", reason)));
 }

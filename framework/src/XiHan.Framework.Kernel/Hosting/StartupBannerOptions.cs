@@ -52,6 +52,7 @@ public sealed record StartupBannerOptions
     /// </remarks>
     /// <param name="configuration">宿主配置</param>
     /// <param name="defaults">配置里没有的键取它的值</param>
+    /// <returns>启动 Banner 的选项</returns>
     public static StartupBannerOptions FromConfiguration(IConfiguration configuration, StartupBannerOptions? defaults = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);

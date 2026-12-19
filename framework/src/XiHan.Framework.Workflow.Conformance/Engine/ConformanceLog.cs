@@ -156,11 +156,16 @@ public sealed class ConformanceLog : IMessageBroker
     /// <summary>
     /// 某主题的事件
     /// </summary>
+    /// <param name="topic">主题，大小写敏感</param>
+    /// <returns>该主题的事件，按发布的先后</returns>
     public IReadOnlyList<WorkflowEventData> EventsOf(string topic) => Events.Where(pending => string.Equals(pending.Topic, topic, StringComparison.Ordinal)).Select(static pending => pending.Data).ToList();
 
     /// <summary>
     /// 记一次执行
     /// </summary>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="nodeId">节点 ID</param>
+    /// <param name="attempt">第几次尝试，从 1 起</param>
     public void RecordExecution(string instanceId, string nodeId, int attempt)
     {
         lock (_lock)
@@ -172,6 +177,7 @@ public sealed class ConformanceLog : IMessageBroker
     /// <summary>
     /// 记一次活动执行的调用来源
     /// </summary>
+    /// <param name="origin">调用来源；上下文里没有时为 <see langword="null"/></param>
     public void RecordOrigin(InvocationOrigin? origin)
     {
         lock (_lock)
@@ -183,6 +189,7 @@ public sealed class ConformanceLog : IMessageBroker
     /// <summary>
     /// 记一次补偿
     /// </summary>
+    /// <param name="nodeId">被补偿的节点 ID</param>
     public void RecordCompensation(string nodeId)
     {
         lock (_lock)
@@ -194,6 +201,7 @@ public sealed class ConformanceLog : IMessageBroker
     /// <summary>
     /// 记一个结果
     /// </summary>
+    /// <param name="outcome">结果处理器收到的结果</param>
     public void RecordOutcome(string outcome)
     {
         lock (_lock)
@@ -218,6 +226,7 @@ public sealed class ConformanceLog : IMessageBroker
     public ValueTask<IReadOnlyList<Result>> PublishManyAsync(string topic, IReadOnlyList<MessageEnvelope> envelopes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(envelopes);
+        // 整批在同一把锁内记下，读方看不到只记了一半的批次
         lock (_lock)
         {
             foreach (var envelope in envelopes)
@@ -244,9 +253,12 @@ public sealed class ConformanceLog : IMessageBroker
     /// <remarks>
     /// 同一 ID 的信封只记第一次：发件箱是至少一次投递。只有工作流事件按 <see cref="WorkflowEventData"/> 解析：宿主里别的发布端（调度、应用自己的事件）也经这个代理发布，按工作流事件解析它们会抛出，调度的发布端随之记告警、发件箱的整批投递失败（ADR-0096 修订）
     /// </remarks>
+    /// <param name="topic">发布的主题</param>
+    /// <param name="envelope">消息信封</param>
     private void Record(string topic, MessageEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(envelope);
+        // 这个信封已经记过：重复投递，不再算一次
         if (!_envelopeIds.Add(envelope.Id))
         {
             return;
@@ -259,6 +271,7 @@ public sealed class ConformanceLog : IMessageBroker
         }
         else
         {
+            // 不是工作流发出的消息：只记下主题
             _otherTopics.Add(topic);
         }
     }

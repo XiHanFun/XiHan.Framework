@@ -42,6 +42,7 @@ public sealed class MessagingInstance
     /// <summary>
     /// 生成一个本次启动独有的标识
     /// </summary>
+    /// <returns>机器名、进程 ID 与 8 位随机十六进制以 <c>-</c> 连接的标识</returns>
     private static string Generate()
     {
         // 机器名让运维在代理的管理界面里认出是哪台机器，进程 ID 区分同一台机器上的进程，
@@ -49,6 +50,7 @@ public sealed class MessagingInstance
         var machine = new StringBuilder(MaxMachineLength);
         foreach (var character in Environment.MachineName.ToLowerInvariant())
         {
+            // 机器名部分到长度上限即截断
             if (machine.Length == MaxMachineLength)
             {
                 break;
@@ -62,6 +64,7 @@ public sealed class MessagingInstance
             }
         }
 
+        // 机器名里没有一个能用的字符：用固定的 host 代替
         var host = machine.Length == 0 ? "host" : machine.ToString();
         return string.Create(CultureInfo.InvariantCulture, $"{host}-{Environment.ProcessId}-{Guid.NewGuid().ToString("N")[..8]}");
     }

@@ -44,12 +44,14 @@ internal static partial class PluginConfigureRequests
     /// <param name="serviceBindingRoot">应用指定的 Service Binding 根目录（<see cref="FeatureContext.ServiceBindingRoot"/>）；<see langword="null"/> 时取环境变量 <c>SERVICE_BINDING_ROOT</c></param>
     /// <param name="workDirectory">宿主为这个插件准备的工作目录</param>
     /// <param name="logger">载体的日志器</param>
+    /// <returns>可以发出的配置请求；不合格时是说明原因的错误</returns>
     public static Result<ConfigureRequest> Build(Manifest manifest, IConfiguration configuration, string? serviceBindingRoot, string workDirectory, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(workDirectory);
         ArgumentNullException.ThrowIfNull(logger);
+        // 没有声明配置节就下发空对象
         string? section = "{}";
         if (manifest.Contributes.Config is { } config && !PluginJson.TrySerializeSection(configuration.GetSection(config.Section), out section))
         {
@@ -63,9 +65,11 @@ internal static partial class PluginConfigureRequests
             WorkDirectory = workDirectory,
         };
         request.GrantedPermissions.AddRange(manifest.Permissions);
+        // 声明了绑定才去读绑定的来源
         if (manifest.Bindings.Count > 0)
         {
             var bindings = BuildBindings(manifest, configuration, serviceBindingRoot, logger);
+            // 有一个绑定不合格，整个请求都不发
             if (!bindings.TryGetValue(out var delivered))
             {
                 return bindings.Error!;
@@ -89,6 +93,11 @@ internal static partial class PluginConfigureRequests
     /// <remarks>
     /// 按清单的顺序；不合时为 <c>PLUGINS_UNEXPECTED_001</c>
     /// </remarks>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="configuration">宿主配置</param>
+    /// <param name="serviceBindingRoot">Service Binding 根目录；<see langword="null"/> 时取环境变量</param>
+    /// <param name="logger">日志</param>
+    /// <returns>要下发的绑定；不合格时是说明原因的错误</returns>
     private static Result<List<ProtoBinding>> BuildBindings(Manifest manifest, IConfiguration configuration, string? serviceBindingRoot, ILogger logger)
     {
         IReadOnlyDictionary<string, BindingValue> resolved;
@@ -120,6 +129,7 @@ internal static partial class PluginConfigureRequests
         }
 
         var delivered = new List<ProtoBinding>(manifest.Bindings.Count);
+        // 按清单顺序逐个核对，合格一个组装一个
         foreach (var binding in manifest.Bindings)
         {
             var value = resolved.TryGetValue(binding.Name, out var found) ? found : null;
@@ -174,6 +184,9 @@ internal static partial class PluginConfigureRequests
     /// <summary>
     /// 配置这一步失败：<c>PLUGINS_UNEXPECTED_001</c>，阶段 <c>configure</c>
     /// </summary>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="reason">失败的原因，不带键、值与路径</param>
+    /// <returns>配置这一步失败的错误</returns>
     private static Error Failed(string pluginId, string reason)
         => Error.Unexpected(PluginErrors.Unexpected, PluginMessages.ProcessFailed, MessageArguments.Of(("id", pluginId), ("phase", "configure"), ("reason", reason)));
 
@@ -183,6 +196,10 @@ internal static partial class PluginConfigureRequests
     /// <remarks>
     /// <paramref name="reason"/> 是固定的英文文本，只带绑定名、类型名与上限的数字
     /// </remarks>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="reason">请求为什么不能发出</param>
+    /// <param name="logger">日志</param>
+    /// <returns>配置这一步失败的错误</returns>
     private static Error Rejected(string pluginId, string reason, ILogger logger)
     {
         LogConfigureRejected(logger, pluginId, reason);
@@ -192,12 +209,18 @@ internal static partial class PluginConfigureRequests
     /// <summary>
     /// 记录绑定读不出来
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Resolving the bindings of plugin {PluginId} failed; the plugin is not configured.")]
     private static partial void LogBindingsUnreadable(ILogger logger, string pluginId, Exception exception);
 
     /// <summary>
     /// 记录一个主值与属性都没有、因此不下发的绑定
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="binding">绑定名</param>
+    /// <param name="pluginId">插件 ID</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Binding '{Binding}' declared by plugin {PluginId} has neither a main value (the 'uri' file of a mounted binding, or the 'value' key in configuration) nor any property, and is not delivered.")]
     private static partial void LogBindingWithoutContent(ILogger logger, string binding, string pluginId);
 
@@ -207,6 +230,9 @@ internal static partial class PluginConfigureRequests
     /// <remarks>
     /// <c>reason</c> 是固定文本，只带绑定名、类型名与上限的数字
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="reason">请求为什么不能发出</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "The configure request of plugin {PluginId} is not sent: {Reason}; the plugin is not configured.")]
     private static partial void LogConfigureRejected(ILogger logger, string pluginId, string reason);
 }

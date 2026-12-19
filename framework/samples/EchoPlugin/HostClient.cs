@@ -51,6 +51,7 @@ internal sealed class HostClient : IDisposable
     public HostClient()
     {
         Endpoint = Select(Environment.GetEnvironmentVariable("XIHAN_PLUGIN_HOST_ADDRESS"));
+        // 选到了端点才备好通道，第一次回调时才真正创建
         if (Endpoint is { } endpoint)
         {
             _channel = new Lazy<GrpcChannel>(() => CreateChannel(endpoint.Network, endpoint.Address));
@@ -71,8 +72,14 @@ internal sealed class HostClient : IDisposable
     /// <remarks>
     /// 返回宿主的结果与载荷；没有可用端点时不发请求，返回不可用
     /// </remarks>
+    /// <param name="operation">要调用的操作 ID</param>
+    /// <param name="payload">JSON 载荷</param>
+    /// <param name="metadata">随调用转发的元数据；<see langword="null"/> 为不带</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>宿主的应答；没有可用端点时是不可用的失败</returns>
     public async Task<InvokeResponse> InvokeAsync(string operation, ByteString payload, InvocationMetadata? metadata, CancellationToken cancellationToken)
     {
+        // 没有可用的回调端点：不发请求，直接返回不可用
         if (_channel is null)
         {
             return new InvokeResponse { Status = Unavailable() };
@@ -80,6 +87,7 @@ internal sealed class HostClient : IDisposable
 
         var client = new PluginHost.HostClient(_channel.Value);
         var request = new InvokeRequest { Operation = operation, Payload = payload };
+        // 有元数据才写进请求，租户等上下文随它带回宿主
         if (metadata is not null)
         {
             request.Metadata = metadata;
@@ -94,14 +102,20 @@ internal sealed class HostClient : IDisposable
     /// <remarks>
     /// 逐项结果与信封一一对应；没有可用端点时不发请求，每一项都是不可用
     /// </remarks>
+    /// <param name="envelopes">要发布的信封</param>
+    /// <param name="metadata">随调用转发的元数据；<see langword="null"/> 为不带</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>逐项结果，与信封一一对应</returns>
     public async Task<PublishResponse> PublishAsync(IEnumerable<Envelope> envelopes, InvocationMetadata? metadata, CancellationToken cancellationToken)
     {
         var request = new PublishRequest { Envelopes = { envelopes } };
+        // 有元数据才写进请求
         if (metadata is not null)
         {
             request.Metadata = metadata;
         }
 
+        // 没有可用的回调端点：不发请求，每一项都答不可用
         if (_channel is null)
         {
             return new PublishResponse { Results = { request.Envelopes.Select(static _ => Unavailable()) } };
@@ -114,6 +128,7 @@ internal sealed class HostClient : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        // 通道创建过才释放，不为了释放再去创建
         if (_channel is { IsValueCreated: true } channel)
         {
             channel.Value.Dispose();
@@ -126,17 +141,22 @@ internal sealed class HostClient : IDisposable
     /// <remarks>
     /// 任何一项不合法整个值就不合法；Windows 上命名管道、Unix 域套接字与 TCP 都能连，其他系统没有命名管道
     /// </remarks>
+    /// <param name="text">环境变量 <c>XIHAN_PLUGIN_HOST_ADDRESS</c> 的值</param>
+    /// <returns>选中的网络类型与地址；没有值、值不合法或没有能连的为 <see langword="null"/></returns>
     internal static (string Network, string Address)? Select(string? text)
     {
+        // 宿主没给回调端点
         if (string.IsNullOrEmpty(text))
         {
             return null;
         }
 
         var entries = new List<(string Network, string Address)>();
+        // 先校验全部端点：每项是「网络 地址」，以分号分隔
         foreach (var item in text.Split(';'))
         {
             var space = item.IndexOf(' ', StringComparison.Ordinal);
+            // 缺少空格或网络为空：整个值作废
             if (space <= 0)
             {
                 return null;
@@ -144,6 +164,7 @@ internal sealed class HostClient : IDisposable
 
             var network = item[..space];
             var address = item[(space + 1)..];
+            // 网络不认识、地址为空或含空白、TCP 不是回环地址：整个值作废
             if (network is not ("unix" or "tcp" or "npipe") || address.Length == 0 || address.Any(char.IsWhiteSpace) || (network == "tcp" && !IsLoopback(address)))
             {
                 return null;
@@ -152,8 +173,10 @@ internal sealed class HostClient : IDisposable
             entries.Add((network, address));
         }
 
+        // 按宿主的偏好顺序取第一个能连的
         foreach (var entry in entries)
         {
+            // 命名管道只有 Windows 能连，其他系统跳过
             if (entry.Network != "npipe" || OperatingSystem.IsWindows())
             {
                 return entry;
@@ -166,11 +189,13 @@ internal sealed class HostClient : IDisposable
     /// <summary>
     /// 每次调用的元数据：会话令牌
     /// </summary>
+    /// <returns>带会话令牌的 gRPC 元数据</returns>
     private Metadata Headers() => new() { { "xihan-plugin-session", _session } };
 
     /// <summary>
     /// 没有可用回调端点时的状态
     /// </summary>
+    /// <returns>不可用的失败，说明里写没有可用的回调端点</returns>
     private static Status Unavailable() => new()
     {
         Ok = false,
@@ -188,20 +213,25 @@ internal sealed class HostClient : IDisposable
     /// <remarks>
     /// <c>127.0.0.0/8</c> 的点分十进制（四段、不带前导零）或 <c>[::1]</c>，端口 1–65535、不带前导零（handshake.md §2）
     /// </remarks>
+    /// <param name="address">「主机:端口」形式的地址</param>
+    /// <returns>是规范写法的回环地址加合法端口为真</returns>
     private static bool IsLoopback(string address)
     {
         var colon = address.LastIndexOf(':');
+        // 没有端口，或端口不在 1–65535
         if (colon <= 0 || !IsNumber(address[(colon + 1)..], 1, 65535))
         {
             return false;
         }
 
         var host = address[..colon];
+        // IPv6 只认 [::1] 这一种写法
         if (host == "[::1]")
         {
             return true;
         }
 
+        // IPv4 必须是 127 开头的四段，每段 0–255
         var segments = host.Split('.');
         return segments.Length == 4 && segments[0] == "127" && segments.All(static s => IsNumber(s, 0, 255));
     }
@@ -209,8 +239,13 @@ internal sealed class HostClient : IDisposable
     /// <summary>
     /// 不带正负号与前导零的 ASCII 十进制数，在范围内
     /// </summary>
+    /// <param name="text">要检查的文本</param>
+    /// <param name="min">允许的最小值</param>
+    /// <param name="max">允许的最大值</param>
+    /// <returns>写法规范且在范围内为真</returns>
     private static bool IsNumber(string text, int min, int max)
     {
+        // 先挡掉空串、过长、前导零与非数字，之后的解析不会失败
         if (text.Length is 0 or > 5 || (text.Length > 1 && text[0] == '0') || !text.All(char.IsAsciiDigit))
         {
             return false;
@@ -223,6 +258,9 @@ internal sealed class HostClient : IDisposable
     /// <summary>
     /// 按端点建通道
     /// </summary>
+    /// <param name="network">网络类型：<c>unix</c>、<c>npipe</c> 或 <c>tcp</c></param>
+    /// <param name="address">该网络类型的地址</param>
+    /// <returns>新建的通道，由调用方释放</returns>
     private static GrpcChannel CreateChannel(string network, string address)
     {
         // 命名管道在没有服务端时会一直等：连接也要有超时
@@ -230,6 +268,7 @@ internal sealed class HostClient : IDisposable
         switch (network)
         {
             case "unix":
+                // Unix 域套接字：连接改由回调接到套接字文件，下面的 http 地址只是占位
                 handler.ConnectCallback = async (_, cancellationToken) =>
                 {
                     var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -238,6 +277,7 @@ internal sealed class HostClient : IDisposable
                 };
                 return GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler });
             case "npipe":
+                // 命名管道：客户端只认管道名，去掉地址里的前缀
                 var pipeName = address.StartsWith(PipePrefix, StringComparison.OrdinalIgnoreCase) ? address[PipePrefix.Length..] : address;
                 handler.ConnectCallback = async (_, cancellationToken) =>
                 {
@@ -247,6 +287,7 @@ internal sealed class HostClient : IDisposable
                 };
                 return GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler });
             default:
+                // TCP：直接按回环地址与端口连接
                 return GrpcChannel.ForAddress("http://" + address, new GrpcChannelOptions { HttpHandler = handler });
         }
     }

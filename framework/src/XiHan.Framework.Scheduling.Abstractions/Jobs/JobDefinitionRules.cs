@@ -41,13 +41,16 @@ internal static class JobDefinitionRules
         }
 
         var names = new HashSet<string>(StringComparer.Ordinal);
+        // 按定义里的次序逐个核对触发器，报出第一处问题就停
         foreach (var trigger in definition.Triggers)
         {
+            // 触发器名在作业内必须唯一：它与作业名一起组成触发器键
             if (!names.Add(trigger.Name))
             {
                 return $"trigger '{trigger.Name}' is defined more than once";
             }
 
+            // 引用了没登记的日历：推算下一次时会当作不排除，所以在这里拦下
             if (calendars is not null && trigger.Schedule.Calendar is { } calendar && !calendars.Find(calendar).HasValue)
             {
                 return $"calendar '{calendar}' is not registered";
@@ -63,6 +66,8 @@ internal static class JobDefinitionRules
     /// <remarks>
     /// 数据查每个成员名与字符串值，逐层往下（RFC-0013「调度器 <c>IJobScheduler</c>」，ADR-0321）
     /// </remarks>
+    /// <param name="definition">作业定义</param>
+    /// <returns>有孤立的代理项为真</returns>
     private static bool HasLoneSurrogate(JobDefinition definition)
         => UnicodeText.HasLoneSurrogate(definition.Description) || HasLoneSurrogate(definition.Data)
             || definition.Triggers.Any(static trigger => UnicodeText.HasLoneSurrogate(trigger.Description) || HasLoneSurrogate(trigger.Data));
@@ -70,10 +75,14 @@ internal static class JobDefinitionRules
     /// <summary>
     /// JSON 节点的成员名与字符串值里有没有孤立的代理项
     /// </summary>
+    /// <param name="node">要检查的 JSON 节点；为 <see langword="null"/> 视为没有问题</param>
+    /// <returns>有孤立的代理项为真</returns>
     private static bool HasLoneSurrogate(JsonNode? node) => node switch
     {
+        // 对象：成员名与值都要查，值可能还是对象或数组，递归往下
         JsonObject members => members.Any(static member => UnicodeText.HasLoneSurrogate(member.Key) || HasLoneSurrogate(member.Value)),
         JsonArray items => items.Any(HasLoneSurrogate),
+        // 标量里只有字符串可能含代理项，数字与布尔直接放过
         JsonValue value => value.TryGetValue<string>(out var text) && UnicodeText.HasLoneSurrogate(text),
         _ => false,
     };

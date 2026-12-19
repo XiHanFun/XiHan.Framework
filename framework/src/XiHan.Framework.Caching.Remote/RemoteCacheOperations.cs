@@ -70,12 +70,14 @@ public static class RemoteCacheOperations
     /// <summary>
     /// <c>cache-entries.get</c> 与 <c>cache-entries.remove</c> 的请求
     /// </summary>
+    /// <param name="Key">缓存键的文本</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record KeyRequest(string Key);
 
     /// <summary>
     /// <c>cache-entries.get</c> 的响应：值的 base64，不存在为 <see langword="null"/>
     /// </summary>
+    /// <param name="Value">值的 base64；不存在为 <see langword="null"/></param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record GetResponse(string? Value);
 
@@ -85,6 +87,10 @@ public static class RemoteCacheOperations
     /// <remarks>
     /// 也是 <c>cache-entries.set-many</c> 的一项
     /// </remarks>
+    /// <param name="Key">缓存键的文本</param>
+    /// <param name="Value">值的 base64</param>
+    /// <param name="TtlMs">绝对存活时间，单位毫秒；没有设置为 <see langword="null"/></param>
+    /// <param name="SlidingMs">滑动窗口，单位毫秒；没有设置为 <see langword="null"/></param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record SetRequest(string Key, string Value, long? TtlMs, long? SlidingMs);
 
@@ -97,54 +103,66 @@ public static class RemoteCacheOperations
     /// <summary>
     /// <c>cache-entries.try-add</c> 的响应
     /// </summary>
+    /// <param name="Added">由这次请求写入为真；键已存在为假</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record AddedResponse(bool Added);
 
     /// <summary>
     /// <c>cache-entries.remove</c> 与 <c>cache-entries.try-remove</c> 的响应
     /// </summary>
+    /// <param name="Removed">删除了条目为真</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record RemovedResponse(bool Removed);
 
     /// <summary>
     /// <c>cache-entries.try-remove</c> 的请求
     /// </summary>
+    /// <param name="Key">缓存键的文本</param>
+    /// <param name="Expected">期望的当前值的 base64，相同才删除</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record TryRemoveRequest(string Key, string Expected);
 
     /// <summary>
     /// <c>cache-entries.try-refresh</c> 的请求
     /// </summary>
+    /// <param name="Key">缓存键的文本</param>
+    /// <param name="Expected">期望的当前值的 base64，相同才重设到期</param>
+    /// <param name="TtlMs">从现在起重新计算的存活时间，单位毫秒</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record TryRefreshRequest(string Key, string Expected, long TtlMs);
 
     /// <summary>
     /// <c>cache-entries.try-refresh</c> 的响应
     /// </summary>
+    /// <param name="Refreshed">值相同并已重设到期为真</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record RefreshedResponse(bool Refreshed);
 
     /// <summary>
     /// <c>cache-entries.get-many</c> 与 <c>cache-entries.remove-many</c> 的请求
     /// </summary>
+    /// <param name="Keys">缓存键的文本</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record KeysRequest(IReadOnlyList<string> Keys);
 
     /// <summary>
     /// <c>cache-entries.get-many</c> 的响应：与请求的键等长，每项是值的 base64 或 <see langword="null"/>
     /// </summary>
+    /// <param name="Values">与请求的键一一对应的值；不存在的为 <see langword="null"/></param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record GetManyResponse(IReadOnlyList<string?> Values);
 
     /// <summary>
     /// <c>cache-entries.set-many</c> 的请求
     /// </summary>
+    /// <param name="Entries">要写入的条目</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record SetManyRequest(IReadOnlyList<SetRequest> Entries);
 
     /// <summary>
     /// <c>cache-entries.remove-many</c> 的响应：与请求的键等长的布尔数组
     /// </summary>
+    /// <param name="Removed">与请求的键一一对应；删除了条目的位置为真</param>
     [ApiLevel(Stability.Experimental, "5.0")]
     public sealed record RemovedManyResponse(IReadOnlyList<bool> Removed);
 }

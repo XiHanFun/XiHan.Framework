@@ -70,11 +70,15 @@ public static class PluginProtocol
     /// <remarks>
     /// 取双方都支持的最高版本；没有交集为无值
     /// </remarks>
+    /// <param name="hostVersions">宿主支持的协议版本</param>
+    /// <param name="pluginVersions">插件支持的协议版本</param>
+    /// <returns>选定的版本；没有共同版本时无值</returns>
     public static Maybe<uint> Negotiate(IEnumerable<uint> hostVersions, IEnumerable<uint> pluginVersions)
     {
         ArgumentNullException.ThrowIfNull(hostVersions);
         ArgumentNullException.ThrowIfNull(pluginVersions);
         var host = hostVersions.ToHashSet();
+        // 没有交集时得到 0，它不是合法的版本号
         var selected = pluginVersions.Where(host.Contains).DefaultIfEmpty(0u).Max();
         return selected > 0 ? Maybe.Some(selected) : default;
     }

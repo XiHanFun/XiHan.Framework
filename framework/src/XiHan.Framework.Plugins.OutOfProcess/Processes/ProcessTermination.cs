@@ -41,28 +41,33 @@ internal static partial class ProcessTermination
     /// <param name="exited">进程退出时完成的任务</param>
     /// <param name="closeInput">关闭进程 stdin 的动作</param>
     /// <param name="clock">时钟</param>
+    /// <returns>已经退出或在信号之后自行退出为真；被强制终止为假</returns>
     public static async Task<bool> TerminateAsync(Process process, Task exited, Action closeInput, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(process);
         ArgumentNullException.ThrowIfNull(exited);
         ArgumentNullException.ThrowIfNull(closeInput);
         ArgumentNullException.ThrowIfNull(clock);
+        // 已经退出：不用发信号
         if (exited.IsCompleted)
         {
             return true;
         }
 
         closeInput();
+        // Windows 没有 SIGTERM，只靠关闭 stdin 通知
         if (!OperatingSystem.IsWindows())
         {
             SignalTerminate(process);
         }
 
+        // 限时内自行退出：不需要强制终止
         if (await WaitForExitAsync(exited, SignalGrace, clock).ConfigureAwait(false))
         {
             return true;
         }
 
+        // 限时已到仍在运行：强制终止整个进程树
         await KillAsync(process, exited, clock).ConfigureAwait(false);
         return false;
     }
@@ -70,6 +75,9 @@ internal static partial class ProcessTermination
     /// <summary>
     /// 强制终止进程树并等待退出（最多 <see cref="KillWait"/>）
     /// </summary>
+    /// <param name="process">进程</param>
+    /// <param name="exited">进程退出时完成的任务</param>
+    /// <param name="clock">时钟</param>
     public static async Task KillAsync(Process process, Task exited, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(process);
@@ -77,6 +85,7 @@ internal static partial class ProcessTermination
         ArgumentNullException.ThrowIfNull(clock);
         try
         {
+            // 已经退出的不用再终止
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
@@ -99,6 +108,7 @@ internal static partial class ProcessTermination
     /// <param name="exited">进程退出时完成的任务</param>
     /// <param name="timeout">限时</param>
     /// <param name="clock">时钟</param>
+    /// <returns>已退出为真；限时内没退出为假</returns>
     private static async Task<bool> WaitForExitAsync(Task exited, TimeSpan timeout, TimeProvider clock)
     {
         try
@@ -119,6 +129,7 @@ internal static partial class ProcessTermination
     /// <remarks>
     /// 进程已经退出（ESRCH）或运行时找不到 libc 时什么都不做：关闭 stdin 仍是终止信号，限时到了照常强制终止
     /// </remarks>
+    /// <param name="process">要通知的进程</param>
     [UnsupportedOSPlatform("windows")]
     private static void SignalTerminate(Process process)
     {
@@ -141,6 +152,9 @@ internal static partial class ProcessTermination
         /// <summary>
         /// 向进程发信号
         /// </summary>
+        /// <param name="processId">进程 ID</param>
+        /// <param name="signal">信号编号</param>
+        /// <returns>成功为 0，失败为 -1</returns>
         [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
         internal static partial int Kill(int processId, int signal);
     }

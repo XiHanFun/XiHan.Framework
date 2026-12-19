@@ -141,6 +141,8 @@ public sealed class McpServer
     /// <summary>
     /// 按名字找 tool
     /// </summary>
+    /// <param name="name">tool 名，大小写敏感</param>
+    /// <returns>找到的 tool；没有时无值</returns>
     public Maybe<McpTool> FindTool(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -150,6 +152,8 @@ public sealed class McpServer
     /// <summary>
     /// 协议版本不受支持时的 JSON-RPC 错误答复（<c>id</c> 为 <c>null</c>）
     /// </summary>
+    /// <param name="version">客户端请求头里的协议版本</param>
+    /// <returns>JSON-RPC 错误响应的 UTF-8 JSON</returns>
     internal static ReadOnlyMemory<byte> UnsupportedVersionReply(string version)
     {
         ArgumentNullException.ThrowIfNull(version);
@@ -162,6 +166,7 @@ public sealed class McpServer
     /// <remarks>
     /// 没过 JSON 文本共同检查的消息（ADR-0331）、stdio 传输交来的一行编码不成 UTF-8（ADR-0312）或超过一行的上限（ADR-0331）时也用它：与不是 JSON 同一个答复
     /// </remarks>
+    /// <returns>标明消息不合法的答复</returns>
     internal static McpReply NotJsonReply()
         => new(WriteError(default, JsonRpcErrorCodes.ParseError, McpErrors.InvalidMessage, McpMessages.MessageNotJson.L()), IsMalformed: true);
 
@@ -171,6 +176,9 @@ public sealed class McpServer
     /// <remarks>
     /// 没有 id，JSON-RPC 码为 -32600，<c>data.code</c> 是框架错误码（ADR-0199）
     /// </remarks>
+    /// <param name="errorCode">错误码</param>
+    /// <param name="message">给调用方看的文案</param>
+    /// <returns>JSON-RPC 错误响应的 UTF-8 JSON</returns>
     internal static ReadOnlyMemory<byte> TransportErrorReply(string errorCode, string message)
     {
         ArgumentNullException.ThrowIfNull(errorCode);
@@ -187,6 +195,7 @@ public sealed class McpServer
     /// <param name="message">消息的 UTF-8 JSON</param>
     /// <param name="context">承载这条消息的调用上下文（区域、取消）</param>
     /// <param name="createCallContext">为 <c>tools/call</c> 创建独立调用上下文的工厂：每次调用自己的作用域与管道</param>
+    /// <returns>要发回的答复；通知与响应类消息无值</returns>
     internal async ValueTask<Maybe<McpReply>> HandleAsync(ReadOnlyMemory<byte> message, InvocationContext context, Func<InvocationContext> createCallContext)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -199,6 +208,7 @@ public sealed class McpServer
             return Maybe.Some(NotJsonReply());
         }
 
+        // 文本检查过了再解析，仍不是 JSON 的按同一个解析错误答复
         JsonDocument document;
         try
         {
@@ -206,6 +216,7 @@ public sealed class McpServer
         }
         catch (JsonException)
         {
+            // 不是合法 JSON：读不到请求 ID，按 JSON-RPC 的解析错误应答
             return Maybe.Some(NotJsonReply());
         }
 
@@ -221,6 +232,7 @@ public sealed class McpServer
                 return default;
             }
 
+            // 不是合法的 JSON-RPC 请求：能读出 id 就带上，读不出写 null
             if (!TryReadRequest(root, out var id, out var method, out var parameters))
             {
                 return Maybe.Some(new McpReply(WriteError(id, JsonRpcErrorCodes.InvalidRequest, McpErrors.InvalidMessage, McpMessages.MessageInvalid.L()), IsMalformed: true));
@@ -232,6 +244,7 @@ public sealed class McpServer
                 return default;
             }
 
+            // 按方法分派；不认识的方法按 JSON-RPC 的「方法不存在」答复
             var body = method switch
             {
                 "initialize" => WriteResult(id, WriteInitialize),
@@ -250,8 +263,13 @@ public sealed class McpServer
     /// <remarks>
     /// 经 <c>OperationRegistry.EnforceAdditions</c> 挂上（ADR-0251）：只看发布给 MCP 且不是内部稳定性的操作；新增的名字不合法为 <see cref="McpErrors.InvalidToolName"/>，与已登记的或组内的重名为 <see cref="McpErrors.DuplicateToolName"/>，都没有为 <see langword="null"/>
     /// </remarks>
+    /// <param name="options">MCP 协议的选项</param>
+    /// <param name="existing">已登记的操作</param>
+    /// <param name="added">新增的操作</param>
+    /// <returns>冲突的错误；没有冲突时为 <see langword="null"/></returns>
     private static Error? ToolNameConflictOf(McpProtocolOptions options, IReadOnlyList<OperationDescriptor> existing, IReadOnlyList<OperationDescriptor> added)
     {
+        // 先收齐已登记的名字，再逐个核对新增的：文法在前，重名在后
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var descriptor in existing.Where(IsPublished))
         {
@@ -266,6 +284,7 @@ public sealed class McpServer
                 return Error.Validation(McpErrors.InvalidToolName, McpMessages.ToolNameInvalid, MessageArguments.Of(("name", name), ("id", descriptor.Id)));
             }
 
+            // 名字已被占用：客户端按名字调用，重名就分不清是哪个操作
             if (!names.TryAdd(name, descriptor.Id))
             {
                 return Error.Conflict(McpErrors.DuplicateToolName, McpMessages.ToolNameDuplicate, MessageArguments.Of(("name", name), ("existing", names[name]), ("id", descriptor.Id)));
@@ -281,6 +300,8 @@ public sealed class McpServer
     /// <remarks>
     /// 内部稳定性的操作只供进程内调用，不对外发布
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>对外发布为真</returns>
     private static bool IsPublished(OperationDescriptor descriptor)
         => descriptor.Contract.IsExposedTo(Expose.Mcp) && descriptor.Contract.Stability != Stability.Internal;
 
@@ -290,9 +311,11 @@ public sealed class McpServer
     /// <remarks>
     /// 登记表在上次建表之后变过（令牌已触发）即重建：插件运行期加载的操作随即是 tool，撤回的随即不是（ADR-0251）
     /// </remarks>
+    /// <returns>与登记表一致的 tool 表</returns>
     private ToolTable Current()
     {
         var table = _table;
+        // 登记表没有变过：不加锁直接用现成的表
         if (!table.Built.HasChanged)
         {
             return table;
@@ -316,6 +339,7 @@ public sealed class McpServer
     /// <remarks>
     /// 先取令牌再读登记表：读的过程中又变了，令牌已经触发，下次用时再建
     /// </remarks>
+    /// <returns>新建的 tool 表，带着建表之前取的令牌</returns>
     private ToolTable BuildTable()
     {
         var built = _registry.GetChangeToken();
@@ -329,6 +353,9 @@ public sealed class McpServer
     /// <remarks>
     /// 排除内部稳定性与未暴露给 MCP 的操作；名字按选项覆盖或约定推导，不合法或重复视为配置错误。此后登记的冲突在登记时已整组被拒，重建时不会遇到
     /// </remarks>
+    /// <param name="registry">操作登记表</param>
+    /// <param name="options">MCP 协议的选项</param>
+    /// <returns>按名字排序的 tool 表</returns>
     private static SortedDictionary<string, McpTool> BuildTools(OperationRegistry registry, McpProtocolOptions options)
     {
         var tools = new SortedDictionary<string, McpTool>(StringComparer.Ordinal);
@@ -341,11 +368,13 @@ public sealed class McpServer
             }
 
             var name = options.ToolNameFor(descriptor.Contract);
+            // 覆盖或推导出的名字不合文法：指明用哪个配置键改名
             if (!McpToolName.IsValid(name))
             {
                 throw new FrameworkException(McpErrors.InvalidToolName, $"Tool name '{name}' derived for operation '{descriptor.Id}' is not valid; override it with '{McpProtocolOptions.ConfigurationSection}:Tools:{descriptor.Id}'.");
             }
 
+            // 两个操作用了同一个名字
             if (tools.TryGetValue(name, out var existing))
             {
                 throw new FrameworkException(McpErrors.DuplicateToolName, $"Tool name '{name}' is used by both operation '{existing.Descriptor.Id}' and operation '{descriptor.Id}'.");
@@ -363,8 +392,14 @@ public sealed class McpServer
     /// <remarks>
     /// 对象、<c>jsonrpc</c> 为 2.0、<c>method</c> 为字符串；<c>id</c> 只能是字符串或数字（缺失即通知）；<c>params</c> 只能是对象
     /// </remarks>
+    /// <param name="root">整条消息</param>
+    /// <param name="id">请求的 ID；通知或读不出时为默认值</param>
+    /// <param name="method">方法名；不合法时为空串</param>
+    /// <param name="parameters">方法参数；没有时为默认值</param>
+    /// <returns>是合法的请求或通知为真</returns>
     private static bool TryReadRequest(JsonElement root, out JsonElement id, out string method, out JsonElement parameters)
     {
+        // 依次核对：是对象、版本是 2.0、有方法名、id 的类型、参数的类型
         id = default;
         method = string.Empty;
         parameters = default;
@@ -373,16 +408,19 @@ public sealed class McpServer
             return false;
         }
 
+        // 版本必须正好是 JSON-RPC 的 2.0
         if (!root.TryGetProperty("jsonrpc", out var version) || version.ValueKind != JsonValueKind.String || !string.Equals(version.GetString(), JsonRpcVersion, StringComparison.Ordinal))
         {
             return false;
         }
 
+        // 没有方法名：不知道要调用什么
         if (!root.TryGetProperty("method", out var name) || name.ValueKind != JsonValueKind.String)
         {
             return false;
         }
 
+        // 先把 id 读出来：后面参数不合法时，错误答复还能带上它
         if (root.TryGetProperty("id", out var requestId))
         {
             // MCP 不允许 null 的 id：无法区分通知与请求，按不合法处理
@@ -394,6 +432,7 @@ public sealed class McpServer
             id = requestId;
         }
 
+        // 参数可以不给，给了就必须是对象
         if (root.TryGetProperty("params", out var requestParameters))
         {
             if (requestParameters.ValueKind != JsonValueKind.Object)
@@ -414,6 +453,7 @@ public sealed class McpServer
     /// <remarks>
     /// 协议版本、能力（只有 tools，不通知变更）、服务端信息与使用说明。客户端请求的版本不同时也答复本服务端的版本，由客户端决定是否继续
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
     private void WriteInitialize(Utf8JsonWriter writer)
     {
         writer.WriteString("protocolVersion", ProtocolVersion);
@@ -426,6 +466,7 @@ public sealed class McpServer
         writer.WriteString("name", ServerName);
         writer.WriteString("version", _options.ServerVersion);
         writer.WriteEndObject();
+        // 使用说明配置了才写
         if (_options.Instructions is { Length: > 0 } instructions)
         {
             writer.WriteString("instructions", instructions);
@@ -435,10 +476,14 @@ public sealed class McpServer
     /// <summary>
     /// <c>tools/list</c> 结果：全部 tool，一页给完（不分页）
     /// </summary>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="context">调用上下文</param>
     private void WriteTools(Utf8JsonWriter writer, InvocationContext context)
     {
+        // 没有装配本地化时不写标题与说明
         var locale = _localizer?.Options.Resolve(context);
         writer.WriteStartArray("tools");
+        // 每个 tool 写名字、说明、输入输出 Schema 与行为提示
         foreach (var tool in Current().List)
         {
             writer.WriteStartObject();
@@ -451,6 +496,7 @@ public sealed class McpServer
 
             writer.WritePropertyName("inputSchema");
             writer.WriteRawValue(tool.InputSchema);
+            // 响应不是对象的操作没有输出 Schema
             if (tool.OutputSchema is { } output)
             {
                 writer.WritePropertyName("outputSchema");
@@ -471,8 +517,13 @@ public sealed class McpServer
     /// <summary>
     /// 消息目录里有该键时写一个字符串成员
     /// </summary>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="property">写出的成员名</param>
+    /// <param name="key">消息键</param>
+    /// <param name="locale">文案的区域</param>
     private void WriteLocalized(Utf8JsonWriter writer, string property, string key, string locale)
     {
+        // 目录里没有这条文案就不写这个成员
         if (MessageTemplate.IsValidKey(key) && _localizer!.Find(key, locale).TryGetValue(out var text))
         {
             writer.WriteString(property, text);
@@ -482,6 +533,9 @@ public sealed class McpServer
     /// <summary>
     /// 操作 ID 对应的消息键：ID 里的连字符不合键的文法，换成下划线
     /// </summary>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="suffix">以点开头的后缀</param>
+    /// <returns>消息目录的键</returns>
     private static string MessageKeyOf(string operationId, string suffix) => operationId.Replace('-', '_') + suffix;
 
     /// <summary>
@@ -490,22 +544,30 @@ public sealed class McpServer
     /// <remarks>
     /// 找 tool，参数必须是对象（缺省为空对象），以新的调用上下文经完整管道执行
     /// </remarks>
+    /// <param name="id">请求的 ID</param>
+    /// <param name="parameters">方法参数：<c>name</c> 与 <c>arguments</c></param>
+    /// <param name="createCallContext">为这次调用创建独立调用上下文的工厂</param>
+    /// <returns>JSON-RPC 响应的 UTF-8 JSON；操作失败也是成功响应，失败写在结果里</returns>
     private async ValueTask<ReadOnlyMemory<byte>> CallToolAsync(JsonElement id, JsonElement parameters, Func<InvocationContext> createCallContext)
     {
+        // 没有给出 tool 名：请求本身不合法
         if (parameters.ValueKind != JsonValueKind.Object || !parameters.TryGetProperty("name", out var nameElement) || nameElement.ValueKind != JsonValueKind.String)
         {
             return WriteError(id, JsonRpcErrorCodes.InvalidParams, McpErrors.InvalidMessage, McpMessages.MessageInvalid.L());
         }
 
         var name = nameElement.GetString()!;
+        // 没有这个 tool：可能没发布，也可能提供它的插件已经卸载
         if (!Current().ByName.TryGetValue(name, out var tool))
         {
             return WriteError(id, JsonRpcErrorCodes.InvalidParams, McpErrors.UnknownTool, McpMessages.ToolUnknown.L(("tool", name)));
         }
 
         ReadOnlyMemory<byte> payload = "{}"u8.ToArray();
+        // 没有参数或参数为 null 时按空对象调用
         if (parameters.TryGetProperty("arguments", out var arguments) && arguments.ValueKind != JsonValueKind.Null)
         {
+            // 参数不是对象：对不上任何操作的请求
             if (arguments.ValueKind != JsonValueKind.Object)
             {
                 return WriteError(id, JsonRpcErrorCodes.InvalidParams, McpErrors.InvalidArguments, McpMessages.ArgumentsInvalid.L(("tool", name)));
@@ -530,11 +592,15 @@ public sealed class McpServer
     /// <remarks>
     /// 成功时文本内容是响应 JSON，响应为对象时同时给 <c>structuredContent</c>；失败时 <c>isError</c> 并以"错误码: 文案"作为文本，文案按调用方区域翻译
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="response">操作的响应</param>
+    /// <param name="call">这次调用的上下文，错误文案按它的区域翻译</param>
     private void WriteCallResult(Utf8JsonWriter writer, OperationResponse response, InvocationContext call)
     {
         writer.WriteStartArray("content");
         writer.WriteStartObject();
         writer.WriteString("type", "text");
+        // 文本内容：成功时是响应 JSON，失败时是错误码与文案
         if (response.IsSuccess)
         {
             writer.WriteString("text", Encoding.UTF8.GetString(response.Payload.Span));
@@ -549,18 +615,21 @@ public sealed class McpServer
         writer.WriteEndObject();
         writer.WriteEndArray();
 
+        // 失败到此为止，只多写一个失败标记
         if (!response.IsSuccess)
         {
             writer.WriteBoolean("isError", true);
             return;
         }
 
+        // 操作没有响应内容：没有结构化结果可给
         if (response.Payload.Length == 0)
         {
             return;
         }
 
         using var document = JsonDocument.Parse(response.Payload);
+        // MCP 的结构化结果只能是对象，数组与标量只出现在文本里
         if (document.RootElement.ValueKind == JsonValueKind.Object)
         {
             writer.WritePropertyName("structuredContent");
@@ -571,6 +640,9 @@ public sealed class McpServer
     /// <summary>
     /// 写成功响应对象：<c>result</c> 的成员由回调写出
     /// </summary>
+    /// <param name="id">请求的 ID</param>
+    /// <param name="result">写出 <c>result</c> 成员的回调</param>
+    /// <returns>JSON-RPC 成功响应的 UTF-8 JSON</returns>
     private static ReadOnlyMemory<byte> WriteResult(JsonElement id, Action<Utf8JsonWriter> result)
     {
         var buffer = new ArrayBufferWriter<byte>();
@@ -591,6 +663,11 @@ public sealed class McpServer
     /// <summary>
     /// 写错误响应对象：JSON-RPC 错误码、文案与 <c>data.code</c> 里的框架错误码
     /// </summary>
+    /// <param name="id">请求的 ID；没有时为默认值，写成 <c>null</c></param>
+    /// <param name="code">JSON-RPC 错误码</param>
+    /// <param name="errorCode">错误码</param>
+    /// <param name="message">给调用方看的文案</param>
+    /// <returns>JSON-RPC 错误响应的 UTF-8 JSON</returns>
     private static ReadOnlyMemory<byte> WriteError(JsonElement id, int code, string errorCode, string message)
     {
         var buffer = new ArrayBufferWriter<byte>();
@@ -618,8 +695,11 @@ public sealed class McpServer
     /// <remarks>
     /// 没有可用的 id（解析失败）时写 <c>null</c>
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="id">请求的 ID；没有时为默认值</param>
     private static void WriteId(Utf8JsonWriter writer, JsonElement id)
     {
+        // 请求里读不到 ID：应答的 id 写成 null
         if (id.ValueKind == JsonValueKind.Undefined)
         {
             writer.WriteNull("id");

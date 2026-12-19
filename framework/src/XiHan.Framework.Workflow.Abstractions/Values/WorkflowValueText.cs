@@ -27,10 +27,14 @@ internal static class WorkflowValueText
     /// <summary>
     /// 值的文本形式
     /// </summary>
+    /// <param name="node">值，可以为 <see langword="null"/></param>
+    /// <returns>空值为空串，标量为不带引号的文本，数组与对象为紧凑 JSON</returns>
     public static string Of(JsonNode? node) => node switch
     {
         null => string.Empty,
+        // 标量直接取文本，字符串不加引号
         JsonValue value => WorkflowValues.AsString(value),
+        // 数组与对象写成 JSON，这里不需要记读取量
         _ => Json(node, default(Untallied)),
     };
 
@@ -43,6 +47,7 @@ internal static class WorkflowValueText
     /// <typeparam name="TTally">记读取量的一方</typeparam>
     /// <param name="node">数组或对象</param>
     /// <param name="tally">逐个记下读到的值</param>
+    /// <returns>紧凑 JSON 文本</returns>
     public static string Json<TTally>(JsonNode node, TTally tally)
         where TTally : IValueTextTally
     {
@@ -79,6 +84,7 @@ internal static class WorkflowValueText
                 builder.Append('[');
                 for (var index = 0; index < array.Count; index++)
                 {
+                    // 第一项前面不写逗号
                     if (index > 0)
                     {
                         builder.Append(',');
@@ -94,6 +100,7 @@ internal static class WorkflowValueText
                 var first = true;
                 foreach (var (name, member) in obj.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
                 {
+                    // 第一个成员前面不写逗号
                     if (!first)
                     {
                         builder.Append(',');
@@ -157,12 +164,16 @@ internal static class WorkflowValueText
     /// <remarks>
     /// <c>"</c> 与 <c>\</c> 加反斜杠，退格、换页、换行、回车、制表符用短写，其余 U+0000–U+001F 与孤立的代理项写成小写十六进制的 <c>\uXXXX</c>，别的字符原样（RFC-0010「模板」的 JSON 字符串写法）
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <param name="text">未转义的文本</param>
     private static void WriteString(StringBuilder builder, string text)
     {
         builder.Append('"');
+        // 逐个码元写出，成对的代理项一次走两个
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
+            // 有短写的先按短写转义，其余在 default 里分情况
             switch (c)
             {
                 case '"':
@@ -187,6 +198,7 @@ internal static class WorkflowValueText
                     builder.Append("\\t");
                     break;
                 default:
+                    // 没有短写的控制字符写成 \uXXXX
                     if (c < ' ')
                     {
                         builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
@@ -199,6 +211,7 @@ internal static class WorkflowValueText
                     }
                     else if (char.IsSurrogate(c))
                     {
+                        // 落单的代理项不是合法字符，转义写出才不会丢
                         builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
                     }
                     else

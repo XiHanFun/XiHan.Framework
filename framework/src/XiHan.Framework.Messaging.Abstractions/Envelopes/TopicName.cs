@@ -20,6 +20,8 @@ public static partial class TopicName
     /// <summary>
     /// 是否合法
     /// </summary>
+    /// <param name="topic">主题；为 <see langword="null"/> 时不合法</param>
+    /// <returns>合主题文法为真</returns>
     public static bool IsValid(string? topic) => topic is not null && Pattern().IsMatch(topic);
 
     /// <summary>
@@ -28,6 +30,8 @@ public static partial class TopicName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <returns>原样返回的主题</returns>
     public static string Validate(string topic)
     {
         ArgumentNullException.ThrowIfNull(topic);
@@ -39,6 +43,7 @@ public static partial class TopicName
     /// <summary>
     /// 主题文法的正则：首字符小写字母或数字，总长不超过 <see cref="MaxLength"/>
     /// </summary>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,127}\\z")]
     private static partial Regex Pattern();
 }

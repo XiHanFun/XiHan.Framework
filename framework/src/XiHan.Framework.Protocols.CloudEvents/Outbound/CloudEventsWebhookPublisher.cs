@@ -45,6 +45,9 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="httpClientFactory">按名取 HttpClient 的工厂</param>
+    /// <param name="options">协议选项，取各主题的 Webhook 地址与出站内容模式</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public CloudEventsWebhookPublisher(IHttpClientFactory httpClientFactory, CloudEventsProtocolOptions options, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -58,6 +61,7 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     {
         TopicName.Validate(topic);
         ArgumentNullException.ThrowIfNull(envelope);
+        // 主题没有配置 Webhook 地址：没有地方可发
         if (!_options.Webhooks.TryGetValue(topic, out var url))
         {
             return WebhookMissing(topic);
@@ -73,6 +77,7 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     {
         TopicName.Validate(topic);
         ArgumentNullException.ThrowIfNull(envelopes);
+        // 空集合：不发请求
         if (envelopes.Count == 0)
         {
             return [];
@@ -84,6 +89,7 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
             return [await PublishAsync(topic, envelopes[0], cancellationToken).ConfigureAwait(false)];
         }
 
+        // 主题没有配置 Webhook 地址：整批每一项都是同一个错误
         if (!_options.Webhooks.TryGetValue(topic, out var url))
         {
             return Repeat(WebhookMissing(topic), envelopes.Count);
@@ -100,6 +106,10 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     /// <remarks>
     /// 结果只看状态码：读到响应头即判定，响应体一个字节也不读，接收方返回的正文再大也不进内存（ADR-0188）。调用方的令牌取消时照常抛出 <see cref="OperationCanceledException"/>（ADR-0379）
     /// </remarks>
+    /// <param name="request">已经写好事件的请求，由调用方释放</param>
+    /// <param name="topic">主题，用于错误与日志</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>2xx 为成功；其余状态码、连不上或超时为失败</returns>
     private async Task<Result> SendAsync(HttpRequestMessage request, string topic, CancellationToken cancellationToken)
     {
         try
@@ -131,6 +141,10 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     /// <remarks>
     /// 连接与超时异常的消息常带订阅方的主机与端口：<c>reason</c> 只写 <paramref name="reason"/> 的类型全名，完整异常只进日志（ADR-0115）
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <param name="exception">异常</param>
+    /// <param name="reason">写进错误的异常类型</param>
+    /// <returns>Webhook 不可达的错误</returns>
     private Error Unreachable(string topic, Exception exception, Type reason)
     {
         LogWebhookUnreachable(_logger, topic, exception);
@@ -140,11 +154,16 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     /// <summary>
     /// 构造主题没有配置 Webhook 的错误
     /// </summary>
+    /// <param name="topic">主题</param>
+    /// <returns>找不到的错误，带上主题</returns>
     private static Error WebhookMissing(string topic) => Error.NotFound(CloudEventsErrors.WebhookMissing, CloudEventsMessages.WebhookMissing, MessageArguments.Of(("topic", topic)));
 
     /// <summary>
     /// 同一结果重复给每一项（一次 POST 的响应对整批生效）
     /// </summary>
+    /// <param name="result">整批共用的结果</param>
+    /// <param name="count">项数，与入参等长</param>
+    /// <returns>每一项都是同一结果</returns>
     private static Result[] Repeat(Result result, int count)
     {
         var results = new Result[count];
@@ -155,6 +174,9 @@ public sealed partial class CloudEventsWebhookPublisher : IMessagePublisher
     /// <summary>
     /// Webhook 连不上或超时
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="topic">主题</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The CloudEvents webhook of topic '{Topic}' could not be reached or did not answer in time.")]
     private static partial void LogWebhookUnreachable(ILogger logger, string topic, Exception exception);
 }

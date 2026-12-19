@@ -22,10 +22,17 @@ internal static partial class ConditionValues
     /// <remarks>
     /// <paramref name="allowNetwork"/> 时 IP 可写成 CIDR 网段
     /// </remarks>
+    /// <param name="text">元素文本</param>
+    /// <param name="kind">目标值种类</param>
+    /// <param name="timeZone">解释不带偏移的日期时间用的时区</param>
+    /// <param name="allowNetwork">IP 是否可以写成网段；只有集合里允许</param>
+    /// <param name="value">解析出的值；失败时不可使用</param>
+    /// <returns>解析成功为真</returns>
     public static bool TryParseText(string text, ConditionValueKind kind, TimeZoneInfo timeZone, bool allowNetwork, out object value)
     {
         value = null!;
         var trimmed = text.Trim();
+        // 每个分支只在解析成功时匹配，解析不了的都落到 default
         switch (kind)
         {
             case ConditionValueKind.String:
@@ -46,6 +53,7 @@ internal static partial class ConditionValues
             case ConditionValueKind.TimeOfDay when TimeOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time):
                 value = time;
                 return true;
+            // 带斜杠的按网段解析；不允许网段时落到单个地址的分支，解析会失败
             case ConditionValueKind.IpAddress when allowNetwork && trimmed.Contains('/'):
                 if (TryParseNetwork(trimmed, out var network))
                 {
@@ -68,9 +76,15 @@ internal static partial class ConditionValues
     /// <remarks>
     /// 类型对不上时按文本再解析一次
     /// </remarks>
+    /// <param name="raw">属性的原始值</param>
+    /// <param name="kind">目标值种类</param>
+    /// <param name="timeZone">折算日期与时刻、解释未指明时区的日期时间用的时区</param>
+    /// <param name="value">转换出的值；失败时不可使用</param>
+    /// <returns>转换成功为真</returns>
     public static bool TryConvertAttribute(object raw, ConditionValueKind kind, TimeZoneInfo timeZone, out object value)
     {
         value = null!;
+        // 先按 CLR 类型直接转换；类型不对应的跳出，走末尾的按文本解析
         switch (kind)
         {
             case ConditionValueKind.String:
@@ -81,6 +95,7 @@ internal static partial class ConditionValues
                     _ => raw.ToString() ?? string.Empty,
                 };
                 return true;
+            // 数值统一成 decimal，比较时不受原类型影响
             case ConditionValueKind.Number:
                 switch (raw)
                 {
@@ -95,6 +110,7 @@ internal static partial class ConditionValues
                         }
                         catch (OverflowException)
                         {
+                            // 超出 decimal 的范围，或是 NaN 与无穷
                             return false;
                         }
 
@@ -107,6 +123,7 @@ internal static partial class ConditionValues
             case ConditionValueKind.Boolean when raw is bool boolean:
                 value = boolean;
                 return true;
+            // 日期时间统一成带偏移的时刻
             case ConditionValueKind.DateTime:
                 switch (raw)
                 {
@@ -119,6 +136,7 @@ internal static partial class ConditionValues
                 }
 
                 break;
+            // 日期时间属性按给定时区折算成当地日期
             case ConditionValueKind.Date:
                 switch (raw)
                 {
@@ -134,6 +152,7 @@ internal static partial class ConditionValues
                 }
 
                 break;
+            // 日期时间属性按给定时区折算成当地时刻；时长只收一天以内的
             case ConditionValueKind.TimeOfDay:
                 switch (raw)
                 {
@@ -164,6 +183,10 @@ internal static partial class ConditionValues
     /// <summary>
     /// 两个同种类的值是否相等：字符串不区分大小写，IP 与网段按包含
     /// </summary>
+    /// <param name="left">属性值</param>
+    /// <param name="right">条件值；值种类是 IP 时可以是网段</param>
+    /// <param name="kind">值种类</param>
+    /// <returns>相等或被网段包含为真</returns>
     public static bool AreEqual(object left, object right, ConditionValueKind kind) => kind switch
     {
         ConditionValueKind.String => string.Equals((string)left, (string)right, StringComparison.OrdinalIgnoreCase),
@@ -177,6 +200,10 @@ internal static partial class ConditionValues
     /// <remarks>
     /// 数字、布尔、日期时间、日期、时刻，以及字符串的不区分大小写序数比较
     /// </remarks>
+    /// <param name="left">左值</param>
+    /// <param name="right">右值</param>
+    /// <param name="kind">两个值的种类</param>
+    /// <returns>小于零、零、大于零分别表示小于、等于、大于</returns>
     public static int Compare(object left, object right, ConditionValueKind kind) => kind switch
     {
         ConditionValueKind.Number => ((decimal)left).CompareTo((decimal)right),
@@ -191,22 +218,31 @@ internal static partial class ConditionValues
     /// <summary>
     /// 是否为可比较大小的值种类
     /// </summary>
+    /// <param name="kind">值种类</param>
+    /// <returns>可以比大小为真</returns>
     public static bool IsOrdered(ConditionValueKind kind)
         => kind is ConditionValueKind.Number or ConditionValueKind.DateTime or ConditionValueKind.Date or ConditionValueKind.TimeOfDay;
 
     /// <summary>
     /// 输出给说明用的不变文化文本
     /// </summary>
+    /// <param name="value">要输出的值</param>
+    /// <returns>不随当前区域变化的文本</returns>
     public static string Format(object value) => value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : value.ToString() ?? string.Empty;
 
     /// <summary>
     /// 把 IPv4 映射的 IPv6 地址还原成 IPv4
     /// </summary>
+    /// <param name="address">IP 地址</param>
+    /// <returns>还原后的地址；本来就不是映射地址时原样返回</returns>
     public static IPAddress Normalize(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 
     /// <summary>
     /// 布尔：<c>true</c> / <c>false</c> / <c>1</c> / <c>0</c>（不区分大小写）
     /// </summary>
+    /// <param name="text">文本</param>
+    /// <param name="value">解析出的布尔值；失败时为假</param>
+    /// <returns>解析成功为真</returns>
     private static bool TryParseBoolean(string text, out bool value)
     {
         switch (text.ToLowerInvariant())
@@ -226,14 +262,20 @@ internal static partial class ConditionValues
     /// <summary>
     /// 日期时间：带偏移或 Z 的按原偏移，不带的按给定时区的墙钟解释
     /// </summary>
+    /// <param name="text">文本</param>
+    /// <param name="timeZone">文本不带偏移时用的时区</param>
+    /// <param name="value">解析出的时刻；失败时为默认值</param>
+    /// <returns>解析成功为真</returns>
     private static bool TryParseDateTime(string text, TimeZoneInfo timeZone, out DateTimeOffset value)
     {
         value = default;
+        // 自带偏移：时刻已经确定，与给定时区无关
         if (OffsetSuffix().IsMatch(text))
         {
             return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
         }
 
+        // 不带偏移：先读出墙钟时间，再按给定时区换成时刻
         if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
         {
             return false;
@@ -246,6 +288,9 @@ internal static partial class ConditionValues
     /// <summary>
     /// <see cref="DateTime"/> 按 Kind 换成时刻：UTC 与本地按其含义，未指定的按给定时区的墙钟
     /// </summary>
+    /// <param name="dateTime">日期时间</param>
+    /// <param name="timeZone">没指明时区时用的时区</param>
+    /// <returns>带偏移的时刻</returns>
     private static DateTimeOffset FromDateTime(DateTime dateTime, TimeZoneInfo timeZone) => dateTime.Kind switch
     {
         DateTimeKind.Utc => new DateTimeOffset(dateTime, TimeSpan.Zero),
@@ -256,6 +301,9 @@ internal static partial class ConditionValues
     /// <summary>
     /// IP 地址：IPv4 只收四段点分（<see cref="IPAddress.TryParse(string, out IPAddress)"/> 认 <c>10.1</c> 这类简写），IPv6 不收区域标识
     /// </summary>
+    /// <param name="text">文本</param>
+    /// <param name="address">解析出的地址；失败时为 <c>255.255.255.255</c></param>
+    /// <returns>解析成功为真</returns>
     private static bool TryParseAddress(string text, out IPAddress address)
     {
         address = IPAddress.None;
@@ -277,16 +325,21 @@ internal static partial class ConditionValues
     /// <remarks>
     /// 前缀不超过地址位数，主机位必须为零（如 <c>203.0.113.5/24</c> 多半是笔误，不替使用者猜是哪个网段）
     /// </remarks>
+    /// <param name="text">带斜杠的文本</param>
+    /// <param name="network">解析出的网段；失败时为默认值</param>
+    /// <returns>解析成功为真</returns>
     private static bool TryParseNetwork(string text, out IPNetwork network)
     {
         network = default;
         var slash = text.IndexOf('/', StringComparison.Ordinal);
+        // 斜杠前面不是合法地址
         if (!TryParseAddress(text[..slash], out var address))
         {
             return false;
         }
 
         var maxPrefix = address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
+        // 前缀不是整数、超过地址位数，或主机位不为零
         if (!int.TryParse(text.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var prefix) || prefix > maxPrefix || !HostBitsAreZero(address, prefix))
         {
             return false;
@@ -299,9 +352,13 @@ internal static partial class ConditionValues
     /// <summary>
     /// 前缀之后的位是否全为零
     /// </summary>
+    /// <param name="address">网段的地址部分</param>
+    /// <param name="prefix">前缀长度</param>
+    /// <returns>主机位全为零为真</returns>
     private static bool HostBitsAreZero(IPAddress address, int prefix)
     {
         var bytes = address.GetAddressBytes();
+        // 从前缀之后的第一位查到末尾；字节内高位在前，0x80 右移得到这一位的掩码
         for (var bit = prefix; bit < bytes.Length * 8; bit++)
         {
             if ((bytes[bit / 8] & (0x80 >> (bit % 8))) != 0)
@@ -316,6 +373,7 @@ internal static partial class ConditionValues
     /// <summary>
     /// 日期时间文本末尾的偏移（<c>Z</c> 或 <c>±hh:mm</c>）
     /// </summary>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex(@"(Z|[+-]\d{2}:?\d{2})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OffsetSuffix();
 }

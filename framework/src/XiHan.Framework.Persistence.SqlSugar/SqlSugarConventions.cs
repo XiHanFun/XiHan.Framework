@@ -34,6 +34,8 @@ public static class SqlSugarConventions
     /// <remarks>
     /// 登记实体服务、表服务回调与字符串匹配的翻译，并固定 PostgreSQL 会话的字面量规则与时区。配置里已有的回调先执行，本约定之后施加：列约定挂在 <c>EntityService</c>，索引挂在 <c>EntityNameService</c>。<c>string.Contains</c> / <c>StartsWith</c> / <c>EndsWith</c> 以同名的外部函数（<c>SqlFuncServices</c>）接管翻译，在 SQLite、PostgreSQL、MySQL、SQL Server、Oracle 上译成按字面匹配的 <c>LIKE … ESCAPE '!'</c>——实参里的 <c>%</c>、<c>_</c>（SQL Server 还有 <c>[</c>）与反斜杠不再是通配符或转义符；经仓储的规约与直接用这个客户端的查询都一样；需要通配的查询用 <c>SqlFunc.Like</c>。列表里已有同名的外部函数时以它为准（应用自己的 <c>SqlFuncServices</c> 在调用本方法之前设好；之后整体替换列表会丢掉这三个翻译）。数据库类型是 PostgreSQL 时，连接串（含读写分离的从库连接串）的启动参数 <c>Options</c> 追加 <c>-c standard_conforming_strings=on</c>：SqlSugar 在多行写入、批量更新、按主键删除、<c>In</c> 与集合 <c>Contains</c> 里内联的字符串字面量只在它为 on 时正确，库或角色把它设成 off 时含反斜杠的值会让语句出错或被静默改掉；连接串还写上 <c>Timezone=UTC</c>：时刻按 UTC 写入，会话时区不是 UTC 时服务器把它们换算成别的时刻（ADR-0364）；数据库类型与连接串要在调用本方法之前设好，之后再改的连接串不带这两项。列约定随数据库类型而变，SqlSugar 的实体映射缓存却只按实体类型与 <c>ConfigId</c> 区分：这里把配置的反射信息缓存（<c>ReflectionInoCacheService</c>，应用设过的也一样）包一层，键带上数据库类型，<c>ConfigId</c> 相同的不同库各建各的映射。首次调用时给 SqlSugar 装上进程级的建分表扩展点：PostgreSQL、MySQL、SQL Server、Oracle 上缺少的分表在写入前用独立连接建好，不放进写入的事务，事务回滚后空表留下（ADR-0390）。返回同一配置以便链式调用
     /// </remarks>
+    /// <param name="config">要施加约定的连接配置，直接改在它上面；数据库类型与连接串要先设好</param>
+    /// <returns>传入的同一个配置</returns>
     /// <exception cref="ArgumentException">PostgreSQL 连接串的启动参数把 <c>standard_conforming_strings</c> 设成了 on 以外的值，或把会话时区设成了 UTC 以外的时区</exception>
     public static ConnectionConfig Apply(ConnectionConfig config)
     {
@@ -48,6 +50,7 @@ public static class SqlSugarConventions
                 config.ConnectionString = PostgreSqlStartupOptions.Enforce(config.ConnectionString);
             }
 
+            // 读写分离的从库连接串同样要固定这两项
             foreach (var replica in config.SlaveConnectionConfigs ?? [])
             {
                 if (!string.IsNullOrWhiteSpace(replica.ConnectionString))
@@ -75,6 +78,7 @@ public static class SqlSugarConventions
 
         // SqlSugar 把这三个方法译成不转义的 LIKE，实参里的通配符会误匹配；同名外部函数先于内置翻译被查到（ADR-0098）
         LiteralStringMatching.Register(config.ConfigureExternalServices);
+        // 列级回调：先执行配置里已有的，再依次施加本约定的通用、时间、文本与缺省值规则
         var previous = config.ConfigureExternalServices.EntityService;
         config.ConfigureExternalServices.EntityService = (property, column) =>
         {
@@ -101,6 +105,8 @@ public static class SqlSugarConventions
     /// <remarks>
     /// 名字与列由 <see cref="EntityIndexes.Resolve"/> 按表名推出（表名取此刻的映射：<c>[SugarTable]</c> 或此前回调改过的名字），转成 <see cref="SugarIndexAttribute"/> 加进实体信息，<c>CodeFirst.InitTables</c> 建表后按名字查不到才建（已有的索引不改、不删）。实体自己的 <c>[SugarIndex]</c> 与之同名时以实体的为准。软删除实体的唯一索引只约束未删除的行（<see cref="EntityIndex.ExcludesDeleted"/>），SqlSugar 的索引写不出条件，不登记在这里，由 <see cref="InitTables"/> 在建表之后补建。分表实体（<c>[SplitTable]</c>）不支持：SqlSugar 按分表改写索引名时会就地改动缓存里的特性，名字随建表次数变化，分表实体直接用 <c>[SugarIndex]</c> 与 <c>{split_table}</c> 占位符
     /// </remarks>
+    /// <param name="entityType">实体类型</param>
+    /// <param name="entity">SqlSugar 的实体信息，索引加进它里面</param>
     /// <exception cref="InvalidOperationException">索引声明不合法（见 <see cref="EntityIndexes"/>）</exception>
     /// <exception cref="NotSupportedException">分表实体声明了索引</exception>
     public static void ConfigureIndexes(Type entityType, EntityInfo entity)
@@ -114,11 +120,13 @@ public static class SqlSugarConventions
         }
 
         var indexes = EntityIndexes.Resolve(entityType, entity.DbTableName);
+        // 没有声明索引：什么都不用登记
         if (indexes.Count == 0)
         {
             return;
         }
 
+        // 分表实体的索引名要随分表变化，这里推不出来：报错并指出写法
         if (entityType.IsDefined(typeof(SplitTableAttribute), inherit: false))
         {
             throw new NotSupportedException($"Entity '{entityType.FullName}' is a split table; declare its indexes with SqlSugar's [SugarIndex] and the '{{split_table}}' placeholder instead of [EntityIndex].");
@@ -133,6 +141,7 @@ public static class SqlSugarConventions
                 continue;
             }
 
+            // 实体自己用 SqlSugar 的特性声明了同名索引：以它为准
             if (entity.Indexs.Exists(existing => string.Equals(existing.IndexName, index.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
@@ -196,12 +205,14 @@ public static class SqlSugarConventions
     /// <param name="create">建表</param>
     private static void InTransaction(ISqlSugarClient client, Action create)
     {
+        // 连接上已有事务：在其中建，提交与回滚由开它的一方决定
         if (client.Ado.Transaction is not null)
         {
             create();
             return;
         }
 
+        // 自己开的事务自己收尾：成功即提交
         client.Ado.BeginTran();
         try
         {
@@ -210,6 +221,7 @@ public static class SqlSugarConventions
         }
         catch
         {
+            // 建表失败：撤回本次开的事务，异常原样抛出
             client.Ado.RollbackTran();
             throw;
         }
@@ -221,6 +233,8 @@ public static class SqlSugarConventions
     /// <remarks>
     /// 推出的名字带表名，不会跨实体相同；显式给的名字可能相同（ADR-0249）。同一实体在入参里出现两次不算
     /// </remarks>
+    /// <param name="client">要建表的连接，表名从它的映射取</param>
+    /// <param name="entityTypes">要一起建表的实体类型</param>
     private static void EnsureDistinctIndexNames(ISqlSugarClient client, Type[] entityTypes)
     {
         // 名字不区分大小写：PostgreSQL 折成小写、Oracle 存成大写，只差大小写的两个名字在那里是同一个
@@ -229,6 +243,7 @@ public static class SqlSugarConventions
         {
             foreach (var index in EntityIndexes.Resolve(type, client.EntityMaintenance.GetEntityInfo(type).DbTableName))
             {
+                // 名字已被另一个实体用了：报错，否则第二个索引会静默建不出来
                 if (!owners.TryAdd(index.Name, type) && owners[index.Name] != type)
                 {
                     throw new InvalidOperationException($"Entities '{owners[index.Name].FullName}' and '{type.FullName}' both declare an index named '{index.Name}'; index names are unique per schema on PostgreSQL, SQLite and Oracle, so the second index would silently not be created.");
@@ -248,8 +263,12 @@ public static class SqlSugarConventions
     /// <remarks>
     /// SqlSugar 把 <see cref="DateTimeOffset"/> 与 <see cref="DateTime"/> 在 MySQL 上建成 <c>datetime</c>、在 Oracle 上建成 <c>DATE</c>，都只到秒，同一秒内写入的行按时间排序不确定、时刻比较也只到秒；SQL Server 上的 <see cref="DateTime"/> 建成 <c>datetime</c>，只到 1/300 秒。这里改成 MySQL <c>datetime(6)</c>、Oracle <c>timestamp(6)</c>、SQL Server（只 <see cref="DateTime"/>）<c>datetime2(6)</c>，与 PostgreSQL 的 <c>timestamptz</c> 同为微秒（<see cref="TimestampPrecision"/>）。实体自己的 <c>[SugarColumn(ColumnDataType)]</c> 已给列类型时不动。SQL Server 的 <c>datetimeoffset</c> 已到 100 纳秒，但 SqlClient 把 <see cref="System.Data.DbType.DateTime"/> 的参数当 <c>datetime</c> 传，所以 SQL Server 上两种类型的写入参数都按 <c>datetime2</c> 传。PostgreSQL 与 SQLite 不受影响。列类型只影响建表与加列，已经建成的列不随之改变
     /// </remarks>
+    /// <param name="property">实体的属性</param>
+    /// <param name="column">该属性的列信息，规则直接写在它上面</param>
+    /// <param name="dbType">连接的数据库类型</param>
     internal static void ConfigureTimestamp(PropertyInfo property, EntityColumnInfo column, DbType dbType)
     {
+        // 不是实体自己的属性，或这一列不映射：不处理
         if (IsBclMember(property) || column.IsIgnore)
         {
             return;
@@ -263,9 +282,11 @@ public static class SqlSugarConventions
         }
         else if (dbType == DbType.SqlServer && type == typeof(DateTime) && column.SqlParameterDbType is null)
         {
+            // 同样的原因：没有配转换器的 DateTime 列也改按 datetime2 传参
             column.SqlParameterDbType = System.Data.DbType.DateTime2;
         }
 
+        // 实体自己写了列类型：不改
         if (!string.IsNullOrEmpty(column.DataType))
         {
             return;
@@ -279,6 +300,7 @@ public static class SqlSugarConventions
             DbType.SqlServer when type == typeof(DateTime) => "datetime2",
             _ => null,
         };
+        // 这个数据库与类型需要提高精度才改，其余沿用 SqlSugar 的缺省
         if (dataType is not null)
         {
             column.DataType = dataType;
@@ -292,8 +314,12 @@ public static class SqlSugarConventions
     /// <remarks>
     /// SqlSugar 在这两种库上把字符串建成 <c>varchar(n)</c>：SQL Server 的 <c>varchar</c> 按排序规则的代码页存，汉字写进去变成 <c>?</c>；Oracle 的长度按库的缺省是字节数，AL32UTF8 的库里一个汉字 3 字节，<c>[StringLength(n)]</c> 的 n 个字符装不下。它自己的 <c>SqlServerCodeFirstNvarchar</c> / <c>OracleCodeFirstNvarchar2</c> 开关是连接级的，Oracle 的只管建表、不管加列。这里把有长度的字符串列定为 SQL Server <c>nvarchar(n)</c>（超过 4000 时是 <c>nvarchar(max)</c>）、Oracle <c>nvarchar2(n)</c>（最长 2000，更长的用 <c>[LongText]</c>，即 <c>clob</c>）。实体自己给了列类型的不动
     /// </remarks>
+    /// <param name="property">实体的属性</param>
+    /// <param name="column">该属性的列信息，规则直接写在它上面</param>
+    /// <param name="dbType">连接的数据库类型</param>
     internal static void ConfigureText(PropertyInfo property, EntityColumnInfo column, DbType dbType)
     {
+        // 只处理有长度、又没有写明列类型的字符串列
         if (IsBclMember(property)
             || column.IsIgnore
             || property.PropertyType != typeof(string)
@@ -303,6 +329,7 @@ public static class SqlSugarConventions
             return;
         }
 
+        // 换成存 Unicode、按字符计长的类型；其余数据库不变
         column.DataType = dbType switch
         {
             DbType.SqlServer => "nvarchar",
@@ -317,8 +344,12 @@ public static class SqlSugarConventions
     /// <remarks>
     /// <c>0</c>、<c>false</c>、全零 Guid。实体自己的 <c>[SugarColumn(DefaultValue)]</c>、列类型或转换器已声明时不动，主键与自增列不配。作用是让 <c>InitTables</c> 能给已有行的表加这类列：没有缺省值时 SqlSugar 直接 <c>ADD COLUMN … NOT NULL</c>，PostgreSQL 以 23502 拒绝；有缺省值时它先加可空列、用缺省值回填、再设 NOT NULL。只影响建表与加列，不影响写入（写入总带全部列的值）。代价是此后每次 <c>InitTables</c> SqlSugar 都会对这些列重发一次 <c>SET DEFAULT</c>，所以 <c>InitTables</c> 宜只在开发与测试开启。不配的情况：SQLite（SqlSugar 加列本来就是可空列、旧行读回 CLR 缺省值；给了缺省值反而会走它的重建列流程，布尔列读回失败）、其他数据库（未验证）、非可空字符串（SqlSugar 把空串缺省值当成没有）、日期时间类型（没有可移植的缺省值）。这些列加到已有行的表上时声明成可空，或重建开发库 / 走迁移脚本
     /// </remarks>
+    /// <param name="property">实体的属性</param>
+    /// <param name="column">该属性的列信息，规则直接写在它上面</param>
+    /// <param name="dbType">连接的数据库类型</param>
     internal static void ConfigureDefault(PropertyInfo property, EntityColumnInfo column, DbType dbType)
     {
+        // 只处理 PostgreSQL 上不可空的普通列；可空、主键、自增或实体自己声明过的都不动
         if (dbType != DbType.PostgreSQL
             || IsBclMember(property)
             || column.IsIgnore
@@ -332,7 +363,9 @@ public static class SqlSugarConventions
             return;
         }
 
+        // 枚举按它的底层整数类型取缺省值
         var type = property.PropertyType.IsEnum ? Enum.GetUnderlyingType(property.PropertyType) : property.PropertyType;
+        // 有可移植缺省值的类型才配，其余留空
         column.DefaultValue = Type.GetTypeCode(type) switch
         {
             TypeCode.Boolean => "false",
@@ -346,10 +379,13 @@ public static class SqlSugarConventions
     /// <summary>
     /// 对单个属性施加约定
     /// </summary>
+    /// <param name="property">实体的属性</param>
+    /// <param name="column">该属性的列信息，约定直接写在它上面</param>
     public static void Configure(PropertyInfo property, EntityColumnInfo column)
     {
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(column);
+        // SqlSugar 内部类型的属性：原样交还
         if (IsBclMember(property))
         {
             return;
@@ -385,10 +421,12 @@ public static class SqlSugarConventions
             }
             else if (property.GetCustomAttribute<StringLengthAttribute>() is { MaximumLength: > 0 } stringLength)
             {
+                // 有长度注解：列长取注解里的字符数
                 column.Length = stringLength.MaximumLength;
             }
             else if (property.GetCustomAttribute<MaxLengthAttribute>() is { } maxLength)
             {
+                // 写了长度的按长度建列，没写的表示不限长，用长文本类型
                 if (maxLength.Length > 0)
                 {
                     column.Length = maxLength.Length;
@@ -418,6 +456,8 @@ public static class SqlSugarConventions
     /// <summary>
     /// 引用类型属性是否声明为可空（<c>string?</c> 等）
     /// </summary>
+    /// <param name="property">引用类型的属性</param>
+    /// <returns>声明为可空为真；没有可空标注时为假</returns>
     private static bool IsNullableReference(PropertyInfo property)
     {
         // NullabilityInfoContext 的缓存是不加锁的字典：多个客户端会并发地首次建实体映射（并行的请求、并行的测试），
@@ -434,18 +474,24 @@ public static class SqlSugarConventions
     /// <remarks>
     /// SqlSugar 对它内部承载字典更新的 <c>Dictionary&lt;string, object&gt;</c> 也调用实体服务：约定只管实体，这类属性原样交还——否则 <c>Count</c>（没有公开 setter）被标成忽略列，字典更新里名为 <c>count</c> 的列被丢掉，更新没有列可写，SqlSugar 报"Update List&lt;T&gt; need Primary key"
     /// </remarks>
+    /// <param name="property">属性</param>
+    /// <returns>声明在 BCL 类型上为真</returns>
     private static bool IsBclMember(PropertyInfo property)
         => property.DeclaringType is { } type && IsBclType(type);
 
     /// <summary>
     /// 类型是否在 BCL 命名空间（<c>System</c> 或 <c>System.*</c>）里
     /// </summary>
+    /// <param name="type">类型</param>
+    /// <returns>在 BCL 命名空间里为真</returns>
     private static bool IsBclType(Type type)
         => type.Namespace is { } ns && (string.Equals(ns, "System", StringComparison.Ordinal) || ns.StartsWith("System.", StringComparison.Ordinal));
 
     /// <summary>
     /// 是否集合类型：除字符串与字节数组之外的可枚举类型
     /// </summary>
+    /// <param name="type">属性类型</param>
+    /// <returns>是集合为真，这种属性不映射成列</returns>
     private static bool IsCollection(Type type)
         => type != typeof(string) && type != typeof(byte[]) && typeof(IEnumerable).IsAssignableFrom(type);
 }

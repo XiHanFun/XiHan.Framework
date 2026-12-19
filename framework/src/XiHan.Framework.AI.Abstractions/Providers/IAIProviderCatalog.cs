@@ -38,6 +38,8 @@ public interface IAIProviderCatalog
     /// <summary>
     /// 查 Provider 配置
     /// </summary>
+    /// <param name="name">Provider 名</param>
+    /// <returns>Provider 的配置；没有配置这个名字时无值</returns>
     Maybe<AIProviderOptions> Find(string name);
 
     /// <summary>
@@ -46,6 +48,8 @@ public interface IAIProviderCatalog
     /// <remarks>
     /// <paramref name="name"/> 为空取 <see cref="DefaultProvider"/>，没有默认 → <see cref="AIErrors.ProviderNotFound"/>（<see cref="AIMessages.DefaultProviderMissing"/>）。未配置或种类无工厂 → <see cref="AIErrors.ProviderNotFound"/>
     /// </remarks>
+    /// <param name="name">Provider 名；为 <see langword="null"/> 时取默认聊天 Provider</param>
+    /// <returns>聊天客户端，由目录缓存并负责释放；解析不了时为对应的错误</returns>
     Result<IChatClient> ResolveChatClient(string? name = null);
 
     /// <summary>
@@ -54,6 +58,8 @@ public interface IAIProviderCatalog
     /// <remarks>
     /// <paramref name="name"/> 为空取 <see cref="DefaultEmbeddingProvider"/>，没有默认 → <see cref="AIErrors.ProviderNotFound"/>（<see cref="AIMessages.DefaultEmbeddingProviderMissing"/>）
     /// </remarks>
+    /// <param name="name">Provider 名；为 <see langword="null"/> 时取默认嵌入 Provider</param>
+    /// <returns>嵌入生成器，由目录缓存并负责释放；解析不了时为对应的错误</returns>
     Result<IEmbeddingGenerator<string, Embedding<float>>> ResolveEmbeddingGenerator(string? name = null);
 
     /// <summary>
@@ -62,6 +68,7 @@ public interface IAIProviderCatalog
     /// <remarks>
     /// 可释放的会被释放；空集合什么也不做。清全部用 <see cref="InvalidateAll"/>，不以 <see langword="null"/> 表示全部（ADR-0160）
     /// </remarks>
+    /// <param name="names">要丢弃缓存的 Provider 名；没有缓存的忽略</param>
     void Invalidate(IReadOnlyList<string> names);
 
     /// <summary>

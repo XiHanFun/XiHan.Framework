@@ -71,11 +71,14 @@ public readonly record struct Result
     /// <summary>
     /// 创建成功结果
     /// </summary>
+    /// <returns>成功结果</returns>
     public static Result Success() => new(true, null);
 
     /// <summary>
     /// 创建失败结果
     /// </summary>
+    /// <param name="error">失败的错误</param>
+    /// <returns>失败结果</returns>
     public static Result Failure(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -88,6 +91,9 @@ public readonly record struct Result
     /// <remarks>
     /// 值不能为 <see langword="null"/>
     /// </remarks>
+    /// <typeparam name="T">值的类型</typeparam>
+    /// <param name="value">值，不能为 <see langword="null"/></param>
+    /// <returns>携带值的成功结果</returns>
     public static Result<T> Success<T>(T value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -97,6 +103,9 @@ public readonly record struct Result
     /// <summary>
     /// 创建携带值类型的失败结果
     /// </summary>
+    /// <typeparam name="T">成功时的值类型</typeparam>
+    /// <param name="error">失败的错误</param>
+    /// <returns>携带错误的失败结果</returns>
     public static Result<T> Failure<T>(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -106,21 +115,30 @@ public readonly record struct Result
     /// <summary>
     /// 把错误隐式转换为失败结果
     /// </summary>
+    /// <param name="error">失败的错误</param>
+    /// <returns>失败结果</returns>
     public static implicit operator Result(Error error) => Failure(error);
 
     /// <summary>
     /// 按成功或失败分支求值
     /// </summary>
+    /// <typeparam name="TOut">求出的类型</typeparam>
+    /// <param name="onSuccess">成功时执行</param>
+    /// <param name="onFailure">失败时执行，参数是错误</param>
+    /// <returns>被执行的那一支的结果</returns>
     public TOut Match<TOut>(Func<TOut> onSuccess, Func<Error, TOut> onFailure)
     {
         ArgumentNullException.ThrowIfNull(onSuccess);
         ArgumentNullException.ThrowIfNull(onFailure);
+        // 没有错误的失败只可能来自 default，补上统一的「未初始化」错误
         return _isSuccess ? onSuccess() : onFailure(_error ?? Uninitialized);
     }
 
     /// <summary>
     /// 成功时继续执行 <paramref name="next"/>，失败时原样返回
     /// </summary>
+    /// <param name="next">成功时的下一步</param>
+    /// <returns>下一步的结果；失败时不执行下一步，返回本结果</returns>
     public Result Bind(Func<Result> next)
     {
         ArgumentNullException.ThrowIfNull(next);
@@ -132,6 +150,7 @@ public readonly record struct Result
     /// </summary>
     public void ThrowIfFailure()
     {
+        // 把失败变成异常，错误码与说明一并带上
         if (!_isSuccess)
         {
             var error = _error ?? Uninitialized;

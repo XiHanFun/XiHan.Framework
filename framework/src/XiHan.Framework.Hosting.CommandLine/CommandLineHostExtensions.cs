@@ -20,6 +20,10 @@ public static class CommandLineHostExtensions
     /// <remarks>
     /// Ctrl+C 取消当前命令（退出码 <see cref="CommandLineExitCodes.Cancelled"/>）
     /// </remarks>
+    /// <param name="host">已构建、尚未启动的宿主</param>
+    /// <param name="args">命令行参数，第一个非选项记号是命令名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>进程退出码，0 为成功</returns>
     public static async Task<int> RunXiHanCommandLineAsync(this IHost host, IReadOnlyList<string> args, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -35,6 +39,7 @@ public static class CommandLineHostExtensions
         Console.CancelKeyPress += OnCancelKeyPress;
         try
         {
+            // 启动宿主时装配并启动应用，之后才执行命令
             await host.StartAsync(cancellation.Token).ConfigureAwait(false);
             try
             {
@@ -48,6 +53,7 @@ public static class CommandLineHostExtensions
         }
         finally
         {
+            // 事件挂在进程级的 Console 上，不摘掉会一直引用这次运行
             Console.CancelKeyPress -= OnCancelKeyPress;
         }
     }

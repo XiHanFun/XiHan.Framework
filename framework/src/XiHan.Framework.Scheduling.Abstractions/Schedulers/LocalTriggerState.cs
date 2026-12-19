@@ -16,6 +16,9 @@ internal sealed class LocalTriggerState
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="trigger">存储里的触发器记录</param>
+    /// <param name="job">触发器所属的作业记录</param>
+    /// <param name="nextFireAt">本节点的第一次运行时刻；没有为 <see langword="null"/></param>
     public LocalTriggerState(TriggerRecord trigger, JobRecord job, DateTimeOffset? nextFireAt)
     {
         Trigger = trigger;

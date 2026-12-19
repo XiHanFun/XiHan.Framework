@@ -93,6 +93,11 @@ public sealed class InMemoryMessageLocalizer : IMessageLocalizer, IMessageResolv
     /// <summary>
     /// 沿回退链在全部目录里找模板，返回命中的模板与其区域
     /// </summary>
+    /// <param name="key">消息键</param>
+    /// <param name="locale">请求的区域，没有模板时沿回退链继续找</param>
+    /// <param name="template">找到的模板；没有找到时为空字符串</param>
+    /// <param name="resolvedLocale">实际命中的区域；没有找到时为空字符串</param>
+    /// <returns>找到为真</returns>
     private bool TryFind(string key, string locale, out string template, out string resolvedLocale)
     {
         // 一次查找只用一份快照：并发的登记与撤回不会让同一次查找前后看到不同的目录
@@ -102,6 +107,7 @@ public sealed class InMemoryMessageLocalizer : IMessageLocalizer, IMessageResolv
         {
             for (var index = 0; index < catalogs.Count; index++)
             {
+                // 先找到的目录优先，后面的不再看
                 if (catalogs[index].Find(key, candidate).TryGetValue(out var found))
                 {
                     template = found;

@@ -84,6 +84,7 @@ public sealed class DeadlineMiddleware(TimeProvider timeProvider) : IPipelineMid
         }
         catch (OperationCanceledException) when (original.CancellationToken.IsCancellationRequested)
         {
+            // 不是超时而是外部取消（如客户端断开）：报告为已取消
             original.SetOutcome(new Error(KernelErrors.Cancelled, KernelMessages.Cancelled));
             return;
         }

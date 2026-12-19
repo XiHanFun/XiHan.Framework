@@ -114,12 +114,14 @@ public sealed class DatabaseSchedulingFeature : IHostedFeature
     public async Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 本包没被选中提供作业能力时不装配引擎，取不到就不启动
         _engine = services.GetService<JobSchedulerEngine>();
         if (_engine is not null)
         {
             await _engine.StartAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // 健康探针总是启动：租约表是否可达与谁提供作业能力无关
         _health = services.GetRequiredKeyedService<PeriodicHealthContributor>(HealthName);
         await _health.StartAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -127,12 +129,14 @@ public sealed class DatabaseSchedulingFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 先停健康探针，再停引擎；停完清掉引用，重复停止不做任何事
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
             _health = null;
         }
 
+        // 没有启动过引擎（本包没被选中）就不用停
         if (_engine is not null)
         {
             await _engine.StopAsync(cancellationToken).ConfigureAwait(false);

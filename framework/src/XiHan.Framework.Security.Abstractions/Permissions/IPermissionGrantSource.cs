@@ -23,5 +23,6 @@ public interface IPermissionGrantSource
     /// </remarks>
     /// <param name="security">已认证主体与当前租户</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>额外授予的权限码；读不到时为对应的错误</returns>
     ValueTask<Result<IReadOnlyCollection<string>>> GetGrantsAsync(SecurityContext security, CancellationToken cancellationToken);
 }

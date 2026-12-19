@@ -28,6 +28,8 @@ public sealed class RateLimitMiddleware : IPipelineMiddleware
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">限流选项，从中取不用租户与主体的规则</param>
+    /// <param name="store">限流存储</param>
     public RateLimitMiddleware(RateLimitingOptions options, IRateLimitStore store)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -40,6 +42,7 @@ public sealed class RateLimitMiddleware : IPipelineMiddleware
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(nextStep);
+        // 有规则不放行：以限流错误结束，后面的阶段与处理器都不执行
         if (await RateLimitEvaluator.EvaluateAsync(context, _rules, _store).ConfigureAwait(false) is { } error)
         {
             context.SetOutcome(error);

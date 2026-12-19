@@ -35,10 +35,12 @@ public sealed class InMemoryPrincipalStore
     /// <remarks>
     /// 超出容量抛出 <see cref="FrameworkException"/>
     /// </remarks>
+    /// <param name="options">内存安全选项：容量与预先装载的主体</param>
     public InMemoryPrincipalStore(InMemorySecurityOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         Capacity = options.MaxPrincipals;
+        // 有一个放不下就让创建失败
         foreach (var principal in options.Principals)
         {
             Set(principal).ThrowIfFailure();
@@ -70,6 +72,8 @@ public sealed class InMemoryPrincipalStore
     /// <remarks>
     /// 新增超出容量返回 <see cref="SecurityErrors.CapacityExceeded"/>
     /// </remarks>
+    /// <param name="principal">主体记录</param>
+    /// <returns>已写入为成功；容量用尽时为对应的错误</returns>
     public Result Set(PrincipalRecord principal)
     {
         ArgumentNullException.ThrowIfNull(principal);
@@ -89,6 +93,8 @@ public sealed class InMemoryPrincipalStore
     /// <summary>
     /// 删除
     /// </summary>
+    /// <param name="principalId">主体 ID</param>
+    /// <returns>删除了为真；不存在为假</returns>
     public bool Remove(string principalId)
     {
         ArgumentNullException.ThrowIfNull(principalId);
@@ -104,6 +110,8 @@ public sealed class InMemoryPrincipalStore
     /// <remarks>
     /// 比较为常量时间，按严格的 UTF-8 字节比较：有孤立代理项的 <paramref name="apiKey"/> 编码不成，与任何主体都不相等（<see cref="PrincipalRecord.ApiKey"/> 拒收孤立的代理项）
     /// </remarks>
+    /// <param name="apiKey">调用方出示的 API Key</param>
+    /// <returns>匹配的主体；没有时无值</returns>
     public Maybe<PrincipalRecord> FindByApiKey(string apiKey)
     {
         ArgumentNullException.ThrowIfNull(apiKey);
@@ -115,6 +123,7 @@ public sealed class InMemoryPrincipalStore
         }
         catch (EncoderFallbackException)
         {
+            // 候选有孤立的代理项，编码不成：按没有匹配返回
             return default;
         }
 
@@ -124,6 +133,7 @@ public sealed class InMemoryPrincipalStore
             foreach (var principal in _byId.Values)
             {
                 var expected = _strictUtf8.GetBytes(principal.ApiKey);
+                // 长度与内容都一致：就是这个主体
                 if (expected.Length == candidate.Length && CryptographicOperations.FixedTimeEquals(expected, candidate))
                 {
                     return Maybe.Some(principal);

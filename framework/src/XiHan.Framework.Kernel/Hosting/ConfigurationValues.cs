@@ -38,6 +38,7 @@ public static class ConfigurationValues
     /// <exception cref="ArgumentException">不是有限的数、为负、不允许零时为零，或超出 <see cref="TimeSpan"/> 的范围</exception>
     public static TimeSpan? ReadSeconds(IConfiguration configuration, string key, bool allowZero)
     {
+        // 没有配置这个键：由调用方决定缺省值
         if (Raw(configuration, key) is not { } raw)
         {
             return null;
@@ -116,6 +117,7 @@ public static class ConfigurationValues
     /// <exception cref="ArgumentException">不是 <c>true</c> 或 <c>false</c></exception>
     public static bool? ReadBoolean(IConfiguration configuration, string key)
     {
+        // 没有配置这个键：由调用方决定缺省值
         if (Raw(configuration, key) is not { } raw)
         {
             return null;
@@ -138,6 +140,7 @@ public static class ConfigurationValues
     public static TEnum? ReadEnum<TEnum>(IConfiguration configuration, string key)
         where TEnum : struct, Enum
     {
+        // 没有配置这个键：由调用方决定缺省值
         if (Raw(configuration, key) is not { } raw)
         {
             return null;
@@ -159,6 +162,7 @@ public static class ConfigurationValues
     /// <param name="minimum">下界（含）</param>
     /// <param name="maximum">上界（含）</param>
     /// <param name="unbounded">这个宽度的最大值：上界等于它时消息里不写上界，除非值正是超出了它</param>
+    /// <returns>整数；键不存在为 <see langword="null"/></returns>
     private static long? ReadInt64(IConfiguration configuration, string key, long minimum, long maximum, long unbounded)
     {
         if (minimum > maximum)
@@ -166,12 +170,14 @@ public static class ConfigurationValues
             throw new ArgumentOutOfRangeException(nameof(minimum), minimum, "The minimum must not be greater than the maximum.");
         }
 
+        // 没有配置这个键：由调用方决定缺省值
         if (Raw(configuration, key) is not { } raw)
         {
             return null;
         }
 
         var parsed = long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value);
+        // 是整数且在区间内：有效，后面都是在拼错误说明
         if (parsed && value >= minimum && value <= maximum)
         {
             return value;
@@ -195,6 +201,9 @@ public static class ConfigurationValues
     /// <remarks>
     /// 键不存在为 <see langword="null"/>
     /// </remarks>
+    /// <param name="configuration">配置或配置节</param>
+    /// <param name="key">相对 <paramref name="configuration"/> 的键</param>
+    /// <returns>原值，未解析</returns>
     private static string? Raw(IConfiguration configuration, string key)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -209,6 +218,7 @@ public static class ConfigurationValues
     /// <param name="key">键</param>
     /// <param name="expected">应当是什么（接在 <c>must be</c> 之后）</param>
     /// <param name="raw">原值</param>
+    /// <returns>写明完整键、应有的写法与原值的异常，由调用方抛出</returns>
     private static ArgumentException Invalid(IConfiguration configuration, string key, string expected, string raw)
     {
         // 传进来的是配置节时补上它的路径：报错里是运维在配置文件里写的那个完整键

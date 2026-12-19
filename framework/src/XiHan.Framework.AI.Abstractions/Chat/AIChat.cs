@@ -70,6 +70,14 @@ internal sealed partial class AIChat : IAIChat
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="providers">Provider 目录</param>
+    /// <param name="prompts">提示词目录</param>
+    /// <param name="tools">工具目录</param>
+    /// <param name="guardrails">护栏，按登记顺序执行</param>
+    /// <param name="invocation">当前调用的访问器，工具绑定到它</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="services">服务提供者</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public AIChat(IAIProviderCatalog providers, IAIPromptCatalog prompts, IAIToolCatalog tools, IEnumerable<IAIGuardrail> guardrails, IInvocationAccessor invocation, TimeProvider timeProvider, IServiceProvider services, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -87,6 +95,7 @@ internal sealed partial class AIChat : IAIChat
     public async ValueTask<Result<ChatResponse>> CompleteAsync(AIChatRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // 第一步：备好消息、工具、护栏检查与客户端；任何一项不通过都还没有调用模型
         var prepared = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
         if (!prepared.TryGetValue(out var call))
         {
@@ -96,19 +105,23 @@ internal sealed partial class AIChat : IAIChat
         // 时限覆盖 Provider 的整次调用，含它自己的函数调用循环：工具拿到的也是这个链接令牌
         using var timeout = new ProviderTimeout(call.Timeout, _timeProvider, cancellationToken);
         ChatResponse response;
+        // 第二步：调用模型，按令牌区分超时、调用方取消与其他失败
         try
         {
             response = await call.Client.GetResponseAsync(call.Messages, call.Options, timeout.Token).ConfigureAwait(false);
         }
         catch (Exception exception) when (timeout.IsTimeout(exception))
         {
+            // 时限到了：报告模型超时，不按取消抛出
             return Timeout(call.Provider);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // 连不上、鉴权失败等：报告模型不可用，完整异常只进日志；调用方自己的取消不在这里接，照常抛出
             return ModelErrors.Unavailable(_logger, call.Provider, exception);
         }
 
+        // 正常返回但超时令牌已触发：应答可能是截断的，同样按超时报告
         if (timeout.ReturnedAfterTimeout())
         {
             return Timeout(call.Provider);
@@ -138,12 +151,17 @@ internal sealed partial class AIChat : IAIChat
     /// 时限是等每个更新（含第一个）的时长：只在等 Provider 时计时，调用方处理更新的时间不算，流的总时长不限
     /// 超时以 <see cref="TimeoutException"/> 抛出（流已交给调用方，不能再返回结果），调用方取消抛出 <see cref="OperationCanceledException"/>，其余异常原样抛出
     /// </remarks>
+    /// <param name="call">准备好的调用</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>模型逐段返回的更新</returns>
     private async IAsyncEnumerable<ChatResponseUpdate> StreamCoreAsync(PreparedCall call, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        // 创建时不计时：每次等更新之前才开始
         using var timeout = new ProviderTimeout(call.Timeout, _timeProvider, cancellationToken, armed: false);
         var updates = call.Client.GetStreamingResponseAsync(call.Messages, call.Options, timeout.Token).GetAsyncEnumerator(timeout.Token);
         await using (updates.ConfigureAwait(false))
         {
+            // 每轮取一个更新：开始计时 → 等待 → 停止计时 → 交给调用方
             while (true)
             {
                 bool moved;
@@ -154,10 +172,12 @@ internal sealed partial class AIChat : IAIChat
                 }
                 catch (Exception exception) when (exception is not TimeoutException && timeout.IsTimeout(exception))
                 {
+                    // 等这个更新超过时限：转成超时异常；本来就是 TimeoutException 的原样抛出
                     throw timeout.Exceeded(call.Provider, exception);
                 }
                 finally
                 {
+                    // 拿到更新或出错都停止计时，调用方处理更新的时间不计入
                     timeout.Disarm();
                 }
 
@@ -167,6 +187,7 @@ internal sealed partial class AIChat : IAIChat
                     throw timeout.Exceeded(call.Provider, null);
                 }
 
+                // 流正常结束
                 if (!moved)
                 {
                     yield break;
@@ -180,17 +201,23 @@ internal sealed partial class AIChat : IAIChat
     /// <summary>
     /// 提示词 → 工具 → 护栏 → Provider
     /// </summary>
+    /// <param name="request">聊天请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>准备好的调用；提示词、工具或 Provider 找不到、提示词缺参数或被护栏拦下时为对应的错误</returns>
     private async ValueTask<Result<PreparedCall>> PrepareAsync(AIChatRequest request, CancellationToken cancellationToken)
     {
+        // 第一步：拼消息。指明了提示词就渲染成首条 System 消息，请求的消息跟在后面
         var messages = new List<ChatMessage>(request.Messages.Count + 1);
         if (request.Prompt is not null)
         {
+            // 提示词没有登记
             if (!_prompts.Find(request.Prompt).TryGetValue(out var template))
             {
                 return Error.NotFound(AIErrors.PromptNotFound, AIMessages.PromptNotFound, MessageArguments.Of(("name", request.Prompt)));
             }
 
             var rendered = template.Render(request.PromptArguments);
+            // 提示词缺参数：原样返回渲染的错误
             if (!rendered.TryGetValue(out var system))
             {
                 return rendered.Error!;
@@ -201,6 +228,7 @@ internal sealed partial class AIChat : IAIChat
 
         messages.AddRange(request.Messages);
 
+        // 第二步：请求点名了工具才带上
         var options = request.Options;
         if (request.Tools.Count > 0)
         {
@@ -211,6 +239,7 @@ internal sealed partial class AIChat : IAIChat
             foreach (var name in request.Tools)
             {
                 var tool = bound.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal));
+                // 点名的工具不在目录里：整个请求失败，不悄悄少带一个
                 if (tool is null)
                 {
                     return Error.NotFound(AIErrors.ToolNotFound, AIMessages.ToolNotFound, MessageArguments.Of(("name", name)));
@@ -219,15 +248,18 @@ internal sealed partial class AIChat : IAIChat
                 selected.Add(tool);
             }
 
+            // 在选项的副本上写入工具，不改调用方传入的对象
             options = options?.Clone() ?? new ChatOptions();
             options.Tools = selected;
         }
 
+        // 第三步：调用模型之前过输入护栏，被拦下就到此为止；请求可以声明跳过
         if (!request.SkipGuardrails && await GuardAsync(GuardrailDirection.Input, messages, cancellationToken).ConfigureAwait(false) is { IsFailure: true } blocked)
         {
             return blocked.Error!;
         }
 
+        // 第四步：定下 Provider，解析客户端并取它的时限
         // 默认名问目录而不是读配置：应用替换的目录（如落库的目录）有自己的默认名；名字在这里取定一次，解析、时限与错误细节都用同一个名字
         var provider = request.Provider ?? _providers.DefaultProvider;
         if (provider is null)
@@ -236,6 +268,7 @@ internal sealed partial class AIChat : IAIChat
         }
 
         var client = _providers.ResolveChatClient(provider);
+        // Provider 未配置、种类没有工厂或创建失败：原样返回错误
         if (!client.TryGetValue(out var resolved))
         {
             return client.Error!;
@@ -250,12 +283,19 @@ internal sealed partial class AIChat : IAIChat
     /// <summary>
     /// 超时
     /// </summary>
+    /// <param name="provider">Provider 名</param>
+    /// <returns>模型超时的错误</returns>
     private static Error Timeout(string provider)
         => new(AIErrors.ModelTimeout, AIMessages.ModelTimeout, MessageArguments.Of(("provider", provider)));
 
     /// <summary>
     /// 准备好的调用
     /// </summary>
+    /// <param name="Client">聊天客户端</param>
+    /// <param name="Messages">发给模型的消息：渲染后的系统提示加请求消息</param>
+    /// <param name="Options">模型选项；请求没带选项也没带工具时为 <see langword="null"/></param>
+    /// <param name="Provider">Provider 名，写进错误细节</param>
+    /// <param name="Timeout">这个 Provider 的时限</param>
     private sealed record PreparedCall(IChatClient Client, List<ChatMessage> Messages, ChatOptions? Options, string Provider, TimeSpan Timeout);
 
     /// <summary>
@@ -264,9 +304,14 @@ internal sealed partial class AIChat : IAIChat
     /// <remarks>
     /// 第一个拦下或出错的护栏决定结果，后面的不再执行
     /// </remarks>
+    /// <param name="direction">检查的方向：输入或输出</param>
+    /// <param name="messages">要检查的消息</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>全部放行为成功；被拦下、护栏出错或抛异常时为对应的错误</returns>
     private async ValueTask<Result> GuardAsync(GuardrailDirection direction, IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken)
     {
         var inspection = new GuardrailInspection { Direction = direction, Messages = messages };
+        // 逐个检查，遇到第一个不放行的就结束
         foreach (var guardrail in _guardrails)
         {
             Result<GuardrailVerdict> inspected;
@@ -282,11 +327,13 @@ internal sealed partial class AIChat : IAIChat
                 return Error.Unexpected(AIErrors.Unexpected, AIMessages.GuardrailFailed, details: MessageArguments.Of(("guardrail", guardrail.Name), ("reason", type.FullName ?? type.Name)));
             }
 
+            // 护栏自己返回了错误：没能得出结论，按失败处理，不当作放行
             if (!inspected.TryGetValue(out var verdict))
             {
                 return Error.Unexpected(AIErrors.Unexpected, AIMessages.GuardrailFailed, details: MessageArguments.Of(("guardrail", guardrail.Name), ("reason", inspected.Error!.Message)));
             }
 
+            // 护栏拦下：把它给出的原因带给调用方
             if (verdict.Blocked)
             {
                 return Error.Denied(AIErrors.GuardrailBlocked, AIMessages.GuardrailBlocked, MessageArguments.Of(("guardrail", guardrail.Name), ("reason", verdict.Reason)));
@@ -299,6 +346,9 @@ internal sealed partial class AIChat : IAIChat
     /// <summary>
     /// 护栏抛出异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="guardrail">护栏名</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Guardrail '{Guardrail}' threw while inspecting the messages.")]
     private static partial void LogGuardrailThrew(ILogger logger, string guardrail, Exception exception);
 }

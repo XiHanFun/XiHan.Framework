@@ -38,6 +38,7 @@ public sealed record WorkflowRetryPolicy
         get => MaxAttempts;
         init
         {
+            // JSON 里没写：不赋值，保留初值
             if (value is { } given)
             {
                 MaxAttempts = given;
@@ -71,6 +72,7 @@ public sealed record WorkflowRetryPolicy
         get => FirstDelay;
         init
         {
+            // JSON 里没写：不赋值，保留初值
             if (value is { } given)
             {
                 FirstDelay = given;
@@ -104,6 +106,7 @@ public sealed record WorkflowRetryPolicy
         get => BackoffFactor;
         init
         {
+            // JSON 里没写：不赋值，保留初值
             if (value is { } given)
             {
                 BackoffFactor = given;
@@ -114,15 +117,21 @@ public sealed record WorkflowRetryPolicy
     /// <summary>
     /// 第 <paramref name="attempt"/> 次（从 1 起）尝试失败后是否还能重试
     /// </summary>
+    /// <param name="attempt">刚失败的是第几次尝试，从 1 起</param>
+    /// <returns>还没用完尝试次数为真</returns>
     public bool CanRetry(int attempt) => attempt < MaxAttempts;
 
     /// <summary>
     /// 第 <paramref name="attempt"/> 次（从 1 起）尝试失败后到下一次尝试的等待
     /// </summary>
+    /// <param name="attempt">刚失败的是第几次尝试，从 1 起</param>
+    /// <returns>等待时长，最大为 <c>TimeSpan.MaxValue</c></returns>
     public TimeSpan DelayAfter(int attempt)
     {
+        // 第一次失败后等 FirstDelay，之后每次再乘一遍退避因子
         var factor = Math.Pow(BackoffFactor, Math.Max(0, attempt - 1));
         var ticks = FirstDelay.Ticks * factor;
+        // 乘出来的时长超出 TimeSpan 的范围：封顶，不溢出
         return ticks >= TimeSpan.MaxValue.Ticks ? TimeSpan.MaxValue : TimeSpan.FromTicks((long)ticks);
     }
 }

@@ -53,6 +53,10 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="client">Lease 客户端</param>
+    /// <param name="options">Kubernetes 选项，取其中的 Lease 名与持有者标识</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public KubernetesLeaderElection(KubernetesLeaseClient client, KubernetesSchedulingOptions options, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -80,6 +84,7 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
         var name = _options.LeaseNameFor(resource);
         var acquired = await AcquireAsync(name, resource, timeToLive, cancellationToken).ConfigureAwait(false);
         _failures.Report(name, LeaseFailureLog.Acquire, acquired.Error);
+        // 拿到才记日志；没拿到的原因由上面的失败日志处理
         if (acquired.IsSuccess)
         {
             LogAcquired(_logger, name, _holder);
@@ -91,11 +96,17 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
     /// <summary>
     /// 读取 Lease 后创建或接管
     /// </summary>
+    /// <param name="name">Lease 名</param>
+    /// <param name="resource">资源名，写进错误与租约</param>
+    /// <param name="timeToLive">存活时间，向上取整到秒写进 Lease</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>拿到的租约；被占用或 API Server 不可达时为对应的错误</returns>
     private async ValueTask<Result<LeaderLease>> AcquireAsync(string name, JobName resource, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         var now = _clock.GetUtcNow();
         var seconds = (int)Math.Ceiling(timeToLive.TotalSeconds);
         var existing = await _client.GetAsync(name, cancellationToken).ConfigureAwait(false);
+        // Lease 读不到：无从判断有没有人持有，直接失败
         if (!existing.TryGetValue(out var maybe))
         {
             return existing.Error!;
@@ -132,6 +143,7 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
             written = await _client.ReplaceAsync(takeover, cancellationToken).ConfigureAwait(false);
         }
 
+        // 没写成：中途被别人抢先为被占用，其余为不可达
         if (!written.TryGetValue(out var document))
         {
             return written.Error!;
@@ -143,6 +155,9 @@ public sealed partial class KubernetesLeaderElection : ILeaderElection
     /// <summary>
     /// 取得租约
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="lease">Lease 名</param>
+    /// <param name="holder">持有者标识</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Acquired Kubernetes lease '{Lease}' as '{Holder}'.")]
     private static partial void LogAcquired(ILogger logger, string lease, string holder);
 }

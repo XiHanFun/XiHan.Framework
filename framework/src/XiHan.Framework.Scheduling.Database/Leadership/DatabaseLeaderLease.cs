@@ -54,6 +54,14 @@ internal sealed partial class DatabaseLeaderLease : LeaderLease
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="rows">租约行操作</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="resource">资源名</param>
+    /// <param name="holder">持有者标识</param>
+    /// <param name="token">本次获取的令牌，续约与释放凭它认领</param>
+    /// <param name="timeToLive">存活时间，每次续约按它延长</param>
+    /// <param name="expiresAt">获取时写入的到期时刻</param>
+    /// <param name="logger">日志</param>
     public DatabaseLeaderLease(LeaseRows rows, TimeProvider clock, JobName resource, string holder, string token, TimeSpan timeToLive, DateTimeOffset expiresAt, ILogger logger)
         : base(resource, holder)
     {
@@ -74,6 +82,7 @@ internal sealed partial class DatabaseLeaderLease : LeaderLease
     /// <inheritdoc />
     public override async ValueTask<Result> RenewAsync(CancellationToken cancellationToken)
     {
+        // 已过期、已释放或已失去：续不了，只能重新竞选
         if (!IsHeld)
         {
             return DatabaseLeaderElection.Held(Resource);
@@ -86,6 +95,7 @@ internal sealed partial class DatabaseLeaderLease : LeaderLease
             return DatabaseLeaderElection.Unavailable(Resource, renewed.Error!);
         }
 
+        // 行没了或令牌变了：租约已归别人，从持有转为失去
         if (!expiresAt.TryGetValue(out var extended))
         {
             _lost = true;
@@ -99,6 +109,7 @@ internal sealed partial class DatabaseLeaderLease : LeaderLease
     /// <inheritdoc />
     public override async ValueTask<Result> ReleaseAsync(CancellationToken cancellationToken)
     {
+        // 已释放或已失去：没有属于自己的行可删
         if (_lost)
         {
             return Result.Success();
@@ -118,6 +129,9 @@ internal sealed partial class DatabaseLeaderLease : LeaderLease
     /// <summary>
     /// 释放失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">资源名</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Releasing the leader lease for '{Resource}' failed with '{ErrorCode}'; it expires on its own.")]
     private static partial void LogReleaseFailed(ILogger logger, string resource, string errorCode);
 }

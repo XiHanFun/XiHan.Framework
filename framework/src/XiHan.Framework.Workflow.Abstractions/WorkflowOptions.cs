@@ -157,11 +157,14 @@ public sealed record WorkflowOptions
     /// <remarks>
     /// <c>MaxNodeExecutionsPerBurst</c>、<c>MaxSubWorkflowDepth</c>、<c>LockTimeoutSeconds</c>、<c>NotResumableBackoffSeconds</c>、<c>ExpressionCacheSize</c>、<c>RetentionDays</c>、<c>HousekeepingIntervalSeconds</c>、<c>HttpTimeoutSeconds</c>、<c>MaxHttpTimeoutSeconds</c>、<c>MaxForEachItems</c>、<c>MaxVariablesBytes</c>。值不合法抛出 <see cref="ArgumentException"/>（消息带配置键与原值），不按缺省处理
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Workflow</c> 节读取</param>
+    /// <returns>工作流选项；没有配置的键取默认值</returns>
     public static WorkflowOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new WorkflowOptions();
+        // 逐键读取：没写的键保留默认值，写了但不合法的当场抛出
         if (ConfigurationValues.ReadInt32(section, "MaxNodeExecutionsPerBurst", 1) is { } burst)
         {
             options = options with { MaxNodeExecutionsPerBurst = burst };
@@ -172,6 +175,7 @@ public sealed record WorkflowOptions
             options = options with { MaxSubWorkflowDepth = depth };
         }
 
+        // 以 Seconds 结尾的键都是秒数，可以带小数，必须大于零
         if (ConfigurationValues.ReadSeconds(section, "LockTimeoutSeconds") is { } lockTimeout)
         {
             options = options with { LockTimeout = lockTimeout };
@@ -187,6 +191,7 @@ public sealed record WorkflowOptions
             options = options with { ExpressionCacheSize = cache };
         }
 
+        // 保留期以天计，可以为零：零表示不自动清理
         if (Days(configuration, "RetentionDays") is { } retention)
         {
             options = options with { Retention = retention };
@@ -207,6 +212,7 @@ public sealed record WorkflowOptions
             options = options with { MaxHttpTimeout = maxHttp };
         }
 
+        // 下面两个是防止单个实例膨胀的上限，至少为 1
         if (ConfigurationValues.ReadInt32(section, "MaxForEachItems", 1) is { } items)
         {
             options = options with { MaxForEachItems = items };
@@ -226,14 +232,19 @@ public sealed record WorkflowOptions
     /// <remarks>
     /// 缺省返回 <see langword="null"/>，不是有限的数抛出 <see cref="ArgumentException"/>，负数抛出 <see cref="ArgumentOutOfRangeException"/>，消息都带配置键与原值
     /// </remarks>
+    /// <param name="configuration">应用配置，从根开始</param>
+    /// <param name="key">配置节内的键</param>
+    /// <returns>时长；键不存在为 <see langword="null"/></returns>
     private static TimeSpan? Days(IConfiguration configuration, string key)
     {
         var raw = configuration[$"{ConfigurationSection}:{key}"];
+        // 没有配置这个键：由调用方保留默认值
         if (raw is null)
         {
             return null;
         }
 
+        // 写了但不是数字
         if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var days) || !double.IsFinite(days))
         {
             throw new ArgumentException($"{ConfigurationSection}:{key} must be a number of days, but was '{raw}'.");

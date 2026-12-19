@@ -25,5 +25,6 @@ public interface IWorkflowTransaction
     /// <remarks>
     /// 允许时成功，只读事务里返回拒绝写入的错误。写入操作在取锁、执行活动之前调用，只读的调用不会先执行活动的副作用再在写回时失败。两种实现都返回 <c>PERSISTENCE_UNEXPECTED_001</c>（只读操作里发起或推进流程是操作实现的缺陷，HTTP 500）：数据库实现看加入的工作单元是否只读，内存实现看这次调用的操作契约是否只读（Transaction 阶段开只读工作单元的同一判定，没装持久化时也一样，ADR-0099）
     /// </remarks>
+    /// <returns>允许写入为成功，只读时为错误</returns>
     Result EnsureWritable();
 }

@@ -16,5 +16,6 @@ public interface IIdGenerator<out TKey>
     /// <summary>
     /// 生成一个新标识
     /// </summary>
+    /// <returns>新标识</returns>
     TKey NewId();
 }

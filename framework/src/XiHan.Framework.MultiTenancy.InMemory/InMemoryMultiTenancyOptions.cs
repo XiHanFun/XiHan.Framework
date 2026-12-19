@@ -54,10 +54,13 @@ public sealed record InMemoryMultiTenancyOptions
     /// <remarks>
     /// 每个租户是 <c>Tenants:&lt;id&gt;</c> 下的节：<c>DisplayName</c>、<c>IsEnabled</c>、<c>Properties:*</c>
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:MultiTenancy:InMemory</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static InMemoryMultiTenancyOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new InMemoryMultiTenancyOptions();
+        // 写了容量才覆盖默认值，至少为 1
         if (ConfigurationValues.ReadInt32(configuration, $"{ConfigurationSection}:MaxTenants", 1) is { } max)
         {
             options = options with { MaxTenants = max };

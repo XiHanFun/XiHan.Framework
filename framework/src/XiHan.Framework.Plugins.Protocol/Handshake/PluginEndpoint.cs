@@ -52,6 +52,8 @@ public sealed partial record PluginEndpoint
     /// <summary>
     /// 创建端点
     /// </summary>
+    /// <param name="network">网络类型：<c>unix</c>、<c>tcp</c> 或 <c>npipe</c></param>
+    /// <param name="address">该网络类型的地址</param>
     /// <exception cref="ArgumentException">网络类型未知、地址为空或含空白，或 TCP 地址不是规范写法的回环地址加端口</exception>
     public PluginEndpoint(string network, string address)
     {
@@ -82,9 +84,13 @@ public sealed partial record PluginEndpoint
     /// <remarks>
     /// <paramref name="line"/> 是去掉行尾之后的行；按整串匹配，结尾的换行同样不合法
     /// </remarks>
+    /// <param name="line">去掉行尾的握手行；没读到时为 <see langword="null"/></param>
+    /// <param name="endpoint">解析出的端点；不合法时为 <see langword="null"/></param>
+    /// <returns>合法为真</returns>
     public static bool TryParseHandshakeLine(string? line, [NotNullWhen(true)] out PluginEndpoint? endpoint)
     {
         endpoint = null;
+        // 没有内容，或与握手行的文法不符
         if (line is null || HandshakeLine().Match(line) is not { Success: true } match)
         {
             return false;
@@ -96,9 +102,13 @@ public sealed partial record PluginEndpoint
     /// <summary>
     /// 解析单个端点 <c>&lt;network&gt; &lt;address&gt;</c>
     /// </summary>
+    /// <param name="text">要解析的文本</param>
+    /// <param name="endpoint">解析出的端点；不合法时为 <see langword="null"/></param>
+    /// <returns>合法为真</returns>
     public static bool TryParse(string? text, [NotNullWhen(true)] out PluginEndpoint? endpoint)
     {
         endpoint = null;
+        // 没有内容，或与单个端点的文法不符
         if (text is null || EndpointText().Match(text) is not { Success: true } match)
         {
             return false;
@@ -113,9 +123,13 @@ public sealed partial record PluginEndpoint
     /// <remarks>
     /// <c>XIHAN_PLUGIN_HOST_ADDRESS</c> 的写法（<c>spec/plugin/handshake.md</c> §4）：至少一项，按宿主的偏好排序；每项同 <see cref="TryParse"/>，地址另不得含 <see cref="ListSeparator"/>。任何一项不合法整个值就不合法，空串与 <see langword="null"/> 同样不合法
     /// </remarks>
+    /// <param name="text">要解析的文本</param>
+    /// <param name="endpoints">按宿主偏好排序的端点；不合法时为 <see langword="null"/></param>
+    /// <returns>每一项都合法为真</returns>
     public static bool TryParseList(string? text, [NotNullWhen(true)] out IReadOnlyList<PluginEndpoint>? endpoints)
     {
         endpoints = null;
+        // 没有内容：列表至少要有一项
         if (string.IsNullOrEmpty(text))
         {
             return false;
@@ -144,6 +158,8 @@ public sealed partial record PluginEndpoint
     /// <remarks>
     /// 与 <see cref="TryParseList"/> 互逆，顺序即偏好
     /// </remarks>
+    /// <param name="endpoints">要写出的端点，按偏好排序</param>
+    /// <returns>以 <c>;</c> 分隔的文本</returns>
     /// <exception cref="ArgumentException">列表为空，或某个地址含 <see cref="ListSeparator"/></exception>
     public static string FormatList(IReadOnlyList<PluginEndpoint> endpoints)
     {
@@ -153,6 +169,7 @@ public sealed partial record PluginEndpoint
             throw new ArgumentException("A host address list needs at least one endpoint.", nameof(endpoints));
         }
 
+        // 地址里不能有分隔符，否则读的一方会切错
         foreach (var endpoint in endpoints)
         {
             ArgumentNullException.ThrowIfNull(endpoint, nameof(endpoints));
@@ -168,6 +185,7 @@ public sealed partial record PluginEndpoint
     /// <summary>
     /// 握手行文本
     /// </summary>
+    /// <returns>不含行尾的握手行</returns>
     public string ToHandshakeLine() => $"{HandshakeLinePrefix} {Network} {Address}";
 
     /// <inheritdoc />
@@ -176,6 +194,10 @@ public sealed partial record PluginEndpoint
     /// <summary>
     /// 校验通过时创建端点
     /// </summary>
+    /// <param name="network">网络类型</param>
+    /// <param name="address">该网络类型的地址</param>
+    /// <param name="endpoint">建好的端点；不合法时为 <see langword="null"/></param>
+    /// <returns>合法为真</returns>
     private static bool TryCreate(string network, string address, [NotNullWhen(true)] out PluginEndpoint? endpoint)
     {
         endpoint = IsValid(network, address) ? new PluginEndpoint(network, address) : null;
@@ -188,13 +210,18 @@ public sealed partial record PluginEndpoint
     /// <remarks>
     /// 地址一律是一个或多个非空白字符；TCP 另要求规范写法的回环地址加端口，其他网络只要求非空
     /// </remarks>
+    /// <param name="network">网络类型</param>
+    /// <param name="address">该网络类型的地址</param>
+    /// <returns>合法为真</returns>
     private static bool IsValid(string network, string address)
     {
+        // 地址为空或含空白：不论哪种网络都不合法
         if (address.Length == 0 || address.Any(char.IsWhiteSpace))
         {
             return false;
         }
 
+        // Unix 域套接字与命名管道到此就合法，TCP 还要是回环地址
         return network switch
         {
             Unix or NamedPipe => true,
@@ -209,15 +236,19 @@ public sealed partial record PluginEndpoint
     /// <remarks>
     /// 不用 <c>IPEndPoint.TryParse</c>：它接受 <c>127.1</c>、<c>0177.0.0.1</c>、<c>[0:0:0:0:0:0:0:1]</c> 与前导零的端口，别的语言写不出同样的宽松规则（ADR-0237）
     /// </remarks>
+    /// <param name="address">「主机:端口」形式的地址</param>
+    /// <returns>是规范写法的回环地址加合法端口为真</returns>
     private static bool IsLoopbackTcp(string address)
     {
         var colon = address.LastIndexOf(':');
+        // 没有端口，或端口不合法
         if (colon <= 0 || !IsPort(address.AsSpan(colon + 1)))
         {
             return false;
         }
 
         var host = address.AsSpan(0, colon);
+        // IPv6 只认 [::1] 这一种写法
         if (host.SequenceEqual(Ipv6Loopback))
         {
             return true;
@@ -228,6 +259,7 @@ public sealed partial record PluginEndpoint
         foreach (var range in host.Split('.'))
         {
             var segment = host[range];
+            // 多于四段、某一段不是 0–255，或第一段不是 127
             if (++segments > 4 || !IsDecimal(segment, 255) || (segments == 1 && !segment.SequenceEqual("127")))
             {
                 return false;
@@ -240,6 +272,8 @@ public sealed partial record PluginEndpoint
     /// <summary>
     /// 1–65535 的十进制端口
     /// </summary>
+    /// <param name="text">端口文本</param>
+    /// <returns>合法为真</returns>
     private static bool IsPort(ReadOnlySpan<char> text) => IsDecimal(text, 65535) && !text.SequenceEqual("0");
 
     /// <summary>
@@ -248,14 +282,19 @@ public sealed partial record PluginEndpoint
     /// <remarks>
     /// 只认 ASCII 数字：<see cref="char.IsDigit(char)"/> 与 <c>\d</c> 都认其他文字的数字
     /// </remarks>
+    /// <param name="text">要检查的文本</param>
+    /// <param name="max">允许的最大值</param>
+    /// <returns>写法规范且不超过上限为真</returns>
     private static bool IsDecimal(ReadOnlySpan<char> text, int max)
     {
+        // 空串、过长或有前导零：先挡掉，之后累加不会溢出
         if (text.IsEmpty || text.Length > 5 || (text.Length > 1 && text[0] == '0'))
         {
             return false;
         }
 
         var value = 0;
+        // 逐位核对并累加出数值
         foreach (var character in text)
         {
             if (!char.IsAsciiDigit(character))
@@ -275,12 +314,14 @@ public sealed partial record PluginEndpoint
     /// <remarks>
     /// <c>\S</c> 即规范的「非空白」：.NET 的 <c>\s</c> 是 U+0009–U+000D、U+0085 与 Unicode 分隔符类（Z），与 <c>handshake.md</c> §2 列出的集合相同
     /// </remarks>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex(@"^xihan-plugin/1 (?<network>unix|tcp|npipe) (?<address>\S+)\z")]
     private static partial Regex HandshakeLine();
 
     /// <summary>
     /// 单个端点的文法
     /// </summary>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex(@"^(?<network>unix|tcp|npipe) (?<address>\S+)\z")]
     private static partial Regex EndpointText();
 }

@@ -20,6 +20,8 @@ public readonly record struct TriggerKey
     /// <remarks>
     /// 作业名是 <see langword="default"/> 或触发器名不合法时抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="job">作业名，不能是 <see langword="default"/></param>
+    /// <param name="trigger">触发器名，符合作业名文法</param>
     public TriggerKey(JobName job, string trigger)
     {
         // 作业名是 default 时在这里就拒绝，不让不合法的键流进调度器

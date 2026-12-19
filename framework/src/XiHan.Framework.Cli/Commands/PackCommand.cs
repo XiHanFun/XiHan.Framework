@@ -28,24 +28,29 @@ internal sealed class PackCommand : ICommand
     public async ValueTask<int> ExecuteAsync(CommandContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 没给 --manifest 时用当前目录的 xihan.app.json
         var manifestPath = Path.GetFullPath(context.Option("manifest").TryGetValue(out var explicitManifest) ? explicitManifest : AppManifestReader.DefaultFileName);
+        // 清单文件不存在
         if (!File.Exists(manifestPath))
         {
             return await CommandLineFailure.WriteAsync(context.Error, Error.NotFound(CliErrors.ManifestNotFound, CliMessages.ManifestNotFound, MessageArguments.Of(("path", manifestPath))), context.Services, null).ConfigureAwait(false);
         }
 
+        // 读取并校验清单，不合法时把全部问题一次报出
         var read = AppManifestReader.Read(manifestPath);
         if (!read.TryGetValue(out var manifest))
         {
             return await CommandLineFailure.WriteAsync(context.Error, read.Error!, context.Services, null).ConfigureAwait(false);
         }
 
+        // 缺省生成全部种类；给了 --only 时从空集起只加列出的
         var kinds = PackKinds.All;
         if (context.Option("only").TryGetValue(out var only))
         {
             kinds = PackKinds.None;
             foreach (var name in only.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
+                // 名字不认识，或写的是组合值 none / all：按用法错误退出
                 if (!Enum.TryParse<PackKinds>(name, ignoreCase: true, out var kind) || kind is PackKinds.None or PackKinds.All)
                 {
                     return await CommandLineFailure.WriteAsync(context.Error, Error.Validation(CliErrors.ManifestInvalid, CliMessages.PackKindUnknown, MessageArguments.Of(("kind", name))), context.Services, null, CommandLineExitCodes.Usage).ConfigureAwait(false);
@@ -62,6 +67,7 @@ internal sealed class PackCommand : ICommand
             foreach (var file in manifest.Config.Files)
             {
                 var path = Path.Combine(manifestDirectory, file);
+                // 列出的文件可以不存在（生成时写成空对象），只扫描存在的
                 if (File.Exists(path) && ConfigSecretScanner.Scan(await File.ReadAllTextAsync(path, context.CancellationToken).ConfigureAwait(false)) is { Count: > 0 } keys)
                 {
                     return await CommandLineFailure.WriteAsync(context.Error, Error.Validation(CliErrors.ConfigSecretEmbedded, CliMessages.PackConfigSecret, MessageArguments.Of(("file", file), ("keys", string.Join(", ", keys)))), context.Services, null).ConfigureAwait(false);
@@ -69,9 +75,12 @@ internal sealed class PackCommand : ICommand
             }
         }
 
+        // 没给 --output 时输出到清单旁的 deploy 目录
         var outputDirectory = Path.GetFullPath(context.Option("output").TryGetValue(out var explicitOutput) ? explicitOutput : Path.Combine(manifestDirectory, "deploy"));
+        // 先在内存里生成全部内容，再一起写盘
         var outputs = Packager.Generate(manifest, manifestDirectory, outputDirectory, kinds);
         await Packager.WriteAsync(outputs, outputDirectory, context.CancellationToken).ConfigureAwait(false);
+        // 逐行列出写出的文件，最后给出汇总
         foreach (var output in outputs)
         {
             await context.Output.WriteLineAsync(output.Path.AsMemory(), context.CancellationToken).ConfigureAwait(false);

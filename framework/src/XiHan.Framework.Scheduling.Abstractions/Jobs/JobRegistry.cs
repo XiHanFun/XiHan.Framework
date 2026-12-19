@@ -27,6 +27,8 @@ public sealed class JobRegistry
     /// <summary>
     /// 按名字找定义
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <returns>登记的定义；未登记为无值</returns>
     public Maybe<JobDefinition> Find(JobName name) => _jobs.TryGetValue(name.Value, out var definition) ? Maybe.Some(definition) : default;
 
     /// <summary>
@@ -35,6 +37,8 @@ public sealed class JobRegistry
     /// <remarks>
     /// 定义不合法即抛出 <see cref="ArgumentException"/>，不等到写入存储：以前进入服务状态后每个周期同步都以校验错误失败、记一条日志，按名字排在它后面的代码作业也一直写不进去（ADR-0335）。日历此刻可能还没登记，留到调度器启动时核对
     /// </remarks>
+    /// <param name="definition">作业定义</param>
+    /// <returns>登记表自身，便于连续登记</returns>
     internal JobRegistry Add(JobDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -43,6 +47,7 @@ public sealed class JobRegistry
             throw new ArgumentException($"Job '{definition.Name}' is invalid: {problem}.", nameof(definition));
         }
 
+        // 同名作业登记两次是编程错误：不让后一份悄悄覆盖前一份
         if (!_jobs.TryAdd(definition.Name.Value, definition))
         {
             throw new ArgumentException($"Job '{definition.Name}' is registered more than once.", nameof(definition));

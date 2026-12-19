@@ -24,8 +24,11 @@ internal static class PluginChannelFactory
     /// <summary>
     /// 创建通道（HTTP/2 明文）
     /// </summary>
+    /// <param name="endpoint">插件公布的端点</param>
+    /// <returns>新建的通道，由调用方释放；第一次调用时才连接</returns>
     public static GrpcChannel Create(PluginEndpoint endpoint)
     {
+        // 空闲连接不回收；30 秒没收到数据就发一次保活，再过 10 秒没有应答就断开
         var handler = new SocketsHttpHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(5),
@@ -36,6 +39,7 @@ internal static class PluginChannelFactory
         };
 
         var address = "http://localhost";
+        // Unix 域套接字与命名管道由回调建立连接，http 地址只是占位
         switch (endpoint.Network)
         {
             case PluginEndpoint.Unix:
@@ -50,12 +54,14 @@ internal static class PluginChannelFactory
                     }
                     catch
                     {
+                        // 没连上：释放套接字，异常照常抛出
                         socket.Dispose();
                         throw;
                     }
                 };
                 break;
             case PluginEndpoint.NamedPipe:
+                // 客户端只认管道名，去掉地址里的前缀
                 var pipeName = endpoint.Address.StartsWith(PipePrefix, StringComparison.OrdinalIgnoreCase) ? endpoint.Address[PipePrefix.Length..] : endpoint.Address;
                 handler.ConnectCallback = async (_, cancellationToken) =>
                 {
@@ -67,12 +73,14 @@ internal static class PluginChannelFactory
                     }
                     catch
                     {
+                        // 没连上：释放管道，异常照常抛出
                         await pipe.DisposeAsync().ConfigureAwait(false);
                         throw;
                     }
                 };
                 break;
             default:
+                // TCP：直接按回环地址与端口连接
                 address = "http://" + endpoint.Address;
                 break;
         }

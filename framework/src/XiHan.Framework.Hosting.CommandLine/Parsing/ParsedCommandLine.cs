@@ -38,6 +38,8 @@ public sealed record ParsedCommandLine
     /// <summary>
     /// 选项的最后一个值
     /// </summary>
+    /// <param name="name">选项名，不含 <c>--</c></param>
+    /// <returns>最后一次给出的值；没有给出时无值</returns>
     public Maybe<string> Option(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -50,6 +52,8 @@ public sealed record ParsedCommandLine
     /// <remarks>
     /// 没有时为空
     /// </remarks>
+    /// <param name="name">选项名，不含 <c>--</c></param>
+    /// <returns>全部值，按出现的顺序</returns>
     public IReadOnlyList<string> OptionValues(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -59,6 +63,8 @@ public sealed record ParsedCommandLine
     /// <summary>
     /// 是否给出了该选项（含无值的标志）
     /// </summary>
+    /// <param name="name">选项名，不含 <c>--</c></param>
+    /// <returns>给出了该选项时为真</returns>
     public bool HasOption(string name)
     {
         ArgumentNullException.ThrowIfNull(name);

@@ -25,6 +25,9 @@ public interface IMessageLocalizer
     /// <remarks>
     /// 回退链用尽仍没有时无值
     /// </remarks>
+    /// <param name="key">消息键</param>
+    /// <param name="locale">请求的区域，没有模板时沿回退链继续找</param>
+    /// <returns>未格式化的模板；回退链用尽仍没有时无值</returns>
     Maybe<string> Find(string key, string locale);
 
     /// <summary>
@@ -33,5 +36,9 @@ public interface IMessageLocalizer
     /// <remarks>
     /// 没有模板或占位符缺值时无值
     /// </remarks>
+    /// <param name="key">消息键</param>
+    /// <param name="locale">请求的区域，没有模板时沿回退链继续找</param>
+    /// <param name="arguments">占位符的值；没有参数时为 <see langword="null"/></param>
+    /// <returns>格式化后的文案与实际命中的区域；没有模板或占位符缺值时无值</returns>
     Maybe<LocalizedText> Resolve(string key, string locale, IReadOnlyDictionary<string, object?>? arguments);
 }

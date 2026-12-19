@@ -200,6 +200,17 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="store">作业存储</param>
+    /// <param name="codeJobs">代码登记的作业</param>
+    /// <param name="types">作业类型登记表</param>
+    /// <param name="calendars">日历登记表</param>
+    /// <param name="dispatcher">派发器，把一次运行变成一次内核调用</param>
+    /// <param name="election">领导选举</param>
+    /// <param name="options">调度选项</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="app">应用，用来判断服务状态与节点角色</param>
+    /// <param name="services">服务提供者</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public JobSchedulerEngine(IJobStore store, JobRegistry codeJobs, JobTypeRegistry types, JobCalendars calendars, JobDispatcher dispatcher, ILeaderElection election, SchedulerOptions options, TimeProvider clock, App app, IServiceProvider services, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -214,6 +225,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         _app = app ?? throw new ArgumentNullException(nameof(app));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _logger = loggerFactory.CreateLogger<JobSchedulerEngine>();
+        // 循环只建不启动：StartAsync 才开始轮询
         _loop = BackgroundLoop.Periodic("scheduling.engine", _options.PollInterval, TickInLoopAsync, _clock, loggerFactory);
     }
 
@@ -253,9 +265,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// 幂等。先核对代码登记的作业：不合法（日历未登记，以及登记之后才改坏的说明与数据）即抛出 <see cref="FrameworkException"/>（<see cref="SchedulingErrors.DefinitionInvalid"/>，消息写明作业名与原因），宿主启动失败，不再在每个周期同步时记日志重试（ADR-0335）。
     /// 本节点没有 <see cref="NodeRoles.Worker"/> 角色时核对照做，但不开始轮询：不心跳、不参与选主、不抢占与运行作业，<c>TriggerAsync</c> 返回 <see cref="SchedulingErrors.SchedulerUnavailable"/>；写存储的方法照常（RFC-0013「引擎」，ADR-0370）
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     /// <exception cref="FrameworkException">代码登记的作业不合法</exception>
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        // 已在轮询：重复启动不做任何事
         if (_loop.IsRunning)
         {
             return Task.CompletedTask;
@@ -279,6 +293,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return Task.CompletedTask;
         }
 
+        // 先起轮询再放行手动触发：运行期间要有周期照看取消请求与维护
         _startedAt = _clock.GetUtcNow();
         _loop.Start();
         _accepting = true;
@@ -291,17 +306,21 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 等待进行中的运行结束；<paramref name="cancellationToken"/> 触发时取消它们并再等待收尾；最后释放领导租约
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 没在轮询（未启动、已停止或没有 worker 角色）：没有要收尾的
         if (!_loop.IsRunning)
         {
             return;
         }
 
+        // 第一步：不再接受手动触发，停掉轮询，之后不会再有新的运行
         _accepting = false;
         // 只在 cancellationToken 内等进行中的周期：等不及时周期仍会收到信号退出，下面拿轮询互斥时再等它
         await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
 
+        // 第二步：取出此刻进行中的运行，等它们自己结束
         Task[] running;
         lock (_lock)
         {
@@ -338,6 +357,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         finally
         {
+            // 释放时出了意外也要归还互斥
             _polling.Release();
         }
 
@@ -356,17 +376,21 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// 测试与一致性套件用，与循环互斥：推进注入的时钟、调用一次即可断言，不必按墙钟等待。返回时本周期起的运行已标为完成，间隔触发器已推算下一次，失败的已排好重试
     /// 作业要等时钟推进才能结束（停留、执行时限）时，先发起调用、推进时钟，再等它完成
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask PollOnceAsync(CancellationToken cancellationToken)
     {
         List<Task> started = [];
+        // 与后台循环互斥：拿到之后本周期独占推进
         await _polling.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 挂上收集表，本周期起的后台运行都会登记进来
             _pollRuns = started;
             await TickAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            // 先摘掉收集表再放开互斥：循环的周期不会往这张表里记
             _pollRuns = null;
             _polling.Release();
         }
@@ -417,20 +441,26 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 已开始的项不随调用方取消中断，写入与事件一起完成
     /// </remarks>
+    /// <param name="name">要删除的作业名</param>
+    /// <returns>删除成功；未登记或存储失败时为对应的错误</returns>
     private async ValueTask<Result> UnscheduleOneAsync(JobName name)
     {
         var found = await _store.FindJobAsync(name, CancellationToken.None).ConfigureAwait(false);
+        // 存储读失败：原样返回，不当作未登记
         if (!found.TryGetValue(out var maybe))
         {
             return found.Error!;
         }
 
+        // 作业未登记，没有可删的
         if (!maybe.HasValue)
         {
             return JobNotFound(name);
         }
 
+        // 在触发器写锁内删除，不与运行收尾、暂停等的读改写交错
         var deleted = await UnderTriggerLockAsync(() => _store.DeleteJobsAsync([name], CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
+        // 删除成功才清掉本节点的推算状态并发事件
         if (deleted.IsSuccess)
         {
             ForgetLocal(name);
@@ -494,14 +524,18 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 已开始的项不随调用方取消中断
     /// </remarks>
+    /// <param name="request">要入队的作业与附带的数据</param>
+    /// <returns>一次性触发器的名字；作业未登记、类型未登记或存储失败时为对应的错误</returns>
     private async ValueTask<Result<string>> EnqueueOneAsync(JobTriggerRequest request)
     {
         var resolved = await ResolveJobAsync(request.Name, CancellationToken.None).ConfigureAwait(false);
+        // 存储读失败、作业未登记或类型未登记：不入队
         if (!resolved.TryGetValue(out var job))
         {
             return resolved.Error!;
         }
 
+        // 造一个立即到期的一次性触发器写进存储，哪个节点抢到就由哪个节点运行
         var trigger = TransientTrigger(job.Record.Name, ManualTriggerPrefix + JobRun.NewId(), JobTrigger.Manual, request.Data, _clock.GetUtcNow());
         var saved = await _store.SaveTriggersAsync([trigger], CancellationToken.None).ConfigureAwait(false);
         return saved.IsSuccess ? Result.Success(trigger.Name) : saved.Error!;
@@ -521,8 +555,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 本节点的运行直接取消令牌，其他节点的经存储标记
     /// </remarks>
+    /// <param name="runId">运行 ID</param>
+    /// <returns>请求已受理为成功，不代表运行已经停下；不在运行中时为找不到</returns>
     private async ValueTask<Result> CancelRunAsync(string runId)
     {
+        // 先在本节点的运行表里找
         RunningRun? local;
         lock (_lock)
         {
@@ -536,6 +573,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return Result.Success();
         }
 
+        // 不在本节点：在存储里打取消标记，执行它的节点在下个周期看到后取消
         var requested = await _store.RequestCancelAsync([runId], CancellationToken.None).ConfigureAwait(false);
         return requested[0];
     }
@@ -544,6 +582,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     public async ValueTask<Result<IReadOnlyList<Maybe<JobStatus>>>> FindStatusesAsync(IReadOnlyList<JobName> names, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
+        // 没有要查的名字：不访问存储
         if (names.Count == 0)
         {
             return Result.Success<IReadOnlyList<Maybe<JobStatus>>>([]);
@@ -553,12 +592,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         var statuses = new Dictionary<JobName, Maybe<JobStatus>>();
         foreach (var name in names)
         {
+            // 这个名字已经读过：直接用前面的结果
             if (statuses.ContainsKey(name))
             {
                 continue;
             }
 
             var status = await StatusOfAsync(name, cancellationToken).ConfigureAwait(false);
+            // 读不到这个作业的状态：整批失败
             if (!status.TryGetValue(out var found))
             {
                 return status.Error!;
@@ -575,12 +616,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     {
         ArgumentNullException.ThrowIfNull(query);
         var valid = query.Validate();
+        // 查询条件不合法：不进存储，直接返回校验错误
         if (valid.IsFailure)
         {
             return valid.Error!;
         }
 
         var all = await AllStatusesAsync(cancellationToken).ConfigureAwait(false);
+        // 存储读不到：整页失败，不返回残缺的列表
         if (!all.TryGetValue(out var statuses))
         {
             return all.Error!;
@@ -594,6 +637,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         return new JobStatusPage
         {
             Items = items,
+            // 还有剩余才给续页令牌，为空即最后一页
             ContinuationToken = rest.Count > items.Count ? items[^1].Name.Value : null,
         };
     }
@@ -604,20 +648,26 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 未登记为无值
     /// </remarks>
+    /// <param name="name">作业名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>状态；未登记为无值，存储读不到时为失败</returns>
     private async ValueTask<Result<Maybe<JobStatus>>> StatusOfAsync(JobName name, CancellationToken cancellationToken)
     {
+        // 依次读作业、触发器、运行中的记录与最近结束的一次，任一步读失败就整体失败
         var found = await FindJobRecordAsync(name, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var maybe))
         {
             return found.Error!;
         }
 
+        // 存储与代码登记里都没有：未登记
         if (!maybe.TryGetValue(out var job))
         {
             return Maybe.None<JobStatus>();
         }
 
         var triggers = await _store.ListTriggersAsync(name, cancellationToken).ConfigureAwait(false);
+        // 触发器、运行中的记录、最近一次运行三样都要，任一读失败就整体失败
         if (!triggers.TryGetValue(out var triggerList))
         {
             return triggers.Error!;
@@ -641,8 +691,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 全部作业的状态，按作业名的序数升序
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>状态列表；任一次读取失败时整体失败</returns>
     private async ValueTask<Result<IReadOnlyList<JobStatus>>> AllStatusesAsync(CancellationToken cancellationToken)
     {
+        // 几张表各整体读一次，再在内存里按作业归组，不逐个作业查询；任一步读失败就整体失败
         var jobs = await _store.ListJobsAsync(cancellationToken).ConfigureAwait(false);
         if (!jobs.TryGetValue(out var jobList))
         {
@@ -650,6 +703,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         var triggers = await _store.ListTriggersAsync(null, cancellationToken).ConfigureAwait(false);
+        // 触发器、运行中的记录、最近一次运行三样都要，任一读失败就整体失败
         if (!triggers.TryGetValue(out var triggerList))
         {
             return triggers.Error!;
@@ -672,12 +726,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         var pending = new List<JobRecord>();
         foreach (var definition in _codeJobs.Jobs)
         {
+            // 只补存储里没有的代码作业；类型没登记的拼不出记录，不列出
             if (!known.Contains(definition.Name) && (await FindJobRecordAsync(definition.Name, cancellationToken).ConfigureAwait(false)).TryGetValue(out var maybe) && maybe.TryGetValue(out var record))
             {
                 pending.Add(record);
             }
         }
 
+        // 按作业归组，下面组装时直接取用
         var triggersByJob = triggerList.ToLookup(static trigger => trigger.Job);
         var runningByJob = runningList.ToLookup(static run => run.Job);
         var lastByJob = lastList.ToDictionary(static run => run.Job);
@@ -724,6 +780,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 单次周期的意外由 <see cref="BackgroundLoop"/> 记下，不停掉循环
     /// </remarks>
+    /// <param name="stopping">停止令牌</param>
     private async ValueTask TickInLoopAsync(CancellationToken stopping)
     {
         await _polling.WaitAsync(stopping).ConfigureAwait(false);
@@ -733,6 +790,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         finally
         {
+            // 周期抛出异常也要归还互斥，下个周期才能进入
             _polling.Release();
         }
     }
@@ -740,6 +798,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 一个周期
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask TickAsync(CancellationToken cancellationToken)
     {
         // 没有 worker 角色的节点从不参与：手动调用的周期（PollOnceAsync）同样什么也不做，也就从不持有领导租约
@@ -757,28 +816,34 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return;
         }
 
+        // 代码作业还没全部写进存储：本周期不运行任何东西，下个周期再试
         if (!await EnsureSyncedAsync(cancellationToken).ConfigureAwait(false))
         {
             return;
         }
 
         var now = _clock.GetUtcNow();
+        // 共享存储才需要心跳：领导者据此判断本节点是否失联
         if (_store.IsShared)
         {
             var beat = await _store.HeartbeatAsync(new SchedulerNodeRecord { Id = NodeId, StartedAt = _startedAt, LastHeartbeatAt = now }, cancellationToken).ConfigureAwait(false);
+            // 心跳没写上只记日志，本周期照常进行
             if (beat.IsFailure)
             {
                 LogStoreFailed(_logger, "heartbeat", beat.Error!.Code);
             }
         }
 
+        // 续约或竞选领导，后面的步骤要知道自己是不是领导者
         await EnsureLeadershipAsync(cancellationToken).ConfigureAwait(false);
+        // 只有领导者做维护，且距上次维护够一个间隔才做
         if (IsLeader && now - _lastHousekeeping >= _options.HousekeepingInterval)
         {
             _lastHousekeeping = now;
             await HousekeepAsync(now, cancellationToken).ConfigureAwait(false);
         }
 
+        // 先处理取消请求，再依次运行本地触发器、本地重试与抢占到的触发器
         await ApplyCancelRequestsAsync(cancellationToken).ConfigureAwait(false);
         await RefreshLocalIfDueAsync(now, cancellationToken).ConfigureAwait(false);
         await FireLocalTriggersAsync(now, cancellationToken).ConfigureAwait(false);
@@ -792,16 +857,21 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 失败时记日志并在下个周期重试。定义本身不合法的在登记（<c>AddJob</c>）与启动（<see cref="StartAsync"/>）时就已失败（ADR-0335），这里剩下的是存储写不进去
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>代码作业已全部写入存储为真；有写不进去的为假</returns>
     private async ValueTask<bool> EnsureSyncedAsync(CancellationToken cancellationToken)
     {
+        // 已经同步过：之后的周期不再重写
         if (_synced)
         {
             return true;
         }
 
+        // 逐个按代码来源写入
         foreach (var definition in _codeJobs.Jobs)
         {
             var scheduled = await ScheduleOneAsync(definition, JobSource.Code, cancellationToken).ConfigureAwait(false);
+            // 有一个写不进去就停下，记日志，下个周期从头再来
             if (scheduled.IsFailure)
             {
                 LogSyncFailed(_logger, definition.Name.Value, scheduled.Error!.Code);
@@ -816,13 +886,16 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 续约或获取领导租约
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask EnsureLeadershipAsync(CancellationToken cancellationToken)
     {
+        // 持有租约且续约成功：继续当领导者
         if (_lease is not null && (await _lease.RenewAsync(cancellationToken).ConfigureAwait(false)).IsSuccess)
         {
             return;
         }
 
+        // 持有过但续约没成：领导权已丢，先放下旧租约，再重新竞选
         if (_lease is not null)
         {
             LogLeadershipLost(_logger, _options.LeaseResource.Value);
@@ -830,6 +903,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         var acquired = await _election.TryAcquireAsync(_options.LeaseResource, _options.LeaseTimeToLive, cancellationToken).ConfigureAwait(false);
+        // 竞选成功即成为领导者；没拿到就当普通节点，下个周期再竞选
         if (acquired.TryGetValue(out var lease))
         {
             _lease = lease;
@@ -845,6 +919,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// </remarks>
     private async ValueTask ReleaseLeadershipAsync()
     {
+        // 没有持有租约：没有可释放的
         if (_lease is null)
         {
             return;
@@ -860,14 +935,19 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 领导者维护：失联节点恢复、历史清理
     /// </summary>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask HousekeepAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // 第一步（共享存储才有多个节点）：找出心跳超时的其他节点，接管它们的工作
         if (_store.IsShared)
         {
             var nodes = await _store.ListNodesAsync(cancellationToken).ConfigureAwait(false);
+            // 节点表读到了才能判断谁失联；自己不算在内
             if (nodes.TryGetValue(out var nodeList))
             {
                 var dead = nodeList.Where(node => !string.Equals(node.Id, NodeId, StringComparison.Ordinal) && node.LastHeartbeatAt + _options.NodeTimeout < now).Select(static node => node.Id).ToList();
+                // 有失联的才恢复
                 if (dead.Count > 0)
                 {
                     await RecoverAsync(dead, now, cancellationToken).ConfigureAwait(false);
@@ -875,13 +955,16 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             }
             else
             {
+                // 节点表读不到：记日志，留到下次维护
                 LogStoreFailed(_logger, "nodes", nodes.Error!.Code);
             }
         }
 
+        // 第二步：清理超过保留时长的历史；保留时长不大于零表示不清理
         if (_options.HistoryRetention > TimeSpan.Zero)
         {
             var purged = await _store.PurgeRunsAsync(now - _options.HistoryRetention, cancellationToken).ConfigureAwait(false);
+            // 清理失败不影响调度，下次维护再清
             if (purged.IsFailure)
             {
                 LogStoreFailed(_logger, "purge", purged.Error!.Code);
@@ -892,24 +975,32 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 恢复失联节点：它们的运行记为 Lost，要求恢复的作业以恢复触发器重新入队
     /// </summary>
+    /// <param name="nodeIds">失联节点的 ID</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask RecoverAsync(IReadOnlyList<string> nodeIds, DateTimeOffset now, CancellationToken cancellationToken)
     {
         LogNodesLost(_logger, string.Join(", ", nodeIds));
+        // 存储把失联节点的运行标为丢失、放回它们抢占的触发器，并返回丢失的运行
         var recovered = await _store.RecoverNodesAsync(nodeIds, now, cancellationToken).ConfigureAwait(false);
+        // 恢复没做成：记日志，留到下次维护再试
         if (!recovered.TryGetValue(out var lost))
         {
             LogStoreFailed(_logger, "recover", recovered.Error!.Code);
             return;
         }
 
+        // 逐个处理丢失的运行：先发事件，再看作业要不要补跑
         foreach (var run in lost)
         {
             await PublishAsync(SchedulingTopics.RunLost, EventOf(run), cancellationToken).ConfigureAwait(false);
             var job = await _store.FindJobAsync(run.Job, cancellationToken).ConfigureAwait(false);
+            // 作业还在且要求恢复：用原来的数据造一个立即到期的恢复触发器，由任一节点重新运行
             if (job.TryGetValue(out var maybe) && maybe.TryGetValue(out var record) && record.RequestsRecovery)
             {
                 var trigger = TransientTrigger(run.Job, RecoveryTriggerPrefix + run.Id, JobTrigger.Recovery, run.Data, now);
                 var saved = await _store.SaveTriggersAsync([trigger], cancellationToken).ConfigureAwait(false);
+                // 写不进去只记日志，这次丢失的运行不再补跑
                 if (saved.IsFailure)
                 {
                     LogStoreFailed(_logger, "recovery-trigger", saved.Error!.Code);
@@ -921,20 +1012,24 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 取消本节点被请求取消的运行
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask ApplyCancelRequestsAsync(CancellationToken cancellationToken)
     {
+        // 本节点没有进行中的运行：不必查存储
         if (RunningCount == 0)
         {
             return;
         }
 
         var requested = await _store.ListCancelRequestedRunsAsync(NodeId, cancellationToken).ConfigureAwait(false);
+        // 读不到取消请求：记日志，下个周期再查
         if (!requested.TryGetValue(out var ids))
         {
             LogStoreFailed(_logger, "cancel-requests", requested.Error!.Code);
             return;
         }
 
+        // 逐个取消本节点上的运行
         foreach (var id in ids)
         {
             RunningRun? run;
@@ -943,6 +1038,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 _running.TryGetValue(id, out run);
             }
 
+            // 运行可能刚结束、已离开运行表，找不到就不用取消
             if (run is not null)
             {
                 await run.Cancellation.CancelAsync().ConfigureAwait(false);
@@ -953,8 +1049,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 到了刷新周期或有变更时重建本地触发器集合
     /// </summary>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask RefreshLocalIfDueAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // 没有变更且没到刷新周期：沿用现有集合；顺带累加轮询计数
         if (!_localDirty && ++_ticksSinceLocalRefresh < LocalRefreshTicks)
         {
             return;
@@ -962,6 +1061,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
 
         var jobs = await _store.ListJobsAsync(cancellationToken).ConfigureAwait(false);
         var triggers = await _store.ListTriggersAsync(null, cancellationToken).ConfigureAwait(false);
+        // 作业与触发器任一读失败：保留旧集合，标记不清，下个周期再刷新
         if (!jobs.TryGetValue(out var jobList) || !triggers.TryGetValue(out var triggerList))
         {
             LogStoreFailed(_logger, "local-refresh", (jobs.Error ?? triggers.Error)!.Code);
@@ -971,11 +1071,13 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         _localDirty = false;
         _ticksSinceLocalRefresh = 0;
         var jobsByName = jobList.ToDictionary(static job => job.Name);
+        // 锁内把存储里的本地触发器合并进本节点的推算状态
         lock (_lock)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var trigger in triggerList)
             {
+                // 不参与的跳过：不是本地触发器、作业没了或已暂停、触发器已暂停、完成或出错
                 if (!trigger.Local || !jobsByName.TryGetValue(trigger.Job, out var job) || job.Paused || trigger.State is TriggerState.Paused or TriggerState.Complete or TriggerState.Error)
                 {
                     continue;
@@ -998,9 +1100,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                     continue;
                 }
 
+                // 新出现的触发器：从现在推算第一次运行时刻
                 _local[key] = new LocalTriggerState(trigger, job, NextFire(trigger.Schedule, now, trigger.FireCount));
             }
 
+            // 这次没见到的都移除：被删除、被暂停或不再是本地触发器
             foreach (var key in _local.Keys.ToList())
             {
                 if (!seen.Contains(key))
@@ -1014,17 +1118,22 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 运行到期的本地触发器
     /// </summary>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask FireLocalTriggersAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // 锁内取出到期的：先到期的在前，同时到期的优先级高的在前
         List<LocalTriggerState> due;
         lock (_lock)
         {
             due = _local.Values.Where(state => state.NextFireAt is { } next && next <= now).OrderBy(static state => state.NextFireAt).ThenByDescending(static state => state.Trigger.Priority).ToList();
         }
 
+        // 逐个处理；有一个这次运行不了只跳过它自己，不影响其余的
         foreach (var state in due)
         {
             var planned = state.NextFireAt!.Value;
+            // 作业类型没在本节点登记：清掉下一次时刻，免得每个周期重复报
             if (!_types.Find(state.Job.JobTypeName).TryGetValue(out var jobType))
             {
                 lock (_lock)
@@ -1047,7 +1156,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 continue;
             }
 
+            // 按 misfire 策略算出本次的计划时刻，以及下一次从哪个时刻推算
             var (run, scheduledAt) = Plan(state.Trigger, planned, now, out var skip);
+            // 策略是跳过：这次不运行，下一次从现在推算
             if (skip)
             {
                 lock (_lock)
@@ -1058,15 +1169,18 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 continue;
             }
 
+            // 合并作业与触发器的数据生成运行；本地触发器各实例各跑各的，登记时不独占作业
             var jobRun = JobRun.Create(state.Job.Name, scheduledAt, state.Trigger.RunAs, state.Trigger.Name, Merge(state.Job.Data, state.Trigger.Data, null));
             var record = NewRecord(jobRun, now);
             var begun = await _store.TryBeginRunAsync(record, exclusive: false, cancellationToken).ConfigureAwait(false);
+            // 登记不了运行：不运行也不改进度，下个周期再试
             if (!begun.TryGetValue(out _))
             {
                 LogStoreFailed(_logger, "begin-run", begun.Error!.Code);
                 continue;
             }
 
+            // 先推进进度再起运行：次数加一、推算下一次；间隔计划要等结束才推算，先留空
             lock (_lock)
             {
                 state.Running++;
@@ -1077,9 +1191,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
 
             StartBackground(record, jobRun, jobType, state.Job, completedAt =>
             {
+                // 运行结束：进行中的数量减一；间隔计划这时才从结束时刻推算下一次
                 lock (_lock)
                 {
                     state.Running--;
+                    // 只有间隔计划要在这里推算，别的计划起运行时已经推算好
                     if (state.Trigger.Schedule.Kind == JobScheduleKind.Interval)
                     {
                         state.NextFireAt = NextFire(state.Trigger.Schedule, completedAt, state.FireCount);
@@ -1094,28 +1210,35 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 抢占到期的触发器并运行
     /// </summary>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask AcquireAndFireAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         // 不共享的存储（进程内）：集群唯一的作业只在领导者上按计划运行，否则多实例各跑一份；入队的一次性运行只有本进程看得到，不受领导限制
         var scheduledAllowed = _store.IsShared || IsLeader;
+        // 还能再起多少个运行：受抢占批量与本节点并发上限两者约束
         var capacity = Math.Min(_options.AcquireBatchSize, _options.MaxConcurrentRuns - RunningCount);
+        // 本节点并发已满：不抢占，留给别的节点或下个周期
         if (capacity <= 0)
         {
             return;
         }
 
         var acquired = await _store.AcquireDueAsync(now, capacity, NodeId, now, cancellationToken).ConfigureAwait(false);
+        // 抢占失败：记日志，下个周期再抢
         if (!acquired.TryGetValue(out var triggers))
         {
             LogStoreFailed(_logger, "acquire", acquired.Error!.Code);
             return;
         }
 
+        // 没有到期的触发器
         if (triggers.Count == 0)
         {
             return;
         }
 
+        // 逐条在触发器写锁内运行，与暂停、改计划、删除互斥
         foreach (var trigger in triggers)
         {
             await UnderTriggerLockAsync(() => FireAcquiredAsync(trigger.Key, scheduledAllowed, now, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -1128,6 +1251,10 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 抢占之后、拿到锁之前，暂停、改计划或删除可能已经改了它：不再由本节点持有就不动，作业没了就删掉孤儿
     /// </remarks>
+    /// <param name="key">刚抢占的触发器的键</param>
+    /// <param name="scheduledAllowed">本节点能否运行按计划的触发器；为假时只运行一次性触发器</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask FireAcquiredAsync(TriggerKey key, bool scheduledAllowed, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var found = await _store.FindJobAsync(key.Job, cancellationToken).ConfigureAwait(false);
@@ -1138,7 +1265,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return;
         }
 
+        // 重读触发器的当前状态：抢占时拿到的那份可能已经过时
         var current = await _store.ListTriggersAsync(key.Job, cancellationToken).ConfigureAwait(false);
+        // 读不到当前状态：不运行，只记日志
         if (!current.TryGetValue(out var triggers))
         {
             LogStoreFailed(_logger, "fire-trigger", current.Error!.Code);
@@ -1146,6 +1275,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         var trigger = triggers.FirstOrDefault(candidate => string.Equals(candidate.Name, key.Trigger, StringComparison.Ordinal));
+        // 已被删除、暂停或改过，不再由本节点持有：不运行
         if (trigger is null || trigger.State != TriggerState.Acquired || !string.Equals(trigger.AcquiredBy, NodeId, StringComparison.Ordinal))
         {
             return;
@@ -1170,8 +1300,13 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 暂停与类型检查、misfire、独占开始、推算下一次、后台运行
     /// </remarks>
+    /// <param name="trigger">已由本节点抢占的触发器，原地修改后写回</param>
+    /// <param name="job">触发器所属的作业</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask FireAcquiredAsync(TriggerRecord trigger, JobRecord job, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // 作业已暂停：触发器从已抢占转为暂停，等恢复后再运行
         if (job.Paused)
         {
             trigger.State = TriggerState.Paused;
@@ -1181,6 +1316,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return;
         }
 
+        // 作业类型没在本节点登记，运行不了：触发器从已抢占转为出错，写明原因
         if (!_types.Find(job.JobTypeName).TryGetValue(out var jobType))
         {
             trigger.State = TriggerState.Error;
@@ -1192,8 +1328,10 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return;
         }
 
+        // 没有到期时刻的按现在算，再按 misfire 策略决定跳过还是运行
         var planned = trigger.NextFireAt ?? now;
         var (runFrom, scheduledAt) = Plan(trigger, planned, now, out var skip);
+        // 策略是跳过：这次不运行，从现在推算下一次后放回等待
         if (skip)
         {
             ReleaseTrigger(trigger, NextFire(trigger.Schedule, now, trigger.FireCount));
@@ -1201,9 +1339,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return;
         }
 
+        // 合并作业与触发器的数据生成运行；重试触发器带着第几次尝试与首次运行的 ID
         var run = JobRun.Create(job.Name, scheduledAt, trigger.RunAs, trigger.Transient ? null : trigger.Name, Merge(job.Data, trigger.Data, null)) with { Attempt = trigger.Attempt, RetryOf = trigger.RetryOf };
         var record = NewRecord(run, now);
+        // 登记运行；不允许并发的作业以独占方式开始，已有运行占用时得到假
         var begun = await _store.TryBeginRunAsync(record, exclusive: !job.AllowConcurrent, cancellationToken).ConfigureAwait(false);
+        // 登记出错：放回等待，到期时刻不变，之后再抢占
         if (!begun.TryGetValue(out var started))
         {
             LogStoreFailed(_logger, "begin-run", begun.Error!.Code);
@@ -1227,6 +1368,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return;
         }
 
+        // 已经开始：记下次数与本次时刻，再按触发器的种类决定它接下来的状态
         trigger.FireCount++;
         trigger.PreviousFireAt = scheduledAt;
         var interval = trigger.Schedule.Kind == JobScheduleKind.Interval;
@@ -1237,18 +1379,22 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         else if (trigger.Transient)
         {
+            // 一次性触发器：已经用掉，直接删除
             await _store.DeleteTriggersAsync([trigger.Key], cancellationToken).ConfigureAwait(false);
         }
         else
         {
+            // 按时刻的计划：马上推算下一次并放回等待，没有下一次即完成
             ReleaseTrigger(trigger, NextFire(trigger.Schedule, runFrom, trigger.FireCount));
         }
 
+        // 一次性触发器已删，不再写回
         if (!trigger.Transient)
         {
             await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
         }
 
+        // 间隔计划的收尾分两段：标为完成之前写下一次时刻，之后才放回等待
         StartBackground(
             record,
             run,
@@ -1264,20 +1410,26 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 在运行标为完成之前执行：触发器仍由本节点持有，状态里已能看到下一次。重读存储里的状态，只在仍由本节点持有时写回；被暂停的只更新时刻、保持暂停
     /// </remarks>
+    /// <param name="trigger">运行开始时的触发器记录，只用来定位，状态以重读的为准</param>
+    /// <param name="completedAt">运行结束时刻</param>
     private ValueTask FinishIntervalTriggerAsync(TriggerRecord trigger, DateTimeOffset completedAt)
         => UnderTriggerLockAsync(() => FinishIntervalTriggerLockedAsync(trigger, completedAt), CancellationToken.None);
 
     /// <summary>
     /// 在锁内写间隔触发器的下一次时刻
     /// </summary>
+    /// <param name="trigger">运行开始时的触发器记录，只用来定位，状态以重读的为准</param>
+    /// <param name="completedAt">运行结束时刻</param>
     private async ValueTask FinishIntervalTriggerLockedAsync(TriggerRecord trigger, DateTimeOffset completedAt)
     {
         var fresh = await FreshTriggerAsync(trigger, "finish-trigger").ConfigureAwait(false);
+        // 触发器已被删除，或这次读不到：没有可更新的
         if (fresh is null)
         {
             return;
         }
 
+        // 运行期间被暂停：清掉抢占信息，下面只更新时刻，状态仍是暂停
         if (fresh.State == TriggerState.Paused)
         {
             fresh.AcquiredBy = null;
@@ -1285,6 +1437,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         else if (!IsHeldHere(fresh))
         {
+            // 已不由本节点持有（如改过计划）：不覆盖别人写的状态
             return;
         }
 
@@ -1298,21 +1451,27 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 占用此时已释放：别的节点不会在本次运行结束前抢到它、再因占用未释放把它阻塞。重读存储里的状态，只在仍由本节点持有时写回；下一次按同一结束时刻推算，没有下一次即完成（一次性的删除）
     /// </remarks>
+    /// <param name="trigger">运行开始时的触发器记录，只用来定位，状态以重读的为准</param>
+    /// <param name="completedAt">运行结束时刻</param>
     private ValueTask ReleaseIntervalTriggerAsync(TriggerRecord trigger, DateTimeOffset completedAt)
         => UnderTriggerLockAsync(() => ReleaseIntervalTriggerLockedAsync(trigger, completedAt), CancellationToken.None);
 
     /// <summary>
     /// 在锁内放回间隔触发器
     /// </summary>
+    /// <param name="trigger">运行开始时的触发器记录，只用来定位，状态以重读的为准</param>
+    /// <param name="completedAt">运行结束时刻</param>
     private async ValueTask ReleaseIntervalTriggerLockedAsync(TriggerRecord trigger, DateTimeOffset completedAt)
     {
         var fresh = await FreshTriggerAsync(trigger, "release-trigger").ConfigureAwait(false);
+        // 已被删除、被暂停或不再由本节点持有：不放回
         if (fresh is null || !IsHeldHere(fresh))
         {
             return;
         }
 
         ReleaseTrigger(fresh, NextFire(fresh.Schedule, completedAt, fresh.FireCount));
+        // 一次性且没有下一次：用完即删
         if (fresh.Transient && fresh.State == TriggerState.Complete)
         {
             await _store.DeleteTriggersAsync([fresh.Key], CancellationToken.None).ConfigureAwait(false);
@@ -1328,9 +1487,13 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 读失败记日志；已被删除为 <see langword="null"/>
     /// </remarks>
+    /// <param name="trigger">要重读的触发器，按作业名与触发器名定位</param>
+    /// <param name="operation">写日志用的操作名</param>
+    /// <returns>存储里的当前状态；读失败或已被删除为 <see langword="null"/></returns>
     private async ValueTask<TriggerRecord?> FreshTriggerAsync(TriggerRecord trigger, string operation)
     {
         var found = await _store.ListTriggersAsync(trigger.Job, CancellationToken.None).ConfigureAwait(false);
+        // 读不到当前状态：记日志，由调用方放弃这次写回
         if (!found.TryGetValue(out var triggers))
         {
             LogStoreFailed(_logger, operation, found.Error!.Code);
@@ -1343,6 +1506,8 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 触发器仍由本节点抢占持有
     /// </summary>
+    /// <param name="trigger">重读出来的触发器</param>
+    /// <returns>处于已抢占且抢占者是本节点为真</returns>
     private bool IsHeldHere(TriggerRecord trigger)
         => trigger.State == TriggerState.Acquired && string.Equals(trigger.AcquiredBy, NodeId, StringComparison.Ordinal);
 
@@ -1352,11 +1517,18 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 运行标为完成之前执行 <paramref name="completed"/>，之后执行 <paramref name="released"/>
     /// </remarks>
+    /// <param name="record">已登记的运行记录</param>
+    /// <param name="run">要执行的运行</param>
+    /// <param name="jobType">作业类型</param>
+    /// <param name="job">作业记录</param>
+    /// <param name="completed">标为完成之前的收尾，参数是结束时刻；没有为 <see langword="null"/></param>
+    /// <param name="released">标为完成之后的收尾，参数是结束时刻；没有为 <see langword="null"/></param>
     private void StartBackground(JobRunRecord record, JobRun run, Type jobType, JobRecord job, Func<DateTimeOffset, ValueTask>? completed, Func<DateTimeOffset, ValueTask>? released = null)
     {
         var cancellation = new CancellationTokenSource();
         // 两段收尾各只执行一次：正常在 ExecuteAsync 里运行标为完成的前后，执行中途抛出时在这里补上
         var running = new RunningRun(record, cancellation) { Finish = Once(completed, run), Release = Once(released, run) };
+        // 先登记进运行表再起任务：停止与取消都从这张表里找它
         lock (_lock)
         {
             _running[record.Id] = running;
@@ -1374,10 +1546,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             }
             catch (Exception exception)
             {
+                // 管道之外的意外：只记日志，不影响调度循环
                 LogRunThrew(_logger, exception, run.Name.Value, run.Id);
             }
             finally
             {
+                // 补上没执行到的收尾（执行过的不会重复），最后移出运行表
                 var now = _clock.GetUtcNow();
                 if (running.Finish is { } finish)
                 {
@@ -1392,6 +1566,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 Forget(record.Id);
             }
         }, CancellationToken.None);
+        // 手动轮询周期要等本周期起的运行：登记进收集表
         _pollRuns?.Add(running.Task);
     }
 
@@ -1401,8 +1576,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 抛出的异常记日志，不影响运行的结果
     /// </remarks>
+    /// <param name="action">要包装的收尾，参数是结束时刻；没有为 <see langword="null"/></param>
+    /// <param name="run">所属的运行，写日志用</param>
+    /// <returns>只执行一次的收尾；没有收尾时为 <see langword="null"/></returns>
     private Func<DateTimeOffset, ValueTask>? Once(Func<DateTimeOffset, ValueTask>? action, JobRun run)
     {
+        // 没有收尾要做：不用包装
         if (action is null)
         {
             return null;
@@ -1411,6 +1590,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         var done = 0;
         return async completedAt =>
         {
+            // 只有第一次调用能把标记从 0 换成 1，之后的调用直接返回
             if (Interlocked.Exchange(ref done, 1) != 0)
             {
                 return;
@@ -1422,6 +1602,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             }
             catch (Exception exception)
             {
+                // 收尾失败只记日志，运行结果不变
                 LogRunThrew(_logger, exception, run.Name.Value, run.Id);
             }
         };
@@ -1430,6 +1611,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 手动触发一项：找作业与类型、独占开始、在本实例运行并等待
     /// </summary>
+    /// <param name="request">要触发的作业与附带的数据</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>作业的结果，或没能开始的原因</returns>
     private async ValueTask<Result> TriggerOneAsync(JobTriggerRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -1440,8 +1624,10 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return Error.Unavailable(SchedulingErrors.SchedulerUnavailable, SchedulingMessages.SchedulerUnavailable);
         }
 
+        // 代码作业可能还没写进存储：先补一次同步；没成也继续，找作业时会退到代码登记
         await EnsureSyncedAsync(cancellationToken).ConfigureAwait(false);
         var resolved = await ResolveJobAsync(request.Name, cancellationToken).ConfigureAwait(false);
+        // 存储读失败、作业未登记或类型未登记：没有可运行的对象
         if (!resolved.TryGetValue(out var job))
         {
             return resolved.Error!;
@@ -1451,16 +1637,19 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         var run = JobRun.Create(job.Record.Name, now, JobTrigger.Manual, null, Merge(job.Record.Data, null, request.Data));
         var record = NewRecord(run, now);
         var begun = await _store.TryBeginRunAsync(record, exclusive: !job.Record.AllowConcurrent, cancellationToken).ConfigureAwait(false);
+        // 登记运行出错：原样返回存储的错误
         if (!begun.TryGetValue(out var started))
         {
             return begun.Error!;
         }
 
+        // 作业不允许并发且已有运行占用：拒绝这次触发，不排队
         if (!started)
         {
             return Error.Conflict(SchedulingErrors.JobRunning, SchedulingMessages.JobRunning, MessageArguments.Of(("name", job.Record.Name.Value)));
         }
 
+        // 取消源连着调用方的令牌；登记进运行表后，取消请求与停止也能找到它
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var running = new RunningRun(record, cancellation);
         lock (_lock)
@@ -1474,6 +1663,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         finally
         {
+            // 无论结果如何都移出运行表
             Forget(record.Id);
         }
     }
@@ -1481,6 +1671,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 运行连同收尾回调都结束后才从运行表移除：停止时等待的是整个任务
     /// </summary>
+    /// <param name="runId">运行 ID</param>
     private void Forget(string runId)
     {
         lock (_lock)
@@ -1495,6 +1686,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 调用方的令牌取消时抛出，其他取消（取消请求、宿主停止）记为取消的失败结果；作业返回之前执行时限已过记为超时失败。失败（不含取消）按作业的重试策略排下一次尝试（ADR-0060）
     /// </remarks>
+    /// <param name="running">运行表里的登记项，带运行记录、取消源与收尾</param>
+    /// <param name="run">要执行的运行</param>
+    /// <param name="jobType">作业类型</param>
+    /// <param name="job">作业记录，取其中的执行时限与重试策略</param>
+    /// <param name="callerToken">等待结果的调用方的令牌；后台运行没有调用方，传不会取消的令牌</param>
+    /// <returns>运行的结果；取消与超时也以失败结果返回</returns>
     private async ValueTask<Result> ExecuteAsync(RunningRun running, JobRun run, Type jobType, JobRecord job, CancellationToken callerToken)
     {
         var record = running.Record;
@@ -1507,6 +1704,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         var expired = false;
         try
         {
+            // 执行作业；返回后再看时限有没有到，作业可能没理会取消而照常返回
             returned = await _dispatcher.DispatchAsync(run, jobType, token).ConfigureAwait(false);
             expired = deadline?.IsCancellationRequested == true;
         }
@@ -1517,11 +1715,13 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         finally
         {
+            // 作业已退出，取消源不再需要；有没有取消过在释放后仍能读到
             running.Cancellation.Dispose();
         }
 
         // 管道把取消翻译成失败结果（KERNEL_CANCELLED_001）而不是抛出：取消请求在先且没有成功即视为取消，其次是超时
         var canceled = running.Cancellation.IsCancellationRequested && returned is not { IsSuccess: true };
+        // 归类结果：取消优先于超时，两者都不是才用作业自己的结果
         Result result;
         if (canceled)
         {
@@ -1529,6 +1729,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         else if (expired)
         {
+            // 时限已到：作业即使返回了成功也按超时失败记录
             result = new Error(SchedulingErrors.RunTimedOut, SchedulingMessages.RunTimedOut, MessageArguments.Of(("id", run.Id), ("timeout", job.Timeout)));
         }
         else
@@ -1536,6 +1737,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             result = returned!.Value;
         }
 
+        // 把结束时刻、最终状态与错误写进运行记录
         record.CompletedAt = _clock.GetUtcNow();
         record.State = canceled ? JobRunState.Canceled : result.IsSuccess ? JobRunState.Succeeded : JobRunState.Failed;
         record.ErrorCode = result.Error?.Code;
@@ -1547,6 +1749,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         var completed = await _store.CompleteRunAsync(record, CancellationToken.None).ConfigureAwait(false);
+        // 写不回去只记日志，后面的收尾与事件照常进行
         if (completed.IsFailure)
         {
             LogStoreFailed(_logger, "complete-run", completed.Error!.Code);
@@ -1558,17 +1761,20 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             await release(record.CompletedAt.Value).ConfigureAwait(false);
         }
 
+        // 失败记一条日志；被取消是有意为之，不记
         if (result.IsFailure && !canceled)
         {
             LogRunFailed(_logger, run.Name.Value, run.Id, result.Error!.Code);
         }
 
         await PublishAsync(canceled ? SchedulingTopics.RunCanceled : result.IsSuccess ? SchedulingTopics.RunSucceeded : SchedulingTopics.RunFailed, EventOf(record), CancellationToken.None).ConfigureAwait(false);
+        // 只有失败才重试，取消不算；已尝试的次数没超过重试上限就排下一次
         if (record.State == JobRunState.Failed && job.Retry is { } policy && run.Attempt <= policy.MaxRetries)
         {
             await ScheduleRetryAsync(job, run, policy, record.CompletedAt.Value).ConfigureAwait(false);
         }
 
+        // 是调用方自己取消的：抛给它；其他来源的取消以失败结果返回
         if (canceled && callerToken.IsCancellationRequested)
         {
             throw new OperationCanceledException(callerToken);
@@ -1583,10 +1789,16 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 集群唯一的作业写成存储里的一次性触发器，任一节点到期抢占；每个实例各自运行的作业在本实例进程内等待
     /// </remarks>
+    /// <param name="job">作业记录</param>
+    /// <param name="failed">失败的那次运行</param>
+    /// <param name="policy">作业的重试策略</param>
+    /// <param name="failedAt">失败时刻，等待从它起算</param>
     private async ValueTask ScheduleRetryAsync(JobRecord job, JobRun failed, JobRetryPolicy policy, DateTimeOffset failedAt)
     {
+        // 首次运行的 ID 沿着重试链一路传下去，几次尝试才串得起来
         var due = failedAt + policy.DelayFor(failed.Attempt);
         var retryOf = failed.RetryOf ?? failed.Id;
+        // 每个实例各自运行的作业：放进本实例的等待表，由轮询周期到期运行
         if (job.RunOnEveryInstance)
         {
             lock (_lock)
@@ -1597,10 +1809,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             return;
         }
 
+        // 集群唯一的作业：写成到期时刻在将来的一次性触发器，尝试次数加一
         var trigger = TransientTrigger(job.Name, RetryTriggerPrefix + JobRun.NewId(), JobTrigger.Retry, failed.Data, due);
         trigger.Attempt = failed.Attempt + 1;
         trigger.RetryOf = retryOf;
         var saved = await _store.SaveTriggersAsync([trigger], CancellationToken.None).ConfigureAwait(false);
+        // 写不进去只记日志：这次重试不会发生
         if (saved.IsFailure)
         {
             LogStoreFailed(_logger, "retry-trigger", saved.Error!.Code);
@@ -1613,18 +1827,23 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 以存储里的当前作业为准：作业没了即丢弃，暂停了就等恢复，不允许并发的等本实例上的运行结束
     /// </remarks>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask FireLocalRetriesAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         List<PendingRetry> due;
+        // 先整批取出到期的，这次没能运行的再放回
         lock (_lock)
         {
             due = [.. _localRetries.Where(retry => retry.DueAt <= now)];
             _localRetries.RemoveAll(retry => retry.DueAt <= now);
         }
 
+        // 逐条重试；暂时运行不了的放回，作业没了或类型没登记的丢弃
         foreach (var retry in due)
         {
             var found = await _store.FindJobAsync(retry.Job, cancellationToken).ConfigureAwait(false);
+            // 存储读失败：放回，下个周期再试
             if (!found.TryGetValue(out var maybe))
             {
                 LogStoreFailed(_logger, "retry-job", found.Error!.Code);
@@ -1632,6 +1851,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 continue;
             }
 
+            // 作业已被删除：丢弃这次重试
             if (!maybe.TryGetValue(out var job))
             {
                 continue;
@@ -1643,21 +1863,25 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 busy = !job.AllowConcurrent && _running.Values.Any(running => running.Record.Job == job.Name);
             }
 
+            // 作业暂停，或不允许并发而本实例正在运行它：放回，等下个周期
             if (job.Paused || busy)
             {
                 Requeue(retry);
                 continue;
             }
 
+            // 作业类型没在本节点登记：运行不了，丢弃
             if (!_types.Find(job.JobTypeName).TryGetValue(out var jobType))
             {
                 LogTypeMissing(_logger, job.Name.Value, job.JobTypeName);
                 continue;
             }
 
+            // 计划时刻沿用到期时刻，尝试次数与首次运行 ID 接着重试链往下传
             var run = JobRun.Create(job.Name, retry.DueAt, JobTrigger.Retry, null, retry.Data) with { Attempt = retry.Attempt, RetryOf = retry.RetryOf };
             var record = NewRecord(run, now);
             var begun = await _store.TryBeginRunAsync(record, exclusive: false, cancellationToken).ConfigureAwait(false);
+            // 登记运行出错：放回，下个周期再试
             if (!begun.TryGetValue(out _))
             {
                 LogStoreFailed(_logger, "begin-run", begun.Error!.Code);
@@ -1668,6 +1892,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             StartBackground(record, run, jobType, job, null);
         }
 
+        // 放回等待表，到期时刻不变
         void Requeue(PendingRetry retry)
         {
             lock (_lock)
@@ -1684,15 +1909,26 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// 按代码写入（<paramref name="source"/> 为 <see cref="JobSource.Code"/>）时记下代码定义的指纹；存储里是运行时改过、指纹没变的作业时保留运行时的修改，<paramref name="force"/> 为真时（恢复）照样按代码写入
     /// 运行时替换代码作业时来源记为 <see cref="JobSource.Overridden"/> 并带上原来的指纹
     /// </remarks>
+    /// <param name="definition">作业定义</param>
+    /// <param name="source">来源：代码登记或运行时</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="force">恢复为代码定义时为真：运行时改过也按代码写入</param>
+    /// <returns>写入成功；类型未登记、定义不合法或存储失败时为对应的错误</returns>
     private ValueTask<Result> ScheduleOneAsync(JobDefinition definition, JobSource source, CancellationToken cancellationToken, bool force = false)
         => UnderTriggerLockAsync(() => ScheduleOneLockedAsync(definition, source, force, cancellationToken), cancellationToken);
 
     /// <summary>
     /// 在锁内新增或替换一个作业及其触发器
     /// </summary>
+    /// <param name="definition">作业定义</param>
+    /// <param name="source">来源：代码登记或运行时</param>
+    /// <param name="force">恢复为代码定义时为真：运行时改过也按代码写入</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写入成功；类型未登记、定义不合法或存储失败时为对应的错误</returns>
     private async ValueTask<Result> ScheduleOneLockedAsync(JobDefinition definition, JobSource source, bool force, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        // 存储里只记类型的键：类型没登记就没有键，写不进去
         if (!_types.KeyFor(definition.JobType).TryGetValue(out var typeKey))
         {
             return Error.NotFound(SchedulingErrors.JobTypeNotRegistered, SchedulingMessages.JobTypeNotRegistered, MessageArguments.Of(("type", definition.JobType.FullName ?? definition.JobType.Name)));
@@ -1706,6 +1942,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
 
         var names = definition.Triggers.Select(static trigger => trigger.Name).ToHashSet(StringComparer.Ordinal);
 
+        // 读出现有的作业与触发器，替换时要沿用暂停状态与进度；任一读失败就放弃，不盲目覆盖
         var existing = await _store.FindJobAsync(definition.Name, cancellationToken).ConfigureAwait(false);
         if (!existing.TryGetValue(out var existingMaybe))
         {
@@ -1713,6 +1950,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         var previousTriggers = await _store.ListTriggersAsync(definition.Name, cancellationToken).ConfigureAwait(false);
+        // 读不到旧触发器就无法保留它们的状态，不写入新定义
         if (!previousTriggers.TryGetValue(out var previous))
         {
             return previousTriggers.Error!;
@@ -1721,9 +1959,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         var now = _clock.GetUtcNow();
         var current = existingMaybe.TryGetValue(out var found) ? found : null;
         string? fingerprint = null;
+        // 判定来源与指纹：代码写入时指纹取自这份定义
         if (source == JobSource.Code)
         {
             fingerprint = FingerprintOf(definition, typeKey);
+            // 存储里是运行时改过的，且不是恢复：看代码定义有没有变，决定保留哪一边
             if (current is { Source: JobSource.Overridden } overridden && !force)
             {
                 if (string.Equals(overridden.CodeFingerprint, fingerprint, StringComparison.Ordinal))
@@ -1732,6 +1972,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                     return Result.Success();
                 }
 
+                // 代码定义变了：以代码为准，运行时的修改作废
                 LogOverrideDiscarded(_logger, definition.Name.Value);
             }
         }
@@ -1742,6 +1983,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             fingerprint = coded.CodeFingerprint;
         }
 
+        // 组装作业记录，暂停状态沿用现有的
         var record = new JobRecord
         {
             Name = definition.Name,
@@ -1760,6 +2002,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         };
         var previousByName = previous.ToDictionary(static trigger => trigger.Name, StringComparer.Ordinal);
         var triggers = new List<TriggerRecord>(definition.Triggers.Count);
+        // 逐个组装触发器
         foreach (var trigger in definition.Triggers)
         {
             var next = new TriggerRecord
@@ -1784,10 +2027,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 next.NextFireAt = prior.State is TriggerState.Waiting or TriggerState.Paused or TriggerState.Blocked ? prior.NextFireAt : null;
             }
 
+            // 没有可沿用的时刻（新触发器、计划变了或当时已被抢占）：从现在推算
             if (next.State != TriggerState.Complete && next.NextFireAt is null)
             {
                 var fire = NextFire(trigger.Schedule, now, next.FireCount);
                 next.NextFireAt = fire;
+                // 没有下一次（次数用尽或已过结束时刻）：直接转为完成
                 if (fire is null)
                 {
                     next.State = TriggerState.Complete;
@@ -1797,13 +2042,16 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             triggers.Add(next);
         }
 
+        // 旧定义里有、新定义里没有的触发器要删；入队与重试用的一次性触发器不动
         var removed = previous.Where(prior => !prior.Transient && !names.Contains(prior.Name)).Select(static prior => prior.Key).ToList();
+        // 依次写作业、写触发器、删多余的触发器，任一步失败就返回
         var saved = await _store.SaveJobsAsync([record], cancellationToken).ConfigureAwait(false);
         if (saved.IsFailure)
         {
             return saved;
         }
 
+        // 没有触发器的作业不用写
         if (triggers.Count > 0)
         {
             saved = await _store.SaveTriggersAsync(triggers, cancellationToken).ConfigureAwait(false);
@@ -1813,6 +2061,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             }
         }
 
+        // 定义里已经没有的触发器才要删
         if (removed.Count > 0)
         {
             saved = await _store.DeleteTriggersAsync(removed, cancellationToken).ConfigureAwait(false);
@@ -1822,6 +2071,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             }
         }
 
+        // 本地触发器可能变了：让下个周期立即刷新
         lock (_lock)
         {
             _localDirty = true;
@@ -1834,10 +2084,15 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 暂停或恢复作业（及其全部触发器）
     /// </summary>
+    /// <param name="names">作业名</param>
+    /// <param name="paused">为真暂停，为假恢复</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、同序的逐项结果</returns>
     private async ValueTask<IReadOnlyList<Result>> SetPausedAsync(IReadOnlyList<JobName> names, bool paused, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
         cancellationToken.ThrowIfCancellationRequested();
+        // 先把代码作业写进存储，暂停状态才有地方记
         await EnsureSyncedAsync(cancellationToken).ConfigureAwait(false);
         return await EachAsync(names, name => SetPausedOneAsync(name, paused, CancellationToken.None), static (_, error) => error, cancellationToken).ConfigureAwait(false);
     }
@@ -1845,37 +2100,50 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 暂停或恢复一个作业
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <param name="paused">为真暂停，为假恢复</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功；未登记或存储失败时为对应的错误</returns>
     private ValueTask<Result> SetPausedOneAsync(JobName name, bool paused, CancellationToken cancellationToken)
         => UnderTriggerLockAsync(() => SetPausedOneLockedAsync(name, paused, cancellationToken), cancellationToken);
 
     /// <summary>
     /// 在锁内暂停或恢复一个作业
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <param name="paused">为真暂停，为假恢复</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功；未登记或存储失败时为对应的错误</returns>
     private async ValueTask<Result> SetPausedOneLockedAsync(JobName name, bool paused, CancellationToken cancellationToken)
     {
+        // 读出作业与它的全部触发器，任一读失败就返回
         var found = await _store.FindJobAsync(name, cancellationToken).ConfigureAwait(false);
         if (!found.TryGetValue(out var maybe))
         {
             return found.Error!;
         }
 
+        // 作业未登记
         if (!maybe.TryGetValue(out var job))
         {
             return JobNotFound(name);
         }
 
         var triggers = await _store.ListTriggersAsync(name, cancellationToken).ConfigureAwait(false);
+        // 触发器读不到：还没写任何东西，直接返回
         if (!triggers.TryGetValue(out var triggerList))
         {
             return triggers.Error!;
         }
 
         var now = _clock.GetUtcNow();
+        // 作业上记下暂停标记，再逐个改触发器的状态，只写回真正变了的
         job.Paused = paused;
         job.UpdatedAt = now;
         var changed = new List<TriggerRecord>();
         foreach (var trigger in triggerList)
         {
+            // 状态没变的触发器不写回
             if (ApplyPause(trigger, paused, now))
             {
                 changed.Add(trigger);
@@ -1883,20 +2151,24 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
 
         var saved = await _store.SaveJobsAsync([job], cancellationToken).ConfigureAwait(false);
+        // 作业没写成：触发器还没动，直接返回
         if (saved.IsFailure)
         {
             return saved;
         }
 
+        // 有改动的触发器才写回
         if (changed.Count > 0)
         {
             saved = await _store.SaveTriggersAsync(changed, cancellationToken).ConfigureAwait(false);
+            // 触发器没写成：作业的暂停标记已经写入，把失败报告给调用方
             if (saved.IsFailure)
             {
                 return saved;
             }
         }
 
+        // 本地触发器可能要停或要恢复：让下个周期立即刷新
         lock (_lock)
         {
             _localDirty = true;
@@ -1909,10 +2181,15 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 暂停或恢复单个触发器
     /// </summary>
+    /// <param name="keys">触发器键</param>
+    /// <param name="paused">为真暂停，为假恢复</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、同序的逐项结果</returns>
     private async ValueTask<IReadOnlyList<Result>> SetTriggersPausedAsync(IReadOnlyList<TriggerKey> keys, bool paused, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
         cancellationToken.ThrowIfCancellationRequested();
+        // 先把代码作业写进存储，暂停状态才有地方记
         await EnsureSyncedAsync(cancellationToken).ConfigureAwait(false);
         return await EachAsync(keys, key => UnderTriggerLockAsync(() => SetTriggerPausedLockedAsync(key, paused, CancellationToken.None), CancellationToken.None), static (_, error) => error, cancellationToken).ConfigureAwait(false);
     }
@@ -1920,26 +2197,34 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 在锁内暂停或恢复一个触发器
     /// </summary>
+    /// <param name="key">触发器键</param>
+    /// <param name="paused">为真暂停，为假恢复</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功；触发器不存在或存储失败时为对应的错误</returns>
     private async ValueTask<Result> SetTriggerPausedLockedAsync(TriggerKey key, bool paused, CancellationToken cancellationToken)
     {
         var triggers = await _store.ListTriggersAsync(key.Job, cancellationToken).ConfigureAwait(false);
+        // 存储读失败：不当作触发器不存在
         if (!triggers.TryGetValue(out var triggerList))
         {
             return triggers.Error!;
         }
 
         var trigger = triggerList.FirstOrDefault(candidate => string.Equals(candidate.Name, key.Trigger, StringComparison.Ordinal));
+        // 作业或触发器不存在
         if (trigger is null)
         {
             return Error.NotFound(SchedulingErrors.TriggerNotFound, SchedulingMessages.TriggerNotFound, MessageArguments.Of(("job", key.Job.Value), ("trigger", key.Trigger)));
         }
 
+        // 不需要改（已是目标状态，或已完成、出错而没有可暂停的）：不写存储，直接成功
         if (!ApplyPause(trigger, paused, _clock.GetUtcNow()))
         {
             return Result.Success();
         }
 
         var saved = await _store.SaveTriggersAsync([trigger], cancellationToken).ConfigureAwait(false);
+        // 本地触发器可能要停或要恢复：让下个周期立即刷新
         lock (_lock)
         {
             _localDirty = true;
@@ -1951,6 +2236,10 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 在触发器写锁内执行
     /// </summary>
+    /// <typeparam name="T">返回值类型</typeparam>
+    /// <param name="action">要在锁内执行的读改写</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns><paramref name="action"/> 的返回值</returns>
     private async ValueTask<T> UnderTriggerLockAsync<T>(Func<ValueTask<T>> action, CancellationToken cancellationToken)
     {
         await _triggerWrites.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -1960,6 +2249,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         finally
         {
+            // 出错也要归还，否则后面的触发器写入都会卡住
             _triggerWrites.Release();
         }
     }
@@ -1967,6 +2257,8 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 在触发器写锁内执行，没有返回值
     /// </summary>
+    /// <param name="action">要在锁内执行的读改写</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask UnderTriggerLockAsync(Func<ValueTask> action, CancellationToken cancellationToken)
     {
         await _triggerWrites.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -1976,6 +2268,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         }
         finally
         {
+            // 出错也要归还，否则后面的触发器写入都会卡住
             _triggerWrites.Release();
         }
     }
@@ -1986,6 +2279,10 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 返回是否有改动。恢复时没有下一次时刻的（间隔计划在运行中被暂停）从现在推算
     /// </remarks>
+    /// <param name="trigger">要修改的触发器，原地修改</param>
+    /// <param name="paused">为真暂停，为假恢复</param>
+    /// <param name="now">当前时刻</param>
+    /// <returns>状态有改动、需要写回为真</returns>
     private bool ApplyPause(TriggerRecord trigger, bool paused, DateTimeOffset now)
     {
         if (paused)
@@ -1999,9 +2296,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 return true;
             }
 
+            // 已暂停、已完成或出错：没有可暂停的
             return false;
         }
 
+        // 恢复只针对暂停中的触发器，其他状态不动
         if (trigger.State != TriggerState.Paused)
         {
             return false;
@@ -2013,6 +2312,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             trigger.NextFireAt = NextFire(trigger.Schedule, now, trigger.FireCount);
         }
 
+        // 推算不出下一次即完成，否则从暂停回到等待
         trigger.State = trigger.NextFireAt is null ? TriggerState.Complete : TriggerState.Waiting;
         return true;
     }
@@ -2020,19 +2320,25 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 找作业记录：存储里没有时退到代码登记（尚未同步时也能手动触发与看状态）
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>作业记录；存储与代码登记里都没有为无值，存储读不到时为失败</returns>
     private async ValueTask<Result<Maybe<JobRecord>>> FindJobRecordAsync(JobName name, CancellationToken cancellationToken)
     {
         var found = await _store.FindJobAsync(name, cancellationToken).ConfigureAwait(false);
+        // 存储读失败：直接返回，不退到代码登记，免得把故障当作未同步
         if (!found.TryGetValue(out var maybe))
         {
             return found.Error!;
         }
 
+        // 存储里有就以它为准，里面可能带着运行时的修改
         if (maybe.HasValue)
         {
             return maybe;
         }
 
+        // 存储里没有但代码登记过：按代码定义临时拼一份记录，不写存储
         if (_codeJobs.Find(name).TryGetValue(out var definition) && _types.KeyFor(definition.JobType).TryGetValue(out var key))
         {
             return Maybe.Some(new JobRecord
@@ -2056,19 +2362,25 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 找作业记录与已登记的类型
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>作业记录与它的类型；作业未登记、类型未登记或存储读不到时为失败</returns>
     private async ValueTask<Result<(JobRecord Record, Type Type)>> ResolveJobAsync(JobName name, CancellationToken cancellationToken)
     {
         var found = await FindJobRecordAsync(name, cancellationToken).ConfigureAwait(false);
+        // 存储读不到：不当作未登记
         if (!found.TryGetValue(out var maybe))
         {
             return found.Error!;
         }
 
+        // 作业未登记
         if (!maybe.TryGetValue(out var record))
         {
             return JobNotFound(name);
         }
 
+        // 作业还在，但记录里的类型键在本节点找不到对应的类型
         if (!_types.Find(record.JobTypeName).TryGetValue(out var type))
         {
             return Error.NotFound(SchedulingErrors.JobTypeNotRegistered, SchedulingMessages.JobTypeNotRegistered, MessageArguments.Of(("type", record.JobTypeName)));
@@ -2080,14 +2392,21 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 组装状态：本地触发器的下一次时刻取本节点的推算
     /// </summary>
+    /// <param name="job">作业记录</param>
+    /// <param name="triggers">这个作业的触发器</param>
+    /// <param name="runningCount">运行中的数量（整个集群）</param>
+    /// <param name="last">最近一次结束的运行；没有为 <see langword="null"/></param>
+    /// <returns>作业的状态快照</returns>
     private JobStatus BuildStatus(JobRecord job, IReadOnlyList<TriggerRecord> triggers, int runningCount, JobRunRecord? last)
     {
         var statuses = new List<JobTriggerStatus>(triggers.Count);
+        // 锁内读本节点的推算状态，不与轮询周期交错
         lock (_lock)
         {
             foreach (var trigger in triggers.OrderBy(static trigger => trigger.Name, StringComparer.Ordinal))
             {
                 var status = trigger.ToStatus();
+                // 本地触发器各节点进度不同：用本节点的推算盖掉存储里的
                 if (trigger.Local && _local.TryGetValue(trigger.Key.ToString(), out var local))
                 {
                     status = status with { NextFireAt = local.NextFireAt, PreviousFireAt = local.PreviousFireAt ?? status.PreviousFireAt, FireCount = local.FireCount };
@@ -2106,6 +2425,13 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 调用方已在开始前检查过取消。之后取消时不再开始新项，尚未开始的项以 <see cref="KernelErrors.Cancelled"/> 结束；已开始的项照常给出结果，不在中途抛出而丢掉已完成项的结果（ADR-0148）
     /// </remarks>
+    /// <typeparam name="TItem">入参项的类型</typeparam>
+    /// <typeparam name="TResult">每项结果的类型</typeparam>
+    /// <param name="items">要处理的项</param>
+    /// <param name="run">执行一项</param>
+    /// <param name="cancelled">为没有开始的项造出取消结果</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、同序的逐项结果</returns>
     private static async ValueTask<IReadOnlyList<TResult>> EachAsync<TItem, TResult>(IReadOnlyList<TItem> items, Func<TItem, ValueTask<TResult>> run, Func<TItem, Error, TResult> cancelled, CancellationToken cancellationToken)
     {
         var results = new List<TResult>(items.Count);
@@ -2120,6 +2446,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 批量里因取消而没有开始的项的错误
     /// </summary>
+    /// <returns>取消错误</returns>
     private static Error CancelledError() => new(KernelErrors.Cancelled, KernelMessages.Cancelled);
 
     /// <summary>
@@ -2128,6 +2455,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 返回推算下一次的基准时刻与本次运行的计划时刻；<paramref name="skip"/> 为真表示本次不运行
     /// </remarks>
+    /// <param name="trigger">到期的触发器，取其中的 misfire 策略</param>
+    /// <param name="planned">原定的运行时刻</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="skip">为真表示本次不运行</param>
+    /// <returns>推算下一次的基准时刻，与本次运行的计划时刻</returns>
     private (DateTimeOffset NextFrom, DateTimeOffset ScheduledAt) Plan(TriggerRecord trigger, DateTimeOffset planned, DateTimeOffset now, out bool skip)
     {
         skip = false;
@@ -2140,12 +2472,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         switch (trigger.MisfirePolicy)
         {
             case MisfirePolicy.Skip:
+                // 跳过：错过的这次作废，下一次从现在推算
                 skip = true;
                 return (now, now);
             case MisfirePolicy.RunAll:
                 // 逐次补齐：本次按原计划时刻运行，下一次从该时刻推算，每个周期补一次直至追平
                 return (planned, planned);
             default:
+                // 只补一次：错过多少次都按现在运行一次，下一次也从现在推算
                 return (now, now);
         }
     }
@@ -2153,9 +2487,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 把触发器改回等待（或完成）
     /// </summary>
+    /// <param name="trigger">要放回的触发器，原地修改</param>
+    /// <param name="next">下一次运行时刻；没有为 <see langword="null"/></param>
     private static void ReleaseTrigger(TriggerRecord trigger, DateTimeOffset? next)
     {
         trigger.NextFireAt = next;
+        // 有下一次就回到等待，没有就是完成；两种情况都不再由任何节点持有
         trigger.State = next is null ? TriggerState.Complete : TriggerState.Waiting;
         trigger.AcquiredBy = null;
         trigger.AcquiredAt = null;
@@ -2167,9 +2504,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 日历未登记按不排除处理（登记时已校验）
     /// </remarks>
+    /// <param name="schedule">计划</param>
+    /// <param name="after">从这个时刻之后开始找</param>
+    /// <param name="fireCount">已运行次数，用来判断限次计划是否用尽</param>
+    /// <returns>下一次运行时刻；没有为 <see langword="null"/></returns>
     private DateTimeOffset? NextFire(JobSchedule schedule, DateTimeOffset after, long fireCount)
     {
         IJobCalendar? calendar = null;
+        // 计划指定了日历：取出来，推算时跳过被它排除的时刻
         if (schedule.Calendar is { } name && _calendars.Find(name).TryGetValue(out var found))
         {
             calendar = found;
@@ -2181,6 +2523,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 一次性触发器：立即到期、运行一次后删除
     /// </summary>
+    /// <param name="job">作业名</param>
+    /// <param name="name">触发器名，带来源前缀</param>
+    /// <param name="runAs">由它产生的运行的触发来源</param>
+    /// <param name="data">传给作业的数据，会拷贝一份；为 <see langword="null"/> 时是空对象</param>
+    /// <param name="now">到期时刻：立即运行时为现在，重试时为等待之后的时刻</param>
+    /// <returns>等待中的一次性触发器，还没写进存储</returns>
     private static TriggerRecord TransientTrigger(JobName job, string name, JobTrigger runAs, JsonObject? data, DateTimeOffset now) => new()
     {
         Job = job,
@@ -2198,6 +2546,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 新的运行记录
     /// </summary>
+    /// <param name="run">本次运行</param>
+    /// <param name="startedAt">开始时刻</param>
+    /// <returns>状态为运行中、归本节点的记录</returns>
     private JobRunRecord NewRecord(JobRun run, DateTimeOffset startedAt) => new()
     {
         Id = run.Id,
@@ -2216,9 +2567,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 作业数据 ← 触发器数据 ← 手动数据逐层覆盖
     /// </summary>
+    /// <param name="job">作业数据；没有为 <see langword="null"/></param>
+    /// <param name="trigger">触发器数据；没有为 <see langword="null"/></param>
+    /// <param name="manual">手动触发附带的数据；没有为 <see langword="null"/></param>
+    /// <returns>合并后的新对象，不与入参共享节点</returns>
     private static JsonObject Merge(JsonObject? job, JsonObject? trigger, JsonObject? manual)
     {
         var merged = new JsonObject();
+        // 后一层覆盖前一层的同名成员；没有的层跳过
         foreach (var layer in new[] { job, trigger, manual })
         {
             if (layer is null)
@@ -2238,9 +2594,12 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 写回一条触发器，失败只记日志
     /// </summary>
+    /// <param name="trigger">要写回的触发器</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask SaveTriggerAsync(TriggerRecord trigger, CancellationToken cancellationToken)
     {
         var saved = await _store.SaveTriggersAsync([trigger], cancellationToken).ConfigureAwait(false);
+        // 写不进去只记日志：存储里仍是原来的状态
         if (saved.IsFailure)
         {
             LogStoreFailed(_logger, "save-trigger", saved.Error!.Code);
@@ -2250,8 +2609,10 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 删除某作业的本地触发器状态
     /// </summary>
+    /// <param name="name">作业名</param>
     private void ForgetLocal(JobName name)
     {
+        // 键是「作业名/触发器名」，按前缀找出这个作业的；先取快照再删，避免边遍历边改
         lock (_lock)
         {
             foreach (var key in _local.Keys.Where(key => key.StartsWith(name.Value + "/", StringComparison.Ordinal)).ToList())
@@ -2264,10 +2625,14 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 发布事件：装配了消息能力时经新作用域里的发布者发出
     /// </summary>
+    /// <param name="topic">主题，同时作为事件类型</param>
+    /// <param name="data">事件数据</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask PublishAsync(string topic, SchedulingEventData data, CancellationToken cancellationToken)
     {
         await using var scope = _services.CreateAsyncScope();
         var publisher = new SchedulingEventPublisher(scope.ServiceProvider.GetService<IMessagePublisher>(), scope.ServiceProvider.GetService<MessageDataSchemas>(), _logger);
+        // 没有装配消息能力时不发布
         if (publisher.IsEnabled)
         {
             await publisher.PublishAsync(topic, data, cancellationToken).ConfigureAwait(false);
@@ -2277,6 +2642,8 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 运行记录的事件数据
     /// </summary>
+    /// <param name="record">运行记录</param>
+    /// <returns>事件数据，时刻取现在</returns>
     private SchedulingEventData EventOf(JobRunRecord record) => new()
     {
         Job = record.Job.Value,
@@ -2298,76 +2665,110 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <summary>
     /// 作业未登记
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <returns>找不到作业的错误</returns>
     private static Error JobNotFound(JobName name) => Error.NotFound(SchedulingErrors.JobNotFound, SchedulingMessages.JobNotFound, MessageArguments.Of(("name", name.Value)));
 
     /// <summary>
     /// 定义不合法
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <param name="reason">不合法的原因</param>
+    /// <returns>定义不合法的校验错误</returns>
     private static Error DefinitionInvalid(JobName name, string reason) => Error.Validation(SchedulingErrors.DefinitionInvalid, SchedulingMessages.DefinitionInvalid, MessageArguments.Of(("name", name.Value), ("reason", reason)));
 
     /// <summary>
     /// 代码定义变了，运行时的修改被覆盖
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="job">作业名</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The code definition of job {Job} changed; the runtime changes made to it are replaced by the code definition.")]
     private static partial void LogOverrideDiscarded(ILogger logger, string job);
 
     /// <summary>
     /// 本节点没有 worker 角色，不开始轮询
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="nodeId">本节点的 ID</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Scheduler node '{NodeId}' does not have the 'worker' role; it does not poll, join the leader election or run jobs.")]
     private static partial void LogNotWorker(ILogger logger, string nodeId);
 
     /// <summary>
     /// 获取领导租约
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">租约的资源名</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Acquired the leader lease for '{Resource}'.")]
     private static partial void LogLeadershipAcquired(ILogger logger, string resource);
 
     /// <summary>
     /// 失去领导租约
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">租约的资源名</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Lost the leader lease for '{Resource}'.")]
     private static partial void LogLeadershipLost(ILogger logger, string resource);
 
     /// <summary>
     /// 释放领导租约（应用不在服务状态或调度器停止）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="resource">租约的资源名</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Released the leader lease for '{Resource}'.")]
     private static partial void LogLeadershipReleased(ILogger logger, string resource);
 
     /// <summary>
     /// 运行失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="job">作业名</param>
+    /// <param name="runId">运行 ID</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} run {RunId} failed: {ErrorCode}")]
     private static partial void LogRunFailed(ILogger logger, string job, string runId, string errorCode);
 
     /// <summary>
     /// 运行抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="job">作业名</param>
+    /// <param name="runId">运行 ID</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Job {Job} run {RunId} threw outside the pipeline.")]
     private static partial void LogRunThrew(ILogger logger, Exception exception, string job, string runId);
 
     /// <summary>
     /// 存储操作失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="operation">失败的存储操作名</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job store operation '{Operation}' failed with '{ErrorCode}'.")]
     private static partial void LogStoreFailed(ILogger logger, string operation, string errorCode);
 
     /// <summary>
     /// 代码作业同步失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="job">作业名</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Writing code-defined job '{Job}' to the store failed with '{ErrorCode}'; retrying next cycle.")]
     private static partial void LogSyncFailed(ILogger logger, string job, string errorCode);
 
     /// <summary>
     /// 作业类型未登记
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="job">作业名</param>
+    /// <param name="jobType">存储里记的作业类型键</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job '{Job}' references job type '{JobType}', which is not registered on this node.")]
     private static partial void LogTypeMissing(ILogger logger, string job, string jobType);
 
     /// <summary>
     /// 节点失联
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="nodes">失联节点的 ID，逗号分隔</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Scheduler nodes [{Nodes}] missed their heartbeat and are being recovered.")]
     private static partial void LogNodesLost(ILogger logger, string nodes);
     /// <summary>
@@ -2376,6 +2777,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <remarks>
     /// 类型键、数据、标志、说明、重试策略与执行时限（设置了才计入，ADR-0060）与各触发器（名字、计划文本、数据、优先级、misfire 策略、说明）按行拼接后的 SHA-256 十六进制
     /// </remarks>
+    /// <param name="definition">代码登记的作业定义</param>
+    /// <param name="typeKey">作业类型的键</param>
+    /// <returns>SHA-256 的十六进制文本</returns>
     private static string FingerprintOf(JobDefinition definition, string typeKey)
     {
         var text = new StringBuilder()
@@ -2383,6 +2787,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             .Append(definition.Data?.ToJsonString() ?? "{}").Append('\n')
             .Append(definition.AllowConcurrent).Append(definition.RunOnEveryInstance).Append(definition.RequestsRecovery).Append('\n')
             .Append(definition.Description).Append('\n');
+        // 重试策略与执行时限设置了才写进文本：没设置的定义指纹不受影响
         if (definition.Retry is { } retry)
         {
             text.Append("retry ").Append(retry.MaxRetries.ToString(CultureInfo.InvariantCulture)).Append(' ')
@@ -2391,6 +2796,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 .Append(retry.MaxDelay?.Ticks.ToString(CultureInfo.InvariantCulture)).Append('\n');
         }
 
+        // 有执行时限才写进文本
         if (definition.Timeout is { } timeout)
         {
             text.Append("timeout ").Append(timeout.Ticks.ToString(CultureInfo.InvariantCulture)).Append('\n');

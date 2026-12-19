@@ -77,6 +77,7 @@ public sealed class DeliveryLog
     /// <summary>
     /// 记录
     /// </summary>
+    /// <param name="received">一次到达</param>
     public void Record(ReceivedMessage received)
     {
         ArgumentNullException.ThrowIfNull(received);
@@ -85,6 +86,7 @@ public sealed class DeliveryLog
             _all.Add(received);
         }
 
+        // 先记进列表再通知：等待方收到通知时一定能在列表里看到它
         _received.Writer.TryWrite(received);
     }
 
@@ -94,6 +96,10 @@ public sealed class DeliveryLog
     /// <remarks>
     /// 超时抛出
     /// </remarks>
+    /// <param name="predicate">要等的到达</param>
+    /// <param name="count">至少要几条</param>
+    /// <param name="timeout">最长等多久</param>
+    /// <returns>满足条件的全部到达，按记录顺序</returns>
     public async Task<IReadOnlyList<ReceivedMessage>> WaitAsync(Func<ReceivedMessage, bool> predicate, int count, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(predicate);
@@ -107,8 +113,10 @@ public sealed class DeliveryLog
 
         try
         {
+            // 每来一条就重新数一遍全部到达，够数即返回
             await foreach (var received in _received.Reader.ReadAllAsync(cts.Token).ConfigureAwait(false))
             {
+                // 够数了：返回此刻满足条件的全部到达，可能多于要求的条数
                 if (All.Count(predicate) >= count)
                 {
                     return All.Where(predicate).ToList();
@@ -117,6 +125,7 @@ public sealed class DeliveryLog
         }
         catch (OperationCanceledException)
         {
+            // 等待超时：换成说明差多少的异常，方便看失败原因
             throw new TimeoutException($"Did not receive {count} matching deliveries within {timeout}; {All.Count} deliveries arrived in total.");
         }
 

@@ -16,9 +16,14 @@ internal static class ComposeGenerator
     /// <remarks>
     /// <paramref name="buildContext"/> 与 <paramref name="dockerfile"/> 是相对 compose 文件与构建上下文的路径
     /// </remarks>
+    /// <param name="manifest">已校验的应用清单</param>
+    /// <param name="buildContext">构建上下文相对 compose 文件的路径</param>
+    /// <param name="dockerfile">Dockerfile 相对构建上下文的路径</param>
+    /// <returns>生成的 Compose 文件</returns>
     public static PackOutput Generate(AppManifest manifest, string buildContext, string dockerfile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
+        // 先写应用服务：构建方式、端口、停止宽限与健康检查
         var yaml = new YamlText()
             .Line(0, "# 由 xihan pack 生成：本地联调用，绑定的依赖以容器提供。")
             .Pair(0, "name", manifest.Name)
@@ -30,6 +35,7 @@ internal static class ComposeGenerator
             .Pair(4, "image", manifest.ImageReference)
             .Line(4, "ports:")
             .Line(6, "- " + YamlText.Scalar($"{manifest.Ports.Http}:{manifest.Ports.Http}"));
+        // 应用开了独立的 gRPC 端口才多映射一个
         if (manifest.Ports.Grpc is { } grpc)
         {
             yaml.Line(6, "- " + YamlText.Scalar($"{grpc}:{grpc}"));
@@ -43,6 +49,7 @@ internal static class ComposeGenerator
             .Pair(6, "timeout", manifest.Probes.TimeoutSeconds.ToString(CultureInfo.InvariantCulture) + "s")
             .Pair(6, "start_period", manifest.Probes.StartupSeconds.ToString(CultureInfo.InvariantCulture) + "s")
             .Line(4, "environment:");
+        // 每个绑定把类型与主值注入应用的环境变量，主值里的主机名就是依赖服务的名字
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
             yaml.Pair(6, "XiHan__Bindings__" + binding + "__type", settings.Type)
@@ -55,11 +62,13 @@ internal static class ComposeGenerator
             }
         }
 
+        // 清单里的环境变量原样写在绑定之后
         foreach (var (key, value) in manifest.Environment.OrderBy(static e => e.Key, StringComparer.Ordinal))
         {
             yaml.Pair(6, key, value);
         }
 
+        // 依赖的服务都通过健康检查之后才启动应用
         if (manifest.Bindings.Count > 0)
         {
             yaml.Line(4, "depends_on:");
@@ -69,7 +78,9 @@ internal static class ComposeGenerator
             }
         }
 
+        // 要保留数据的服务各用一个命名卷，先记下来，最后在顶层统一声明
         var volumes = new List<string>();
+        // 每个绑定一个依赖服务，镜像、环境变量与健康检查由绑定类型决定
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
             var kind = BindingKind.Find(settings.Type)!;
@@ -151,6 +162,7 @@ internal static class ComposeGenerator
             }
         }
 
+        // 没有服务用到命名卷时不写顶层的 volumes
         if (volumes.Count > 0)
         {
             yaml.Line(0, "volumes:");

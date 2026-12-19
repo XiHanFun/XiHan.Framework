@@ -27,6 +27,8 @@ public readonly record struct GenerationCacheKey
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="scope">范围，失效的单位；可以是任意文本</param>
+    /// <param name="entry">范围下的条目，区分同一范围里的多个值；只有一个时用空字符串</param>
     public GenerationCacheKey(string scope, string entry)
     {
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
@@ -46,5 +48,7 @@ public readonly record struct GenerationCacheKey
     /// <summary>
     /// 范围只有一个条目时的位置
     /// </summary>
+    /// <param name="scope">范围，失效的单位；可以是任意文本</param>
+    /// <returns>条目为空字符串的位置</returns>
     public static GenerationCacheKey ForScope(string scope) => new(scope, string.Empty);
 }

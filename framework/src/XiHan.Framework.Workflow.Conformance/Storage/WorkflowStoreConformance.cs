@@ -24,6 +24,7 @@ public abstract class WorkflowStoreConformance
     /// <summary>
     /// 启动装配了被测存储与锁的夹具
     /// </summary>
+    /// <returns>已启动的夹具，由用例释放</returns>
     protected abstract Task<WorkflowStoreHost> StartAsync();
 
     /// <summary>
@@ -35,12 +36,14 @@ public abstract class WorkflowStoreConformance
     [Fact]
     public async Task Definitions_SaveFindListAndDelete()
     {
+        // 准备：同名的已发布版 1 与草稿版 2，另有一份别的名字
         await using var host = await StartAsync().ConfigureAwait(false);
         var v1 = Definition("conf-def", 1, WorkflowDefinitionStatus.Published);
         var v2 = Definition("conf-def", 2, WorkflowDefinitionStatus.Draft);
         var other = Definition("conf-other", 1, WorkflowDefinitionStatus.Published);
         await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [v1, v2, other], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
+        // 按 ID、按名字与版本、最新已发布都找得到；没有的名字最大版本为 0
         await host.InPartitionAsync(null, async s =>
         {
             var found = (await s.Definitions.FindAsync(null, v2.Id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow();
@@ -51,14 +54,17 @@ public abstract class WorkflowStoreConformance
             Assert.Equal(0, (await s.Definitions.MaxVersionAsync(null, new WorkflowName("conf-none"), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.False((await s.Definitions.FindAsync(null, "missing", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
 
+            // 列表按名字升序、同名的新版本在前，可按状态与名字过滤
             var listed = (await s.Definitions.ListAsync(null, null, null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
             Assert.Equal([(v2.Id, 2), (v1.Id, 1), (other.Id, 1)], listed.Select(static definition => (definition.Id, definition.Version)));
             Assert.Equal([v1.Id, other.Id], (await s.Definitions.ListAsync(null, null, WorkflowDefinitionStatus.Published, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static definition => definition.Id));
             Assert.Equal([v2.Id, v1.Id], (await s.Definitions.ListAsync(null, new WorkflowName("conf-def"), null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static definition => definition.Id));
+            // 批量查找与删除都忽略不存在的 ID
             Assert.Equal(2, (await s.Definitions.FindManyAsync(null, [v1.Id, "missing", other.Id], CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Count);
             Assert.Null((await s.Definitions.DeleteAsync(null, [v2.Id, "missing"], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
+        // 另开一次调用核对：删掉的找不到，最大版本回到 1
         await host.InPartitionAsync(null, async s =>
         {
             Assert.False((await s.Definitions.FindAsync(null, v2.Id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
@@ -75,6 +81,7 @@ public abstract class WorkflowStoreConformance
     [Fact]
     public async Task Stores_KeepSnapshots_NotReferences()
     {
+        // 准备：存下一个实例与一个书签
         await using var host = await StartAsync().ConfigureAwait(false);
         var instance = Instance("conf-snap", "inst-snap");
         instance.Variables["x"] = 1;
@@ -85,10 +92,12 @@ public abstract class WorkflowStoreConformance
             Assert.Null((await s.Instances.SaveAsync(null, [instance], CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Null((await s.Bookmarks.SaveAsync(null, [bookmark], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
+        // 存完再改手里的对象：不应影响存下的内容
         instance.Variables["x"] = 2;
         instance.Status = WorkflowInstanceStatus.Completed;
         bookmark.Payload["p"] = "b";
 
+        // 读到的仍是保存时的值；改读出来的对象也不影响下一次读取
         await host.InPartitionAsync(null, async s =>
         {
             var stored = (await s.Instances.FindAsync(null, "inst-snap", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow();
@@ -203,6 +212,7 @@ public abstract class WorkflowStoreConformance
     [Fact]
     public async Task Bookmarks_Queries_Order_AndDelete()
     {
+        // 准备：用户任务、定时、重试与信号书签，到期与创建时刻错开
         await using var host = await StartAsync().ConfigureAwait(false);
         var now = Now();
         var task1 = Bookmark("inst-1", "ni-1", BookmarkKinds.UserTask, "alice", null, now.AddSeconds(-3));
@@ -219,22 +229,28 @@ public abstract class WorkflowStoreConformance
 
         await host.InPartitionAsync(null, async s =>
         {
+            // 按实例列出，创建早的在前
             Assert.Equal([task1.Id, timerLate.Id, retryDue.Id], (await s.Bookmarks.ByInstanceAsync(null, "inst-1", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
+            // 到期的按到期时刻升序，条数上限生效；没到期的不在内
             Assert.Equal([timerDue.Id, retryDue.Id], (await s.Bookmarks.DueAsync(null, now, 10, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
             Assert.Equal([timerDue.Id], (await s.Bookmarks.DueAsync(null, now, 1, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
+            // 按种类与键查：创建早的在前
             Assert.Equal([task1.Id, task2.Id], (await s.Bookmarks.ByKindAndKeyAsync(null, BookmarkKinds.UserTask, "alice", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
+            // 不给关联 ID 取全部等待者；给了就取没限定关联的与恰好匹配的
             Assert.Equal([signalAny.Id, signalDoc.Id, signalOther.Id], (await s.Bookmarks.BySignalAsync(null, "go", null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
             Assert.Equal([signalAny.Id, signalDoc.Id], (await s.Bookmarks.BySignalAsync(null, "go", "doc-1", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id));
             Assert.Equal(2, (await s.Bookmarks.FindManyAsync(null, [task1.Id, "missing", task2.Id], CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Count);
             Assert.Null((await s.Bookmarks.DeleteAsync(null, [task1.Id, "missing"], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
+        // 删掉的找不到；再按实例整批删除
         await host.InPartitionAsync(null, async s =>
         {
             Assert.False((await s.Bookmarks.FindAsync(null, task1.Id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
             Assert.Null((await s.Bookmarks.DeleteByInstanceAsync(null, ["inst-1", "inst-2"], CancellationToken.None).ConfigureAwait(false)).Error);
         }).ConfigureAwait(false);
 
+        // 两个实例的书签都没了，别的实例的信号书签还在
         await host.InPartitionAsync(null, async s =>
         {
             Assert.Empty((await s.Bookmarks.ByInstanceAsync(null, "inst-1", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
@@ -306,6 +322,7 @@ public abstract class WorkflowStoreConformance
     [Fact]
     public async Task Definitions_NameQueries_AreScopedToThePartition()
     {
+        // 准备：平台与 t1 有同名定义，t1 另有版本 2 与草稿版 3
         await using var host = await StartAsync().ConfigureAwait(false);
         var platform = Definition("conf-ns", 1, WorkflowDefinitionStatus.Published);
         var t1First = Definition("conf-ns", 1, WorkflowDefinitionStatus.Published) with { TenantId = "t1" };
@@ -315,6 +332,7 @@ public abstract class WorkflowStoreConformance
         await host.InPartitionAsync(null, async s => Assert.Null((await s.Definitions.SaveAsync(null, [platform], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
         await host.InPartitionAsync("t1", async s => Assert.Null((await s.Definitions.SaveAsync("t1", [t1First, t1Second, t1Draft], CancellationToken.None).ConfigureAwait(false)).Error)).ConfigureAwait(false);
 
+        // 平台只看得到自己的版本 1
         await host.InPartitionAsync(null, async s =>
         {
             Assert.Equal(1, (await s.Definitions.MaxVersionAsync(null, name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
@@ -322,12 +340,14 @@ public abstract class WorkflowStoreConformance
             Assert.False((await s.Definitions.FindAsync(null, name, 2, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().HasValue);
             Assert.Equal(platform.Id, (await s.Definitions.FindLatestPublishedAsync(null, name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow().Id);
         }).ConfigureAwait(false);
+        // t1 的最大版本算上草稿，最新已发布不算草稿
         await host.InPartitionAsync("t1", async s =>
         {
             Assert.Equal(3, (await s.Definitions.MaxVersionAsync("t1", name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
             Assert.Equal(t1First.Id, (await s.Definitions.FindAsync("t1", name, 1, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow().Id);
             Assert.Equal(t1Second.Id, (await s.Definitions.FindLatestPublishedAsync("t1", name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().ValueOrThrow().Id);
         }).ConfigureAwait(false);
+        // t2 没有这个名字的定义：最大版本为 0，按名字什么都找不到
         await host.InPartitionAsync("t2", async s =>
         {
             Assert.Equal(0, (await s.Definitions.MaxVersionAsync("t2", name, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
@@ -936,6 +956,9 @@ public abstract class WorkflowStoreConformance
     /// <remarks>
     /// 可空列的空值在排序里的位置随数据库（PostgreSQL、Oracle 当作最大，SQLite、MySQL、SQL Server 当作最小），两种位置都接受
     /// </remarks>
+    /// <param name="withValues">该列有值的行的 ID，按预期先后</param>
+    /// <param name="withoutValues">该列为空的行的 ID，按预期先后</param>
+    /// <param name="actual">查询实际返回的 ID</param>
     private static void AssertNullsGrouped(IReadOnlyList<string> withValues, IReadOnlyList<string> withoutValues, IReadOnlyList<string> actual)
     {
         IReadOnlyList<string> nullsLast = [.. withValues, .. withoutValues];
@@ -946,36 +969,55 @@ public abstract class WorkflowStoreConformance
     /// <summary>
     /// 定义查询的定义 ID
     /// </summary>
+    /// <param name="stores">一个分区的三个存储</param>
+    /// <param name="query">过滤与分页条件</param>
+    /// <returns>符合条件的定义 ID，保持存储返回的次序</returns>
     private static async Task<List<string>> DefinitionIdsAsync(WorkflowStores stores, WorkflowDefinitionQuery query)
         => (await stores.Definitions.ListSummariesAsync(stores.TenantId, query, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static summary => summary.Id).ToList();
 
     /// <summary>
     /// 定义查询的总数
     /// </summary>
+    /// <param name="stores">一个分区的三个存储</param>
+    /// <param name="query">过滤条件</param>
+    /// <returns>符合条件的定义总数</returns>
     private static async Task<long> DefinitionCountAsync(WorkflowStores stores, WorkflowDefinitionQuery query)
         => (await stores.Definitions.CountAsync(stores.TenantId, query, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
 
     /// <summary>
     /// 待办查询的书签 ID
     /// </summary>
+    /// <param name="stores">一个分区的三个存储</param>
+    /// <param name="query">过滤与分页条件</param>
+    /// <returns>符合条件的书签 ID，保持存储返回的次序</returns>
     private static async Task<List<string>> TaskIdsAsync(WorkflowStores stores, UserTaskQuery query)
         => (await stores.Bookmarks.ListUserTasksAsync(stores.TenantId, query, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id).ToList();
 
     /// <summary>
     /// 待办查询的总数
     /// </summary>
+    /// <param name="stores">一个分区的三个存储</param>
+    /// <param name="query">过滤条件</param>
+    /// <returns>符合条件的待办总数</returns>
     private static async Task<long> TaskCountAsync(WorkflowStores stores, UserTaskQuery query)
         => (await stores.Bookmarks.CountUserTasksAsync(stores.TenantId, query, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
 
     /// <summary>
     /// 实例列表的 ID
     /// </summary>
+    /// <param name="stores">一个分区的三个存储</param>
+    /// <param name="query">过滤与分页条件</param>
+    /// <returns>符合条件的实例 ID，保持存储返回的次序</returns>
     private static async Task<List<string>> IdsAsync(WorkflowStores stores, WorkflowInstanceQuery query)
         => (await stores.Instances.ListAsync(stores.TenantId, query, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static instance => instance.Id).ToList();
 
     /// <summary>
     /// 主题 <c>pay</c> 的外部任务书签里可领取的 ID
     /// </summary>
+    /// <param name="stores">一个分区的三个存储</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="limit">最多返回的条数</param>
+    /// <returns>可领取的书签 ID，保持存储返回的次序</returns>
     private static async Task<List<string>> AvailableAsync(WorkflowStores stores, DateTimeOffset now, int limit)
         => (await stores.Bookmarks.AvailableAsync(stores.TenantId, BookmarkKinds.External, "pay", now, limit, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow().Select(static bookmark => bookmark.Id).ToList();
 
@@ -985,6 +1027,7 @@ public abstract class WorkflowStoreConformance
     /// <remarks>
     /// 数据库实现的时间列只到微秒（RFC-0005，Oracle 是 <c>timestamp(6)</c>），写入时舍去或舍入不足一微秒的部分，查询参数却原样比较；用带 100 纳秒的时刻做开区间的边界，结果取决于那一位是几，所以用例里的时刻一律对齐到微秒
     /// </remarks>
+    /// <returns>对齐到整微秒的 UTC 时刻</returns>
     private static DateTimeOffset Now()
     {
         var current = TimeProvider.System.GetUtcNow();
@@ -994,6 +1037,10 @@ public abstract class WorkflowStoreConformance
     /// <summary>
     /// 一个最小的定义（平台分区）
     /// </summary>
+    /// <param name="name">定义的名字</param>
+    /// <param name="version">版本号</param>
+    /// <param name="status">定义的状态</param>
+    /// <returns>还没有保存的定义</returns>
     protected static WorkflowDefinition Definition(string name, int version, WorkflowDefinitionStatus status) => new()
     {
         Id = WorkflowIdentifiers.NewId(),
@@ -1008,6 +1055,10 @@ public abstract class WorkflowStoreConformance
     /// <summary>
     /// 一个运行中的实例（平台分区）
     /// </summary>
+    /// <param name="definitionName">所属定义的名字</param>
+    /// <param name="id">实例 ID</param>
+    /// <param name="createdAt">创建与启动时刻；为 <see langword="null"/> 时取当前时刻</param>
+    /// <returns>还没有保存的实例</returns>
     protected static WorkflowInstance Instance(string definitionName, string id, DateTimeOffset? createdAt = null) => new()
     {
         Id = id,
@@ -1020,6 +1071,10 @@ public abstract class WorkflowStoreConformance
     /// <summary>
     /// 一个节点实例
     /// </summary>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="nodeId">节点 ID</param>
+    /// <param name="startedAt">节点开始的时刻</param>
+    /// <returns>还没有保存的节点实例</returns>
     protected static WorkflowNodeInstance NodeInstance(string instanceId, string nodeId, DateTimeOffset startedAt) => new()
     {
         Id = WorkflowIdentifiers.NewId(),
@@ -1032,6 +1087,13 @@ public abstract class WorkflowStoreConformance
     /// <summary>
     /// 一个书签（平台分区）
     /// </summary>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="nodeInstanceId">节点实例 ID</param>
+    /// <param name="kind">书签种类</param>
+    /// <param name="key">书签的键；为 <see langword="null"/> 时没有</param>
+    /// <param name="dueAt">到期时刻；为 <see langword="null"/> 时不会到期</param>
+    /// <param name="createdAt">创建时刻；为 <see langword="null"/> 时取当前时刻</param>
+    /// <returns>还没有保存的书签</returns>
     protected static WorkflowBookmark Bookmark(string instanceId, string nodeInstanceId, string kind, string? key, DateTimeOffset? dueAt, DateTimeOffset? createdAt = null) => new()
     {
         Id = WorkflowIdentifiers.NewId(),

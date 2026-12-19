@@ -30,10 +30,12 @@ internal static class PluginHealth
     /// </remarks>
     /// <param name="health">健康应答</param>
     /// <param name="manifestId">插件的清单 ID</param>
+    /// <returns>要进入的状态与随它记下的错误</returns>
     public static (LifecycleState? State, Error? Error) Read(HealthResponse health, string manifestId)
     {
         ArgumentNullException.ThrowIfNull(health);
         ArgumentNullException.ThrowIfNull(manifestId);
+        // 错误先还原成宿主的形式，下面按状态决定带不带它
         var error = health.Error is { } reported ? PluginErrorMapper.FromProto(reported, manifestId) : null;
         switch (health.State)
         {

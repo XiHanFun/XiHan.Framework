@@ -45,11 +45,14 @@ public sealed record HybridCachingOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>两级缓存的选项；没有配置的项保持默认值</returns>
     public static HybridCachingOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new HybridCachingOptions();
+        // 两项都是配了才覆盖默认值；写了值却不合法由读取方法抛出
         if (ConfigurationValues.ReadInt32(section, "LocalCapacity", 1) is { } capacity)
         {
             options = options with { LocalCapacity = capacity };

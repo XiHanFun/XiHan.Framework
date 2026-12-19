@@ -20,6 +20,9 @@ public interface ITenantShardResolver
     /// <remarks>
     /// 没有分片（共库租户）返回 <see cref="Maybe.None{T}"/>；存储不可达返回失败
     /// </remarks>
+    /// <param name="tenantId">租户 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>租户的分片；共库租户无值，存储不可达时为对应的错误</returns>
     ValueTask<Result<Maybe<TenantShard>>> ResolveAsync(string tenantId, CancellationToken cancellationToken);
 
     /// <summary>
@@ -28,6 +31,7 @@ public interface ITenantShardResolver
     /// <remarks>
     /// 租户连接变更后调用；空集合什么也不做。要清全部用 <see cref="InvalidateAll"/>，不以 <see langword="null"/> 表示全部（ADR-0160）
     /// </remarks>
+    /// <param name="tenantIds">要丢弃缓存的租户 ID</param>
     void Invalidate(IReadOnlyList<string> tenantIds);
 
     /// <summary>

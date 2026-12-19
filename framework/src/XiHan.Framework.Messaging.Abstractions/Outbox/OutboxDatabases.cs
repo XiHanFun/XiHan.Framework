@@ -53,6 +53,7 @@ internal sealed partial class OutboxDatabases(IServiceProvider services, OutboxO
     /// </remarks>
     /// <param name="logger">使用方自己的日志</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>要处理的库，第一项是以 <see langword="null"/> 表示的默认库</returns>
     public async ValueTask<IReadOnlyList<TenantShard?>> ListAsync(ILogger logger, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(logger);
@@ -65,6 +66,7 @@ internal sealed partial class OutboxDatabases(IServiceProvider services, OutboxO
     /// <remarks>
     /// <paramref name="shard"/> 为空是默认库；否则在新作用域里先绑定这个分片、再取工作单元与仓储，工作单元的租户是分片的租户。开作用域、提交与回滚走 <see cref="UnitOfWorkScope"/>：异常回滚后原样抛出，回滚与释放作用域自身的失败只经 <paramref name="logger"/> 记警告（ADR-0259）
     /// </remarks>
+    /// <typeparam name="T">动作的结果类型</typeparam>
     /// <param name="shard">分片；默认库为 <see langword="null"/></param>
     /// <param name="readOnly">只读：不开事务，配了从库时读从库</param>
     /// <param name="body">在活动的工作单元里执行的动作，参数是这个库的发件箱仓储</param>
@@ -99,8 +101,12 @@ internal sealed partial class OutboxDatabases(IServiceProvider services, OutboxO
     /// <remarks>
     /// 没有装配分片（容器里没有租户目录或分片解析器）或关掉了 <see cref="OutboxOptions.IncludeShards"/> 时为空
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>分片库的清单，不含默认库</returns>
     private async ValueTask<IReadOnlyList<TenantShard>> ShardsAsync(ILogger logger, CancellationToken cancellationToken)
     {
+        // 关掉了分片，或容器里没有分片解析器、租户目录：没有分片库
         if (!_options.IncludeShards || _services.GetService<ITenantShardResolver>() is not { } resolver || _services.GetService<ITenantStore>() is not { } tenants)
         {
             return [];
@@ -108,12 +114,14 @@ internal sealed partial class OutboxDatabases(IServiceProvider services, OutboxO
 
         var now = _timeProvider.GetUtcNow();
         var catalog = _shardCatalog;
+        // 上一次的清单还没过重读间隔：直接用，不再读租户目录
         if (catalog is not null && now - catalog.ReadAt < _options.ShardRefreshInterval)
         {
             return catalog.Shards;
         }
 
         var read = await ReadShardsAsync(tenants, resolver, cancellationToken).ConfigureAwait(false);
+        // 读成功才换掉清单，并记下读取时刻
         if (read.TryGetValue(out var shards))
         {
             _shardCatalog = new ShardCatalog(shards, now);
@@ -131,14 +139,20 @@ internal sealed partial class OutboxDatabases(IServiceProvider services, OutboxO
     /// <remarks>
     /// 逐页读完全部租户，含停用的：停用之前写进发件箱的消息照常发出。共库的租户（解析不出分片）在默认库；按连接串与数据库种类去重，每个分片库取它的第一个租户
     /// </remarks>
+    /// <param name="tenants">租户目录</param>
+    /// <param name="resolver">把租户解析成分片库的解析器</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>按连接串与数据库种类去重的分片库；任一步读取失败时是它的错误</returns>
     private static async ValueTask<Result<IReadOnlyList<TenantShard>>> ReadShardsAsync(ITenantStore tenants, ITenantShardResolver resolver, CancellationToken cancellationToken)
     {
         var shards = new List<TenantShard>();
         var seen = new HashSet<(string ConnectionString, string? Provider)>();
         var query = new TenantQuery { PageSize = TenantQuery.MaxPageSize };
+        // 靠续读令牌逐页读，直到没有下一页
         while (true)
         {
             var page = await tenants.ListAsync(query, cancellationToken).ConfigureAwait(false);
+            // 一页或一个租户读失败即整体失败：不拿不完整的清单替换上一次的
             if (!page.TryGetValue(out var listed))
             {
                 return page.Error!;
@@ -159,6 +173,7 @@ internal sealed partial class OutboxDatabases(IServiceProvider services, OutboxO
                 }
             }
 
+            // 没有续读令牌：已经是最后一页
             if (listed.ContinuationToken is null)
             {
                 return Result.Success<IReadOnlyList<TenantShard>>(shards);
@@ -171,11 +186,15 @@ internal sealed partial class OutboxDatabases(IServiceProvider services, OutboxO
     /// <summary>
     /// 记录分片清单读取失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Reading the tenant shards of the outbox failed with {ErrorCode}; the previous shard list is kept and the next round reads again.")]
     private static partial void LogShardsFailed(ILogger logger, string errorCode);
 
     /// <summary>
     /// 一次读出的分片清单与读取时刻
     /// </summary>
+    /// <param name="Shards">分片库，不含默认库</param>
+    /// <param name="ReadAt">读取时刻，用来判断该不该重读</param>
     private sealed record ShardCatalog(IReadOnlyList<TenantShard> Shards, DateTimeOffset ReadAt);
 }

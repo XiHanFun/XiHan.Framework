@@ -34,6 +34,7 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">工作流选项，提供等锁的上限</param>
     public InMemoryWorkflowInstanceLock(WorkflowOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -59,8 +60,10 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
         Entry entry;
+        // 第一步：在表锁里找到或建好这个实例的条目
         lock (_sync)
         {
+            // 现在没有人持有或等待这个实例的锁
             if (!_entries.TryGetValue(instanceId, out entry!))
             {
                 entry = new Entry();
@@ -71,6 +74,7 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
             entry.Users++;
         }
 
+        // 第二步：在表锁之外等信号量，等待时不挡别的实例
         bool acquired;
         try
         {
@@ -78,22 +82,26 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
         }
         catch (OperationCanceledException)
         {
+            // 等待被取消：没拿到锁，只退掉刚才的计数
             Leave(instanceId, entry);
             throw;
         }
 
+        // 等到上限仍没拿到：退掉计数，返回等锁超时
         if (!acquired)
         {
             Leave(instanceId, entry);
             return new Error(WorkflowErrors.LockTimeout, WorkflowMessages.LockTimeout, MessageArguments.Of(("id", instanceId)));
         }
 
+        // 拿到了：计数留到句柄释放时再退
         return new Release(this, instanceId, entry);
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
+        // 连同还没回收的条目一起释放
         lock (_sync)
         {
             foreach (var entry in _entries.Values)
@@ -108,11 +116,15 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
     /// <summary>
     /// 一个使用者离开：最后一个走时回收条目
     /// </summary>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="entry">取锁时用的条目</param>
     private void Leave(string instanceId, Entry entry)
     {
+        // 计数与回收在同一把表锁里，不会回收别人刚拿到的条目
         lock (_sync)
         {
             entry.Users--;
+            // 没有人持有或等待，且表里还是这一个条目：回收，表不随实例数增长
             if (entry.Users == 0 && _entries.TryGetValue(instanceId, out var current) && ReferenceEquals(current, entry))
             {
                 _entries.Remove(instanceId);
@@ -140,6 +152,9 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
     /// <summary>
     /// 释放句柄：释放信号量并离开
     /// </summary>
+    /// <param name="owner">所属的实例锁</param>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="entry">取锁时用的条目</param>
     private sealed class Release(InMemoryWorkflowInstanceLock owner, string instanceId, Entry entry) : IAsyncDisposable
     {
         /// <summary>
@@ -150,12 +165,14 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
         /// <inheritdoc />
         public ValueTask DisposeAsync()
         {
+            // 重复释放无害：信号量只放一次，计数只退一次
             if (_released)
             {
                 return ValueTask.CompletedTask;
             }
 
             _released = true;
+            // 先放行下一个等待者，再退掉自己的计数
             entry.Semaphore.Release();
             owner.Leave(instanceId, entry);
             return ValueTask.CompletedTask;

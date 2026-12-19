@@ -104,11 +104,15 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <remarks>
     /// 由 <see cref="IEntityConnectionSelector"/> 决定。仓储的每个操作都经此取连接。绑定了命名连接的工作单元里，实体不落在那个连接上抛出携带 <see cref="PersistenceErrors.UnknownConnection"/> 的 <see cref="FrameworkException"/>
     /// </remarks>
+    /// <param name="entityType">实体类型</param>
+    /// <returns>实体所在的连接；落点不符时抛出异常，不返回</returns>
     public ISqlSugarClient ConnectionFor(Type entityType)
     {
         ArgumentNullException.ThrowIfNull(entityType);
+        // 按落点规则选连接；会写或要求读主库的工作单元顺带把它钉在主库上
         var connection = _selector.ConnectionFor(entityType, Client);
         PinToPrimary(connection);
+        // 没有绑定命名连接：规则选到哪个就用哪个
         if (_bound is null)
         {
             return connection;
@@ -125,6 +129,7 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     public ValueTask BeginAsync(UnitOfWorkOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // 一个工作单元只能开始一次：已开始、已提交或已回滚的都不能再开始
         if (State != UnitOfWorkState.NotStarted)
         {
             throw new FrameworkException(PersistenceErrors.InvalidUnitOfWorkState, $"The unit of work is in state '{State}' and cannot be started again.");
@@ -136,6 +141,7 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
             throw new FrameworkException(PersistenceErrors.ShardTenantMismatch, $"The unit of work is for tenant '{options.TenantId ?? "(none)"}', but the SqlSugar client is bound to the shard of tenant '{shard.TenantId}'.");
         }
 
+        // 要绑定命名连接：之后的读写与事务都只在它上面
         if (options.Connection is { } name)
         {
             // 先确认连接在客户端里再开始：取不到就是装配错误，不退回默认连接
@@ -145,10 +151,12 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
                 : throw new FrameworkException(PersistenceErrors.UnknownConnection, $"The unit of work is bound to connection '{name}', but the SqlSugar client has no connection with that ConfigId.");
         }
 
+        // 核对都通过才激活，并按选项决定读主库还是从库
         Options = options;
         _readsPrimary = options.ReadsPrimary;
         State = UnitOfWorkState.Active;
         PinToPrimary(Client);
+        // 绑定的连接同样要决定读主库还是从库
         if (_bound is not null)
         {
             PinToPrimary(_bound);
@@ -163,8 +171,10 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <remarks>
     /// 写入的声明：仓储在每次写入前调用，直接用 <see cref="Client"/> 或 <see cref="ConnectionFor"/> 写入（<c>Insertable</c>、<c>Updateable</c>、<c>Deleteable</c> 等）之前也要先调用它，写入才在本工作单元的事务里。只读工作单元里抛出携带 <see cref="PersistenceErrors.ReadOnly"/> 的 <see cref="FrameworkException"/> 并把工作单元记为失败，写入不会执行；Transaction 阶段把它转为同码结果
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask EnsureTransactionAsync(CancellationToken cancellationToken)
     {
+        // 还没开始或已经收尾：没有可以开事务的工作单元
         if (State != UnitOfWorkState.Active)
         {
             throw new FrameworkException(PersistenceErrors.NoActiveUnitOfWork, $"The unit of work is in state '{State}' and cannot begin a transaction.");
@@ -199,6 +209,7 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <inheritdoc />
     public async ValueTask<Result> CommitAsync(CancellationToken cancellationToken)
     {
+        // 没开始、已提交或已回滚：没有可以提交的
         if (State != UnitOfWorkState.Active)
         {
             throw new FrameworkException(PersistenceErrors.InvalidUnitOfWorkState, $"The unit of work is in state '{State}' and cannot be committed.");
@@ -226,6 +237,7 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
             HasTransaction = false;
         }
 
+        // 走到这里说明写入已提交，或本来就只读过数据
         State = UnitOfWorkState.Committed;
         return Result.Success();
     }
@@ -233,6 +245,7 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <inheritdoc />
     public async ValueTask RollbackAsync(CancellationToken cancellationToken)
     {
+        // 开过事务才需要回滚数据库；没开过只改状态
         if (HasTransaction)
         {
             await RollbackTransactionAsync().ConfigureAwait(false);
@@ -257,8 +270,10 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <remarks>
     /// SqlSugar 只在有事务时才不读从库，而事务要到第一次写入才开：写入之前的读（判重、取并发戳）读到落后的从库就会做错决定。作用域结束之前都不复位：提交之后同一作用域的读也要看得到刚写的，从库可能还没复制到。其余只读工作单元不走这里，它们的读才走从库
     /// </remarks>
+    /// <param name="connection">本工作单元要用到的连接</param>
     private void PinToPrimary(ISqlSugarClient connection)
     {
+        // 可以读从库的只读工作单元不处理；没配从库的连接也不必设
         if ((!IsReadOnly || _readsPrimary) && SqlSugarReplicaRules.HasReplicas(connection.CurrentConnectionConfig))
         {
             connection.Ado.IsDisableMasterSlaveSeparation = true;
@@ -273,6 +288,7 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// </remarks>
     private async Task RollbackTransactionAsync()
     {
+        // 绑定了命名连接：事务只开在它上面，也只回滚它
         if (_bound is not null)
         {
             await _bound.Ado.RollbackTranAsync().ConfigureAwait(false);
@@ -288,6 +304,8 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <summary>
     /// 连接的 <c>ConfigId</c>（字符串形式）
     /// </summary>
+    /// <param name="connection">连接</param>
+    /// <returns>连接名；没有设置时为 <see langword="null"/> 或空字符串</returns>
     private static string? ConfigIdOf(ISqlSugarClient connection) => Convert.ToString(connection.CurrentConnectionConfig.ConfigId, System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
@@ -296,6 +314,7 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <remarks>
     /// 仓储在写入阶段发现并发新增撞上同一标识、只读工作单元拒绝写入时调用；只记第一次
     /// </remarks>
+    /// <param name="error">要记下的失败，提交时原样返回</param>
     internal void Fail(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);

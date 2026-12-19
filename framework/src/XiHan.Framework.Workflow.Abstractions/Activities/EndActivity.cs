@@ -25,11 +25,13 @@ public sealed class EndActivity : IActivity
     {
         ArgumentNullException.ThrowIfNull(context);
         var rendered = context.RenderProperty(OutcomeProperty);
+        // 结果的模板渲染失败：节点故障
         if (!rendered.TryGetValue(out var outcome))
         {
             return rendered.Error!;
         }
 
+        // 没声明结果：只完成本分支，其他分支还能继续走
         if (string.IsNullOrWhiteSpace(outcome))
         {
             return ActivityOutcome.Complete();
@@ -40,12 +42,14 @@ public sealed class EndActivity : IActivity
         foreach (var handler in context.Services.GetServices<IWorkflowOutcomeHandler>())
         {
             var handled = await handler.HandleAsync(outcomeContext, cancellationToken).ConfigureAwait(false);
+            // 一个处理器失败就停下，后面的处理器不再执行
             if (handled.IsFailure)
             {
                 return handled.Error!;
             }
         }
 
+        // 处理器全部成功：以该结果结束整个实例
         return ActivityOutcome.EndInstance(label: outcome);
     }
 }

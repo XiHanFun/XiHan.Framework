@@ -52,5 +52,6 @@ public interface IInboundWebhookStore
     /// </remarks>
     /// <param name="ids">报文标识</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>找到的报文及其验签、处理结果</returns>
     ValueTask<IReadOnlyList<InboundWebhookRecord>> FindManyAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken);
 }

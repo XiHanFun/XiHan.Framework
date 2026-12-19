@@ -53,11 +53,13 @@ public sealed class DirectPublisher(IMessageBroker broker, IInvocationAccessor? 
     public ValueTask<IReadOnlyList<Result>> PublishManyAsync(string topic, IReadOnlyList<MessageEnvelope> envelopes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(envelopes);
+        // 主题不合法：整批每一项都是同一个错误，不碰代理
         if (!TopicName.IsValid(topic))
         {
             return ValueTask.FromResult(Repeat(InvalidTopic(topic), envelopes.Count));
         }
 
+        // 空集合不碰代理；其余从当前调用补齐扩展后一次交给代理
         return envelopes.Count == 0
             ? ValueTask.FromResult<IReadOnlyList<Result>>([])
             : _broker.PublishManyAsync(topic, InvocationEnvelopes.Enrich(envelopes, _invocation), cancellationToken);
@@ -66,11 +68,16 @@ public sealed class DirectPublisher(IMessageBroker broker, IInvocationAccessor? 
     /// <summary>
     /// 构造主题不合法的错误
     /// </summary>
+    /// <param name="topic">不合法的主题</param>
+    /// <returns>验证错误，带上这个主题</returns>
     internal static Error InvalidTopic(string topic) => Error.Validation(MessagingErrors.InvalidTopic, MessagingMessages.InvalidTopic, MessageArguments.Of(("topic", topic)));
 
     /// <summary>
     /// 同一结果重复给每一项（主题不合法时整批同一错误）
     /// </summary>
+    /// <param name="result">要重复的结果</param>
+    /// <param name="count">项数，与入参等长</param>
+    /// <returns>每一项都是同一结果的列表</returns>
     internal static IReadOnlyList<Result> Repeat(Result result, int count)
     {
         var results = new Result[count];

@@ -21,6 +21,7 @@ public sealed class ExpressionAssigneeProvider : IAssigneeProvider
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="evaluator">表达式求值器</param>
     public ExpressionAssigneeProvider(IWorkflowExpressionEvaluator evaluator)
     {
         _evaluator = evaluator ?? throw new ArgumentNullException(nameof(evaluator));
@@ -33,6 +34,7 @@ public sealed class ExpressionAssigneeProvider : IAssigneeProvider
     public Result Validate(AssigneeRule rule)
     {
         ArgumentNullException.ThrowIfNull(rule);
+        // 必须正好一个表达式
         if (rule.Values.Count != 1)
         {
             return Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.AssigneeExpressionCount, MessageArguments.Of(("type", RuleType)));
@@ -45,12 +47,14 @@ public sealed class ExpressionAssigneeProvider : IAssigneeProvider
     public ValueTask<Result<IReadOnlyList<string>>> ResolveAsync(AssigneeResolution resolution, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(resolution);
+        // 定义可能没经过校验就执行：执行前再核对一次个数
         if (resolution.Rule.Values.Count != 1)
         {
             return ValueTask.FromResult(Result.Failure<IReadOnlyList<string>>(Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.AssigneeExpressionCount, MessageArguments.Of(("type", RuleType)))));
         }
 
         var evaluated = _evaluator.Evaluate(resolution.Rule.Values[0], resolution.Activity.Scope());
+        // 求值结果为列表或逗号分隔的文本；没有值为空名单
         return ValueTask.FromResult(evaluated.TryGetValue(out var value)
             ? Result.Success(WorkflowValues.ToStringList(value.OrNull()))
             : Result.Failure<IReadOnlyList<string>>(evaluated.Error!));

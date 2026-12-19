@@ -42,6 +42,7 @@ internal sealed class ContextConnection
     /// <remarks>
     /// 必须在本作用域建出 DbContext 之前：已经按别的连接建出时抛出携带 <see cref="PersistenceErrors.InvalidUnitOfWorkState"/> 的 <see cref="FrameworkException"/>
     /// </remarks>
+    /// <param name="name">命名连接的名字</param>
     public void Bind(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -57,6 +58,7 @@ internal sealed class ContextConnection
     /// <summary>
     /// 建 DbContext 时调用：记下已经建出，返回它所在的命名连接（<see langword="null"/> 为缺省）
     /// </summary>
+    /// <returns>命名连接的名字；缺省连接时为 <see langword="null"/></returns>
     public string? Build()
     {
         IsBuilt = true;
@@ -66,5 +68,6 @@ internal sealed class ContextConnection
     /// <summary>
     /// 建 DbContext 时记下它建在租户分片上
     /// </summary>
+    /// <param name="shard">租户分片的绑定值</param>
     public void BuiltOnShard(BindingValue shard) => Shard = shard ?? throw new ArgumentNullException(nameof(shard));
 }

@@ -64,9 +64,12 @@ public static class CommandLineExitCodes
     /// <summary>
     /// 错误码的 KIND 段 → 退出码
     /// </summary>
+    /// <param name="error">错误</param>
+    /// <returns>非 0 的退出码</returns>
     public static int For(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        // 每个 KIND 对应一个固定的退出码，脚本据此区分失败；认不出的 KIND 归为意外错误
         return error.Kind switch
         {
             "VALIDATION" => Validation,

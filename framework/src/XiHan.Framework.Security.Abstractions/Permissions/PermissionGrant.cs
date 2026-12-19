@@ -34,14 +34,17 @@ public sealed record PermissionGrant
     /// 不带租户（<see langword="null"/> 或空）的调用只看平台授予（<see langword="null"/>）；带租户的调用看每个租户的授予（<see cref="AnyTenant"/>）与该租户的授予。存储按它取有效授予（ADR-0197）
     /// </remarks>
     /// <param name="tenantId">调用的租户</param>
+    /// <returns>授予的租户取值，<see langword="null"/> 表示平台授予</returns>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> 是 <see cref="AnyTenant"/>：调用总是属于平台或某一个租户</exception>
     public static IReadOnlyList<string?> VisibleScopes(string? tenantId)
     {
+        // 平台调用：看不到任何租户的授予
         if (string.IsNullOrEmpty(tenantId))
         {
             return _platformScopes;
         }
 
+        // 租户调用：两种范围都看，但看不到平台授予
         return tenantId != AnyTenant
             ? [AnyTenant, tenantId]
             : throw new ArgumentException($"The tenant of a call cannot be '{AnyTenant}'; it is the scope of grants that apply in every tenant.", nameof(tenantId));

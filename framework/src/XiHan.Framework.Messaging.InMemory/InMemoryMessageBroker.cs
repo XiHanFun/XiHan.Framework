@@ -22,6 +22,11 @@ namespace XiHan.Framework.Messaging.InMemory;
 /// 单进程就是一个实例（RFC-0009「订阅方式」）：一条消息给主题的每种订阅方式各入队一份投递，竞争订阅与广播订阅各收到一次、各自重试；广播投递到上限后丢弃并记日志，不进死信列表
 /// 批量发布一次入队：容量不足整批返回队列已满，不写入半批。通道数不超过订阅表里的主题数（订阅表在装配时定好、之后只读），不随发布增长，所以不另设主题数上限（ADR-0082）
 /// </remarks>
+/// <param name="options">内存代理选项：每主题的队列容量</param>
+/// <param name="messaging">消息选项，取最多投递次数</param>
+/// <param name="subscriptions">订阅表，决定哪些主题有队列</param>
+/// <param name="app">应用，进入服务状态之前不派发</param>
+/// <param name="loggerFactory">日志工厂</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions options, MessagingOptions messaging, MessageSubscriptions subscriptions, App app, ILoggerFactory loggerFactory) : IMessageBroker, IHealthContributor, IDisposable
 {
@@ -87,6 +92,7 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     {
         ArgumentNullException.ThrowIfNull(envelope);
         TopicName.Validate(topic);
+        // 没人订阅：丢弃并记日志，发布照常成功
         if (!TryQueue(topic, out var queue))
         {
             LogDropped(_logger, 1, topic);
@@ -118,6 +124,7 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     {
         ArgumentNullException.ThrowIfNull(envelopes);
         TopicName.Validate(topic);
+        // 空集合：不触队列
         if (envelopes.Count == 0)
         {
             return ValueTask.FromResult<IReadOnlyList<Result>>([]);
@@ -181,6 +188,7 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     {
         ArgumentNullException.ThrowIfNull(subscriptions);
         ArgumentNullException.ThrowIfNull(dispatch);
+        // 已经在消费：再启动一次会让同一队列有两个消费者
         if (_stopping is not null)
         {
             throw new InvalidOperationException("The in-memory broker is already consuming.");
@@ -208,11 +216,13 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 没有启动过或已经停止：没有循环可停
         if (_stopping is null)
         {
             return;
         }
 
+        // 发停止信号，再等每个消费循环自己退出
         await _stopping.CancelAsync().ConfigureAwait(false);
         try
         {
@@ -241,6 +251,8 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <remarks>
     /// 主题不存在为 0，不创建主题
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <returns>还没被取出的投递条数；主题不存在为 0</returns>
     public int QueuedCount(string topic) => _topics.TryGetValue(topic, out var queue) ? queue.Channel.Reader.Count : 0;
 
     /// <summary>
@@ -249,6 +261,8 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <remarks>
     /// 每种订阅方式各算一次。主题不存在为 0，不创建主题
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <returns>累计成功的投递条数；主题不存在为 0</returns>
     public long DeliveredCount(string topic) => _topics.TryGetValue(topic, out var queue) ? Interlocked.Read(ref queue.Delivered) : 0;
 
     /// <summary>
@@ -257,6 +271,8 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <remarks>
     /// 只有竞争订阅的投递进死信。主题不存在为空，不创建主题
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <returns>此刻死信的快照，最早进入的在前；主题不存在为空</returns>
     public IReadOnlyList<MessageDelivery> DeadLetters(string topic) => _topics.TryGetValue(topic, out var queue) ? [.. queue.DeadLetters] : [];
 
     /// <summary>
@@ -283,8 +299,12 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <remarks>
     /// 没人订阅（没有队列、订阅表里也没有）返回 <see langword="false"/>，不创建
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <param name="queue">主题的队列；没人订阅时为 <see langword="null"/></param>
+    /// <returns>有队列可进为真</returns>
     private bool TryQueue(string topic, [NotNullWhen(true)] out TopicQueue? queue)
     {
+        // 已有队列：直接用，不再查订阅表
         if (_topics.TryGetValue(topic, out queue))
         {
             return true;
@@ -303,6 +323,8 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <summary>
     /// 订阅表里主题有处理器的订阅方式
     /// </summary>
+    /// <param name="topic">主题</param>
+    /// <returns>有处理器的订阅方式；没人订阅时为空</returns>
     private SubscriptionMode[] SubscribedModes(string topic) => [.. _modes.Where(mode => _subscriptions.HandlersFor(topic, mode).Count > 0)];
 
     /// <summary>
@@ -311,11 +333,15 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <remarks>
     /// 新队列的投递方式取订阅表里主题有处理器的方式。并发创建同一主题时只有一个队列胜出，其余的丢弃（通道没有需要释放的资源）
     /// </remarks>
+    /// <param name="topic">主题</param>
+    /// <returns>主题的队列</returns>
     private TopicQueue QueueOf(string topic) => _topics.GetOrAdd(topic, static (name, broker) => new TopicQueue(broker._options.MaxQueuedMessages, broker.SubscribedModes(name)), this);
 
     /// <summary>
     /// 构造队列已满的错误
     /// </summary>
+    /// <param name="topic">主题</param>
+    /// <returns>不可用错误，带主题与容量</returns>
     private Error QueueFull(string topic) => Error.Unavailable(MessagingErrors.QueueFull, MessagingMessages.QueueFull, MessageArguments.Of(("topic", topic), ("capacity", _options.MaxQueuedMessages)));
 
     /// <summary>
@@ -324,8 +350,12 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <remarks>
     /// 等服务状态、派发与归类在 <see cref="MessageDeliveryAttempt"/>，这里只把结论翻译成队列上的动作（ADR-0261）
     /// </remarks>
+    /// <param name="queue">要消费的队列</param>
+    /// <param name="dispatch">把一次投递交给处理器的委托</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task ConsumeAsync(TopicQueue queue, MessageDispatch dispatch, CancellationToken cancellationToken)
     {
+        // 单消费者逐条取出：一条有了结论才取下一条
         await foreach (var delivery in queue.Channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             var outcome = await MessageDeliveryAttempt.RunAsync(dispatch, delivery, _messaging, _app, _logger, cancellationToken).ConfigureAwait(false);
@@ -337,6 +367,7 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
                 return;
             }
 
+            // 处理成功：计数，这条到此结束
             if (outcome.Disposition == DeliveryDisposition.Complete)
             {
                 Interlocked.Increment(ref queue.Delivered);
@@ -381,12 +412,17 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
     /// <remarks>
     /// Debug 级别：调度、工作流等框架事件照常发布到应用不一定订阅的主题，这是常态，按 Warning 记会让每次作业运行都刷日志；主题名写错时打开本类别的 Debug 日志排查
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="count">丢弃的条数</param>
+    /// <param name="topic">主题</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Dropped {Count} message(s) published to topic '{Topic}' because nothing subscribes to it.")]
     private static partial void LogDropped(ILogger logger, int count, string topic);
 
     /// <summary>
     /// 一个主题的状态：有界通道、投递方式、死信列表与投递计数
     /// </summary>
+    /// <param name="capacity">队列最多缓冲的投递条数</param>
+    /// <param name="modes">初始的订阅方式，按入队顺序</param>
     private sealed class TopicQueue(int capacity, SubscriptionMode[] modes)
     {
         /// <summary>
@@ -408,10 +444,12 @@ public sealed partial class InMemoryMessageBroker(InMemoryMessagingOptions optio
         /// <remarks>
         /// 只在启动消费时调用；与发布并发时，发布读到的要么是旧数组、要么是新数组
         /// </remarks>
+        /// <param name="added">要并入的订阅方式</param>
         public void Include(IEnumerable<SubscriptionMode> added)
         {
             lock (PublishGate)
             {
+                // 去重后按枚举值排序，竞争在前、广播在后
                 Volatile.Write(ref _modes, [.. _modes.Union(added).Order()]);
             }
         }

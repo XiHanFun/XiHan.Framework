@@ -26,6 +26,8 @@ internal static class PartialUniqueIndexes
     /// <summary>
     /// 数据库类型是否支持部分唯一索引
     /// </summary>
+    /// <param name="dbType">连接的数据库类型</param>
+    /// <returns>支持为真</returns>
     public static bool IsSupported(DbType dbType) => Array.IndexOf(_supported, dbType) >= 0;
 
     /// <summary>
@@ -34,6 +36,8 @@ internal static class PartialUniqueIndexes
     /// <remarks>
     /// 只看声明，不取实体信息、不推名字，启动核对时不必为每个实体建映射
     /// </remarks>
+    /// <param name="entityType">实体类型；基类上的声明也算</param>
+    /// <returns>至少有一个为真</returns>
     public static bool Declares(Type entityType)
         => typeof(ISoftDeletable).IsAssignableFrom(entityType)
             && entityType.GetCustomAttributes<EntityIndexAttribute>(inherit: true).Any(static index => index.IsUnique && !index.Properties.Contains(nameof(ISoftDeletable.IsDeleted), StringComparer.Ordinal));
@@ -44,12 +48,17 @@ internal static class PartialUniqueIndexes
     /// <remarks>
     /// <paramref name="table"/> 是映射出的表名，参与索引名
     /// </remarks>
+    /// <param name="entityType">实体类型</param>
+    /// <param name="table">映射出的表名</param>
+    /// <returns>只约束未删除行的唯一索引；没有时为空列表</returns>
     public static IReadOnlyList<EntityIndex> Of(Type entityType, string table)
         => [.. EntityIndexes.Resolve(entityType, table).Where(static index => index.ExcludesDeleted)];
 
     /// <summary>
     /// 数据库不支持部分唯一索引时的启动错误，一次列出全部实体
     /// </summary>
+    /// <param name="offenders">声明了部分唯一索引的实体与它所在连接的数据库类型</param>
+    /// <returns>可以直接抛出的启动异常</returns>
     public static FrameworkException NotSupported(IEnumerable<(Type EntityType, DbType DbType)> offenders)
     {
         var list = string.Join(", ", offenders.Select(static o => $"'{o.EntityType.FullName}' on {o.DbType}"));
@@ -64,17 +73,21 @@ internal static class PartialUniqueIndexes
     /// <remarks>
     /// 已有同名的索引不改、不删；没有 <c>IF NOT EXISTS</c> 的 MySQL 与 Oracle 先查数据字典
     /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="entityType">实体类型</param>
     /// <exception cref="FrameworkException">数据库类型不支持部分唯一索引（<see cref="PersistenceErrors.NotSupported"/>）</exception>
     public static void Create(ISqlSugarClient client, Type entityType)
     {
         var entity = client.EntityMaintenance.GetEntityInfo(entityType);
         var indexes = Of(entityType, entity.DbTableName);
+        // 没有部分唯一索引：没有要建的
         if (indexes.Count == 0)
         {
             return;
         }
 
         var dbType = client.CurrentConnectionConfig.DbType;
+        // 数据库做不到：报错，不退成约束更严的普通唯一索引
         if (!IsSupported(dbType))
         {
             throw NotSupported([(entityType, dbType)]);
@@ -84,6 +97,7 @@ internal static class PartialUniqueIndexes
         var builder = InstanceFactory.GetSqlBuilderWithContext(client);
         foreach (var index in indexes)
         {
+            // 这两种库不能写「不存在才建」：先查，已有同名的就跳过
             if (dbType is DbType.MySql or DbType.Oracle && Exists(client, dbType, entity.DbTableName, index.Name))
             {
                 continue;
@@ -99,6 +113,11 @@ internal static class PartialUniqueIndexes
     /// <remarks>
     /// MySQL 的索引名按表唯一，按表与名字查（都不区分大小写）；Oracle 的索引名按架构唯一，不加引号的名字存成大写，与 SqlSugar 查已有索引的写法一致
     /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="dbType">连接的数据库类型，只能是 MySQL 或 Oracle</param>
+    /// <param name="table">映射出的表名，MySQL 按它限定范围</param>
+    /// <param name="name">索引名</param>
+    /// <returns>已有同名索引为真</returns>
     private static bool Exists(ISqlSugarClient client, DbType dbType, string table, string name) => dbType switch
     {
         DbType.MySql => client.Ado.GetInt("SELECT COUNT(1) FROM information_schema.statistics WHERE table_schema = DATABASE() AND LOWER(table_name) = LOWER(@table) AND LOWER(index_name) = LOWER(@name)", new SugarParameter("@table", table), new SugarParameter("@name", name)) > 0,
@@ -112,8 +131,14 @@ internal static class PartialUniqueIndexes
     /// <remarks>
     /// PostgreSQL、SQLite 用 <c>CREATE UNIQUE INDEX IF NOT EXISTS … WHERE</c>，PostgreSQL 上名字转小写（与 SqlSugar 建出的其他索引一致，PostgreSQL 把不加引号的名字折成小写）；SQL Server 先查 <c>sys.indexes</c>，筛选索引的条件里给可空的键列另加 <c>IS NOT NULL</c>（SQL Server 的唯一索引把 NULL 当作相等，与 EF Core 在 SQL Server 上的缺省一致），已有同名索引时什么也不做。MySQL 与 Oracle 是函数索引，每列一个 <c>CASE WHEN 未删除 THEN 列 END</c>：已删除的行整键为空，MySQL 的唯一索引不约束含 NULL 的键、Oracle 不收全为 NULL 的键，所以已删除的行不参与唯一。Oracle 的组合键只要有一列不为空就要比较，可空的键列也写进条件（为空即整键为空），与 PostgreSQL 不约束含 NULL 的键一致；MySQL 写同一个条件，两边的定义一样。MySQL 的函数索引要 8.0.13 起，更早的版本与 MariaDB 上语句失败；Oracle 上名字不加引号、存成大写。这两种库调用前先查有没有同名索引（见 <see cref="Exists"/>）
     /// </remarks>
+    /// <param name="dbType">连接的数据库类型</param>
+    /// <param name="builder">SqlSugar 的 SQL 构建器，用它转义表名与列名</param>
+    /// <param name="entity">实体的映射信息</param>
+    /// <param name="index">要建的索引</param>
+    /// <returns>一条建索引语句</returns>
     internal static string Sql(DbType dbType, ISqlBuilder builder, EntityInfo entity, EntityIndex index)
     {
+        // 先按映射取出表名、键列与删除标记列，再按方言拼语句
         var table = builder.GetTranslationTableName(entity.DbTableName);
         var keys = index.Properties.Select(property => ColumnOf(entity, property)).ToList();
         var columns = string.Join(", ", keys.Select(key => builder.GetTranslationColumnName(key.DbColumnName)));
@@ -145,6 +170,10 @@ internal static class PartialUniqueIndexes
     /// <summary>
     /// 函数索引里行未删除、可空的键列都不为空的条件
     /// </summary>
+    /// <param name="builder">SqlSugar 的 SQL 构建器，用它转义列名</param>
+    /// <param name="deleted">转义好的删除标记列名</param>
+    /// <param name="keys">索引的键列</param>
+    /// <returns>可以放进 <c>CASE WHEN</c> 的条件</returns>
     private static string Active(ISqlBuilder builder, string deleted, List<EntityColumnInfo> keys)
     {
         var active = new StringBuilder($"{deleted} = 0");
@@ -159,6 +188,9 @@ internal static class PartialUniqueIndexes
     /// <summary>
     /// 属性对应的列
     /// </summary>
+    /// <param name="entity">实体的映射信息</param>
+    /// <param name="property">属性名</param>
+    /// <returns>映射的列；属性没有映射成列时抛出异常，不返回</returns>
     private static EntityColumnInfo ColumnOf(EntityInfo entity, string property)
         => entity.Columns.Find(column => string.Equals(column.PropertyName, property, StringComparison.Ordinal) && !column.IsIgnore)
             ?? throw new InvalidOperationException($"Entity '{entity.Type.FullName}' has no mapped column for property '{property}' of index.");
@@ -166,5 +198,7 @@ internal static class PartialUniqueIndexes
     /// <summary>
     /// 放进 SQL 字符串字面量的文本：单引号成对
     /// </summary>
+    /// <param name="text">原文</param>
+    /// <returns>可以放进单引号里的文本</returns>
     private static string Literal(string text) => text.Replace("'", "''", StringComparison.Ordinal);
 }

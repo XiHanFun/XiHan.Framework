@@ -59,6 +59,7 @@ public sealed record WorkflowDefinition
         get => Version;
         init
         {
+            // JSON 里没有版本号：不赋值，保留 Version 的初值 1
             if (value is { } given)
             {
                 Version = given;
@@ -198,8 +199,11 @@ public sealed record WorkflowDefinition
     /// <summary>
     /// 按 ID 找节点
     /// </summary>
+    /// <param name="nodeId">节点 ID，区分大小写</param>
+    /// <returns>节点；没有为无值</returns>
     public Maybe<WorkflowNode> FindNode(string nodeId)
     {
+        // 逐个比对：定义不建索引，要反复按 ID 找时用 WorkflowDefinitionGraph
         foreach (var node in Nodes)
         {
             if (string.Equals(node.Id, nodeId, StringComparison.Ordinal))

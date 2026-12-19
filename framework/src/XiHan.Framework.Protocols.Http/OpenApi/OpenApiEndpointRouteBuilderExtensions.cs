@@ -52,6 +52,9 @@ public static class OpenApiEndpointRouteBuilderExtensions
     /// 容器里的 <see cref="IOpenApiGroupSource"/> 给出运行期的分组；分组文档是一条带组名参数的路由，按请求时的分组答复，不是当时的组名为 404（ADR-0251）
     /// 本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射（操作端点也不在这里），返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <param name="options">文档选项；为 <see langword="null"/> 时用缺省值</param>
+    /// <param name="pattern">全量文档的路径</param>
     /// <returns>全量文档端点的约定构建器</returns>
     public static IEndpointConventionBuilder MapXiHanOpenApi(this IEndpointRouteBuilder endpoints, OpenApiOptions? options = null, string pattern = DefaultPattern)
     {
@@ -74,16 +77,19 @@ public static class OpenApiEndpointRouteBuilderExtensions
         var registry = services.GetRequiredService<OperationRegistry>();
         var groupSources = services.GetServices<IOpenApiGroupSource>().ToList();
         _ = ChangeToken.OnChange(() => OpenApiDocumentCache.ChangeOf(registry, groupSources), documents.Clear);
+        // 生成一份文档；请求的组此刻不存在时给空，由端点答复 404
         byte[]? Generate((string? Group, string Locale) key)
         {
             var source = OpenApiDocumentSource.FromServices(services, options, dataSources.SelectMany(static source => source.Endpoints), key.Locale.Length > 0 ? key.Locale : null, key.Group);
             return key.Group is null || source.Groups.Any(group => string.Equals(group.Name, key.Group, StringComparison.Ordinal)) ? OpenApiDocumentBuilder.Build(source) : null;
         }
 
+        // 答复一次请求：协商区域、取缓存或生成文档、写出
         async Task ServeAsync(HttpContext httpContext, string? group)
         {
             // 没有装配本地化时每组只有一份文档（没有目录文案）；装配了时按协商出的区域各一份，缺省区域是本地化选项的默认区域
             var locale = localizer is null ? string.Empty : localizer.Options.Negotiate(HttpInvocation.AcceptedLocales(httpContext));
+            // 没有这个组：可能是组名写错，也可能是提供它的插件已经卸载
             if (documents.GetOrAdd((group, locale), Generate) is not { } document)
             {
                 httpContext.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -91,6 +97,7 @@ public static class OpenApiEndpointRouteBuilderExtensions
             }
 
             httpContext.Response.ContentType = "application/json; charset=utf-8";
+            // 装配了本地化才有区域可报
             if (locale.Length > 0)
             {
                 httpContext.Response.Headers.ContentLanguage = locale;
@@ -99,6 +106,7 @@ public static class OpenApiEndpointRouteBuilderExtensions
             await httpContext.Response.Body.WriteAsync(document, httpContext.RequestAborted).ConfigureAwait(false);
         }
 
+        // 先映射带组名参数的分组文档，再映射全量文档，两者都不进内核管道
         PipelineBypassMetadata.BypassXiHanPipeline(endpoints.MapGet(GroupPattern(pattern, "{" + GroupRouteValue + "}"), httpContext => ServeAsync(httpContext, httpContext.Request.RouteValues[GroupRouteValue] as string)));
         return PipelineBypassMetadata.BypassXiHanPipeline(endpoints.MapGet(pattern, httpContext => ServeAsync(httpContext, null)));
     }
@@ -111,6 +119,10 @@ public static class OpenApiEndpointRouteBuilderExtensions
     /// 宿主据此把文档登记到文档界面，如 Scalar 的 <c>options.AddDocument(link.Name, link.Title, link.Url)</c>。参数须与 <see cref="MapXiHanOpenApi"/> 的一致
     /// 列的是调用时的分组（含 <see cref="IOpenApiGroupSource"/> 此刻给出的）：之后来源新增的分组不会补进已经登记的界面，全量文档里照样有它们
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <param name="options">文档选项；为 <see langword="null"/> 时用缺省值</param>
+    /// <param name="pattern">全量文档的路径</param>
+    /// <returns>每份文档的名字、标题与地址，全量文档在第一项</returns>
     public static IReadOnlyList<OpenApiDocumentLink> GetXiHanOpenApiDocuments(this IEndpointRouteBuilder endpoints, OpenApiOptions? options = null, string pattern = DefaultPattern)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -118,6 +130,7 @@ public static class OpenApiEndpointRouteBuilderExtensions
         options ??= new OpenApiOptions();
         var services = endpoints.ServiceProvider;
         var localizer = services.GetService<IMessageLocalizer>();
+        // 取默认区域的文案；没有装配本地化或目录里没有时为空
         string? Text(string key) => localizer is not null && MessageTemplate.IsValidKey(key) && localizer.Find(key, localizer.Options.DefaultLocale).TryGetValue(out var text) ? text : null;
 
         var links = new List<OpenApiDocumentLink>
@@ -138,6 +151,9 @@ public static class OpenApiEndpointRouteBuilderExtensions
     /// <remarks>
     /// <paramref name="pattern"/> 去掉 <c>.json</c> 后接 <c>/&lt;组名&gt;.json</c>（缺省 <c>/openapi/&lt;组名&gt;.json</c>）
     /// </remarks>
+    /// <param name="pattern">全量文档的路径</param>
+    /// <param name="group">组名</param>
+    /// <returns>分组文档的路径</returns>
     public static string GroupPattern(string pattern, string group)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);

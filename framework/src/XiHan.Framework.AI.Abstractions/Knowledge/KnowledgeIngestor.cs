@@ -57,6 +57,13 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">AI 子系统选项，只用其中的知识库部分</param>
+    /// <param name="providers">Provider 目录</param>
+    /// <param name="chunking">切块策略</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="loggerFactory">日志工厂</param>
+    /// <param name="store">知识库存储；没有 <c>ai.knowledge</c> Provider 时为 <see langword="null"/>，摄入与删除返回错误</param>
+    /// <param name="invocation">当前调用的访问器；为 <see langword="null"/> 时按不带租户处理</param>
     public KnowledgeIngestor(AIOptions options, IAIProviderCatalog providers, IChunkingStrategy chunking, TimeProvider timeProvider, ILoggerFactory loggerFactory, IKnowledgeStore? store = null, IInvocationAccessor? invocation = null)
     {
         _invocation = invocation;
@@ -75,6 +82,7 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
     {
         ArgumentNullException.ThrowIfNull(requests);
         var results = new List<Result<int>>(requests.Count);
+        // 逐篇摄入，一篇失败不影响后面的；取消在两篇之间生效，已写入的不回退
         foreach (var request in requests)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -95,6 +103,7 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
             return ValueTask.FromResult(Result.Failure(Error.Validation(AIErrors.RequestInvalid, AIMessages.RequestInvalid, MessageArguments.Of(("reason", "a document id has a lone surrogate")))));
         }
 
+        // 没有知识库 Provider：没有地方可删
         if (_store is null)
         {
             return ValueTask.FromResult(Result.Failure(KnowledgeErrors.NoStore()));
@@ -110,8 +119,12 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
     /// <summary>
     /// 摄入一篇
     /// </summary>
+    /// <param name="request">要摄入的文档</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写入的块数；失败时为对应的错误</returns>
     private async ValueTask<Result<int>> IngestOneAsync(KnowledgeIngestRequest request, CancellationToken cancellationToken)
     {
+        // 第一步：校验文档 ID，再定下存储与集合
         if (string.IsNullOrWhiteSpace(request.DocumentId))
         {
             return Error.Validation(AIErrors.RequestInvalid, AIMessages.RequestInvalid, MessageArguments.Of(("reason", "the document id is empty")));
@@ -123,17 +136,20 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
             return Error.Validation(AIErrors.RequestInvalid, AIMessages.RequestInvalid, MessageArguments.Of(("reason", "the document id has a lone surrogate")));
         }
 
+        // 没有知识库 Provider：没有地方可写
         if (_store is null)
         {
             return KnowledgeErrors.NoStore();
         }
 
         var resolved = KnowledgeErrors.CollectionFor(request.Collection, _options, _invocation);
+        // 按租户派生不出合法的集合名：要求调用方显式指明
         if (!resolved.TryGetValue(out var collection))
         {
             return resolved.Error!;
         }
 
+        // 第二步：切块。请求没带切块选项时用知识库配置的
         var chunks = _chunking.Chunk(request.Text, request.Chunking ?? _options.Chunking);
         if (chunks.Count == 0)
         {
@@ -142,6 +158,7 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
             return removed.IsSuccess ? 0 : removed.Error!;
         }
 
+        // 第三步：定下嵌入 Provider，整篇的块一次生成嵌入
         // 请求 → 知识库配置 → 目录的默认嵌入名；默认名问目录而不是读 AI 配置，应用替换的目录有自己的默认名
         var provider = request.Provider ?? _options.EmbeddingProvider ?? _providers.DefaultEmbeddingProvider;
         if (provider is null)
@@ -150,15 +167,19 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
         }
 
         var generated = await KnowledgeErrors.EmbedAsync(_providers, provider, chunks, _timeProvider, _logger, cancellationToken).ConfigureAwait(false);
+        // 嵌入失败：还没碰过存储，旧块原样保留
         if (!generated.TryGetValue(out var vectors))
         {
             return generated.Error!;
         }
 
+        // 第四步：把每块文本与它的向量组成记录
         var records = new List<KnowledgeRecord>(chunks.Count);
+        // 嵌入按输入顺序返回，下标一一对应
         for (var index = 0; index < chunks.Count; index++)
         {
             var vector = vectors[index].Vector;
+            // 模型的维度与知识库配置不一致：写进去也检索不到，整篇失败
             if (vector.Length != _options.Dimensions)
             {
                 return KnowledgeErrors.Dimensions(vector.Length, _options.Dimensions);
@@ -175,6 +196,7 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
             });
         }
 
+        // 第五步：写入新块，再裁掉多余的旧块
         // 先写后删：同 ID 的块由写入覆盖，写入成功之后才裁掉旧版本多出来的块。之前任何一步失败都不碰旧块，旧文档照常可检索
         var written = await _store.UpsertAsync(collection, records, cancellationToken).ConfigureAwait(false);
         if (!written.IsSuccess)

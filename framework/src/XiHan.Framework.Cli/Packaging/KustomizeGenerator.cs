@@ -29,37 +29,46 @@ internal static class KustomizeGenerator
     /// <remarks>
     /// <paramref name="manifestDirectory"/> 用来读取配置文件内容
     /// </remarks>
+    /// <param name="manifest">已校验的应用清单</param>
+    /// <param name="manifestDirectory">清单所在目录</param>
+    /// <returns>全部 Kustomize 文件</returns>
     public static IEnumerable<PackOutput> Generate(AppManifest manifest, string manifestDirectory)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(manifestDirectory);
+        // Deployment 与 Service 一定有，其余按清单启用；生成一份就登记进 kustomization 的资源列表
         var resources = new List<string> { "deployment.yaml", "service.yaml" };
         yield return new PackOutput(Directory + "deployment.yaml", Deployment(manifest));
         yield return new PackOutput(Directory + "service.yaml", Service(manifest));
+        // 列了配置文件才需要 ConfigMap
         if (manifest.Config.Files.Count > 0)
         {
             resources.Add("configmap.yaml");
             yield return new PackOutput(Directory + "configmap.yaml", ConfigMap(manifest, manifestDirectory));
         }
 
+        // 设置了伸缩才有 HPA
         if (manifest.Scaling is not null)
         {
             resources.Add("hpa.yaml");
             yield return new PackOutput(Directory + "hpa.yaml", HorizontalPodAutoscaler(manifest));
         }
 
+        // 多副本才有 PDB：只有一个副本时要求至少一个可用，会挡住节点排空
         if (ReplicaCount(manifest) > 1)
         {
             resources.Add("pdb.yaml");
             yield return new PackOutput(Directory + "pdb.yaml", PodDisruptionBudget(manifest));
         }
 
+        // 要选主才需要读写 Lease 的权限
         if (manifest.Leader is not null)
         {
             resources.Add("rbac.yaml");
             yield return new PackOutput(Directory + "rbac.yaml", Rbac(manifest));
         }
 
+        // 绑定的 Secret 只给示例，不登记进资源列表，不会被一起部署
         if (manifest.Bindings.Count > 0)
         {
             yield return new PackOutput(Directory + "bindings.example.yaml", BindingSecrets(manifest));
@@ -71,16 +80,26 @@ internal static class KustomizeGenerator
     /// <summary>
     /// 副本数：有伸缩时取最少副本
     /// </summary>
+    /// <param name="manifest">应用清单</param>
+    /// <returns>副本数</returns>
     private static int ReplicaCount(AppManifest manifest) => manifest.Scaling?.Min ?? manifest.Replicas;
 
     /// <summary>
     /// 绑定的 Secret 名
     /// </summary>
+    /// <param name="manifest">应用清单</param>
+    /// <param name="binding">绑定名</param>
+    /// <param name="settings">绑定的设置</param>
+    /// <returns>清单指定的名字；没有指定时为「应用名-绑定名」</returns>
     private static string SecretName(AppManifest manifest, string binding, BindingSettings settings) => settings.Secret ?? manifest.Name + "-" + binding;
 
     /// <summary>
     /// 公共标签
     /// </summary>
+    /// <param name="yaml">要写入的文本</param>
+    /// <param name="indent">缩进的空格数</param>
+    /// <param name="manifest">应用清单</param>
+    /// <returns>传入的 <paramref name="yaml"/>，供继续拼接</returns>
     private static YamlText Labels(YamlText yaml, int indent, AppManifest manifest)
         => yaml.Pair(indent, "app.kubernetes.io/name", manifest.Name)
             .Pair(indent, "app.kubernetes.io/version", manifest.Image.Tag)
@@ -89,6 +108,8 @@ internal static class KustomizeGenerator
     /// <summary>
     /// Deployment
     /// </summary>
+    /// <param name="manifest">应用清单</param>
+    /// <returns>文件全文</returns>
     private static string Deployment(AppManifest manifest)
     {
         var yaml = new YamlText()
@@ -108,11 +129,13 @@ internal static class KustomizeGenerator
             .Line(6, "labels:");
         Labels(yaml, 8, manifest)
             .Line(4, "spec:");
+        // 要选主：以有 Lease 权限的 ServiceAccount 运行
         if (manifest.Leader is not null)
         {
             yaml.Pair(6, "serviceAccountName", manifest.Name);
         }
 
+        // Pod 的终止宽限比内核的停止宽限长，内核来得及自己收尾
         yaml.Pair(6, "terminationGracePeriodSeconds", manifest.Shutdown.TerminationGracePeriodSeconds)
             .Line(6, "securityContext:")
             .Pair(8, "runAsNonRoot", true)
@@ -124,6 +147,7 @@ internal static class KustomizeGenerator
             .Line(10, "ports:")
             .Line(12, "- name: http")
             .Pair(14, "containerPort", manifest.Ports.Http);
+        // 有独立的 gRPC 端口才多开一个
         if (manifest.Ports.Grpc is { } grpc)
         {
             yaml.Line(12, "- name: grpc").Pair(14, "containerPort", grpc);
@@ -131,11 +155,13 @@ internal static class KustomizeGenerator
 
         yaml.Line(10, "env:");
         Env(yaml, "XiHan__Kernel__StopTimeoutSeconds", manifest.Shutdown.GraceSeconds.ToString(CultureInfo.InvariantCulture));
+        // 告诉内核从哪个目录读挂载进来的绑定
         if (manifest.Bindings.Count > 0)
         {
             Env(yaml, "SERVICE_BINDING_ROOT", BindingRoot);
         }
 
+        // 配置文件挂成目录，宿主把目录里的 JSON 加为配置源
         if (manifest.Config.Files.Count > 0)
         {
             Env(yaml, "XIHAN_CONFIG_PATH", manifest.Config.MountPath);
@@ -143,6 +169,7 @@ internal static class KustomizeGenerator
             Env(yaml, "DOTNET_USE_POLLING_FILE_WATCHER", "1");
         }
 
+        // 选主用的 Lease 名，以及标识本节点的 Pod 名与命名空间
         if (manifest.Leader is { } leader)
         {
             Env(yaml, "XiHan__Scheduling__Kubernetes__Lease", leader.Lease);
@@ -155,9 +182,11 @@ internal static class KustomizeGenerator
             Env(yaml, key, value);
         }
 
+        // 三个探针；启动探针的失败次数由允许的启动总时长换算
         Probe(yaml, "startupProbe", "/health/startup", manifest.Probes, manifest.Probes.StartupFailureThreshold);
         Probe(yaml, "readinessProbe", "/health/ready", manifest.Probes, 3);
         Probe(yaml, "livenessProbe", "/health/live", manifest.Probes, 3);
+        // 没写资源数量时不限制
         if (manifest.Resources is { } resources)
         {
             yaml.Line(10, "resources:");
@@ -165,6 +194,7 @@ internal static class KustomizeGenerator
             Quantities(yaml, "limits", resources.Limits);
         }
 
+        // 容器的安全设置：不许提权、根文件系统只读、去掉全部能力；/tmp 另挂可写的临时卷
         yaml.Line(10, "securityContext:")
             .Pair(12, "allowPrivilegeEscalation", false)
             .Pair(12, "readOnlyRootFilesystem", true)
@@ -174,6 +204,7 @@ internal static class KustomizeGenerator
             .Line(10, "volumeMounts:")
             .Line(12, "- name: tmp")
             .Pair(14, "mountPath", "/tmp");
+        // 每个绑定的 Secret 挂成一个以绑定名命名的只读目录
         foreach (var binding in manifest.Bindings.Keys.OrderBy(static k => k, StringComparer.Ordinal))
         {
             yaml.Line(12, "- name: binding-" + binding)
@@ -181,6 +212,7 @@ internal static class KustomizeGenerator
                 .Pair(14, "readOnly", true);
         }
 
+        // 配置目录的挂载点
         if (manifest.Config.Files.Count > 0)
         {
             yaml.Line(12, "- name: config")
@@ -188,6 +220,7 @@ internal static class KustomizeGenerator
                 .Pair(14, "readOnly", true);
         }
 
+        // 卷的声明与上面的挂载点一一对应
         yaml.Line(6, "volumes:")
             .Line(8, "- name: tmp")
             .Line(10, "emptyDir: {}");
@@ -198,6 +231,7 @@ internal static class KustomizeGenerator
                 .Pair(12, "secretName", SecretName(manifest, binding, settings));
         }
 
+        // 配置目录的内容来自 ConfigMap
         if (manifest.Config.Files.Count > 0)
         {
             yaml.Line(8, "- name: config")
@@ -211,11 +245,17 @@ internal static class KustomizeGenerator
     /// <summary>
     /// 一个环境变量
     /// </summary>
+    /// <param name="yaml">要写入的文本</param>
+    /// <param name="name">变量名</param>
+    /// <param name="value">变量值</param>
     private static void Env(YamlText yaml, string name, string value) => yaml.Line(12, "- name: " + name).Pair(14, "value", value);
 
     /// <summary>
     /// 一个取自 Pod 字段的环境变量
     /// </summary>
+    /// <param name="yaml">要写入的文本</param>
+    /// <param name="name">变量名</param>
+    /// <param name="fieldPath">Pod 字段的路径</param>
     private static void FieldEnv(YamlText yaml, string name, string fieldPath)
         => yaml.Line(12, "- name: " + name)
             .Line(14, "valueFrom:")
@@ -225,6 +265,11 @@ internal static class KustomizeGenerator
     /// <summary>
     /// 一个 HTTP 探针
     /// </summary>
+    /// <param name="yaml">要写入的文本</param>
+    /// <param name="kind">探针种类，也是写出的键</param>
+    /// <param name="path">探测的 HTTP 路径</param>
+    /// <param name="probes">探测周期与超时</param>
+    /// <param name="failureThreshold">连续失败多少次算不通过</param>
     private static void Probe(YamlText yaml, string kind, string path, ProbeSettings probes, int failureThreshold)
         => yaml.Line(10, kind + ":")
             .Line(12, "httpGet:")
@@ -237,14 +282,19 @@ internal static class KustomizeGenerator
     /// <summary>
     /// 一组资源数量
     /// </summary>
+    /// <param name="yaml">要写入的文本</param>
+    /// <param name="key"><c>requests</c> 或 <c>limits</c></param>
+    /// <param name="quantities">CPU 与内存数量；为 <see langword="null"/> 时不写这一组</param>
     private static void Quantities(YamlText yaml, string key, ResourceQuantities? quantities)
     {
+        // 两项都没写时整组省略，不留下空的键
         if (quantities is null || (quantities.Cpu is null && quantities.Memory is null))
         {
             return;
         }
 
         yaml.Line(12, key + ":");
+        // 只写给出的那一项
         if (quantities.Cpu is { } cpu)
         {
             yaml.Pair(14, "cpu", cpu);
@@ -259,6 +309,8 @@ internal static class KustomizeGenerator
     /// <summary>
     /// Service
     /// </summary>
+    /// <param name="manifest">应用清单</param>
+    /// <returns>文件全文</returns>
     private static string Service(AppManifest manifest)
     {
         var yaml = new YamlText()
@@ -276,6 +328,7 @@ internal static class KustomizeGenerator
             .Line(4, "- name: http")
             .Pair(6, "port", manifest.Ports.Http)
             .Pair(6, "targetPort", "http");
+        // 有独立的 gRPC 端口才多暴露一个
         if (manifest.Ports.Grpc is { } grpc)
         {
             yaml.Line(4, "- name: grpc").Pair(6, "port", grpc).Pair(6, "targetPort", "grpc");
@@ -287,6 +340,9 @@ internal static class KustomizeGenerator
     /// <summary>
     /// ConfigMap：列出的文件存在时嵌入内容，否则为空对象
     /// </summary>
+    /// <param name="manifest">应用清单</param>
+    /// <param name="manifestDirectory">清单所在目录，配置文件相对它</param>
+    /// <returns>文件全文</returns>
     private static string ConfigMap(AppManifest manifest, string manifestDirectory)
     {
         var yaml = new YamlText()
@@ -295,6 +351,7 @@ internal static class KustomizeGenerator
             .Line(0, "metadata:")
             .Pair(2, "name", manifest.Name + "-config")
             .Line(0, "data:");
+        // 每个配置文件成为一个键；文件还不存在时写一个空对象占位
         foreach (var file in manifest.Config.Files)
         {
             var path = Path.Combine(manifestDirectory, file);
@@ -307,6 +364,8 @@ internal static class KustomizeGenerator
     /// <summary>
     /// HPA
     /// </summary>
+    /// <param name="manifest">设置了伸缩的应用清单</param>
+    /// <returns>文件全文</returns>
     private static string HorizontalPodAutoscaler(AppManifest manifest)
         => new YamlText()
             .Line(0, "apiVersion: autoscaling/v2")
@@ -332,6 +391,8 @@ internal static class KustomizeGenerator
     /// <summary>
     /// PDB：至少一个可用
     /// </summary>
+    /// <param name="manifest">应用清单</param>
+    /// <returns>文件全文</returns>
     private static string PodDisruptionBudget(AppManifest manifest)
         => new YamlText()
             .Line(0, "apiVersion: policy/v1")
@@ -348,6 +409,8 @@ internal static class KustomizeGenerator
     /// <summary>
     /// Lease 的 ServiceAccount、Role 与 RoleBinding
     /// </summary>
+    /// <param name="manifest">设置了选主的应用清单</param>
+    /// <returns>文件全文</returns>
     private static string Rbac(AppManifest manifest)
         => new YamlText()
             .Line(0, "apiVersion: v1")
@@ -387,12 +450,15 @@ internal static class KustomizeGenerator
     /// <remarks>
     /// 按 Service Binding 规范写 <c>type</c> 与 <c>uri</c>，另以注释列出该类型可单独给出的凭据键
     /// </remarks>
+    /// <param name="manifest">应用清单</param>
+    /// <returns>文件全文</returns>
     private static string BindingSecrets(AppManifest manifest)
     {
         var yaml = new YamlText().Line(0, "# 示例：按 Service Binding 规范为每个绑定创建 Secret，再挂到 " + BindingRoot + "/<绑定名>；真实值不要提交到仓库。");
         var first = true;
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
+            // 第二个起先写文档分隔符，多份 Secret 放在同一个文件里
             if (!first)
             {
                 yaml.Line(0, "---");
@@ -422,6 +488,8 @@ internal static class KustomizeGenerator
     /// <remarks>
     /// 与各 Provider 读取的绑定属性一致；关系型数据库的凭据在连接串里，没有单独的键。<c>blob</c> 的会话令牌随临时凭据一起下发（ADR-0281、ADR-0294）
     /// </remarks>
+    /// <param name="type">绑定类型</param>
+    /// <returns>可单独成键的凭据属性名；没有时为空数组</returns>
     private static string[] CredentialKeys(string type) => type switch
     {
         "cache:distributed" or "queue" or "configuration:remote" => ["username", "password"],
@@ -433,6 +501,9 @@ internal static class KustomizeGenerator
     /// <summary>
     /// kustomization
     /// </summary>
+    /// <param name="manifest">应用清单</param>
+    /// <param name="resources">已生成的资源文件名</param>
+    /// <returns>文件全文</returns>
     private static string Kustomization(AppManifest manifest, IReadOnlyList<string> resources)
     {
         var yaml = new YamlText()
@@ -444,6 +515,7 @@ internal static class KustomizeGenerator
             yaml.Line(2, "- " + resource);
         }
 
+        // 镜像名取最后一个冒号之前的部分，仓库地址里的端口不受影响；标签单独写，升级时只改这里
         yaml.Line(0, "images:")
             .Line(2, "- name: " + YamlText.Scalar(manifest.ImageReference.Contains(':', StringComparison.Ordinal) ? manifest.ImageReference[..manifest.ImageReference.LastIndexOf(':')] : manifest.ImageReference))
             .Pair(4, "newTag", manifest.Image.Tag);

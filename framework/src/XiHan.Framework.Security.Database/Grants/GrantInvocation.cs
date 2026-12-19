@@ -45,6 +45,8 @@ internal sealed partial class GrantInvocation
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="logger">日志</param>
     public GrantInvocation(IServiceProvider services, ILogger logger)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -57,6 +59,10 @@ internal sealed partial class GrantInvocation
     /// <remarks>
     /// 数据库故障时返回 <see cref="SecurityErrors.StoreUnavailable"/>
     /// </remarks>
+    /// <typeparam name="T">读取结果的类型</typeparam>
+    /// <param name="read">用授予仓储读取的方法</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>读取的结果；数据库故障时为存储不可达的错误</returns>
     public async Task<Result<T>> ReadAsync<T>(Func<IRepository<PermissionGrantRecord, Guid>, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(read);
@@ -84,6 +90,8 @@ internal sealed partial class GrantInvocation
     /// <remarks>
     /// 连接、超时（含驱动以取消异常报告的命令超时）、事务失败都算：授予读不到不能当成没有授予，Authorize 阶段据此以 503 结束调用而不是 403。完整异常只进日志；框架自己的异常带错误码，留作内部错误
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>存储不可达的错误</returns>
     private Error Unavailable(Exception exception)
     {
         LogReadFailed(_logger, exception);
@@ -96,18 +104,24 @@ internal sealed partial class GrantInvocation
     /// <remarks>
     /// <paramref name="cause"/> 作为内部错误保留，不进响应
     /// </remarks>
+    /// <param name="cause">内部错误；没有错误码可留时为 <see langword="null"/></param>
+    /// <returns>存储不可达的错误</returns>
     private static Error Unavailable(Error? cause)
         => new(SecurityErrors.StoreUnavailable, SecurityMessages.GrantStoreUnavailable, null, cause);
 
     /// <summary>
     /// 读授予时数据库抛出异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Reading permission grants from the database failed; the authorization check ends as unavailable.")]
     private static partial void LogReadFailed(ILogger logger, Exception exception);
 
     /// <summary>
     /// 只读工作单元提交失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="code">提交返回的错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Committing the read-only unit of work for permission grants failed with '{Code}'; the authorization check ends as unavailable.")]
     private static partial void LogCommitFailed(ILogger logger, string code);
 }

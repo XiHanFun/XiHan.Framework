@@ -35,6 +35,8 @@ public sealed class JobTypeRegistry
     /// <summary>
     /// 类型的默认键：类型全名
     /// </summary>
+    /// <param name="jobType">作业类型</param>
+    /// <returns>类型全名；没有全名时为类型短名</returns>
     public static string KeyOf(Type jobType)
     {
         ArgumentNullException.ThrowIfNull(jobType);
@@ -47,6 +49,8 @@ public sealed class JobTypeRegistry
     /// <remarks>
     /// 未登记为无值
     /// </remarks>
+    /// <param name="key">登记时的键</param>
+    /// <returns>登记的作业类型；未登记为无值</returns>
     public Maybe<Type> Find(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -59,6 +63,8 @@ public sealed class JobTypeRegistry
     /// <remarks>
     /// 未登记为无值
     /// </remarks>
+    /// <param name="jobType">作业类型</param>
+    /// <returns>登记时的键；未登记为无值</returns>
     public Maybe<string> KeyFor(Type jobType)
     {
         ArgumentNullException.ThrowIfNull(jobType);
@@ -71,6 +77,9 @@ public sealed class JobTypeRegistry
     /// <remarks>
     /// 同一个键对应不同类型是编程错误，同一类型用同一个键重复登记是幂等的
     /// </remarks>
+    /// <param name="key">类型的键，存储里用它代表作业类型</param>
+    /// <param name="jobType">作业类型，必须实现 <c>IJob</c></param>
+    /// <returns>登记表自身，便于连续登记</returns>
     internal JobTypeRegistry Add(string key, Type jobType)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -80,6 +89,7 @@ public sealed class JobTypeRegistry
             throw new ArgumentException($"Job type '{jobType}' must implement {nameof(IJob)}.", nameof(jobType));
         }
 
+        // 键已登记：同一类型再登记一次不算错；换了类型就会让存储里的作业指向别的实现，必须拒绝
         if (_types.TryGetValue(key, out var existing))
         {
             if (existing != jobType)
@@ -91,6 +101,7 @@ public sealed class JobTypeRegistry
         }
 
         _types[key] = jobType;
+        // 一个类型可以有多个键；反查时以最先登记的为准
         _keys.TryAdd(jobType, key);
         return this;
     }

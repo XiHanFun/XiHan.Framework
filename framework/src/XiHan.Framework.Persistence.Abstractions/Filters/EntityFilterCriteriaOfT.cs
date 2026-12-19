@@ -20,6 +20,8 @@ public sealed class EntityFilterCriteria<TEntity>
     /// <summary>
     /// 创建条件
     /// </summary>
+    /// <param name="specification">行要满足的规约；不限制或不匹配任何行时为 <see langword="null"/></param>
+    /// <param name="matchesNothing">是否一行都不放行</param>
     internal EntityFilterCriteria(ISpecification<TEntity>? specification, bool matchesNothing)
     {
         Specification = specification;

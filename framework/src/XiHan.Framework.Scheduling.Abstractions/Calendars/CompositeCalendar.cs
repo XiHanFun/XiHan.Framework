@@ -19,9 +19,11 @@ public sealed class CompositeCalendar : IJobCalendar
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="calendars">成员日历；可以为空，此时不排除任何时刻</param>
     public CompositeCalendar(params IReadOnlyList<IJobCalendar> calendars)
     {
         ArgumentNullException.ThrowIfNull(calendars);
+        // 拷贝一份：之后改动传入的集合不影响判断
         _calendars = [.. calendars];
     }
 
@@ -33,6 +35,7 @@ public sealed class CompositeCalendar : IJobCalendar
     /// <inheritdoc />
     public bool IsExcluded(DateTimeOffset at)
     {
+        // 逐个问成员，遇到第一个排除的就有结论，不再往下问
         foreach (var calendar in _calendars)
         {
             if (calendar.IsExcluded(at))
@@ -41,6 +44,7 @@ public sealed class CompositeCalendar : IJobCalendar
             }
         }
 
+        // 没有成员排除它：这个时刻可以运行
         return false;
     }
 }

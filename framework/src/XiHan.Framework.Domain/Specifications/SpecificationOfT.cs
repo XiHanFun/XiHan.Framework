@@ -24,6 +24,7 @@ public class Specification<T> : ISpecification<T>
     /// <summary>
     /// 用表达式创建规约
     /// </summary>
+    /// <param name="criteria">判定条件</param>
     public Specification(Expression<Func<T, bool>> criteria)
     {
         Criteria = criteria ?? throw new ArgumentNullException(nameof(criteria));
@@ -38,6 +39,8 @@ public class Specification<T> : ISpecification<T>
     /// <summary>
     /// 与
     /// </summary>
+    /// <param name="other">另一个规约</param>
+    /// <returns>两个条件都满足才成立的新规约</returns>
     public Specification<T> And(ISpecification<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -47,6 +50,8 @@ public class Specification<T> : ISpecification<T>
     /// <summary>
     /// 或
     /// </summary>
+    /// <param name="other">另一个规约</param>
+    /// <returns>任一条件满足即成立的新规约</returns>
     public Specification<T> Or(ISpecification<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -56,12 +61,17 @@ public class Specification<T> : ISpecification<T>
     /// <summary>
     /// 非
     /// </summary>
+    /// <returns>条件取反的新规约</returns>
     public Specification<T> Not()
         => new(Expression.Lambda<Func<T, bool>>(Expression.Not(Criteria.Body), Criteria.Parameters));
 
     /// <summary>
     /// 用 <paramref name="merge"/> 把两个表达式的主体合并成一个新的 lambda
     /// </summary>
+    /// <param name="left">左侧条件，合并后沿用它的参数</param>
+    /// <param name="right">右侧条件</param>
+    /// <param name="merge">合并两个主体的方式：与或或</param>
+    /// <returns>合并后的条件</returns>
     private static Expression<Func<T, bool>> Combine(
         Expression<Func<T, bool>> left,
         Expression<Func<T, bool>> right,
@@ -77,11 +87,15 @@ public class Specification<T> : ISpecification<T>
     /// <summary>
     /// 把表达式树里的参数 <paramref name="from"/> 全部替换为 <paramref name="to"/>
     /// </summary>
+    /// <param name="from">要替换掉的参数</param>
+    /// <param name="to">换成的参数</param>
     private sealed class ParameterReplacer(ParameterExpression from, ParameterExpression to) : ExpressionVisitor
     {
         /// <summary>
         /// 命中待替换参数时返回目标参数，其余节点交给基类处理
         /// </summary>
+        /// <param name="node">访问到的参数节点</param>
+        /// <returns>替换后的节点</returns>
         protected override Expression VisitParameter(ParameterExpression node) => node == from ? to : base.VisitParameter(node);
     }
 }

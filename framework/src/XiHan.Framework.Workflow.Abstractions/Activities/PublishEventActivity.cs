@@ -35,17 +35,20 @@ public sealed class PublishEventActivity : IActivity
     {
         ArgumentNullException.ThrowIfNull(context);
         var rendered = context.RenderProperty(EventNameProperty);
+        // 事件名的模板渲染失败：节点故障
         if (!rendered.TryGetValue(out var eventName))
         {
             return rendered.Error!;
         }
 
+        // 事件名是信封的 Subject，订阅方靠它区分事件，不能为空
         if (string.IsNullOrWhiteSpace(eventName))
         {
             return ActivityFailures.Empty(EventNameProperty);
         }
 
         var payload = new JsonObject();
+        // 载荷里的字符串当模板渲染，其他值原样拷贝
         if (context.Property(PayloadProperty) is JsonObject source)
         {
             var scope = context.Scope();
@@ -54,6 +57,7 @@ public sealed class PublishEventActivity : IActivity
                 if (value is JsonValue scalar && scalar.TryGetValue<string>(out var template))
                 {
                     var text = context.Evaluator.Render(template, scope);
+                    // 任一值渲染失败：节点故障，不发出残缺的事件
                     if (!text.TryGetValue(out var renderedText))
                     {
                         return text.Error!;
@@ -68,6 +72,7 @@ public sealed class PublishEventActivity : IActivity
             }
         }
 
+        // 没有装配消息发布者时跳过，节点照常完成
         if (context.Services.GetService<IMessagePublisher>() is { } publisher)
         {
             var instance = context.Instance;
@@ -99,6 +104,7 @@ public sealed class PublishEventActivity : IActivity
                 Data = WorkflowJson.SerializeEvent(data),
             };
             var published = await publisher.PublishAsync(WorkflowTopics.Custom, envelope, cancellationToken).ConfigureAwait(false);
+            // 发布失败：节点故障，可按节点的重试策略重来
             if (published.IsFailure)
             {
                 return published.Error!;

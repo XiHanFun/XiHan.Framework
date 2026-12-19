@@ -20,5 +20,8 @@ public interface IWorkflowInstanceLock
     /// <remarks>
     /// 释放返回值即解锁
     /// </remarks>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>锁句柄；等锁超时为错误</returns>
     ValueTask<Result<IAsyncDisposable>> AcquireAsync(string instanceId, CancellationToken cancellationToken);
 }

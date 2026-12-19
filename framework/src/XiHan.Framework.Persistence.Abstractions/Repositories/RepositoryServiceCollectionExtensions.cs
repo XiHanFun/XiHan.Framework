@@ -21,7 +21,10 @@ public static class RepositoryServiceCollectionExtensions
     /// 可在 <c>AddXiHan()</c> 之前调用，也可在特性的 <c>Configure</c> 里调用。<c>connection</c> 把实体登记到命名连接（RFC-0005「命名连接」）：SqlSugar 是客户端里同名 <c>ConfigId</c> 的连接，EF Core 是 <c>XiHan:Persistence:EntityFrameworkCore:Connections</c> 里同名的连接（没有声明时装配抛出携带 <see cref="PersistenceErrors.UnknownConnection"/> 的异常），内存实现不支持，装配时抛出携带 <see cref="PersistenceErrors.NotSupported"/> 的异常
     /// <c>connection</c> 取 <c>null</c>
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
     /// <param name="services">服务集合</param>
+    /// <returns>同一个服务集合，便于链式调用</returns>
     /// <exception cref="ArgumentException"><c>connection</c> 为空白，或实体已登记到另一个连接</exception>
     public static IServiceCollection AddRepository<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TEntity, TKey>(this IServiceCollection services)
         where TEntity : class, IEntity<TKey>
@@ -34,8 +37,11 @@ public static class RepositoryServiceCollectionExtensions
     /// <remarks>
     /// 可在 <c>AddXiHan()</c> 之前调用，也可在特性的 <c>Configure</c> 里调用。<paramref name="connection"/> 把实体登记到命名连接（RFC-0005「命名连接」）：SqlSugar 是客户端里同名 <c>ConfigId</c> 的连接，EF Core 是 <c>XiHan:Persistence:EntityFrameworkCore:Connections</c> 里同名的连接（没有声明时装配抛出携带 <see cref="PersistenceErrors.UnknownConnection"/> 的异常），内存实现不支持，装配时抛出携带 <see cref="PersistenceErrors.NotSupported"/> 的异常
     /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
     /// <param name="services">服务集合</param>
     /// <param name="connection">实体落点的命名连接；<see langword="null"/> 是 Provider 的缺省落点</param>
+    /// <returns>同一个服务集合，便于链式调用</returns>
     /// <exception cref="ArgumentException"><paramref name="connection"/> 为空白，或实体已登记到另一个连接</exception>
     public static IServiceCollection AddRepository<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TEntity, TKey>(this IServiceCollection services, string? connection)
         where TEntity : class, IEntity<TKey>
@@ -49,6 +55,8 @@ public static class RepositoryServiceCollectionExtensions
     /// <summary>
     /// 取（必要时创建）登记集合
     /// </summary>
+    /// <param name="services">服务集合</param>
+    /// <returns>这个服务集合唯一的登记集合</returns>
     public static RepositoryRegistrations GetRepositoryRegistrations(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -62,6 +70,7 @@ public static class RepositoryServiceCollectionExtensions
             }
         }
 
+        // 还没有登记集合：新建一个并放进服务集合，后来者都拿到它
         var registrations = new RepositoryRegistrations();
         services.AddSingleton(registrations);
         return registrations;

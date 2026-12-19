@@ -80,9 +80,11 @@ public sealed class SqlSugarConnectionSelector : IEntityConnectionSelector
     /// </remarks>
     /// <param name="entityType">实体类型</param>
     /// <param name="registered">登记时指定的命名连接</param>
+    /// <returns>连接名；没有显式落点时为 <see langword="null"/></returns>
     internal static string? Placement(Type entityType, string? registered)
     {
         var pinned = PinnedConnection(entityType);
+        // 两处都指定了落点却不一致：报错，不替应用挑一个
         if (pinned is not null && registered is not null && !string.Equals(pinned, registered, StringComparison.Ordinal))
         {
             throw new FrameworkException(PersistenceErrors.UnknownConnection, $"Entity '{entityType.FullName}' is pinned to connection '{pinned}' by [Tenant] but registered on connection '{registered}'; keep one of them.");
@@ -97,12 +99,17 @@ public sealed class SqlSugarConnectionSelector : IEntityConnectionSelector
     /// <remarks>
     /// 没有特性为 <see langword="null"/>。特性查找只做一次
     /// </remarks>
+    /// <param name="entityType">实体类型</param>
+    /// <returns>特性指定的连接名；没有特性时为 <see langword="null"/></returns>
     internal static string? PinnedConnection(Type entityType)
         => _pinned.GetOrAdd(entityType, static type => type.GetCustomAttribute<TenantAttribute>()?.configId?.ToString());
 
     /// <summary>
     /// 落点指向的连接不存在：装配错误
     /// </summary>
+    /// <param name="entityType">实体类型</param>
+    /// <param name="configId">落点指向的连接名</param>
+    /// <returns>可以直接抛出的异常</returns>
     internal static FrameworkException UnknownConnection(Type entityType, string configId)
         => new(PersistenceErrors.UnknownConnection, $"Entity '{entityType.FullName}' is placed on connection '{configId}' (by [Tenant] or its registration), but the SqlSugar client has no connection with that ConfigId; add the connection or fix the placement.");
 }

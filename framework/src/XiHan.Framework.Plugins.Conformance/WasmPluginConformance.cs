@@ -97,11 +97,13 @@ public abstract class WasmPluginConformance
         Assert.Equal(PluginProtocol.Version, session.Handshake.ProtocolVersion);
         Assert.All(session.Handshake.Operations, operation => Assert.Contains(operation.Contract.Id, session.Manifest.Contributes.Operations));
         Assert.DoesNotContain(session.Handshake.Operations, static o => o.Streaming);
+        // 声明了订阅，就必须导出处理事件的入口
         if (session.Handshake.Subscriptions.Count > 0)
         {
             Assert.True(session.Module.HasEventHandler, "a plugin declaring subscriptions must export 'xihan_handle_event'");
         }
 
+        // 贡献了中间件，就必须导出中间件入口
         if (session.Manifest.Contributes.Pipeline.Count > 0)
         {
             Assert.True(session.Module.HasMiddleware, "a plugin contributing middleware must export 'xihan_middleware'");
@@ -155,6 +157,7 @@ public abstract class WasmPluginConformance
         using var session = Open();
         Start(session);
 
+        // 逐个调用声明的操作，跳过继承者排除的；没有示例请求时用空对象
         foreach (var operation in session.Handshake.Operations.Where(o => !ExcludedOperations.Contains(o.Contract.Id)))
         {
             var payload = SampleRequests.TryGetValue(operation.Contract.Id, out var sample) ? sample : "{}";
@@ -162,6 +165,7 @@ public abstract class WasmPluginConformance
             var response = session.Call<InvokeResponse>("xihan_invoke", new InvokeRequest { Operation = operation.Contract.Id, Payload = SamplePayloads.Encode(operation.Contract.Id, payload), Metadata = metadata });
 
             Assert.True(response.Status is not null, $"Operation '{operation.Contract.Id}' must return a status.");
+            // 答成功时，有载荷就必须是合法 JSON
             if (response.Status.Ok)
             {
                 if (response.Payload.Length > 0)
@@ -172,6 +176,7 @@ public abstract class WasmPluginConformance
             }
             else
             {
+                // 答失败时，错误码必须符合错误码的写法
                 Assert.NotNull(response.Status.Error);
                 Assert.True(ErrorCode.IsValid(response.Status.Error.Code), $"Operation '{operation.Contract.Id}' returned an invalid error code '{response.Status.Error.Code}'.");
             }
@@ -225,16 +230,19 @@ public abstract class WasmPluginConformance
         Assert.SkipWhen(session.Manifest.Contributes.Pipeline.Count == 0, "The plugin contributes no middleware.");
         Start(session);
 
+        // 每个贡献的中间件各走一次 before 与 after
         foreach (var contribution in session.Manifest.Contributes.Pipeline)
         {
             var metadata = new InvocationMetadata { TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" };
             var before = session.Call<MiddlewareResponse>("xihan_middleware", new MiddlewareRequest { Middleware = contribution.Middleware, Stage = contribution.Stage.ToManifestName(), Phase = "before", Metadata = metadata, Operation = "conformance.probe" });
             Assert.True(before.Action is MiddlewareAction.Continue or MiddlewareAction.ShortCircuit, $"Middleware '{contribution.Middleware}' must return CONTINUE or SHORT_CIRCUIT.");
+            // 短路必须带失败结果，否则宿主不知道拿什么答调用方
             if (before.Action == MiddlewareAction.ShortCircuit)
             {
                 Assert.True(before.Outcome is { Ok: false, Error: not null }, $"Middleware '{contribution.Middleware}' short-circuits without a failure outcome.");
             }
 
+            // 不论 before 是否短路，after 阶段都要能应答
             var after = session.Call<MiddlewareResponse>("xihan_middleware", new MiddlewareRequest { Middleware = contribution.Middleware, Stage = contribution.Stage.ToManifestName(), Phase = "after", Metadata = metadata, Operation = "conformance.probe", Outcome = new Status { Ok = true } });
             Assert.NotNull(after);
         }
@@ -270,12 +278,14 @@ public abstract class WasmPluginConformance
     /// <summary>
     /// 编译、校验、实例化并握手
     /// </summary>
+    /// <returns>已握手的会话，由调用方释放</returns>
     private WasmSession Open()
     {
         // 套件会故意触发陷阱：影子栈强制的测试进程先以配置错误失败，而不是整个进程 fail-fast
         ShadowStackGuard.EnsureTrapsAreSafe();
         var manifest = ManifestReader.ReadFile(Path.Combine(PluginDirectory, ManifestReader.FileName)).ValueOrThrow();
         var modulePath = Path.GetFullPath(Path.Combine(PluginDirectory, manifest.Entry ?? string.Empty));
+        // 与宿主一样开启 epoch 中断：实例设置调用时限要靠它
         var engine = new Engine(new Config().WithEpochInterruption(true));
         var module = WasmModule.Load(engine, modulePath, manifest.Id);
         Assert.Null(module.Error);
@@ -290,12 +300,19 @@ public abstract class WasmPluginConformance
     /// <remarks>
     /// 新会话不拥有引擎与模块，先于原会话释放
     /// </remarks>
+    /// <param name="session">原会话，提供引擎、模块与清单</param>
+    /// <returns>用同一模块新建并已握手的会话</returns>
     private static WasmSession Rebuild(WasmSession session)
         => Handshake(new WasmSession(session.Engine, session.Module, Instantiate(session.Engine, session.Module, session.Manifest, session.WorkDirectory), session.Manifest, session.WorkDirectory, ownsModule: false));
 
     /// <summary>
     /// 实例化模块
     /// </summary>
+    /// <param name="engine">引擎</param>
+    /// <param name="module">已校验的模块</param>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="workDirectory">插件的工作目录</param>
+    /// <returns>新建的实例，由会话释放</returns>
     private static WasmInstance Instantiate(Engine engine, WasmModule module, Manifest manifest, string workDirectory)
     {
         var context = new WasmHostContext(engine, new WasmPluginOptions(), new ConfigurationBuilder().Build(), null, TimeProvider.System, 1, "en-US", "conformance", workDirectory);
@@ -307,6 +324,8 @@ public abstract class WasmPluginConformance
     /// <summary>
     /// 握手并核对，失败时释放会话
     /// </summary>
+    /// <param name="session">还没握手的会话</param>
+    /// <returns>传入的会话，已写好握手结果</returns>
     private static WasmSession Handshake(WasmSession session)
     {
         try
@@ -321,6 +340,7 @@ public abstract class WasmPluginConformance
         }
         catch
         {
+            // 握手或核对没通过：先释放会话，再把断言失败抛出
             session.Dispose();
             throw;
         }
@@ -329,6 +349,7 @@ public abstract class WasmPluginConformance
     /// <summary>
     /// Configure 与 Start，都必须成功
     /// </summary>
+    /// <param name="session">已握手的会话</param>
     private void Start(WasmSession session)
     {
         var configure = new ConfigureRequest { Configuration = ConfigurationJson, WorkDirectory = session.WorkDirectory };
@@ -340,6 +361,12 @@ public abstract class WasmPluginConformance
     /// <summary>
     /// 一个已握手的被测实例
     /// </summary>
+    /// <param name="engine">引擎</param>
+    /// <param name="module">已校验的模块</param>
+    /// <param name="instance">模块的实例</param>
+    /// <param name="manifest">目录里的清单</param>
+    /// <param name="workDirectory">插件的工作目录</param>
+    /// <param name="ownsModule">释放时是否连同引擎与模块一起释放</param>
     private sealed class WasmSession(Engine engine, WasmModule module, WasmInstance instance, Manifest manifest, string workDirectory, bool ownsModule) : IDisposable
     {
         /// <summary>
@@ -378,6 +405,10 @@ public abstract class WasmPluginConformance
         /// <remarks>
         /// 编码请求、调用导出、解码响应；陷阱或无响应即失败
         /// </remarks>
+        /// <typeparam name="TResponse">响应的消息类型</typeparam>
+        /// <param name="export">要调用的导出函数名</param>
+        /// <param name="request">请求消息</param>
+        /// <returns>解码后的响应</returns>
         public TResponse Call<TResponse>(string export, IMessage request)
             where TResponse : IMessage<TResponse>, new()
         {
@@ -392,6 +423,7 @@ public abstract class WasmPluginConformance
         public void Dispose()
         {
             Instance.Dispose();
+            // 重建出的会话与原会话共用引擎和模块，只由原会话释放
             if (ownsModule)
             {
                 Module.Dispose();

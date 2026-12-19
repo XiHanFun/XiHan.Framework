@@ -143,9 +143,13 @@ public sealed record MessageEnvelope
     /// <summary>
     /// 派生带一个扩展属性的信封
     /// </summary>
+    /// <param name="name">扩展属性名，不合文法或是保留名时抛出异常</param>
+    /// <param name="value">扩展属性的值；已有同名属性时覆盖它</param>
+    /// <returns>带上该属性的新信封，原信封不变</returns>
     public MessageEnvelope WithExtension(string name, string value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        // 拷贝一份再写入：原信封的扩展表不受影响
         var extensions = new Dictionary<string, string>(Extensions, StringComparer.Ordinal) { [name] = value };
         return this with { Extensions = extensions };
     }
@@ -153,6 +157,8 @@ public sealed record MessageEnvelope
     /// <summary>
     /// 读扩展属性
     /// </summary>
+    /// <param name="name">扩展属性名</param>
+    /// <returns>扩展属性的值；信封没有带时为无值</returns>
     public Maybe<string> Extension(string name)
     {
         ArgumentNullException.ThrowIfNull(name);

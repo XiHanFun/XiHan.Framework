@@ -20,6 +20,9 @@ public interface IOperationInvoker
     /// <remarks>
     /// 解码载荷、执行、编码响应。未登记的操作返回 <see cref="KernelErrors.UnknownOperation"/>，不进入管道
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="request">操作 ID 与 JSON 载荷</param>
+    /// <returns>操作的响应：结果与编码后的响应载荷</returns>
     ValueTask<OperationResponse> InvokeAsync(InvocationContext context, OperationRequest request);
 
     /// <summary>
@@ -28,6 +31,9 @@ public interface IOperationInvoker
     /// <remarks>
     /// 解码载荷、执行、编码响应，并把结果写入上下文
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="request">操作 ID 与 JSON 载荷</param>
+    /// <returns>操作的响应：结果与编码后的响应载荷</returns>
     ValueTask<OperationResponse> ExecuteAsync(InvocationContext context, OperationRequest request);
 
     /// <summary>
@@ -36,10 +42,22 @@ public interface IOperationInvoker
     /// <remarks>
     /// 操作的请求或响应类型与类型参数不符返回 <see cref="KernelErrors.OperationTypeMismatch"/>
     /// </remarks>
+    /// <typeparam name="TRequest">请求类型，要与登记的一致</typeparam>
+    /// <typeparam name="TResponse">响应类型，要与登记的一致</typeparam>
+    /// <param name="context">调用上下文</param>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="request">请求对象</param>
+    /// <returns>成功时为响应对象，失败时为错误</returns>
     ValueTask<Result<TResponse>> InvokeAsync<TRequest, TResponse>(InvocationContext context, string operationId, TRequest request);
 
     /// <summary>
     /// 在当前调用内做类型化执行
     /// </summary>
+    /// <typeparam name="TRequest">请求类型，要与登记的一致</typeparam>
+    /// <typeparam name="TResponse">响应类型，要与登记的一致</typeparam>
+    /// <param name="context">调用上下文</param>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="request">请求对象</param>
+    /// <returns>成功时为响应对象，失败时为错误</returns>
     ValueTask<Result<TResponse>> ExecuteAsync<TRequest, TResponse>(InvocationContext context, string operationId, TRequest request);
 }

@@ -24,6 +24,7 @@ internal sealed class WriteSequence
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="clock">时钟</param>
     public WriteSequence(TimeProvider clock)
     {
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
@@ -32,6 +33,7 @@ internal sealed class WriteSequence
     /// <summary>
     /// 下一个序号
     /// </summary>
+    /// <returns>比之前发出的都大的序号</returns>
     public long Next()
     {
         var now = _clock.GetUtcNow().UtcTicks;

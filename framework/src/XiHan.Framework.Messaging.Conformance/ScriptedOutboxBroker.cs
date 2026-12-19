@@ -41,6 +41,8 @@ internal sealed class ScriptedOutboxBroker(Func<string, IReadOnlyList<MessageEnv
     /// <summary>
     /// 逐项成功的应答结果
     /// </summary>
+    /// <param name="envelopes">这次发布的信封</param>
+    /// <returns>与 <paramref name="envelopes"/> 等长、每一项都成功的列表</returns>
     public static IReadOnlyList<Result> Succeeded(IReadOnlyList<MessageEnvelope> envelopes) => [.. envelopes.Select(static _ => Result.Success())];
 
     /// <inheritdoc />

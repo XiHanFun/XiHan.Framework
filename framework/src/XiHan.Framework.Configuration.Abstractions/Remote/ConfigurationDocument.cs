@@ -18,6 +18,8 @@ public sealed class ConfigurationDocument
     /// <remarks>
     /// 版本不能为空，键不能为空，键按配置的规则不区分大小写、不能重复。键值复制成只读副本，调用方之后改原字典不影响文档（ADR-0161）
     /// </remarks>
+    /// <param name="version">文档的版本，用来判断远端有没有变化</param>
+    /// <param name="values">已展平的键值，键以冒号分层</param>
     public ConfigurationDocument(string version, IReadOnlyDictionary<string, string?> values)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
@@ -54,6 +56,8 @@ public sealed class ConfigurationDocument
     /// <summary>
     /// 指定版本的空文档
     /// </summary>
+    /// <param name="version">文档的版本</param>
+    /// <returns>没有任何键值的文档</returns>
     public static ConfigurationDocument Empty(string version) => new(version, new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase));
 
     /// <inheritdoc />

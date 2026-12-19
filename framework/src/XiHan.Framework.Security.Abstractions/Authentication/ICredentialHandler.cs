@@ -26,5 +26,8 @@ public interface ICredentialHandler
     /// <remarks>
     /// 取消与截止时间在 <see cref="InvocationContext.CancellationToken"/> 上，与操作的处理器、作业一样不另传令牌（ADR-0263）
     /// </remarks>
+    /// <param name="credential">协议层提取的凭据，方案与本处理器一致</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>认证出的主体；凭据无效时为对应的错误</returns>
     ValueTask<Result<Principal>> AuthenticateAsync(AuthenticationCredential credential, InvocationContext context);
 }

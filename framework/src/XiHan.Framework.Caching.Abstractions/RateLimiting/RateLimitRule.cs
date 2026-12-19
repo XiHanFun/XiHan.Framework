@@ -126,13 +126,17 @@ public sealed record RateLimitRule
     /// <summary>
     /// 规则名是否合文法
     /// </summary>
+    /// <param name="name">规则名</param>
+    /// <returns>合文法为真：小写字母开头，只含小写字母、数字与单个连字符，不以连字符结尾，长度不超过上限</returns>
     public static bool IsValidName(string? name)
     {
+        // 先判长度与首尾：不能为空、过长，必须小写字母开头，不能以连字符结尾
         if (string.IsNullOrEmpty(name) || name.Length > MaxNameLength || name[0] is < 'a' or > 'z' || name[^1] == '-')
         {
             return false;
         }
 
+        // 再逐个看其余字符：小写字母、数字，或不与前一个相连的连字符
         for (var index = 1; index < name.Length; index++)
         {
             var current = name[index];
@@ -152,22 +156,28 @@ public sealed record RateLimitRule
     /// <remarks>
     /// 规则不作用于这次调用时无值：没有操作描述、操作不在 <see cref="Operations"/> 里、没有来源或协议不在 <see cref="Protocols"/> 里，或某个分区维度没有值
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>分区键；规则不作用于这次调用时无值</returns>
     public Maybe<CacheKey> PartitionFor(InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 不是操作调用，或规则指定了操作而这个不在其中
         if (!context.FindOperation().TryGetValue(out var descriptor) || (Operations is not null && !Operations.Contains(descriptor.Id)))
         {
             return default;
         }
 
+        // 不是从外部协议进来的，或来自规则没有指定的协议
         if (!context.FindOrigin().TryGetValue(out var origin) || !Protocols.Contains(origin.Protocol))
         {
             return default;
         }
 
         string? address = null;
+        // 以下几段按规则的分区维度逐个取值；有一个维度取不到，就算不出分区，规则不作用
         if ((PartitionBy & RateLimitDimensions.Address) != 0)
         {
+            // 按来源地址分区，但这次调用没有来源地址
             if (string.IsNullOrEmpty(origin.RemoteAddress))
             {
                 return default;
@@ -180,6 +190,7 @@ public sealed record RateLimitRule
         string? tenant = null;
         if ((PartitionBy & RateLimitDimensions.Tenant) != 0)
         {
+            // 按租户分区，但这次调用没有租户
             if (security.Tenant is null)
             {
                 return default;
@@ -192,6 +203,7 @@ public sealed record RateLimitRule
         string? principal = null;
         if ((PartitionBy & RateLimitDimensions.Principal) != 0)
         {
+            // 按主体分区，但没有已认证的主体；同一个 ID 在不同认证方案下算不同的主体
             if (security.Principal.Id is not { } id || security.Principal.AuthenticationScheme is not { } authenticationScheme)
             {
                 return default;
@@ -201,6 +213,7 @@ public sealed record RateLimitRule
             principal = id;
         }
 
+        // 取到的维度按固定次序拼成规范串，再散列成分区键
         var operation = (PartitionBy & RateLimitDimensions.Operation) != 0 ? descriptor.Id : null;
         return Maybe.Some(PartitionKey(Name, Canonical(operation, address, tenant, scheme, principal)));
     }
@@ -211,23 +224,29 @@ public sealed record RateLimitRule
     /// <remarks>
     /// IPv4 与映射到 IPv6 的 IPv4 取整个地址；IPv6 取前 64 位写成 RFC 5952 文本加 <c>/64</c>（一个客户端通常拿到整个 /64，按单个地址分区挡不住它）；解析不了的照原文
     /// </remarks>
+    /// <param name="address">来源地址的文本</param>
+    /// <returns>归一后的地址：IPv4 为整个地址，IPv6 为 /64 网段，解析不了的为原文</returns>
     internal static string NormalizeAddress(string address)
     {
+        // 不是 IP 地址：没有网段可取，照原文分区
         if (!IPAddress.TryParse(address, out var parsed))
         {
             return address;
         }
 
+        // 映射到 IPv6 的 IPv4 先还原，同一个客户端不会因写法不同落进两个分区
         if (parsed.IsIPv4MappedToIPv6)
         {
             parsed = parsed.MapToIPv4();
         }
 
+        // IPv4 按整个地址分区
         if (parsed.AddressFamily == AddressFamily.InterNetwork)
         {
             return parsed.ToString();
         }
 
+        // IPv6 把后 64 位清零，只按前 64 位的网段分区
         Span<byte> bytes = stackalloc byte[16];
         _ = parsed.TryWriteBytes(bytes, out _);
         bytes[8..].Clear();
@@ -240,12 +259,19 @@ public sealed record RateLimitRule
     /// <remarks>
     /// 按 operation、address、tenant、principal 的固定次序，对给出的维度写维度名、每个字段 <c>:&lt;UTF-8 字节数&gt;.&lt;值&gt;</c>、<c>;</c>；principal 有认证方案与 ID 两个字段。字段带长度，含冒号或分号的值也不会与别的组合混淆
     /// </remarks>
+    /// <param name="operation">操作 ID；不按操作分区时为 <see langword="null"/></param>
+    /// <param name="address">归一后的来源地址；不按地址分区时为 <see langword="null"/></param>
+    /// <param name="tenant">租户 ID；不按租户分区时为 <see langword="null"/></param>
+    /// <param name="scheme">认证方案；不按主体分区时为 <see langword="null"/></param>
+    /// <param name="principal">主体 ID；不按主体分区时为 <see langword="null"/></param>
+    /// <returns>拼好的规范串；没有分区维度时为空字符串</returns>
     internal static string Canonical(string? operation, string? address, string? tenant, string? scheme, string? principal)
     {
         var builder = new StringBuilder();
         Append(builder, "operation", operation);
         Append(builder, "address", address);
         Append(builder, "tenant", tenant);
+        // 主体由两个字段组成，单独写
         if (scheme is not null && principal is not null)
         {
             builder.Append("principal");
@@ -263,6 +289,9 @@ public sealed record RateLimitRule
     /// <remarks>
     /// 散列让键定长：主体 ID 再长、含空白也不会越过缓存键的文法与长度
     /// </remarks>
+    /// <param name="rule">规则名</param>
+    /// <param name="canonical">分区维度的规范串</param>
+    /// <returns>定长的分区键</returns>
     internal static CacheKey PartitionKey(string rule, string canonical)
     {
         Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
@@ -273,8 +302,12 @@ public sealed record RateLimitRule
     /// <summary>
     /// 写一个单字段的维度
     /// </summary>
+    /// <param name="builder">输出</param>
+    /// <param name="dimension">维度名</param>
+    /// <param name="value">维度的值；<see langword="null"/> 表示不按它分区</param>
     private static void Append(StringBuilder builder, string dimension, string? value)
     {
+        // 没有按这个维度分区：什么也不写
         if (value is null)
         {
             return;
@@ -288,6 +321,8 @@ public sealed record RateLimitRule
     /// <summary>
     /// 写一个字段：<c>:&lt;UTF-8 字节数&gt;.&lt;值&gt;</c>
     /// </summary>
+    /// <param name="builder">输出</param>
+    /// <param name="value">字段的值</param>
     private static void Field(StringBuilder builder, string value)
         => builder.Append(':').Append(Encoding.UTF8.GetByteCount(value).ToString(CultureInfo.InvariantCulture)).Append('.').Append(value);
 }

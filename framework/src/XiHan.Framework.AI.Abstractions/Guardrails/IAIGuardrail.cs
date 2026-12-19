@@ -26,5 +26,8 @@ public interface IAIGuardrail
     /// <remarks>
     /// 输入方向在调用模型之前、输出方向在非流式调用拿到响应之后执行；流式调用只有输入方向，已经推给调用方的内容收不回来。只关心一个方向的护栏对另一个方向直接放行（ADR-0166）
     /// </remarks>
+    /// <param name="inspection">要检查的方向与消息</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>放行或拦截的判定；护栏自己出错、得不出结论时为错误</returns>
     ValueTask<Result<GuardrailVerdict>> InspectAsync(GuardrailInspection inspection, CancellationToken cancellationToken);
 }

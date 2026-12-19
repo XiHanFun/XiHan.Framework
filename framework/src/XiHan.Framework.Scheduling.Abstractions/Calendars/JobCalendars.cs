@@ -30,6 +30,8 @@ public sealed class JobCalendars
     /// <remarks>
     /// 未登记为无值
     /// </remarks>
+    /// <param name="name">日历名</param>
+    /// <returns>登记的日历；未登记为无值</returns>
     public Maybe<IJobCalendar> Find(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -42,9 +44,13 @@ public sealed class JobCalendars
     /// <remarks>
     /// 名字须符合作业名文法
     /// </remarks>
+    /// <param name="name">日历名，符合作业名文法</param>
+    /// <param name="calendar">要登记的日历</param>
+    /// <returns>登记表自身，便于连续登记</returns>
     internal JobCalendars Add(string name, IJobCalendar calendar)
     {
         ArgumentNullException.ThrowIfNull(calendar);
+        // 名字不合文法或重复登记都是编程错误，登记时就抛出
         if (!Jobs.JobName.IsValid(name))
         {
             throw new ArgumentException($"Calendar name '{name}' is invalid: it must match the job name grammar.", nameof(name));

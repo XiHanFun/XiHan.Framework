@@ -24,16 +24,20 @@ public static partial class WorkflowIdentifiers
     /// <summary>
     /// 节点或转移 ID 是否合法：<c>^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$</c>
     /// </summary>
+    /// <param name="value">待检查的 ID</param>
+    /// <returns>合法为真；为 <see langword="null"/> 时为假</returns>
     public static bool IsValidElementId([NotNullWhen(true)] string? value) => value is not null && ElementId().IsMatch(value);
 
     /// <summary>
     /// 生成一个新的实例、节点实例或书签 ID：UUID v7，按时间单调，32 位小写十六进制
     /// </summary>
+    /// <returns>新的 ID</returns>
     public static string NewId() => Guid.CreateVersion7().ToString("N");
 
     /// <summary>
     /// 元素 ID 的匹配
     /// </summary>
+    /// <returns>匹配整串的正则</returns>
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\z")]
     private static partial Regex ElementId();
 }

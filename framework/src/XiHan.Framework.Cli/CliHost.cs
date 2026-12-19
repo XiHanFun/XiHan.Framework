@@ -27,18 +27,36 @@ internal static class CliHost
     /// <summary>
     /// 执行
     /// </summary>
+    /// <param name="args">命令行参数，第一个非选项记号是命令名</param>
+    /// <param name="output">标准输出的写入器</param>
+    /// <param name="error">标准错误的写入器</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>进程退出码，0 为成功</returns>
     public static ValueTask<int> RunAsync(IReadOnlyList<string> args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
         => RunAsync(args, output, error, new ProcessLauncher(), cancellationToken);
 
     /// <summary>
     /// 以指定的子进程启动器执行（测试用）
     /// </summary>
+    /// <param name="args">命令行参数，第一个非选项记号是命令名</param>
+    /// <param name="output">标准输出的写入器</param>
+    /// <param name="error">标准错误的写入器</param>
+    /// <param name="launcher">子进程启动器，转发命令经它运行应用</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>进程退出码，0 为成功</returns>
     public static ValueTask<int> RunAsync(IReadOnlyList<string> args, TextWriter output, TextWriter error, IProcessLauncher launcher, CancellationToken cancellationToken)
         => RunAsync(args, output, error, launcher, MigrationRuleSets.All, cancellationToken);
 
     /// <summary>
     /// 以指定的子进程启动器与迁移规则集执行（测试用）
     /// </summary>
+    /// <param name="args">命令行参数，第一个非选项记号是命令名</param>
+    /// <param name="output">标准输出的写入器</param>
+    /// <param name="error">标准错误的写入器</param>
+    /// <param name="launcher">子进程启动器，转发命令经它运行应用</param>
+    /// <param name="migrationRuleSets"><c>migrate</c> 可用的规则集</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>进程退出码，0 为成功</returns>
     public static ValueTask<int> RunAsync(IReadOnlyList<string> args, TextWriter output, TextWriter error, IProcessLauncher launcher, IReadOnlyList<MigrationRuleSet> migrationRuleSets, CancellationToken cancellationToken)
         => RunAsync(args, output, error, launcher, migrationRuleSets, null, cancellationToken);
 
@@ -48,6 +66,14 @@ internal static class CliHost
     /// <remarks>
     /// <paramref name="input"/> 为空时 <c>mcp</c> 读标准输入的字节
     /// </remarks>
+    /// <param name="args">命令行参数，第一个非选项记号是命令名</param>
+    /// <param name="output">标准输出的写入器</param>
+    /// <param name="error">标准错误的写入器</param>
+    /// <param name="launcher">子进程启动器，转发命令经它运行应用</param>
+    /// <param name="migrationRuleSets"><c>migrate</c> 可用的规则集</param>
+    /// <param name="input"><c>mcp</c> 的输入流；为 <see langword="null"/> 时读标准输入</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>进程退出码，0 为成功</returns>
     public static async ValueTask<int> RunAsync(IReadOnlyList<string> args, TextWriter output, TextWriter error, IProcessLauncher launcher, IReadOnlyList<MigrationRuleSet> migrationRuleSets, Stream? input, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -61,15 +87,18 @@ internal static class CliHost
         var localizer = new InMemoryMessageLocalizer(
             [CliMessages.Catalog, CommandLineMessages.Catalog, MessageCatalog.FromEmbeddedResources("primitives", typeof(Error)), MessageCatalog.FromEmbeddedResources("kernel", typeof(Kernel.Hosting.App))],
             localization);
+        // 同一个本地化器以两个接口登记：一个翻译失败，一个供消息键直接取文案
         services.AddSingleton<IMessageLocalizer>(localizer);
         services.AddSingleton<IMessageResolver>(localizer);
         services.AddSingleton(launcher);
+        // 工具自己实现的命令逐个显式登记
         services.AddXiHanCommand<HelpCommand>();
         services.AddXiHanCommand<VersionCommand>();
         services.AddXiHanCommand<PackCommand>();
         services.AddSingleton<ICommand>(new MigrateCommand(migrationRuleSets));
         services.AddSingleton<ICommand>(new McpCommand(input));
         services.AddXiHanCommand<SetupCommand>();
+        // 这四个命令要看应用自己装配出的结果，转发给应用的命令行宿主执行
         foreach (var (name, description) in new[] { ("graph", CliMessages.GraphDescription), ("pipeline", CliMessages.PipelineDescription), ("operations", CliMessages.OperationsDescription), ("invoke", CliMessages.InvokeDescription) })
         {
             services.AddSingleton<ICommand>(provider => new ForwardCommand(name, description, provider.GetRequiredService<IProcessLauncher>()));
@@ -77,6 +106,7 @@ internal static class CliHost
 
         services.AddSingleton(static provider => new CommandLineRunner(provider, provider.GetServices<ICommand>()));
         await using var provider = services.BuildServiceProvider();
+        // 消息键直接取文案时也用上面协商出的区域
         MessageScope.SetDefault(localizer, localization.DefaultLocale);
         return await provider.GetRequiredService<CommandLineRunner>().RunAsync(args, output, error, cancellationToken).ConfigureAwait(false);
     }

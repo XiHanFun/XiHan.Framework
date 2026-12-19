@@ -36,6 +36,8 @@ public abstract class LeaderElectionConformance
     /// <remarks>
     /// 每个用例调用一次；选举与它产生的租约都按 <paramref name="clock"/> 判定到期
     /// </remarks>
+    /// <param name="clock">时钟</param>
+    /// <returns>被测选举</returns>
     protected abstract ILeaderElection CreateElection(TimeProvider clock);
 
     /// <summary>
@@ -44,6 +46,9 @@ public abstract class LeaderElectionConformance
     /// <remarks>
     /// 应用生命周期用例调用。节点是一个宿主：装配调度引擎（<see cref="JobSchedulerEngine"/>，提供 <c>scheduling.jobs</c>）与被测选举，把 <paramref name="clock"/> 登记为时钟（在 Provider 装配之前，引擎与选举都按它计时），轮询周期设得很长（如 <c>XiHan:Scheduling:PollIntervalSeconds = 3600</c>）让后台循环不动作，再装配 <paramref name="probe"/>（<c>UseFeature(probe)</c>）。<c>Competitor</c> 是另一个持有者的选举：与节点争同一个资源，节点启动、服务、排空与停止期间都要能获取与释放（数据库实现是同一个库上另一个在服务的节点，进程内实现是节点自己的选举实例）。<c>Host</c> 释放节点与竞争者用到的一切；用例可能已经停止了节点
     /// </remarks>
+    /// <param name="clock">时钟</param>
+    /// <param name="probe">用例的探针特性，装配进节点</param>
+    /// <returns>竞争者的选举，与释放节点和竞争者所用资源的句柄</returns>
     protected abstract Task<(ILeaderElection Competitor, IAsyncDisposable Host)> StartNodeAsync(TimeProvider clock, IFeature probe);
 
     /// <summary>
@@ -189,5 +194,6 @@ public abstract class LeaderElectionConformance
     /// <summary>
     /// 套件内唯一的资源名
     /// </summary>
+    /// <returns>带随机后缀的资源名，用例之间互不干扰</returns>
     private static JobName Resource() => new("conformance.lease." + Guid.NewGuid().ToString("N")[..8]);
 }

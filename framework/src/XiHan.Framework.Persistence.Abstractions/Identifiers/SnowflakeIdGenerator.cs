@@ -97,6 +97,7 @@ public sealed class SnowflakeIdGenerator : IIdGenerator<long>
     /// <inheritdoc />
     public long NewId()
     {
+        // 读机器位、取时间戳、定序列与记下上一次在同一把锁内，并发生成也不会重复
         lock (_gate)
         {
             // 机器位在锁内读：租约丢失后不再生成，而不是沿用旧机器位
@@ -105,6 +106,7 @@ public sealed class SnowflakeIdGenerator : IIdGenerator<long>
                 throw new FrameworkException(PersistenceErrors.WorkerIdUnavailable, "No snowflake worker ID is available: the lease has not been acquired or has been lost.");
             }
 
+            // 取当前时间戳，与上一个标识的时间戳比较，决定序列怎么走
             var now = Now();
             if (now < _last)
             {
@@ -118,6 +120,7 @@ public sealed class SnowflakeIdGenerator : IIdGenerator<long>
                 now = WaitUntil(_last);
             }
 
+            // 还在同一毫秒：序列加一，按位与让它在用尽时回到 0
             if (now == _last)
             {
                 _sequence = (_sequence + 1) & SnowflakeId.MaxSequence;
@@ -129,14 +132,17 @@ public sealed class SnowflakeIdGenerator : IIdGenerator<long>
             }
             else
             {
+                // 进入新的毫秒：序列从 0 重新计
                 _sequence = 0;
             }
 
+            // 时间戳位用完：再生成就会溢出，停止生成
             if (now > SnowflakeId.MaxTimestamp)
             {
                 throw new InvalidOperationException($"The 41-bit timestamp space since the snowflake epoch ({Epoch:O}) is exhausted.");
             }
 
+            // 记下这次的时间戳，供下一次判断回拨与同毫秒
             _last = now;
             return SnowflakeId.Compose(now, workerId, _sequence);
         }
@@ -145,6 +151,8 @@ public sealed class SnowflakeIdGenerator : IIdGenerator<long>
     /// <summary>
     /// 按本生成器的 epoch 还原标识的时间戳、机器位与序列
     /// </summary>
+    /// <param name="value">本生成器发出的标识；负数会抛出异常</param>
+    /// <returns>分解出的时间戳、机器位与序列</returns>
     public SnowflakeId Parse(long value) => SnowflakeId.Parse(value, Epoch);
 
     /// <summary>
@@ -153,6 +161,7 @@ public sealed class SnowflakeIdGenerator : IIdGenerator<long>
     /// <remarks>
     /// 早于 epoch 时为负
     /// </remarks>
+    /// <returns>毫秒数</returns>
     private long Now() => (_clock.GetUtcNow().UtcTicks - _epochTicks) / TimeSpan.TicksPerMillisecond;
 
     /// <summary>
@@ -161,12 +170,16 @@ public sealed class SnowflakeIdGenerator : IIdGenerator<long>
     /// <remarks>
     /// 等待期间时钟再次回拨超过容忍上限时放弃
     /// </remarks>
+    /// <param name="target">要等到的时间戳（自 epoch 起的毫秒数）</param>
+    /// <returns>到达时的时间戳，不小于 <paramref name="target"/></returns>
     private long WaitUntil(long target)
     {
         var spin = new SpinWait();
         long now;
+        // 反复读时钟，直到不早于目标
         while ((now = Now()) < target)
         {
+            // 差距超过容忍上限，说明等待中又回拨了：放弃，不长时间占着锁等
             if (target - now > _tolerance)
             {
                 throw new FrameworkException(PersistenceErrors.ClockMovedBackwards, $"The clock moved backwards by {target - now} ms while waiting, which exceeds the tolerance of {_tolerance} ms; refusing to generate snowflake IDs until the clock catches up.");

@@ -34,6 +34,7 @@ public abstract class PermissionGrantAdministrationConformance
     /// <remarks>
     /// 每个用例调用一次，返回读同一张表的判定存储
     /// </remarks>
+    /// <returns>读这张授予表的判定存储</returns>
     protected abstract ValueTask<IPermissionGrantStore> StartAsync();
 
     /// <summary>
@@ -42,6 +43,9 @@ public abstract class PermissionGrantAdministrationConformance
     /// <remarks>
     /// 用 <see cref="StartAsync"/> 启动的那张表；持久化的实现在调用的工作单元里执行，调用结束即提交
     /// </remarks>
+    /// <typeparam name="T"><paramref name="action"/> 的返回类型</typeparam>
+    /// <param name="action">对授予管理做的操作</param>
+    /// <returns><paramref name="action"/> 的返回值</returns>
     protected abstract ValueTask<T> AdministerAsync<T>(Func<IPermissionGrantAdministration, CancellationToken, ValueTask<T>> action);
 
     /// <summary>
@@ -50,6 +54,7 @@ public abstract class PermissionGrantAdministrationConformance
     /// <remarks>
     /// 在 <see cref="StartAsync"/> 之后调用，返回与那个实例共用持久化与缓存后端的另一个实例的判定存储。默认 <see langword="null"/>：实现不承诺多实例一致，用例 6 跳过
     /// </remarks>
+    /// <returns>另一个实例的判定存储；不承诺多实例一致时为 <see langword="null"/></returns>
     protected virtual ValueTask<IPermissionGrantStore?> StartPeerAsync() => ValueTask.FromResult<IPermissionGrantStore?>(null);
 
     /// <summary>
@@ -71,16 +76,20 @@ public abstract class PermissionGrantAdministrationConformance
     {
         var store = await StartAsync().ConfigureAwait(false);
 
+        // 同一批里重复授予、再次授予、空集合各试一次
         var granted = await AdministerAsync((grants, ct) => grants.GrantAsync([_editorRead, _editorRead, _aliceExport], ct)).ConfigureAwait(false);
         var again = await AdministerAsync((grants, ct) => grants.GrantAsync([_editorRead], ct)).ConfigureAwait(false);
         var empty = await AdministerAsync((grants, ct) => grants.GrantAsync([], ct)).ConfigureAwait(false);
 
+        // 三项都成功，重复的也算；空集合返回空列表
         Assert.Equal(3, granted.Count);
         Assert.All(granted, static r => Assert.True(r.IsSuccess, r.Error?.ToString()));
         Assert.Null(Assert.Single(again).Error);
         Assert.Empty(empty);
+        // 每个租户的角色授予：带租户的调用看得到，平台调用看不到
         Assert.Equal(["orders.read"], (await store.GetGrantsAsync(GrantSubject.ForRole("editor"), "other", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
         Assert.Empty((await store.GetGrantsAsync(GrantSubject.ForRole("editor"), null, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
+        // 租户专属的授予：只有那个租户看得到
         Assert.Equal(["reports.export"], (await store.GetGrantsAsync(GrantSubject.ForUser("alice"), "acme", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
         Assert.Empty((await store.GetGrantsAsync(GrantSubject.ForUser("alice"), "other", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow());
     }
@@ -94,11 +103,14 @@ public abstract class PermissionGrantAdministrationConformance
     [Fact]
     public async Task Revoke_ReportsMissingItems_PerItem()
     {
+        // 先授予一条每个租户的与一条租户专属的
         var store = await StartAsync().ConfigureAwait(false);
         await AdministerAsync((grants, ct) => grants.GrantAsync([_editorRead, _aliceExport], ct)).ConfigureAwait(false);
 
+        // 依次撤销：存在的、同一条第二次、存在的、主体与权限相同但范围不同的
         var revoked = await AdministerAsync((grants, ct) => grants.RevokeAsync([_editorRead, _editorRead, new PermissionGrant { Subject = GrantSubject.ForUser("alice"), Permission = "reports.export", TenantId = "acme" }, new PermissionGrant { Subject = GrantSubject.ForUser("alice"), Permission = "reports.export", TenantId = PermissionGrant.AnyTenant }], ct)).ConfigureAwait(false);
 
+        // 第二次撤销与范围不同的都报不存在；撤销之后判定立即看不到
         Assert.Equal(4, revoked.Count);
         Assert.True(revoked[0].IsSuccess, revoked[0].Error?.ToString());
         Assert.Equal(SecurityErrors.GrantNotFound, revoked[1].Error?.Code);
@@ -117,6 +129,7 @@ public abstract class PermissionGrantAdministrationConformance
     [Fact]
     public async Task List_FiltersBySubjectAndTenant_AndPagesInOrdinalOrder()
     {
+        // 六条授予覆盖两种主体与三种范围，写入时打乱顺序
         await StartAsync().ConfigureAwait(false);
         var adminAll = new PermissionGrant { Subject = GrantSubject.ForRole("admin"), Permission = PermissionGrant.All, TenantId = null };
         var aliceRead = new PermissionGrant { Subject = GrantSubject.ForUser("alice"), Permission = "reports.read", TenantId = PermissionGrant.AnyTenant };
@@ -124,6 +137,7 @@ public abstract class PermissionGrantAdministrationConformance
         var aliceExportPlatform = new PermissionGrant { Subject = GrantSubject.ForUser("alice"), Permission = "reports.export", TenantId = null };
         await AdministerAsync((grants, ct) => grants.GrantAsync([_aliceExport, aliceRead, _editorRead, adminAll, aliceExportEverywhere, aliceExportPlatform], ct)).ConfigureAwait(false);
 
+        // 不过滤、按主体、按三种范围各列一次，再取中间一页
         var all = await ListAsync(new PermissionGrantQuery()).ConfigureAwait(false);
         var alice = await ListAsync(new PermissionGrantQuery { Subject = GrantSubject.ForUser("alice") }).ConfigureAwait(false);
         var platform = await ListAsync(new PermissionGrantQuery { Tenant = GrantTenantFilter.Platform }).ConfigureAwait(false);
@@ -131,6 +145,7 @@ public abstract class PermissionGrantAdministrationConformance
         var acme = await ListAsync(new PermissionGrantQuery { Tenant = GrantTenantFilter.Of("acme") }).ConfigureAwait(false);
         var page = await ListAsync(new PermissionGrantQuery { Skip = 1, Take = 2 }).ConfigureAwait(false);
 
+        // 逐一核对内容与顺序；分页不影响总数
         Assert.Equal([adminAll, _editorRead, aliceExportPlatform, aliceExportEverywhere, _aliceExport, aliceRead], all.Items);
         Assert.Equal(6, all.Total);
         Assert.Equal([aliceExportPlatform, aliceExportEverywhere, _aliceExport, aliceRead], alice.Items);
@@ -162,6 +177,8 @@ public abstract class PermissionGrantAdministrationConformance
     /// <summary>
     /// 列出并要求成功
     /// </summary>
+    /// <param name="query">过滤与分页条件</param>
+    /// <returns>一页授予与总数</returns>
     private async Task<PermissionGrantPage> ListAsync(PermissionGrantQuery query)
     {
         var listed = await AdministerAsync((grants, ct) => grants.ListAsync(query, ct)).ConfigureAwait(false);
@@ -214,9 +231,11 @@ public abstract class PermissionGrantAdministrationConformance
     /// <summary>
     /// 在 <see cref="PeerVisibilityTimeout"/> 内轮询到条件成立
     /// </summary>
+    /// <param name="condition">要等到成立的条件</param>
     private async Task WithinAsync(Func<Task<bool>> condition)
     {
         var deadline = DateTimeOffset.UtcNow + PeerVisibilityTimeout;
+        // 没到时限就隔 20 毫秒再查一次，到了仍不成立则用例失败
         while (!await condition().ConfigureAwait(false))
         {
             Assert.True(DateTimeOffset.UtcNow < deadline, $"The other instance did not see the change within {PeerVisibilityTimeout}.");

@@ -37,6 +37,8 @@ internal sealed partial class KnowledgeJsonContext : JsonSerializerContext
     /// <summary>
     /// 与源生成选项一致、另设编码器与缩进的选项
     /// </summary>
+    /// <param name="indented">是否缩进</param>
+    /// <returns>序列化选项</returns>
     private static JsonSerializerOptions CreateOptions(bool indented) => new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

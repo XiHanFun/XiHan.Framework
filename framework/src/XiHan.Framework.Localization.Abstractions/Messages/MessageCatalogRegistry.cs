@@ -96,13 +96,16 @@ public sealed class MessageCatalogRegistry
             ArgumentNullException.ThrowIfNull(catalog, nameof(catalogs));
         }
 
+        // 空的一组：什么也不登记
         if (catalogs.Count == 0)
         {
             return;
         }
 
+        // 登记与撤回都在锁内改；读取方只看快照，不进锁
         lock (_gate)
         {
+            // 这个归属已经登记过：要先撤回，避免新旧两组混在一起
             if (_owned.Exists(o => string.Equals(o.Owner, owner, StringComparison.Ordinal)))
             {
                 throw new InvalidOperationException($"Owner '{owner}' already has message catalogs registered; remove them before adding again.");
@@ -113,8 +116,10 @@ public sealed class MessageCatalogRegistry
             next.AddRange(_catalogs);
             foreach (var catalog in catalogs)
             {
+                // 与已有的、以及本组里排在前面的逐份比较
                 foreach (var existing in next)
                 {
+                    // 同名目录在同一键同一区域上模板不同：整组放弃
                     if (string.Equals(existing.Name, catalog.Name, StringComparison.Ordinal) && existing.FindConflict(catalog) is { } conflict)
                     {
                         throw new FrameworkException(LocalizationErrors.DuplicateCatalog, $"Message catalog '{catalog.Name}' of owner '{owner}' has a different template for key '{conflict.Key}' in locale '{conflict.Locale}' than a registered catalog of the same name.");
@@ -144,9 +149,11 @@ public sealed class MessageCatalogRegistry
     public int RemoveOwnedBy(string owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        // 锁内移除并重建快照，与登记互斥
         lock (_gate)
         {
             var removed = _owned.RemoveAll(o => string.Equals(o.Owner, owner, StringComparison.Ordinal));
+            // 确实撤掉了才换快照：注册的在前，剩下的按归属登记的在后
             if (removed > 0)
             {
                 _catalogs = [.. _registered, .. _owned.Select(static o => o.Catalog)];

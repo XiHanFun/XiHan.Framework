@@ -18,6 +18,8 @@ namespace XiHan.Framework.Persistence.InMemory;
 /// <remarks>
 /// 在活动工作单元的覆盖层上读写，按协议维护审计字段、租户与软删除。读写都复制：查找与查询交出的是副本，写入存的是调用方实例的副本，调用方在读出的实例上的修改不经仓储写回就碰不到表与覆盖层。更新沿用当前行的创建时间、租户与删除标记，软删除在当前行的副本上打标。批量方法在同一次调用里逐项进入覆盖层，提交时由工作单元校验后原子应用。只读工作单元里的写入在进入覆盖层之前以 <see cref="PersistenceErrors.ReadOnly"/> 拒绝（批量逐项都是它，空集合仍返回空列表），并把工作单元记为失败。实体过滤器（ADR-0367）在查找、查询、计数与更新、删除取行时内存判定，不满足的行视为不存在
 /// </remarks>
+/// <typeparam name="TEntity">实体类型</typeparam>
+/// <typeparam name="TKey">标识类型</typeparam>
 /// <param name="store">已提交数据所在的存储</param>
 /// <param name="unitOfWork">本作用域的工作单元</param>
 /// <param name="timeProvider">审计字段使用的时间源</param>
@@ -66,6 +68,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
         var filter = await FilterAsync(cancellationToken).ConfigureAwait(false);
         var found = new List<TEntity>(ids.Count);
         var seen = new HashSet<TKey>();
+        // 逐个标识：先查覆盖层再查表，不可见的省略，交出的是副本
         foreach (var id in ids)
         {
             ArgumentNullException.ThrowIfNull(id);
@@ -124,6 +127,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
         ArgumentNullException.ThrowIfNull(entities);
         var changes = Active.Changes<TEntity, TKey>();
         cancellationToken.ThrowIfCancellationRequested();
+        // 写入前置条件不满足（只读工作单元）：整批返回同一错误；空集合不触发拒绝
         if (entities.Count > 0 && PrepareWrite() is { } rejected)
         {
             return ValueTask.FromResult<IReadOnlyList<Result>>(Repeat(rejected, entities.Count));
@@ -146,6 +150,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     {
         ArgumentNullException.ThrowIfNull(entity);
         var changes = Active.Changes<TEntity, TKey>();
+        // 写入前置条件不满足（只读工作单元）：原样返回错误，覆盖层不变
         if (PrepareWrite() is { } rejected)
         {
             return rejected;
@@ -160,6 +165,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
         ArgumentNullException.ThrowIfNull(entities);
         var changes = Active.Changes<TEntity, TKey>();
         cancellationToken.ThrowIfCancellationRequested();
+        // 写入前置条件不满足（只读工作单元）：整批返回同一错误；空集合不触发拒绝
         if (entities.Count > 0 && PrepareWrite() is { } rejected)
         {
             return Repeat(rejected, entities.Count);
@@ -168,6 +174,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
         var filter = entities.Count == 0 ? null : await FilterAsync(cancellationToken).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
         var results = new Result[entities.Count];
+        // 逐项更新：某一项不存在或冲突不影响其他项
         for (var index = 0; index < entities.Count; index++)
         {
             ArgumentNullException.ThrowIfNull(entities[index]);
@@ -182,6 +189,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     {
         ArgumentNullException.ThrowIfNull(entity);
         var changes = Active.Changes<TEntity, TKey>();
+        // 写入前置条件不满足（只读工作单元）：原样返回错误，覆盖层不变
         if (PrepareWrite() is { } rejected)
         {
             return rejected;
@@ -196,6 +204,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
         ArgumentNullException.ThrowIfNull(entities);
         var changes = Active.Changes<TEntity, TKey>();
         cancellationToken.ThrowIfCancellationRequested();
+        // 写入前置条件不满足（只读工作单元）：整批返回同一错误；空集合不触发拒绝
         if (entities.Count > 0 && PrepareWrite() is { } rejected)
         {
             return Repeat(rejected, entities.Count);
@@ -230,19 +239,27 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 重复判定不做可见性过滤（已软删除或属于其他租户的同键行同样与新键冲突），通过后写入审计字段并把副本放进覆盖层。别的工作单元在此之后提交了同一标识，由提交时的校验报告重复
     /// </remarks>
+    /// <param name="changes">本工作单元对该实体的覆盖层</param>
+    /// <param name="entity">要新增的实体，审计字段与租户会写在它上面</param>
+    /// <param name="now">当前时刻</param>
+    /// <returns>成功；标识重复或缺少租户时为对应的错误</returns>
     private Result Add(InMemoryUnitOfWork.PendingChanges<TEntity, TKey> changes, TEntity entity, DateTimeOffset now)
     {
+        // 覆盖层或表里已有这个标识
         if (Lookup(changes, entity.Id, out var committed).HasValue)
         {
             return Error.Conflict(PersistenceErrors.Duplicate, PersistenceMessages.Duplicate, MessageArguments.Of(("entity", typeof(TEntity).Name), ("id", entity.Id)));
         }
 
+        // 写入创建时间、租户与并发戳
         var applied = PersistenceConventions.ApplyOnAdd(entity, _unitOfWork.TenantId, now);
+        // 多租户实体却没有当前租户：不写入
         if (applied.IsFailure)
         {
             return applied;
         }
 
+        // 存副本：调用方之后再改手里的实例，碰不到覆盖层
         changes.Upsert(EntityCopy.Of(entity), committed);
         _unitOfWork.DomainEvents.Track(entity);
         return Result.Success();
@@ -254,8 +271,14 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 目标须存在且可见（含满足实体过滤器）；调用方实例的并发戳与当前值不同即冲突。之后沿用当前行的创建时间、租户与删除标记，刷新修改时间与并发戳，把副本放进覆盖层
     /// </remarks>
+    /// <param name="changes">本工作单元对该实体的覆盖层</param>
+    /// <param name="entity">调用方的实例，新的审计字段会写在它上面</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="filter">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
+    /// <returns>成功；不存在或并发冲突时为对应的错误</returns>
     private Result Update(InMemoryUnitOfWork.PendingChanges<TEntity, TKey> changes, TEntity entity, DateTimeOffset now, ISpecification<TEntity>? filter)
     {
+        // 行不存在，或对当前调用不可见：都按不存在返回
         if (!Lookup(changes, entity.Id, out var committed).TryGetValue(out var current) || !IsVisible(current, includeDeleted: false, filter))
         {
             return NotFound(entity.Id);
@@ -268,6 +291,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
             return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.StaleStamp, MessageArguments.Of(("entity", typeof(TEntity).Name), ("id", entity.Id)));
         }
 
+        // 沿用当前行的创建时间、租户与删除标记，再写修改时间与新的并发戳
         PersistenceConventions.ApplyOnUpdate(entity, current, now);
         changes.Upsert(EntityCopy.Of(entity), committed);
         _unitOfWork.DomainEvents.Track(entity);
@@ -280,17 +304,26 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 目标须存在且可见（含满足实体过滤器）。软删除在当前行的副本上打标（调用方实例上的其他改动不写入），作为一次更新进覆盖层，删除标记再同步回调用方实例；物理删除才进入覆盖层的删除集合
     /// </remarks>
+    /// <param name="changes">本工作单元对该实体的覆盖层</param>
+    /// <param name="entity">调用方的实例，删除标记会同步到它上面</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="filter">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
+    /// <returns>成功；不存在时为对应的错误</returns>
     private Result Remove(InMemoryUnitOfWork.PendingChanges<TEntity, TKey> changes, TEntity entity, DateTimeOffset now, ISpecification<TEntity>? filter)
     {
+        // 行不存在，或对当前调用不可见：都按不存在返回
         if (!Lookup(changes, entity.Id, out var committed).TryGetValue(out var current) || !IsVisible(current, includeDeleted: false, filter))
         {
             return NotFound(entity.Id);
         }
 
+        // 在当前行的副本上打标，调用方对实例的其他改动不会混进来
         var tombstone = EntityCopy.Of(current);
+        // 支持软删除：当作一次更新放进覆盖层
         if (PersistenceConventions.TrySoftDelete(tombstone, now))
         {
             changes.Upsert(tombstone, committed);
+            // 把删除标记与删除时间同步回调用方的实例
             if (tombstone is ISoftDeletable marked && entity is ISoftDeletable target)
             {
                 target.IsDeleted = marked.IsDeleted;
@@ -299,6 +332,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
         }
         else
         {
+            // 不支持软删除：记进删除集合，提交时真正移除
             changes.Remove(entity.Id, committed);
         }
 
@@ -312,6 +346,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 只读时返回 <see cref="PersistenceErrors.ReadOnly"/> 并把工作单元记为失败（处理器忽略这次失败而返回成功时，提交返回同一错误）；可写时把工作单元记为已开事务（<see cref="IUnitOfWork.HasTransaction"/>）并返回 <see langword="null"/>。在进入覆盖层之前判定，只读工作单元的覆盖层始终为空
     /// </remarks>
+    /// <returns>可以写入时为 <see langword="null"/>；只读工作单元里为只读错误</returns>
     private Error? PrepareWrite()
     {
         if (!_unitOfWork.IsReadOnly)
@@ -321,6 +356,7 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
             return null;
         }
 
+        // 只读工作单元：拒绝写入，并记为失败，之后提交也返回这个错误
         var error = Error.Unexpected(PersistenceErrors.ReadOnly, PersistenceMessages.ReadOnly);
         _unitOfWork.Fail(error);
         return error;
@@ -329,6 +365,9 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <summary>
     /// 同一结果给每一项
     /// </summary>
+    /// <param name="result">每一项都要给的结果</param>
+    /// <param name="count">项数</param>
+    /// <returns>长度为 <paramref name="count"/> 的结果数组</returns>
     private static Result[] Repeat(Result result, int count)
     {
         var results = new Result[count];
@@ -339,6 +378,8 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <summary>
     /// 构造实体不存在的错误
     /// </summary>
+    /// <param name="id">没有找到的标识</param>
+    /// <returns>实体不存在的错误，带实体名与标识</returns>
     private static Error NotFound(TKey id) => Error.NotFound(PersistenceErrors.NotFound, PersistenceMessages.NotFound, MessageArguments.Of(("entity", typeof(TEntity).Name), ("id", id)));
 
     /// <summary>
@@ -347,15 +388,21 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 覆盖层标记为删除的视为不存在。返回的是覆盖层或表自己的对象，只用于判定，交给调用方之前必须复制。<paramref name="committed"/> 是从表里读到的行（标识已在覆盖层里时为 <see langword="null"/>）：写入以它为依据，提交时据此校验
     /// </remarks>
+    /// <param name="changes">本工作单元对该实体的覆盖层</param>
+    /// <param name="id">实体标识</param>
+    /// <param name="committed">从表里读到的已提交行；标识已在覆盖层里或表里没有时为 <see langword="null"/></param>
+    /// <returns>本工作单元看到的当前行；没有或已标记删除时没有值</returns>
     private Maybe<TEntity> Lookup(InMemoryUnitOfWork.PendingChanges<TEntity, TKey> changes, TKey id, out TEntity? committed)
     {
         var (found, removed, pending) = changes.Lookup(id);
+        // 本工作单元写过这个标识：以覆盖层为准，不再看表
         if (found)
         {
             committed = null;
             return removed ? default : Maybe.From(pending);
         }
 
+        // 没写过：取已提交的行，同时交给调用方作为提交时校验的依据
         committed = _store.Table<TEntity, TKey>().Row(id);
         return Maybe.From(committed);
     }
@@ -366,6 +413,9 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 排序与分页由调用方处理。返回的是覆盖层与表自己的对象
     /// </remarks>
+    /// <param name="query">查询，取其中的过滤条件与是否包含已软删除</param>
+    /// <param name="filter">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
+    /// <returns>满足条件的行，边枚举边过滤</returns>
     private IEnumerable<TEntity> Visible(EntityQuery<TEntity> query, ISpecification<TEntity>? filter)
     {
         var items = Active.Changes<TEntity, TKey>().Overlay(_store.Table<TEntity, TKey>().Rows())
@@ -379,6 +429,10 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 租户必须匹配，除非显式包含、已软删除的不可见，还要满足实体过滤器；<c>IncludeDeleted</c> 不放开过滤器
     /// </remarks>
+    /// <param name="entity">要判定的实体</param>
+    /// <param name="includeDeleted">为真时已软删除的也算可见</param>
+    /// <param name="filter">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
+    /// <returns>可见为真</returns>
     private bool IsVisible(TEntity entity, bool includeDeleted, ISpecification<TEntity>? filter)
         => PersistenceConventions.IsVisibleTo(entity, _unitOfWork.TenantId) && (includeDeleted || !PersistenceConventions.IsDeleted(entity)) && (filter is null || filter.IsSatisfiedBy(entity));
 
@@ -388,6 +442,8 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
     /// <remarks>
     /// 没有登记过滤器或都不限制时为 <see langword="null"/>
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>合并后的过滤条件；不限制时为 <see langword="null"/></returns>
     private ValueTask<ISpecification<TEntity>?> FilterAsync(CancellationToken cancellationToken)
         => _filters is null ? ValueTask.FromResult<ISpecification<TEntity>?>(null) : _filters.CriteriaAsync<TEntity>(cancellationToken);
 }

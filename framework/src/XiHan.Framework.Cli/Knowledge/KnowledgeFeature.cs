@@ -77,5 +77,7 @@ internal sealed class KnowledgeFeature : IFeature
     /// <summary>
     /// 只读、只暴露给 MCP 的契约
     /// </summary>
+    /// <param name="id">操作 ID</param>
+    /// <returns>操作契约</returns>
     private static OperationContract Contract(string id) => new(id) { Stability = Stability.Preview, Expose = Expose.Mcp, IsReadOnly = true };
 }

@@ -104,16 +104,21 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <summary>
     /// 指定代理操作的登记表
     /// </summary>
+    /// <param name="registry">宿主的操作登记表</param>
     public void UseRegistry(OperationRegistry registry) => _registry = registry;
 
     /// <summary>
     /// 指定插件消息目录的登记表
     /// </summary>
+    /// <param name="catalogs">宿主的消息目录登记表</param>
     public void UseCatalogs(MessageCatalogRegistry catalogs) => _catalogs = catalogs;
 
     /// <summary>
     /// 查找一个插件的运行时
     /// </summary>
+    /// <param name="manifestId">插件的清单 ID</param>
+    /// <param name="runtime">找到的运行时；没有时为 <see langword="null"/></param>
+    /// <returns>在名册里为真</returns>
     public bool TryFind(string manifestId, [NotNullWhen(true)] out TRuntime? runtime)
         => _plugins.TryGetValue(manifestId, out runtime);
 
@@ -123,6 +128,8 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <remarks>
     /// 只在配置阶段调用
     /// </remarks>
+    /// <param name="directory">插件目录</param>
+    /// <param name="error">清单读不出的原因</param>
     public void AddUnreadable(string directory, Error error) => _unreadable.Add((directory, error));
 
     /// <summary>
@@ -134,6 +141,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <param name="manifestId">清单 ID</param>
     /// <param name="create">建运行时；在加载卸载锁内调用</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>新建并放进名册的运行时；清单 ID 已被占用时是冲突错误</returns>
     public async Task<Result<TRuntime>> AddAsync(string manifestId, Func<TRuntime> create, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(manifestId);
@@ -154,6 +162,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
         }
         finally
         {
+            // 成败都放行下一个加载或卸载
             _gate.Release();
         }
     }
@@ -166,9 +175,11 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// </remarks>
     /// <param name="runtime">运行时</param>
     /// <param name="then">目录、权限码与操作登记成功之后、仍在登记锁内做的追加登记；没有时为空</param>
+    /// <returns>全部登记进去为成功；失败时什么都没有留下</returns>
     public Result Register(TRuntime runtime, Func<TRuntime, Result>? then)
     {
         ArgumentNullException.ThrowIfNull(runtime);
+        // 宿主还没有操作登记表，或插件还没握手成功：没有可登记的
         if (_registry is not { } registry || runtime.Handshake is not { } handshake)
         {
             return Result.Success();
@@ -183,6 +194,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
             }
 
             var registered = PluginContributions.Register(registry, _catalogs, runtime.Manifest, handshake, runtime);
+            // 登记失败，或没有追加项要做：到此结束
             if (registered.IsFailure || then is null)
             {
                 return registered;
@@ -208,12 +220,14 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <param name="manifestId">清单 ID</param>
     /// <param name="first">在登记锁内、移出名册之前先撤回的载体追加项；没有时为空</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>移出的运行时；失败时名册与登记都没有变化</returns>
     public async Task<Result<TRuntime>> WithdrawAsync(string manifestId, Func<TRuntime, Result>? first, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(manifestId);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 不在名册里：没有加载过，或已经卸载
             if (!_plugins.TryGetValue(manifestId, out var runtime))
             {
                 return Error.NotFound(PluginErrors.NotFound, PluginMessages.NotLoaded, MessageArguments.Of(("id", manifestId)));
@@ -230,6 +244,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
 
                 _plugins.TryRemove(new KeyValuePair<string, TRuntime>(manifestId, runtime));
                 Detach(runtime);
+                // 没有操作登记表的宿主从没登记过操作，不用撤回
                 if (_registry is { } registry)
                 {
                     PluginContributions.Withdraw(registry, _catalogs, manifestId);
@@ -240,6 +255,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
         }
         finally
         {
+            // 成败都放行下一个加载或卸载
             _gate.Release();
         }
     }
@@ -250,6 +266,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <remarks>
     /// 运行期加载登记不进去时用：它什么都没登记，不用撤回。不取加载卸载锁，只移除这一个运行时：同一清单 ID 这时可能已经被卸载并换成了新的运行时，按 ID 移除会把新的拿掉
     /// </remarks>
+    /// <param name="runtime">要移除的运行时</param>
     public void Remove(TRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -263,6 +280,9 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <remarks>
     /// 按开始投递那一刻的登记顺序逐个投递，第一个失败即为结果。投递途中加载进来的插件收不到这一条，途中被卸载的不再投
     /// </remarks>
+    /// <param name="delivery">收到的投递</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>全部处理成功、或没有插件订阅它时为成功；否则是第一个失败</returns>
     public async ValueTask<Result> DeliverAsync(MessageDelivery delivery, InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(delivery);
@@ -301,6 +321,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <remarks>
     /// 插件的条目取自调用那一刻的登记顺序快照
     /// </remarks>
+    /// <returns>各插件的健康条目</returns>
     public IReadOnlyList<ContributorStatus> Check()
         => Volatile.Read(ref _order).Select(static r => new ContributorStatus(PluginHealth.EntryPrefix + r.Manifest.Id, r.State) { Error = r.Error })
             .Concat(_unreadable.Select(static u => new ContributorStatus(PluginHealth.EntryPrefix + Path.GetFileName(u.Directory), LifecycleState.Failed)
@@ -320,18 +341,24 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <summary>
     /// 运行时是否以投递的方式订阅了它的主题与类型
     /// </summary>
+    /// <param name="runtime">插件运行时</param>
+    /// <param name="delivery">收到的投递</param>
+    /// <returns>订阅了为真；还没握手成功为假</returns>
     private static bool IsSubscribed(TRuntime runtime, MessageDelivery delivery)
         => runtime.Handshake?.Subscriptions.Any(s => s.Matches(delivery.Topic, delivery.Envelope.Type, delivery.Mode)) == true;
 
     /// <summary>
     /// 运行时是否仍是名册里它那个清单 ID 的当前运行时
     /// </summary>
+    /// <param name="runtime">插件运行时</param>
+    /// <returns>仍是当前运行时为真</returns>
     private bool IsCurrent(TRuntime runtime)
         => _plugins.TryGetValue(runtime.Manifest.Id, out var current) && ReferenceEquals(current, runtime);
 
     /// <summary>
     /// 把运行时接到登记顺序末尾
     /// </summary>
+    /// <param name="runtime">刚加载的运行时</param>
     private void Append(TRuntime runtime)
     {
         // 读出、复制、换上要在同一段锁里：两个写者各自基于旧数组换上新数组，会丢掉其中一个的改动
@@ -347,6 +374,7 @@ internal sealed class PluginRoster<TRuntime> : IDisposable
     /// <remarks>
     /// 不在其中时什么都不做
     /// </remarks>
+    /// <param name="runtime">要拿掉的运行时</param>
     private void Detach(TRuntime runtime)
     {
         lock (_orderLock)

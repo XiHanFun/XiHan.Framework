@@ -17,6 +17,8 @@ public sealed record AuditTenantFilter
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="isAny">为真时不按租户过滤，此时 <paramref name="tenantId"/> 不起作用</param>
+    /// <param name="tenantId">要匹配的租户 ID；<see langword="null"/> 表示只要没有租户的事件</param>
     private AuditTenantFilter(bool isAny, string? tenantId)
     {
         IsAny = isAny;
@@ -49,6 +51,8 @@ public sealed record AuditTenantFilter
     /// <summary>
     /// 只要某个租户的事件
     /// </summary>
+    /// <param name="tenantId">租户 ID，区分大小写</param>
+    /// <returns>只匹配这个租户的过滤</returns>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> 为空或空白</exception>
     public static AuditTenantFilter Of(string tenantId)
     {
@@ -59,5 +63,7 @@ public sealed record AuditTenantFilter
     /// <summary>
     /// 事件的租户是否满足过滤
     /// </summary>
+    /// <param name="tenantId">事件的租户 ID；没有租户为 <see langword="null"/></param>
+    /// <returns>不过滤租户，或租户与要求的相同为真</returns>
     public bool Matches(string? tenantId) => IsAny || string.Equals(TenantId, tenantId, StringComparison.Ordinal);
 }

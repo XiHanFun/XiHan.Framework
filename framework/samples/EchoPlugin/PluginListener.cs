@@ -22,6 +22,8 @@ internal sealed class PluginListener
     /// <summary>
     /// 以网络类型与地址创建
     /// </summary>
+    /// <param name="network">网络类型：<c>npipe</c> 或 <c>unix</c></param>
+    /// <param name="address">命名管道的完整名，或套接字文件的路径</param>
     private PluginListener(string network, string address)
     {
         Network = network;
@@ -46,9 +48,11 @@ internal sealed class PluginListener
     /// <summary>
     /// 选一个随机名字的端点
     /// </summary>
+    /// <returns>还没开始监听的端点</returns>
     public static PluginListener Create()
     {
         var name = "xihan-echo-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
+        // Windows：用命名管道，不需要准备目录
         if (OperatingSystem.IsWindows())
         {
             return new PluginListener("npipe", PipePrefix + name);
@@ -61,6 +65,7 @@ internal sealed class PluginListener
             throw new InvalidOperationException($"The plugin socket directory '{directory}' already exists.");
         }
 
+        // 目录只给当前用户读、写、进入
         Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return new PluginListener("unix", Path.Combine(directory, "plugin.sock"));
     }
@@ -70,6 +75,7 @@ internal sealed class PluginListener
     /// </summary>
     public void Restrict()
     {
+        // 只有套接字文件需要收紧权限，命名管道没有文件
         if (Network == "unix" && !OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(Address, UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -81,6 +87,7 @@ internal sealed class PluginListener
     /// </summary>
     public void Delete()
     {
+        // 命名管道没有文件可删
         if (Network != "unix")
         {
             return;
@@ -100,6 +107,7 @@ internal sealed class PluginListener
     /// <summary>
     /// 让 Kestrel 以 HTTP/2 明文监听本端点
     /// </summary>
+    /// <param name="kestrel">要加上监听的 Kestrel 选项</param>
     public void Listen(KestrelServerOptions kestrel)
     {
         if (Network == "npipe")
@@ -109,6 +117,7 @@ internal sealed class PluginListener
         }
         else
         {
+            // Unix 域套接字：按文件路径监听
             kestrel.ListenUnixSocket(Address, static listen => listen.Protocols = HttpProtocols.Http2);
         }
     }

@@ -17,6 +17,8 @@ public sealed record CacheChange
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="keys">变了的键；按前缀删除时为空列表</param>
+    /// <param name="prefix">被删除的键的前缀；逐键变更时为 <see langword="null"/></param>
     private CacheChange(IReadOnlyList<CacheKey> keys, string? prefix)
     {
         Keys = keys;
@@ -36,6 +38,8 @@ public sealed record CacheChange
     /// <summary>
     /// 这些键变了
     /// </summary>
+    /// <param name="keys">变了的键</param>
+    /// <returns>逐键的变更，持有这些键的副本</returns>
     public static CacheChange ForKeys(IReadOnlyList<CacheKey> keys)
     {
         ArgumentNullException.ThrowIfNull(keys);
@@ -45,6 +49,8 @@ public sealed record CacheChange
     /// <summary>
     /// 前缀下的键被删除了
     /// </summary>
+    /// <param name="prefix">被删除的键的前缀，不能为空</param>
+    /// <returns>按前缀的变更</returns>
     public static CacheChange ForPrefix(string prefix)
         => !string.IsNullOrEmpty(prefix) && CacheKey.IsValidPrefix(prefix) ? new CacheChange([], prefix) : throw new ArgumentException($"Cache key prefix '{prefix}' is invalid or empty.", nameof(prefix));
 }

@@ -22,5 +22,6 @@ public interface IConditionAttributeSource
     /// </remarks>
     /// <param name="canonicalName">规范名（见 <see cref="ConditionAttributeResolution.CanonicalName"/>）</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>属性值：有值、取不到，或暂不可得</returns>
     ValueTask<ConditionAttributeValue> GetAsync(string canonicalName, CancellationToken cancellationToken);
 }

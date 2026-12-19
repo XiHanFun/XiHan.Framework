@@ -55,6 +55,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">内存存储的选项</param>
     public InMemoryJobStore(InMemorySchedulingOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -100,6 +101,7 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result> SaveJobsAsync(IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(jobs);
+        // 整批在同一把锁内写入，读方看不到只写了一半的批次
         lock (_lock)
         {
             foreach (var job in jobs)
@@ -122,11 +124,13 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result> DeleteJobsAsync(IReadOnlyList<JobName> names, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
+        // 作业与它名下的触发器在同一把锁内一起删，不留下没有作业的触发器
         lock (_lock)
         {
             foreach (var name in names)
             {
                 _jobs.Remove(name.Value);
+                // 触发器的键是「作业名/触发器名」，按前缀找出这个作业的全部触发器；先取快照再删，避免边遍历边改
                 foreach (var key in _triggers.Keys.Where(key => key.StartsWith(name.Value + "/", StringComparison.Ordinal)).ToList())
                 {
                     _triggers.Remove(key);
@@ -140,6 +144,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc />
     public ValueTask<Result<IReadOnlyList<TriggerRecord>>> ListTriggersAsync(JobName? job, CancellationToken cancellationToken)
     {
+        // 锁内查询并拷贝，调用方拿到的是快照，改它不影响存储
         lock (_lock)
         {
             IReadOnlyList<TriggerRecord> listed = _triggers.Values.Where(trigger => job is null || trigger.Job == job.Value).Select(static trigger => trigger.Clone()).ToList();
@@ -151,6 +156,7 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result> SaveTriggersAsync(IReadOnlyList<TriggerRecord> triggers, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(triggers);
+        // 整批在同一把锁内覆盖写入，存的是拷贝
         lock (_lock)
         {
             foreach (var trigger in triggers)
@@ -166,6 +172,7 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result> DeleteTriggersAsync(IReadOnlyList<TriggerKey> keys, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
+        // 整批在同一把锁内删除；不存在的键直接忽略
         lock (_lock)
         {
             foreach (var key in keys)
@@ -206,8 +213,10 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result<bool>> TryBeginRunAsync(JobRunRecord run, bool exclusive, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);
+        // 作业是否存在、是否被占用、容量是否够，三项判断与登记运行在同一把锁内完成，并发开始时只有一个能成功
         lock (_lock)
         {
+            // 作业已被删除：没有可运行的对象
             if (!_jobs.TryGetValue(run.Job.Value, out var job))
             {
                 return ValueTask.FromResult<Result<bool>>(Error.NotFound(SchedulingErrors.JobNotFound, SchedulingMessages.JobNotFound, MessageArguments.Of(("name", run.Job.Value))));
@@ -219,11 +228,13 @@ public sealed class InMemoryJobStore : IJobStore
                 return ValueTask.FromResult(Result.Success(false));
             }
 
+            // 新记录且已达上限：先淘汰最旧的已结束记录，全部在运行中腾不出位置时拒绝
             if (!_runs.ContainsKey(run.Id) && _runs.Count >= _maxRuns && !EvictOldestFinished())
             {
                 return ValueTask.FromResult<Result<bool>>(Error.Unavailable(SchedulingErrors.StoreCapacity, SchedulingMessages.StoreCapacity, MessageArguments.Of(("store", "runs"), ("limit", _maxRuns))));
             }
 
+            // 独占运行：把作业标成被这次运行占用，直到运行结束才释放
             if (exclusive)
             {
                 job.ActiveRunId = run.Id;
@@ -238,14 +249,17 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result> CompleteRunAsync(JobRunRecord run, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);
+        // 写回结果、释放占用、唤醒触发器在同一把锁内完成
         lock (_lock)
         {
             Upsert(run);
+            // 占用者仍是这次运行才释放，避免误放后来者的占用
             if (_jobs.TryGetValue(run.Job.Value, out var job) && string.Equals(job.ActiveRunId, run.Id, StringComparison.Ordinal))
             {
                 job.ActiveRunId = null;
             }
 
+            // 作业空出来了：因它忙而阻塞的触发器回到等待，重新参与触发
             foreach (var trigger in _triggers.Values)
             {
                 if (trigger.Job == run.Job && trigger.State == TriggerState.Blocked)
@@ -262,8 +276,10 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result<bool>> BlockTriggerAsync(TriggerRecord trigger, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(trigger);
+        // 判断占用与改触发器状态在同一把锁内，中间不会插进一次运行结束
         lock (_lock)
         {
+            // 作业已被删除：触发器没有归属
             if (!_jobs.TryGetValue(trigger.Job.Value, out var job))
             {
                 return ValueTask.FromResult<Result<bool>>(Error.NotFound(SchedulingErrors.JobNotFound, SchedulingMessages.JobNotFound, MessageArguments.Of(("name", trigger.Job.Value))));
@@ -290,6 +306,7 @@ public sealed class InMemoryJobStore : IJobStore
             return ValueTask.FromResult(Result.Failure<IReadOnlyList<JobRunRecord>>(unsupported));
         }
 
+        // 锁内过滤、按计划时间倒序、分页并拷贝，返回的是快照
         lock (_lock)
         {
             IReadOnlyList<JobRunRecord> listed = _runs.Values
@@ -323,6 +340,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc />
     public ValueTask<Result<IReadOnlyList<JobRunRecord>>> ListRunningRunsAsync(JobName? job, CancellationToken cancellationToken)
     {
+        // 只列运行中的记录，先开始的在前
         lock (_lock)
         {
             IReadOnlyList<JobRunRecord> listed = _runs.Values
@@ -339,6 +357,7 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result<IReadOnlyList<JobRunRecord>>> ListLastRunsAsync(IReadOnlyList<JobName> jobs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(jobs);
+        // 每个作业取最近结束的一条；运行中的不算
         lock (_lock)
         {
             var wanted = jobs.Select(static job => job.Value).ToHashSet(StringComparer.Ordinal);
@@ -356,11 +375,13 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<IReadOnlyList<Result>> RequestCancelAsync(IReadOnlyList<string> runIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(runIds);
+        // 逐项给结果：单个运行找不到不影响其他运行
         lock (_lock)
         {
             var results = new List<Result>(runIds.Count);
             foreach (var id in runIds)
             {
+                // 只对运行中的记录打取消标记，真正停下由执行它的节点完成；不存在或已结束的按找不到返回
                 if (_runs.TryGetValue(id, out var run) && run.State == JobRunState.Running)
                 {
                     run.CancelRequested = true;
@@ -380,6 +401,7 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result<IReadOnlyList<string>>> ListCancelRequestedRunsAsync(string nodeId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
+        // 某个节点上被请求取消、但还在运行的记录
         lock (_lock)
         {
             IReadOnlyList<string> ids = _runs.Values.Where(run => run.State == JobRunState.Running && run.CancelRequested && string.Equals(run.NodeId, nodeId, StringComparison.Ordinal)).Select(static run => run.Id).ToList();
@@ -390,9 +412,11 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc />
     public ValueTask<Result<int>> PurgeRunsAsync(DateTimeOffset before, CancellationToken cancellationToken)
     {
+        // 记录与写入顺序表同步删除，两张表始终一致
         lock (_lock)
         {
             var purged = 0;
+            // 只清理早于界限的已结束记录；先取快照再删，避免边遍历边改
             foreach (var id in _runs.Values.Where(run => run.CompletedAt is { } completed && completed < before).Select(static run => run.Id).ToList())
             {
                 _runs.Remove(id);
@@ -408,6 +432,7 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result> HeartbeatAsync(SchedulerNodeRecord node, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(node);
+        // 心跳即整条覆盖节点记录，首次心跳等于登记
         lock (_lock)
         {
             _nodes[node.Id] = node.Clone();
@@ -428,16 +453,19 @@ public sealed class InMemoryJobStore : IJobStore
     public ValueTask<Result<IReadOnlyList<JobRunRecord>>> RecoverNodesAsync(IReadOnlyList<string> nodeIds, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(nodeIds);
+        // 接管失联节点：运行标记丢失、触发器放回、节点除名，在同一把锁内完成
         lock (_lock)
         {
             var dead = nodeIds.ToHashSet(StringComparer.Ordinal);
             var lost = new List<JobRunRecord>();
+            // 第一步：失联节点上还在运行的记录转为丢失，并收集起来返回给调用方
             foreach (var run in _runs.Values)
             {
                 if (run.State == JobRunState.Running && dead.Contains(run.NodeId))
                 {
                     run.State = JobRunState.Lost;
                     run.CompletedAt = now;
+                    // 运行已丢失，它占着的作业一并释放，后续触发才能继续
                     if (_jobs.TryGetValue(run.Job.Value, out var job) && string.Equals(job.ActiveRunId, run.Id, StringComparison.Ordinal))
                     {
                         job.ActiveRunId = null;
@@ -447,8 +475,10 @@ public sealed class InMemoryJobStore : IJobStore
                 }
             }
 
+            // 第二步：让被牵连的触发器重新可触发
             foreach (var trigger in _triggers.Values)
             {
+                // 已被失联节点抢占、还没来得及触发：退回等待；没有下次触发时刻的按现在补触发
                 if (trigger.State is TriggerState.Acquired && trigger.AcquiredBy is { } holder && dead.Contains(holder))
                 {
                     trigger.State = TriggerState.Waiting;
@@ -458,10 +488,12 @@ public sealed class InMemoryJobStore : IJobStore
                 }
                 else if (trigger.State == TriggerState.Blocked && !_jobs.TryGetValue(trigger.Job.Value, out var job2) || (trigger.State == TriggerState.Blocked && _jobs[trigger.Job.Value].ActiveRunId is null))
                 {
+                    // 因作业忙而阻塞，但作业已不存在或占用刚被释放：解除阻塞
                     trigger.State = TriggerState.Waiting;
                 }
             }
 
+            // 第三步：把失联节点除名
             foreach (var id in nodeIds)
             {
                 _nodes.Remove(id);
@@ -474,8 +506,10 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>
     /// 写入或替换运行记录，保持写入顺序
     /// </summary>
+    /// <param name="run">要写入的运行记录</param>
     private void Upsert(JobRunRecord run)
     {
+        // 首次写入才记顺序，替换已有记录不改变它的先后
         if (!_runs.ContainsKey(run.Id))
         {
             _runOrder.Add(run.Id);
@@ -490,8 +524,10 @@ public sealed class InMemoryJobStore : IJobStore
     /// <remarks>
     /// 全部在运行中时无法淘汰
     /// </remarks>
+    /// <returns>腾出了一个位置为真；全部在运行中时为假</returns>
     private bool EvictOldestFinished()
     {
+        // 写入顺序从旧到新，遇到第一条已结束的就淘汰它
         for (var index = 0; index < _runOrder.Count; index++)
         {
             var id = _runOrder[index];

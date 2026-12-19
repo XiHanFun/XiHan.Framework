@@ -82,6 +82,8 @@ public sealed record Principal
     /// <summary>
     /// 取指定类型的全部声明值
     /// </summary>
+    /// <param name="type">声明类型，按全文比较</param>
+    /// <returns>该类型的全部值，按声明的顺序；没有时为空</returns>
     public IEnumerable<string> ClaimValues(string type)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -91,6 +93,9 @@ public sealed record Principal
     /// <summary>
     /// 是否拥有指定类型与值的声明
     /// </summary>
+    /// <param name="type">声明类型，按全文比较</param>
+    /// <param name="value">声明值，按全文比较</param>
+    /// <returns>拥有该声明为真</returns>
     public bool HasClaim(string type, string value)
     {
         ArgumentNullException.ThrowIfNull(type);

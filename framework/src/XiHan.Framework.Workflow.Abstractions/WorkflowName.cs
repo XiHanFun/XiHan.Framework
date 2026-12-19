@@ -38,6 +38,7 @@ public readonly partial record struct WorkflowName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">定义名的文本</param>
     public WorkflowName(string value)
     {
         _value = Validate(value);
@@ -57,11 +58,15 @@ public readonly partial record struct WorkflowName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>；会抛出的转换不做成隐式（RFC-0001「标识值」）
     /// </remarks>
+    /// <param name="value">定义名的文本</param>
+    /// <returns>定义名</returns>
     public static explicit operator WorkflowName(string value) => new(value);
 
     /// <summary>
     /// 是否合法
     /// </summary>
+    /// <param name="value">待检查的文本</param>
+    /// <returns>合法为真；为 <see langword="null"/> 时为假</returns>
     public static bool IsValid([NotNullWhen(true)] string? value) => value is not null && Pattern().IsMatch(value);
 
     /// <summary>
@@ -70,6 +75,8 @@ public readonly partial record struct WorkflowName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">待检查的文本</param>
+    /// <returns>原样返回的文本</returns>
     public static string Validate(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -84,6 +91,7 @@ public readonly partial record struct WorkflowName
     /// <summary>
     /// 名字的匹配
     /// </summary>
+    /// <returns>匹配整串的正则</returns>
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,127}\\z")]
     private static partial Regex Pattern();
 }

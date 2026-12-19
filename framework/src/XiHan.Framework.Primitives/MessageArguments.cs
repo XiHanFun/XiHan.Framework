@@ -20,6 +20,8 @@ public static class MessageArguments
     /// <remarks>
     /// 名字不能为空白、不能重复，值只允许 JSON 可表示的类型
     /// </remarks>
+    /// <param name="pairs">参数名与值</param>
+    /// <returns>参数字典，名字区分大小写</returns>
     public static IReadOnlyDictionary<string, object?> Of(params ReadOnlySpan<(string Name, object? Value)> pairs)
     {
         var arguments = new Dictionary<string, object?>(pairs.Length, StringComparer.Ordinal);
@@ -38,6 +40,8 @@ public static class MessageArguments
     /// <summary>
     /// 由位置值创建参数字典，键为 <c>0</c>、<c>1</c>…，对应 <c>{0}</c>、<c>{1}</c> 占位符
     /// </summary>
+    /// <param name="values">按位置排列的值</param>
+    /// <returns>参数字典，键是从 0 起的位置</returns>
     public static IReadOnlyDictionary<string, object?> Positional(params ReadOnlySpan<object?> values)
     {
         var arguments = new Dictionary<string, object?>(values.Length, StringComparer.Ordinal);

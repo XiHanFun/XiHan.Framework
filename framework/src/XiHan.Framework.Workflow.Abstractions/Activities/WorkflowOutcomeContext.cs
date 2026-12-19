@@ -17,6 +17,8 @@ public sealed class WorkflowOutcomeContext
     /// <summary>
     /// 由结束活动创建
     /// </summary>
+    /// <param name="activity">结束节点的执行上下文</param>
+    /// <param name="outcome">结束节点声明的结果，已渲染</param>
     internal WorkflowOutcomeContext(ActivityContext activity, string outcome)
     {
         Activity = activity;

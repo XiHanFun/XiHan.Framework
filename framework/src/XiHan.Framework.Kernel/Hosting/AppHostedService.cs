@@ -20,16 +20,19 @@ internal sealed class AppHostedService(App app) : IHostedLifecycleService
     /// <summary>
     /// 宿主启动的第一阶段执行启动核对并启动特性
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StartingAsync(CancellationToken cancellationToken) => app.StartAsync(cancellationToken);
 
     /// <summary>
     /// 应用已在 <see cref="StartingAsync"/> 里启动，这里什么都不做
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
     /// 什么都不做
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
@@ -38,15 +41,18 @@ internal sealed class AppHostedService(App app) : IHostedLifecycleService
     /// <remarks>
     /// 这时其他宿主服务还在运行，特性不能先停
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
     /// 应用留到 <see cref="StoppedAsync"/> 再停止，这里什么都不做
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
     /// 宿主停止的最后阶段按逆序停止特性
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StoppedAsync(CancellationToken cancellationToken) => app.StopAsync(cancellationToken);
 }

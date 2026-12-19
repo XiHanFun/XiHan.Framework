@@ -26,6 +26,8 @@ internal sealed record HandshakeInfo(
     /// <summary>
     /// 两次握手是否描述同一个插件：清单、操作 ID 与订阅都相同
     /// </summary>
+    /// <param name="other">另一次握手的结果</param>
+    /// <returns>描述同一个插件为真</returns>
     public bool IsSameAs(HandshakeInfo other)
         => string.Equals(CanonicalManifest, other.CanonicalManifest, StringComparison.Ordinal)
             && Operations.Select(static o => o.Contract.Id).SequenceEqual(other.Operations.Select(static o => o.Contract.Id), StringComparer.Ordinal)

@@ -56,6 +56,7 @@ internal sealed class LogRateGate
     /// 可以在多个线程上同时调用：同一个窗口只有一个调用得到 <see langword="true"/>
     /// </remarks>
     /// <param name="suppressed">放行时是上一次放行以来被压掉的条数，否则为 0</param>
+    /// <returns>这一条可以记为真；窗口内的其余条只计数，返回假</returns>
     public bool TryEnter(out long suppressed)
     {
         var now = _clock.GetTimestamp();

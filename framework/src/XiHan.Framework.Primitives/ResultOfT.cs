@@ -79,16 +79,22 @@ public readonly record struct Result<T>
     /// <remarks>
     /// 值不能为 <see langword="null"/>
     /// </remarks>
+    /// <param name="value">值，不能为 <see langword="null"/></param>
+    /// <returns>成功结果</returns>
     public static implicit operator Result<T>(T value) => Result.Success(value);
 
     /// <summary>
     /// 把错误隐式转换为失败结果
     /// </summary>
+    /// <param name="error">失败的错误</param>
+    /// <returns>失败结果</returns>
     public static implicit operator Result<T>(Error error) => Result.Failure<T>(error);
 
     /// <summary>
     /// 成功时取值
     /// </summary>
+    /// <param name="value">成功时是该值；失败时为类型的缺省值</param>
+    /// <returns>成功时为真</returns>
     public bool TryGetValue([MaybeNullWhen(false)] out T value)
     {
         value = _value;
@@ -98,6 +104,7 @@ public readonly record struct Result<T>
     /// <summary>
     /// 成功时返回值，失败时抛出携带错误码的 <see cref="FrameworkException"/>
     /// </summary>
+    /// <returns>值</returns>
     public T ValueOrThrow()
     {
         if (_isSuccess)
@@ -113,11 +120,17 @@ public readonly record struct Result<T>
     /// <summary>
     /// 成功时返回值，失败时返回 <paramref name="fallback"/>
     /// </summary>
+    /// <param name="fallback">失败时的替代值</param>
+    /// <returns>值或替代值</returns>
     public T ValueOr(T fallback) => _isSuccess ? _value! : fallback;
 
     /// <summary>
     /// 按成功或失败分支求值
     /// </summary>
+    /// <typeparam name="TOut">求出的类型</typeparam>
+    /// <param name="onSuccess">成功时执行，参数是值</param>
+    /// <param name="onFailure">失败时执行，参数是错误</param>
+    /// <returns>被执行的那一支的结果</returns>
     public TOut Match<TOut>(Func<T, TOut> onSuccess, Func<Error, TOut> onFailure)
     {
         ArgumentNullException.ThrowIfNull(onSuccess);
@@ -128,6 +141,9 @@ public readonly record struct Result<T>
     /// <summary>
     /// 成功时映射值，失败时原样传递错误
     /// </summary>
+    /// <typeparam name="TOut">映射后的类型</typeparam>
+    /// <param name="map">把值变成另一个值，不能返回 <see langword="null"/></param>
+    /// <returns>映射后的结果；失败时带着原来的错误</returns>
     public Result<TOut> Map<TOut>(Func<T, TOut> map)
     {
         ArgumentNullException.ThrowIfNull(map);
@@ -138,6 +154,9 @@ public readonly record struct Result<T>
     /// <summary>
     /// 成功时继续执行 <paramref name="bind"/>，失败时原样传递错误
     /// </summary>
+    /// <typeparam name="TOut">下一步的值类型</typeparam>
+    /// <param name="bind">下一步，本身也可能失败</param>
+    /// <returns>下一步的结果；失败时不执行下一步，带着原来的错误</returns>
     public Result<TOut> Bind<TOut>(Func<T, Result<TOut>> bind)
     {
         ArgumentNullException.ThrowIfNull(bind);
@@ -147,6 +166,7 @@ public readonly record struct Result<T>
     /// <summary>
     /// 丢弃值，转换为不携带值的 <see cref="Result"/>
     /// </summary>
+    /// <returns>成功，或带着原来错误的失败</returns>
     public Result ToResult() => _isSuccess ? Result.Success() : Result.Failure(_error ?? Result.Uninitialized);
 
     /// <inheritdoc />

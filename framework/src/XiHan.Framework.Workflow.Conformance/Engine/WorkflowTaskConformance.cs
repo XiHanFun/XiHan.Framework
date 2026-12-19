@@ -41,6 +41,9 @@ public abstract class WorkflowTaskConformance
     /// <remarks>
     /// <paramref name="configure"/> 登记套件的记录器与活动，必须在宿主构建前应用；<paramref name="configuration"/> 是额外配置
     /// </remarks>
+    /// <param name="configure">登记套件的记录器、活动与处理器的动作</param>
+    /// <param name="configuration">额外的配置项；没有时为 <see langword="null"/></param>
+    /// <returns>已启动的宿主，由用例释放</returns>
     protected abstract Task<WorkflowEngineHost> StartAsync(Action<IServiceCollection> configure, IEnumerable<KeyValuePair<string, string?>>? configuration = null);
 
     /// <summary>
@@ -240,20 +243,25 @@ public abstract class WorkflowTaskConformance
     [Fact]
     public async Task Urge_PublishesEvent()
     {
+        // 准备：alice 有一个待办，发起人是 starter
         var log = new ConformanceLog();
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         await host.PublishAsync(Approval("conf-urge", UserTaskCompletionPolicy.Any, ["alice"])).ConfigureAwait(false);
         var instance = (await host.StartAsync(new WorkflowName("conf-urge"), starterId: "starter").ConfigureAwait(false)).ValueOrThrow();
         var task = await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false);
 
+        // 催办人不是指派人也可以；任务不存在则报书签不存在
         Assert.Null((await UrgeAsync(host, task.Id, "starter", "please hurry").ConfigureAwait(false)).Error);
         Assert.Equal(WorkflowErrors.BookmarkNotFound, (await UrgeAsync(host, "missing", "starter").ConfigureAwait(false)).Error?.Code);
+        // 事件带着催办人、意见、被催的指派人与任务
         var urged = Assert.Single(log.EventsOf(WorkflowTopics.TaskUrged));
         Assert.Equal(("starter", "please hurry", "alice", task.Id, instance.Id), (urged.ActorId, urged.Reason, urged.AssigneeId, urged.TaskId, urged.InstanceId));
 
+        // 任务与实例的状态都没有变，指派人照常办理
         Assert.Equal(task.Id, (await TaskOfAsync(host, "alice", instance.Id).ConfigureAwait(false)).Id);
         Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(instance.Id).ConfigureAwait(false)).Status);
         Assert.Equal(WorkflowInstanceStatus.Completed, (await host.CompleteAsync(task.Id, "alice", UserTaskOutcomes.Approved).ConfigureAwait(false)).ValueOrThrow().Status);
+        // 办理之后任务已经消费，再催办报书签不存在
         Assert.Equal(WorkflowErrors.BookmarkNotFound, (await UrgeAsync(host, task.Id, "starter").ConfigureAwait(false)).Error?.Code);
     }
 
@@ -481,6 +489,7 @@ public abstract class WorkflowTaskConformance
     [Fact]
     public async Task ExternalTask_FetchTakesTheOldestFirst_UpToMaxTasks()
     {
+        // 准备：用例自己推进时钟，同一份定义在平台与另一个租户各发布一份
         var log = new ConformanceLog();
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         await using var host = await StartAsync(services =>
@@ -497,14 +506,17 @@ public abstract class WorkflowTaskConformance
         await host.PublishAsync(batch).ConfigureAwait(false);
         await host.PublishAsync(batch, "t-other").ConfigureAwait(false);
         var started = new List<string>();
+        // 每启动一个就推进一秒，让三个任务的创建时刻各不相同
         for (var index = 0; index < 3; index++)
         {
             started.Add((await host.StartAsync(new WorkflowName("conf-external-batch")).ConfigureAwait(false)).ValueOrThrow().Id);
             clock.Advance(TimeSpan.FromSeconds(1));
         }
 
+        // 另一个租户也启动一个，它的任务不应被平台领到
         _ = (await host.StartAsync(new WorkflowName("conf-external-batch"), tenantId: "t-other").ConfigureAwait(false)).ValueOrThrow();
 
+        // w1 领走最早的两个，w2 只领到剩下的一个，w3 没有可领的
         var first = (await FetchAsync(host, "w1", TimeSpan.FromMinutes(1), 2).ConfigureAwait(false)).ValueOrThrow();
         Assert.Equal(started.Take(2), first.Select(static task => task.InstanceId));
         var second = (await FetchAsync(host, "w2", TimeSpan.FromMinutes(1), IWorkflowExternalTaskService.MaxTasksPerFetch).ConfigureAwait(false)).ValueOrThrow();
@@ -836,6 +848,8 @@ public abstract class WorkflowTaskConformance
     /// <summary>
     /// 登记套件的记录器、活动与处理器
     /// </summary>
+    /// <param name="services">服务集合</param>
+    /// <param name="log">套件的记录器，同时充当消息代理</param>
     protected static void Register(IServiceCollection services, ConformanceLog log)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -857,6 +871,11 @@ public abstract class WorkflowTaskConformance
     /// <remarks>
     /// <paramref name="configure"/> 给用户任务节点加属性
     /// </remarks>
+    /// <param name="name">流程定义的名字</param>
+    /// <param name="policy">用户任务的完成策略</param>
+    /// <param name="assignees">指派人 ID</param>
+    /// <param name="configure">给用户任务节点追加属性的动作；不需要时为 <see langword="null"/></param>
+    /// <returns>还没有发布的定义</returns>
     protected static WorkflowDefinition Approval(string name, UserTaskCompletionPolicy policy, IReadOnlyList<string> assignees, Action<WorkflowNodeBuilder>? configure = null)
         => WorkflowDefinitionBuilder.Create(new WorkflowName(name))
             .AddVariable("amount", defaultValue: 7)
@@ -877,36 +896,63 @@ public abstract class WorkflowTaskConformance
     /// <summary>
     /// 某人在某实例上的唯一待办
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="assigneeId">指派人 ID</param>
+    /// <param name="instanceId">实例 ID</param>
+    /// <returns>该实例上的待办；不是恰好一个时断言失败</returns>
     private static async ValueTask<UserTask> TaskOfAsync(WorkflowEngineHost host, string assigneeId, string instanceId)
         => Assert.Single((await host.PendingAsync(assigneeId).ConfigureAwait(false)).Where(task => task.InstanceId == instanceId));
 
     /// <summary>
     /// 对任务服务执行一个操作
     /// </summary>
+    /// <typeparam name="T">操作返回值的类型</typeparam>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="action">对任务服务执行的操作</param>
+    /// <returns>操作的返回值</returns>
     private static ValueTask<T> TasksAsync<T>(WorkflowEngineHost host, Func<IWorkflowTaskService, ValueTask<T>> action)
         => host.InScopeAsync(sp => action(sp.GetRequiredService<IWorkflowTaskService>()));
 
     /// <summary>
     /// 对外部任务服务执行一个操作
     /// </summary>
+    /// <typeparam name="T">操作返回值的类型</typeparam>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="action">对外部任务服务执行的操作</param>
+    /// <returns>操作的返回值</returns>
     private static ValueTask<T> ExternalAsync<T>(WorkflowEngineHost host, Func<IWorkflowExternalTaskService, ValueTask<T>> action)
         => host.InScopeAsync(sp => action(sp.GetRequiredService<IWorkflowExternalTaskService>()));
 
     /// <summary>
     /// 认领
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">认领人 ID</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     private static ValueTask<Result> ClaimAsync(WorkflowEngineHost host, string taskId, string actorId)
         => TasksAsync(host, service => service.ClaimAsync(new UserTaskClaim(taskId, actorId), CancellationToken.None));
 
     /// <summary>
     /// 释放认领
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">操作者 ID</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     private static ValueTask<Result> ReleaseAsync(WorkflowEngineHost host, string taskId, string actorId)
         => TasksAsync(host, service => service.ReleaseAsync(new UserTaskRelease(taskId, actorId), CancellationToken.None));
 
     /// <summary>
     /// 退回
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">操作者 ID，必须是任务的指派人</param>
+    /// <param name="targetNodeId">退回到的节点；为 <see langword="null"/> 时取之前最近完成的用户任务节点，没有则取开始后的首个节点</param>
+    /// <param name="comment">退回意见；为 <see langword="null"/> 时没有</param>
+    /// <param name="toStarter">为真时退回发起人重新提交，与 <paramref name="targetNodeId"/> 只能给一个</param>
+    /// <returns>退回之后的实例；被拒绝时为错误</returns>
     private static ValueTask<Result<WorkflowInstance>> ReturnAsync(WorkflowEngineHost host, string taskId, string actorId, string? targetNodeId = null, string? comment = null, bool toStarter = false)
         => TasksAsync(host, service => service.ReturnAsync(new UserTaskReturn(taskId, actorId)
         {
@@ -918,48 +964,85 @@ public abstract class WorkflowTaskConformance
     /// <summary>
     /// 减签
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">操作者 ID</param>
+    /// <param name="assigneeIds">要移除的指派人 ID</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     private static ValueTask<Result> RemoveAsync(WorkflowEngineHost host, string taskId, string actorId, params IReadOnlyList<string> assigneeIds)
         => TasksAsync(host, service => service.RemoveAssigneesAsync(new UserTaskRemoval(taskId, actorId) { AssigneeIds = assigneeIds }, CancellationToken.None));
 
     /// <summary>
     /// 撤销
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="nodeInstanceId">办理过的节点实例 ID</param>
+    /// <param name="actorId">操作者 ID，即当初办理的人</param>
+    /// <param name="comment">撤销意见；为 <see langword="null"/> 时没有</param>
+    /// <returns>撤销之后的实例；被拒绝时为错误</returns>
     private static ValueTask<Result<WorkflowInstance>> RevokeAsync(WorkflowEngineHost host, string nodeInstanceId, string actorId, string? comment = null)
         => TasksAsync(host, service => service.RevokeAsync(new UserTaskRevocation(nodeInstanceId, actorId) { Comment = comment }, CancellationToken.None));
 
     /// <summary>
     /// 重新提交
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">操作者 ID</param>
+    /// <param name="variables">重新提交时写入的变量；为 <see langword="null"/> 时不写</param>
+    /// <param name="comment">提交意见；为 <see langword="null"/> 时没有</param>
+    /// <returns>重新提交之后的实例；被拒绝时为错误</returns>
     private static ValueTask<Result<WorkflowInstance>> ResubmitAsync(WorkflowEngineHost host, string taskId, string actorId, JsonObject? variables = null, string? comment = null)
         => TasksAsync(host, service => service.ResubmitAsync(new UserTaskResubmission(taskId, actorId) { Variables = variables, Comment = comment }, CancellationToken.None));
 
     /// <summary>
     /// 推演
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="request">推演请求</param>
+    /// <returns>推演的结果；被拒绝时为错误</returns>
     private static ValueTask<Result<WorkflowSimulation>> SimulateAsync(WorkflowEngineHost host, WorkflowSimulationRequest request)
         => host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowSimulator>().SimulateAsync(request, CancellationToken.None));
 
     /// <summary>
     /// 催办
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="actorId">催办人 ID，不必是指派人</param>
+    /// <param name="comment">催办意见；为 <see langword="null"/> 时没有</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     private static ValueTask<Result> UrgeAsync(WorkflowEngineHost host, string taskId, string actorId, string? comment = null)
         => TasksAsync(host, service => service.UrgeAsync(new UserTaskUrge(taskId, actorId) { Comment = comment }, CancellationToken.None));
 
     /// <summary>
     /// 条件查询
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="query">过滤与分页条件</param>
+    /// <returns>一页待办与总数；条件不合法时为错误</returns>
     private static ValueTask<Result<UserTaskPage>> QueryAsync(WorkflowEngineHost host, UserTaskQuery query)
         => TasksAsync(host, service => service.QueryAsync(query, CancellationToken.None));
 
     /// <summary>
     /// 领取外部任务
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="workerId">工作者 ID</param>
+    /// <param name="lockDuration">领取后锁定的时长</param>
+    /// <param name="maxTasks">最多领取的条数</param>
+    /// <returns>领到并锁住的任务；参数不合法时为错误</returns>
     private static ValueTask<Result<IReadOnlyList<ExternalTask>>> FetchAsync(WorkflowEngineHost host, string workerId, TimeSpan lockDuration, int maxTasks = 10)
         => ExternalAsync(host, service => service.FetchAsync(PaymentTopic, workerId, lockDuration, maxTasks, CancellationToken.None));
 
     /// <summary>
     /// 完成外部任务
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="workerId">工作者 ID，必须持有锁</param>
+    /// <param name="outputs">任务的输出；为 <see langword="null"/> 时没有</param>
+    /// <returns>完成之后的实例；被拒绝时为错误</returns>
     private static ValueTask<Result<WorkflowInstance>> CompleteExternalAsync(WorkflowEngineHost host, string taskId, string workerId, JsonObject? outputs = null)
         => ExternalAsync(host, service => service.CompleteAsync(new ExternalTaskCompletion(taskId, workerId)
         {
@@ -969,6 +1052,12 @@ public abstract class WorkflowTaskConformance
     /// <summary>
     /// 报告外部任务失败
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="workerId">工作者 ID，必须持有锁</param>
+    /// <param name="error">错误说明</param>
+    /// <param name="retryAfter">解锁后隔多久可重新领取；为 <see langword="null"/> 时节点故障</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     private static ValueTask<Result> FailAsync(WorkflowEngineHost host, string taskId, string workerId, string error, TimeSpan? retryAfter = null)
         => ExternalAsync(host, service => service.FailAsync(new ExternalTaskFailure(taskId, workerId)
         {
@@ -979,6 +1068,10 @@ public abstract class WorkflowTaskConformance
     /// <summary>
     /// 延长外部任务的锁
     /// </summary>
+    /// <param name="host">套件的宿主</param>
+    /// <param name="taskId">任务 ID</param>
+    /// <param name="workerId">工作者 ID，必须持有锁</param>
+    /// <returns>成功，或被拒绝的错误</returns>
     private static ValueTask<Result> ExtendLockAsync(WorkflowEngineHost host, string taskId, string workerId)
         => ExternalAsync(host, service => service.ExtendLockAsync(new ExternalTaskLockExtension(taskId, workerId)
         {

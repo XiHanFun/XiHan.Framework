@@ -76,6 +76,9 @@ public abstract class JobSchedulerConformance
     /// <remarks>
     /// 回调 <paramref name="configure"/> 里有套件的作业与时钟，要在 Provider 装配之前应用（<c>TestHost</c> 的服务回调即是）；<paramref name="configuration"/> 里是用例要求的引擎配置（如 misfire 阈值）
     /// </remarks>
+    /// <param name="configure">登记套件的作业与时钟，须在 Provider 装配之前应用</param>
+    /// <param name="configuration">用例要求的引擎配置；没有为 <see langword="null"/></param>
+    /// <returns>已启动的宿主句柄，由用例释放</returns>
     protected abstract Task<JobSchedulerHost> StartAsync(Action<IServiceCollection> configure, IEnumerable<KeyValuePair<string, string?>>? configuration = null);
 
     /// <summary>
@@ -316,6 +319,7 @@ public abstract class JobSchedulerConformance
     {
         var log = new RecordingJobLog();
         await using var host = await StartAsync(services => Register(services, log), [new("XiHan:Scheduling:MisfireThresholdSeconds", "0.2")]).ConfigureAwait(false);
+        // 三个作业只差 misfire 策略：间隔相同，一起错过，对比各自怎么补
         var period = TimeSpan.FromMilliseconds(200);
         var runOnce = new JobName("conformance.misfire.once");
         var runAll = new JobName("conformance.misfire.all");
@@ -326,6 +330,7 @@ public abstract class JobSchedulerConformance
             Assert.Null((await host.Scheduler.ScheduleAsync(definition, CancellationToken.None).ConfigureAwait(false)).Error);
         }
 
+        // 先让三个作业都正常运行一次，再全部暂停
         await AdvanceAsync(host, period).ConfigureAwait(false);
         foreach (var name in new[] { runOnce, runAll, skip })
         {
@@ -435,6 +440,7 @@ public abstract class JobSchedulerConformance
         await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
         Assert.Null((await host.Scheduler.TriggerAsync(ManualJob, CancellationToken.None).ConfigureAwait(false)).Error);
 
+        // 依次是：条数为 0、条数超过上限、跳过数为负
         foreach (var (skip, take) in new[] { (0, 0), (0, JobRunQuery.MaxTake + 1), (-1, 10) })
         {
             var rejected = await host.Scheduler.ListRunsAsync(new JobRunQuery { Job = ManualJob, Skip = skip, Take = take }, CancellationToken.None).ConfigureAwait(false);
@@ -602,6 +608,9 @@ public abstract class JobSchedulerConformance
     /// <summary>
     /// 一个作业的全部运行，按尝试次数排序
     /// </summary>
+    /// <param name="host">宿主句柄</param>
+    /// <param name="name">作业名</param>
+    /// <returns>运行记录，第一次尝试在前</returns>
     protected static async Task<IReadOnlyList<JobRunView>> AttemptsAsync(JobSchedulerHost host, JobName name)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -633,6 +642,7 @@ public abstract class JobSchedulerConformance
         Assert.Equal(names.Order(StringComparer.Ordinal), names);
         Assert.Contains(ManualJob.Value, names);
 
+        // 每页一条翻到底，应当与一次取全的结果相同
         var paged = new List<string>();
         string? token = null;
         do
@@ -673,6 +683,9 @@ public abstract class JobSchedulerConformance
     /// <summary>
     /// 作业的状态（必须存在）
     /// </summary>
+    /// <param name="host">宿主句柄</param>
+    /// <param name="name">作业名，必须已登记</param>
+    /// <returns>作业的状态；没有登记或读不到时抛出</returns>
     protected static async Task<JobStatus> GetStatusAsync(JobSchedulerHost host, JobName name)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -682,11 +695,16 @@ public abstract class JobSchedulerConformance
     /// <summary>
     /// 某作业已记录的运行次数
     /// </summary>
+    /// <param name="log">记录</param>
+    /// <param name="name">作业名</param>
+    /// <returns>运行次数</returns>
     private static int CountOf(RecordingJobLog log, JobName name) => log.Runs.Count(r => r.Run.Name == name);
 
     /// <summary>
     /// 推进时钟，再轮询一次（等本周期起的运行连同收尾结束）
     /// </summary>
+    /// <param name="host">宿主句柄</param>
+    /// <param name="by">推进多久</param>
     private async Task AdvanceAsync(JobSchedulerHost host, TimeSpan by)
     {
         _clock.Advance(by);
@@ -699,6 +717,8 @@ public abstract class JobSchedulerConformance
     /// <remarks>
     /// 时钟登记在 Provider 装配之前，内核只在没有时才补系统时钟
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <param name="log">记录，登记成单例供作业写入</param>
     private void Register(IServiceCollection services, RecordingJobLog log)
     {
         services.AddSingleton<TimeProvider>(_clock);

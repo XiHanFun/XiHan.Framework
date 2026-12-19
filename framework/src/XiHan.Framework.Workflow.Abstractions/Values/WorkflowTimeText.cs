@@ -33,14 +33,17 @@ internal static class WorkflowTimeText
     /// </remarks>
     /// <param name="text">时间文本</param>
     /// <param name="time">读出的时刻（UTC）；读不出时为 <c>default</c></param>
+    /// <returns>合文法且取值有效为真</returns>
     public static bool TryParse(string text, out DateTimeOffset time)
     {
         time = default;
+        // 只有日期：当天零点，按 UTC
         if (text.Length == DateLength)
         {
             return DeadlineText.TryParse(text + "T00:00:00Z", out time);
         }
 
+        // 至少要到分，日期与时间之间只认 T、t 与空格
         if (text.Length < MinuteLength || text[DateLength] is not ('T' or 't' or ' '))
         {
             return false;
@@ -49,11 +52,13 @@ internal static class WorkflowTimeText
         // 补成截止时间的完整写法再读：分之后只能是秒、偏移或结尾，小数只能跟在秒后面
         var rest = text.AsSpan(MinuteLength);
         var hasSeconds = rest.Length > 0 && rest[0] == ':';
+        // 分后面直接跟了小数或别的字符
         if (!hasSeconds && rest.Length > 0 && rest[0] is not ('Z' or 'z' or '+' or '-'))
         {
             return false;
         }
 
+        // 没写秒的补零秒，没写偏移的补 Z（UTC）
         var hasOffset = rest.IndexOfAny("Zz+-") >= 0;
         var complete = string.Concat(text.AsSpan(0, DateLength), "T", text.AsSpan(DateLength + 1, MinuteLength - DateLength - 1), hasSeconds ? string.Empty : ":00");
         return DeadlineText.TryParse(string.Concat(complete, rest, hasOffset ? string.Empty : "Z"), out time);
@@ -67,6 +72,7 @@ internal static class WorkflowTimeText
     /// </remarks>
     /// <param name="node">值</param>
     /// <param name="time">读出的时刻（UTC）；读不出时为 <c>default</c></param>
+    /// <returns>是字符串且读得出时间为真</returns>
     public static bool TryRead(JsonNode? node, out DateTimeOffset time)
     {
         time = default;
@@ -79,5 +85,7 @@ internal static class WorkflowTimeText
     /// <remarks>
     /// UTC、七位小数、<c>+00:00</c>（如 <c>2026-01-02T03:04:05.0000000+00:00</c>），与截止时间的写法相同：定宽，按序数比较的先后就是时刻的先后
     /// </remarks>
+    /// <param name="time">时刻，任意偏移</param>
+    /// <returns>换成 UTC 的定宽文本</returns>
     public static string Format(DateTimeOffset time) => DeadlineText.Format(time);
 }

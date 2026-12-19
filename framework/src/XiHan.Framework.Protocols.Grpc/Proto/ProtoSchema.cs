@@ -31,6 +31,8 @@ public static class ProtoSchema
     /// <remarks>
     /// <c>$defs</c> 里的对象定义成为嵌套消息，其余定义在引用处按标量展开。不能映射时抛出 <see cref="ProtoException"/>
     /// </remarks>
+    /// <param name="schema">操作请求或响应的 JSON Schema 文本</param>
+    /// <returns>根消息的描述，嵌套消息已一并填好</returns>
     public static ProtoMessage FromJsonSchema(string schema)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
@@ -47,6 +49,7 @@ public static class ProtoSchema
         using (document)
         {
             var root = document.RootElement;
+            // 布尔形式的 Schema 等没有字段可映射
             if (root.ValueKind != JsonValueKind.Object)
             {
                 throw new ProtoException("The schema must be a JSON object.");
@@ -70,12 +73,15 @@ public static class ProtoSchema
                 }
             }
 
+            // 根消息的名字取 title，没有时用固定的 Message
             var name = root.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(title.GetString()) ? title.GetString()! : "Message";
+            // 根与定义在 .proto 里同处一个命名空间，重名会互相覆盖
             if (definitions.Messages.ContainsKey(name))
             {
                 throw new ProtoException($"The root message '{name}' collides with a definition of the same name.");
             }
 
+            // 空消息都建好之后再填字段，引用才总能找到对方
             var message = new ProtoMessage(name);
             if (hasDefinitions)
             {
@@ -96,20 +102,27 @@ public static class ProtoSchema
     /// <summary>
     /// 一个定义是否对象定义（带 <c>properties</c>）：是则成为消息，否则在引用处按标量展开
     /// </summary>
+    /// <param name="schema">一个定义的 Schema</param>
+    /// <returns>是对象定义为真</returns>
     private static bool IsMessageSchema(JsonElement schema)
         => schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object;
 
     /// <summary>
     /// 以对象 Schema 的 <c>properties</c> 填消息字段
     /// </summary>
+    /// <param name="message">要填的消息</param>
+    /// <param name="schema">对象 Schema</param>
+    /// <param name="definitions"><c>$defs</c> 里的定义</param>
     private static void Fill(ProtoMessage message, JsonElement schema, Definitions definitions)
     {
         var (type, _, node) = Classify(schema, message.Name, definitions);
+        // 没有 properties 的 Schema 变不成消息
         if (type != "object" || !node.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object)
         {
             throw new ProtoException($"Schema '{message.Name}' must be an object with properties to become a protobuf message.");
         }
 
+        // 字段号从 1 起按属性的次序分配，调整属性次序会改变线格式
         var fields = new List<ProtoField>();
         var number = 1;
         foreach (var property in properties.EnumerateObject())
@@ -126,9 +139,16 @@ public static class ProtoSchema
     /// <remarks>
     /// 数组成重复字段，带 <c>additionalProperties</c> 的对象成映射字段，其余按可空性成 optional 或单值字段
     /// </remarks>
+    /// <param name="number">字段号，从 1 起</param>
+    /// <param name="jsonName">JSON 属性名</param>
+    /// <param name="schema">属性的 Schema</param>
+    /// <param name="definitions"><c>$defs</c> 里的定义</param>
+    /// <param name="path">属性路径，用在错误消息里</param>
+    /// <returns>字段描述</returns>
     private static ProtoField FieldOf(int number, string jsonName, JsonElement schema, Definitions definitions, string path)
     {
         var (type, nullable, node) = Classify(schema, path, definitions);
+        // 先看是不是数组或映射，都不是才按单值处理
         switch (type)
         {
             case "array":
@@ -141,6 +161,7 @@ public static class ProtoSchema
             case "object" when node.TryGetProperty("additionalProperties", out var additional) && additional.ValueKind == JsonValueKind.Object:
                 return new ProtoField(number, jsonName, ElementOf(additional, definitions, path + "{}"), ProtoCardinality.Map);
             default:
+                // 可空的单值用 optional：缺席与默认值才分得开
                 return new ProtoField(number, jsonName, ValueOf(type, node, definitions, path), nullable ? ProtoCardinality.Optional : ProtoCardinality.Singular);
         }
     }
@@ -151,9 +172,14 @@ public static class ProtoSchema
     /// <remarks>
     /// protobuf 没有嵌套的 repeated / map，这里只接受标量与消息
     /// </remarks>
+    /// <param name="schema">元素或映射值的 Schema</param>
+    /// <param name="definitions"><c>$defs</c> 里的定义</param>
+    /// <param name="path">属性路径，用在错误消息里</param>
+    /// <returns>元素的类型</returns>
     private static ProtoValueType ElementOf(JsonElement schema, Definitions definitions, string path)
     {
         var (type, _, node) = Classify(schema, path, definitions);
+        // 数组的数组、数组里的映射都要先包成一个类型才表达得了
         if (type == "array")
         {
             throw new ProtoException($"'{path}': nested arrays are not representable in protobuf; wrap the inner array in a type.");
@@ -170,8 +196,14 @@ public static class ProtoSchema
     /// <summary>
     /// 标量或消息的类型
     /// </summary>
+    /// <param name="type">归类得到的主类型</param>
+    /// <param name="node">归类得到的有效节点</param>
+    /// <param name="definitions"><c>$defs</c> 里的定义</param>
+    /// <param name="path">属性路径，用在错误消息里</param>
+    /// <returns>字段值的类型</returns>
     private static ProtoValueType ValueOf(string type, JsonElement node, Definitions definitions, string path)
     {
+        // 逐种对应：整数与浮点按 format 选宽度，没有写宽度的用文本传输以免丢精度
         switch (type)
         {
             case "ref":
@@ -196,11 +228,13 @@ public static class ProtoSchema
                     _ => ProtoKind.TextNumber,
                 });
             case "object":
+                // 内联对象没有名字，没法成为消息
                 if (node.TryGetProperty("properties", out _))
                 {
                     throw new ProtoException($"'{path}': inline object schemas are not supported; the generator puts nested types in $defs.");
                 }
 
+                // 没有声明属性的对象形状不定：整段 JSON 当文本传输
                 return ProtoValueType.Scalar(ProtoKind.Json);
             case "any":
             case "null":
@@ -213,6 +247,8 @@ public static class ProtoSchema
     /// <summary>
     /// Schema 的 <c>format</c>
     /// </summary>
+    /// <param name="node">Schema 节点</param>
+    /// <returns><c>format</c> 的值；没有时为 <see langword="null"/></returns>
     private static string? FormatOf(JsonElement node) => node.TryGetProperty("format", out var format) && format.ValueKind == JsonValueKind.String ? format.GetString() : null;
 
     /// <summary>
@@ -221,6 +257,11 @@ public static class ProtoSchema
     /// <remarks>
     /// 主类型（<c>ref</c> / <c>any</c> / JSON Schema 类型名）、是否可空、有效节点（<c>anyOf</c> 展开后的非 null 分支）。<c>$ref</c> 指向对象定义时归为 <c>ref</c>；指向标量定义（字符串枚举）时在此展开为该定义的归类，字段按其标量映射
     /// </remarks>
+    /// <param name="schema">要归类的 Schema 节点</param>
+    /// <param name="path">属性路径，用在错误消息里</param>
+    /// <param name="definitions"><c>$defs</c> 里的定义</param>
+    /// <param name="depth">已经展开的标量引用层数</param>
+    /// <returns>主类型、是否可空、有效节点</returns>
     private static (string Type, bool Nullable, JsonElement Node) Classify(JsonElement schema, string path, Definitions definitions, int depth = 0)
     {
         if (schema.ValueKind != JsonValueKind.Object)
@@ -235,12 +276,14 @@ public static class ProtoSchema
             var nullable = false;
             foreach (var option in anyOf.EnumerateArray())
             {
+                // null 分支只表示可空，不参与归类
                 if (option.ValueKind == JsonValueKind.Object && option.TryGetProperty("type", out var optionType) && optionType.ValueKind == JsonValueKind.String && string.Equals(optionType.GetString(), "null", StringComparison.Ordinal))
                 {
                     nullable = true;
                     continue;
                 }
 
+                // 已经有一个非 null 分支：再来一个就是真正的联合类型
                 if (branch is not null)
                 {
                     throw new ProtoException($"'{path}': anyOf with more than one non-null branch is not supported.");
@@ -249,15 +292,18 @@ public static class ProtoSchema
                 branch = option;
             }
 
+            // 所有分支都是 null：没有值的类型可用
             if (branch is null)
             {
                 throw new ProtoException($"'{path}': anyOf has no non-null branch.");
             }
 
+            // 归类剩下的那个分支，可空性叠加上去
             var inner = Classify(branch.Value, path, definitions, depth);
             return (inner.Type, inner.Nullable || nullable, inner.Node);
         }
 
+        // 引用：指向对象定义的成为消息，指向标量定义的就地展开
         if (schema.TryGetProperty("$ref", out var reference))
         {
             var text = reference.GetString() ?? string.Empty;
@@ -269,6 +315,7 @@ public static class ProtoSchema
 
             if (name is not null && definitions.Scalars.TryGetValue(name, out var scalar))
             {
+                // 标量定义之间互相引用会绕圈：超过上限即失败
                 if (depth >= MaxReferenceDepth)
                 {
                     throw new ProtoException($"'{path}': reference '{text}' is nested too deeply or forms a cycle.");
@@ -280,16 +327,19 @@ public static class ProtoSchema
             throw new ProtoException($"'{path}': reference '{text}' does not point to a definition in $defs.");
         }
 
+        // 没有写 type：任意 JSON 值
         if (!schema.TryGetProperty("type", out var type))
         {
             return ("any", false, schema);
         }
 
+        // type 是单个名字：不可空
         if (type.ValueKind == JsonValueKind.String)
         {
             return (type.GetString()!, false, schema);
         }
 
+        // type 是数组：除 null 之外只能有一个类型
         if (type.ValueKind == JsonValueKind.Array)
         {
             string? primary = null;
@@ -307,10 +357,12 @@ public static class ProtoSchema
                 }
                 else
                 {
+                    // 第二个非 null 类型：protobuf 没有对应的联合写法
                     throw new ProtoException($"'{path}': a type union of '{primary}' and '{name}' is not representable in protobuf.");
                 }
             }
 
+            // 只写了 null 的类型归为 null，同样按任意 JSON 传输
             return (primary ?? "null", nullable, schema);
         }
 

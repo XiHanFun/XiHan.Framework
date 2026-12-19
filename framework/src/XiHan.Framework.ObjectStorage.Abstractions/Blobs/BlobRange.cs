@@ -56,14 +56,18 @@ public sealed record BlobRange
     /// <remarks>
     /// 起点不在对象内（含空对象）时为无值，长度超出末尾时截到末尾
     /// </remarks>
+    /// <param name="totalLength">对象总长，单位字节，不能为负</param>
+    /// <returns>落定后的实际范围；起点不在对象内时为无值</returns>
     public Maybe<BlobContentRange> Resolve(long totalLength)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(totalLength);
+        // 起点在末尾或之后：没有一个字节可给，由调用方转成范围无法满足的错误
         if (Offset >= totalLength)
         {
             return Maybe.None<BlobContentRange>();
         }
 
+        // 从起点到末尾还剩多少字节；没指定长度就读到末尾，指定的长度超出时截到末尾
         var available = totalLength - Offset;
         return Maybe.Some(new BlobContentRange(Offset, Length is { } length ? Math.Min(length, available) : available, totalLength));
     }

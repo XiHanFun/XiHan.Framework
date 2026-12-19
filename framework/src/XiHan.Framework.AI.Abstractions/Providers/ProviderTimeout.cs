@@ -81,14 +81,18 @@ internal sealed class ProviderTimeout : IDisposable
     /// <remarks>
     /// 返回 false 的取消是调用方的取消，原样抛出；其他异常由调用处按不可达报告
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>按超时报告为真；是调用方的取消或其他异常为假</returns>
     public bool IsTimeout(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        // Provider 自己报了超时：不必再看令牌
         if (exception is TimeoutException)
         {
             return true;
         }
 
+        // 既不是超时也不是取消：是别的失败，交给调用处处理
         if (exception is not OperationCanceledException)
         {
             return false;
@@ -111,6 +115,7 @@ internal sealed class ProviderTimeout : IDisposable
     /// <remarks>
     /// 返回 true 表示按超时报告；调用方令牌已触发时抛出 <see cref="OperationCanceledException"/>
     /// </remarks>
+    /// <returns>超时令牌已触发为真；结果有效为假</returns>
     public bool ReturnedAfterTimeout()
     {
         // 写成结果：Provider 可能接住了取消、返回截断的应答或条数不全的嵌入，只看结果分不出来，按令牌归因——
@@ -120,6 +125,7 @@ internal sealed class ProviderTimeout : IDisposable
             return true;
         }
 
+        // 没超时但调用方已取消：抛出取消，不交出结果
         _caller.ThrowIfCancellationRequested();
         return false;
     }
@@ -129,6 +135,7 @@ internal sealed class ProviderTimeout : IDisposable
     /// </summary>
     /// <param name="provider">Provider 名</param>
     /// <param name="inner">Provider 抛出的异常；写成结果时为空</param>
+    /// <returns>写明 Provider 与时限的超时异常，由调用处抛出</returns>
     public TimeoutException Exceeded(string provider, Exception? inner)
         => new($"The AI provider '{provider}' did not respond within its timeout of {_timeout}.", inner);
 

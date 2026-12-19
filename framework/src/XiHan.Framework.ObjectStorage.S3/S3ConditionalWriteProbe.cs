@@ -50,6 +50,8 @@ internal static class S3ConditionalWriteProbe
     /// <remarks>
     /// 没配时抛出 <see cref="ArgumentException"/>（配置错误）：缺省实例装配失败，命名实例由注册表翻译为定义不合法。<paramref name="prefix"/> 是报错用的设置键前缀
     /// </remarks>
+    /// <param name="options">存储选项</param>
+    /// <param name="prefix">报错时加在键名前面的配置路径；命名实例为空串</param>
     internal static void RequireBucket(S3ObjectStorageOptions options, string prefix)
     {
         if (options.ConditionalWrites && options.HealthBucket is null)
@@ -71,9 +73,11 @@ internal static class S3ConditionalWriteProbe
     /// <param name="onFailure">探测抛出时收到操作名与完整异常；错误里只写异常类型，由调用方记日志</param>
     /// <param name="onInitiated">发起分片上传有了应答时收到应答里的上传标识是否可用，至多一次；没走到发起或发起抛出时不调用。调用方据此给缺上传标识的应答退避（ADR-0317）</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>服务认条件写入为成功；不认、被拒绝、缺桶或连不上时为对应的错误</returns>
     internal static async ValueTask<Result> RunAsync(IAmazonS3 client, S3ObjectStorageOptions options, bool multipart, TimeProvider clock, Action<string, Exception> onFailure, Action<bool> onInitiated, CancellationToken cancellationToken)
     {
         var bucket = options.HealthBucket ?? throw new ArgumentException("The conditional write probe needs a health bucket.", nameof(options));
+        // 两个取消来源合成一个令牌：调用方取消，以及单次探测的超时
         using var deadline = new CancellationTokenSource(options.HealthProbeInterval, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         var operation = "PutObject";
@@ -91,14 +95,17 @@ internal static class S3ConditionalWriteProbe
                 }
             }
 
+            // 再以探测键带条件完成一次分片上传，验证完成请求也认条件
             if (multipart)
             {
                 var completion = await CompleteRefusedAsync(client, bucket, Step, onInitiated, linked.Token).ConfigureAwait(false);
+                // 分片这一段没能走完：说不清认不认，错误原样返回
                 if (!completion.TryGetValue(out var refused))
                 {
                     return completion.Error!;
                 }
 
+                // 已存在的键照样完成了：服务忽略了完成请求里的条件
                 if (!refused)
                 {
                     return Unsupported(bucket, "CompleteMultipartUpload");
@@ -109,10 +116,12 @@ internal static class S3ConditionalWriteProbe
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.Forbidden || exception.ErrorCode is "AccessDenied" or "InvalidAccessKeyId" or "SignatureDoesNotMatch")
         {
+            // 凭据无效或权限不够：要改配置，重试没有用
             return Error.Denied(ObjectStorageErrors.ProbeDenied, ObjectStorageMessages.ConditionalWriteProbeDenied, MessageArguments.Of(("bucket", bucket), ("key", ProbeKey), ("operation", operation), ("reason", exception.ErrorCode ?? exception.StatusCode.ToString())));
         }
         catch (AmazonS3Exception exception) when (exception.ErrorCode == "NoSuchBucket")
         {
+            // 探测桶不存在：要建桶或改配置
             return Error.NotFound(ObjectStorageErrors.BlobNotFound, ObjectStorageMessages.ConditionalWriteProbeBucketMissing, MessageArguments.Of(("bucket", bucket)));
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.NotImplemented)
@@ -145,8 +154,15 @@ internal static class S3ConditionalWriteProbe
     /// <remarks>
     /// 写入成功返回 <see langword="true"/>，被条件拒绝（412）返回 <see langword="false"/>；桶不存在且允许建桶时建桶后重试一次，其余错误抛出。<paramref name="step"/> 记录当前请求名，供报错
     /// </remarks>
+    /// <param name="client">S3 客户端</param>
+    /// <param name="bucket">探测用的桶</param>
+    /// <param name="ensureBucket">桶不存在时是否建桶后重试</param>
+    /// <param name="step">收到当前请求名，供报错</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写入成功为真；被条件拒绝为假</returns>
     private static async ValueTask<bool> PutAsync(IAmazonS3 client, string bucket, bool ensureBucket, Action<string> step, CancellationToken cancellationToken)
     {
+        // 最多两轮：桶不存在且允许建桶时，建好再写一次
         while (true)
         {
             try
@@ -157,6 +173,7 @@ internal static class S3ConditionalWriteProbe
             }
             catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.PreconditionFailed)
             {
+                // 键已存在且服务认条件：按约定拒绝了写入
                 return false;
             }
             catch (AmazonS3Exception exception) when (ensureBucket && exception.ErrorCode == "NoSuchBucket")
@@ -175,8 +192,15 @@ internal static class S3ConditionalWriteProbe
     /// <remarks>
     /// 被条件拒绝（412）返回 <see langword="true"/> 并放弃这个上传（不留未完成的分片上传；服务已自行清掉时不算错）；完成了返回 <see langword="false"/>（服务忽略了条件，探测键被同样为空的内容覆盖，无害）。发起的应答没有可用的上传标识时返回 <see cref="ObjectStorageErrors.StoreUnavailable"/>，不再发后面的请求（ADR-0313）；上传分片的应答没有可用的 ETag 时同样返回它，不发完成，尽力放弃这个上传（ADR-0322）。中途出错时尽力放弃上传，再抛出原来的错误。<paramref name="step"/> 记录当前请求名，供报错；发起有了应答时把上传标识是否可用交给 <paramref name="initiated"/>（ADR-0317）
     /// </remarks>
+    /// <param name="client">S3 客户端</param>
+    /// <param name="bucket">探测用的桶</param>
+    /// <param name="step">收到当前请求名，供报错</param>
+    /// <param name="initiated">发起有了应答时收到上传标识是否可用</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>被条件拒绝为真，完成了为假；应答不合规时为错误</returns>
     private static async ValueTask<Result<bool>> CompleteRefusedAsync(IAmazonS3 client, string bucket, Action<string> step, Action<bool> initiated, CancellationToken cancellationToken)
     {
+        // 第一步：以探测键发起一次分片上传
         step("CreateMultipartUpload");
         var uploadId = (await client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = bucket, Key = ProbeKey }, cancellationToken).ConfigureAwait(false)).UploadId;
         // 服务回了成功却没给当得了句柄的上传标识，是不合规的应答：拿它发上传分片只会报成那一步的错误。同其余服务端错误，
@@ -189,6 +213,7 @@ internal static class S3ConditionalWriteProbe
 
         initiated(true);
 
+        // 第二步：传唯一的一片，内容只有一个字节
         try
         {
             step("UploadPart");
@@ -241,6 +266,9 @@ internal static class S3ConditionalWriteProbe
     /// <remarks>
     /// 不受探测的超时与调用方取消约束，放弃的失败吞掉：只用在探测已经要以别的结论结束时，未完成的上传留给桶的生命周期规则清理
     /// </remarks>
+    /// <param name="client">S3 客户端</param>
+    /// <param name="bucket">探测用的桶</param>
+    /// <param name="uploadId">要放弃的上传标识</param>
     private static async ValueTask AbortQuietlyAsync(IAmazonS3 client, string bucket, string uploadId)
     {
         try
@@ -256,6 +284,9 @@ internal static class S3ConditionalWriteProbe
     /// <summary>
     /// 服务不认条件写入
     /// </summary>
+    /// <param name="bucket">探测用的桶</param>
+    /// <param name="operation">没有遵守条件的是哪个请求</param>
+    /// <returns>服务不认条件写入的错误</returns>
     private static Error Unsupported(string bucket, string operation)
         => Error.Unavailable(ObjectStorageErrors.ConditionalWriteUnavailable, ObjectStorageMessages.ConditionalWriteUnsupported, MessageArguments.Of(("bucket", bucket), ("operation", operation)));
 }

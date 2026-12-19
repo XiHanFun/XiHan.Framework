@@ -25,6 +25,7 @@ internal interface IPluginCarrier
     /// 进程外是重新启动进程并握手、配置、启动（首次握手还没成功过的先探测启动并登记声明），Wasm 是重建实例并重走握手、配置、启动。失败由调用方按退避再试；期间被停止时可以抛出取消
     /// </remarks>
     /// <param name="cancellationToken">显式停止时取消</param>
+    /// <returns>重新可服务为成功；失败时是说明原因的错误</returns>
     Task<Result> RecoverAsync(CancellationToken cancellationToken);
 
     /// <summary>

@@ -18,6 +18,11 @@ public sealed class CommandContext
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="commandLine">解析后的命令行</param>
+    /// <param name="services">服务提供者</param>
+    /// <param name="output">标准输出的写入器</param>
+    /// <param name="error">标准错误的写入器</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public CommandContext(ParsedCommandLine commandLine, IServiceProvider services, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         CommandLine = commandLine ?? throw new ArgumentNullException(nameof(commandLine));
@@ -60,10 +65,14 @@ public sealed class CommandContext
     /// <summary>
     /// 选项的最后一个值
     /// </summary>
+    /// <param name="name">选项名，不含 <c>--</c></param>
+    /// <returns>选项的值；没有给出时无值</returns>
     public Maybe<string> Option(string name) => CommandLine.Option(name);
 
     /// <summary>
     /// 是否给出了该选项
     /// </summary>
+    /// <param name="name">选项名，不含 <c>--</c></param>
+    /// <returns>给出了该选项时为真，不论有没有值</returns>
     public bool HasOption(string name) => CommandLine.HasOption(name);
 }

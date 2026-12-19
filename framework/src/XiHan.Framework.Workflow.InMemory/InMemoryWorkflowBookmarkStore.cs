@@ -54,6 +54,8 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="options">内存工作流选项，提供书签容量</param>
+    /// <param name="instances">同一特性的实例存储，待办查询要用它连接实例</param>
     public InMemoryWorkflowBookmarkStore(InMemoryWorkflowOptions options, InMemoryWorkflowInstanceStore instances)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -90,8 +92,10 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     public ValueTask<Result<IReadOnlyList<WorkflowBookmark>>> FindManyAsync(string? tenantId, IReadOnlyList<string> ids, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ids);
+        // 在锁里查并拷贝：返回的都是副本，调用方改它不影响表
         lock (_lock)
         {
+            // 重复的 ID 只取一次，不存在或在别的分区的 ID 跳过
             IReadOnlyList<WorkflowBookmark> found = ids.Distinct(StringComparer.Ordinal)
                 .Select(id => _bookmarks.TryGetValue(PartitionKey.In(tenantId, id), out var entry) ? entry.Bookmark : null)
                 .OfType<WorkflowBookmark>()
@@ -114,8 +118,10 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     /// <inheritdoc />
     public ValueTask<Result<IReadOnlyList<WorkflowBookmark>>> DueAsync(string? tenantId, DateTimeOffset now, int limit, CancellationToken cancellationToken)
     {
+        // 在锁里查并拷贝，返回副本
         lock (_lock)
         {
+            // 到期最早的在前，同刻按写入先后，取够一批为止；没有到期时间的书签不参与
             IReadOnlyList<WorkflowBookmark> due = InPartition(tenantId)
                 .Where(entry => entry.Bookmark.DueAt is { } dueAt && dueAt <= now)
                 .OrderBy(static entry => entry.Bookmark.DueAt)
@@ -175,8 +181,10 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     {
         ArgumentNullException.ThrowIfNull(kind);
         ArgumentNullException.ThrowIfNull(key);
+        // 在锁里查并拷贝，返回副本
         lock (_lock)
         {
+            // 种类与键都相同，且没有到期时间或已经到期的才可领取
             IReadOnlyList<WorkflowBookmark> available = Ordered(InPartition(tenantId).Where(entry =>
                     string.Equals(entry.Bookmark.Kind, kind, StringComparison.Ordinal)
                     && string.Equals(entry.Bookmark.Key, key, StringComparison.Ordinal)
@@ -202,25 +210,32 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     public ValueTask<Result> SaveAsync(string? tenantId, IReadOnlyList<WorkflowBookmark> bookmarks, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(bookmarks);
+        // 先核对整批的归属，再动表
         foreach (var bookmark in bookmarks)
         {
             PartitionKey.EnsureOwned(tenantId, bookmark.TenantId, "bookmark", bookmark.Id);
         }
 
+        // 容量判定与写入在同一次持锁里，中间插不进别的写入
         lock (_lock)
         {
+            // 整批里表上还没有的才占新的容量
             var added = bookmarks.Select(bookmark => PartitionKey.In(tenantId, bookmark.Id)).Distinct().Count(key => !_bookmarks.ContainsKey(key));
+            // 装不下：整批都不写
             if (_bookmarks.Count + added > _capacity)
             {
                 return ValueTask.FromResult(Result.Failure(Error.Unavailable(WorkflowErrors.StoreCapacity, WorkflowMessages.StoreCapacity, MessageArguments.Of(("store", "bookmarks"), ("limit", _capacity)))));
             }
 
+            // 逐条写入副本，同时维护按实例的索引
             foreach (var bookmark in bookmarks)
             {
                 var key = PartitionKey.In(tenantId, bookmark.Id);
+                // 覆盖已有的书签时沿用原来的写入序号，先后次序不变
                 var sequence = _bookmarks.TryGetValue(key, out var existing) ? existing.Sequence : ++_sequence;
                 _bookmarks[key] = (WorkflowJson.Clone(bookmark), sequence);
                 var owner = PartitionKey.In(tenantId, bookmark.InstanceId);
+                // 这个实例的第一个书签：先建它的索引项
                 if (!_byInstance.TryGetValue(owner, out var ids))
                 {
                     ids = new HashSet<string>(StringComparer.Ordinal);
@@ -238,16 +253,20 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     public ValueTask<Result> DeleteAsync(string? tenantId, IReadOnlyList<string> ids, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ids);
+        // 两张表在同一次持锁里改，索引与书签始终一致
         lock (_lock)
         {
+            // 逐个删除，不存在的 ID 跳过
             foreach (var id in ids)
             {
+                // 真的删掉了才需要改索引
                 if (_bookmarks.Remove(PartitionKey.In(tenantId, id), out var entry))
                 {
                     var owner = PartitionKey.In(tenantId, entry.Bookmark.InstanceId);
                     if (_byInstance.TryGetValue(owner, out var set))
                     {
                         set.Remove(id);
+                        // 实例的最后一个书签也没了：索引项一并移除，不留空集合
                         if (set.Count == 0)
                         {
                             _byInstance.Remove(owner);
@@ -264,10 +283,13 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     public ValueTask<Result> DeleteByInstanceAsync(string? tenantId, IReadOnlyList<string> instanceIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(instanceIds);
+        // 两张表在同一次持锁里改，索引与书签始终一致
         lock (_lock)
         {
+            // 逐个实例删除它的全部书签
             foreach (var instanceId in instanceIds)
             {
+                // 没有书签的实例跳过
                 if (_byInstance.Remove(PartitionKey.In(tenantId, instanceId), out var ids))
                 {
                     foreach (var id in ids)
@@ -284,6 +306,8 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     /// <summary>
     /// 一个分区里的书签（调用方持锁）
     /// </summary>
+    /// <param name="tenantId">租户 ID，即分区；平台为 <see langword="null"/></param>
+    /// <returns>该分区的书签与写入序号，是表里的原件而不是副本</returns>
     private IEnumerable<(WorkflowBookmark Bookmark, long Sequence)> InPartition(string? tenantId)
     {
         var partition = PartitionKey.Of(tenantId);
@@ -296,9 +320,13 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     /// <remarks>
     /// 先在本表的锁里按书签自己的列筛出候选并拷贝，放锁之后再问实例存储哪些实例在运行中：两把锁不嵌套，不会死锁。没有事务，两步之间实例的状态可能变化
     /// </remarks>
+    /// <param name="tenantId">租户 ID，即分区；平台为 <see langword="null"/></param>
+    /// <param name="query">待办查询条件；排序与分页由调用方处理</param>
+    /// <returns>满足条件的书签与写入序号；没有为空列表</returns>
     private List<(WorkflowBookmark Bookmark, long Sequence)> UserTasks(string? tenantId, UserTaskQuery query)
     {
         List<(WorkflowBookmark Bookmark, long Sequence)> candidates;
+        // 第一步：只用书签自己的列筛选，并在锁里拷贝出来
         lock (_lock)
         {
             candidates = InPartition(tenantId)
@@ -312,8 +340,10 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
                 .ToList();
         }
 
+        // 第二步：取候选所属的、在运行中的实例
         var running = _instances.RunningDefinitions(tenantId, candidates.Select(static entry => entry.Bookmark.InstanceId).Distinct(StringComparer.Ordinal));
         var keyword = WorkflowKeyword.Normalize(query.Keyword);
+        // 第三步：实例不在运行中的去掉，再按定义名与关键字筛
         return candidates.Where(entry => running.TryGetValue(entry.Bookmark.InstanceId, out var owner)
             && (query.DefinitionName is not { } name || owner.Definition == name)
             && (keyword is null || WorkflowKeyword.Matches(keyword, TaskTitle(entry.Bookmark), owner.Title, owner.Definition.Value, owner.CorrelationId))).ToList();
@@ -325,12 +355,17 @@ public sealed class InMemoryWorkflowBookmarkStore : IWorkflowBookmarkStore
     /// <remarks>
     /// 与 <see cref="UserTask.From"/> 取标题的方式相同；没有或不是字符串为空
     /// </remarks>
+    /// <param name="bookmark">书签</param>
+    /// <returns>任务标题；没有为 <see langword="null"/></returns>
     private static string? TaskTitle(WorkflowBookmark bookmark)
         => bookmark.Payload.TryGetPropertyValue(UserTaskPayloadKeys.Title, out var title) && title is JsonValue value ? WorkflowValues.AsString(value) : null;
 
     /// <summary>
     /// 创建时间升序、同刻按写入顺序，深拷贝
     /// </summary>
+    /// <param name="entries">书签与写入序号</param>
+    /// <param name="limit">最多取几条，缺省不限</param>
+    /// <returns>排好序的副本</returns>
     private static List<WorkflowBookmark> Ordered(IEnumerable<(WorkflowBookmark Bookmark, long Sequence)> entries, int limit = int.MaxValue)
         => entries.OrderBy(static entry => entry.Bookmark.CreatedAt).ThenBy(static entry => entry.Sequence).Take(limit).Select(static entry => WorkflowJson.Clone(entry.Bookmark)).ToList();
 }

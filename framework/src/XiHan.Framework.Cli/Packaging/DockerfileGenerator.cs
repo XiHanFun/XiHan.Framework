@@ -20,6 +20,9 @@ internal static class DockerfileGenerator
     /// <remarks>
     /// <paramref name="projectInContext"/> 是项目文件相对构建上下文的路径
     /// </remarks>
+    /// <param name="manifest">已校验的应用清单</param>
+    /// <param name="projectInContext">项目文件相对构建上下文的路径</param>
+    /// <returns>Dockerfile 与它的忽略文件</returns>
     public static IEnumerable<PackOutput> Generate(AppManifest manifest, string projectInContext)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -32,6 +35,9 @@ internal static class DockerfileGenerator
     /// <summary>
     /// Dockerfile 文本
     /// </summary>
+    /// <param name="manifest">已校验的应用清单</param>
+    /// <param name="projectInContext">项目文件相对构建上下文的路径</param>
+    /// <returns>Dockerfile 的全文</returns>
     private static string Dockerfile(AppManifest manifest, string projectInContext)
     {
         var builder = new StringBuilder();
@@ -39,6 +45,7 @@ internal static class DockerfileGenerator
         builder.Append("# 由 xihan pack 从 xihan.app.json 生成；重新生成会覆盖本文件。\n");
         builder.Append("FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build\n");
         builder.Append("ARG TARGETARCH\n");
+        // AOT 编译要用到本机的链接器与 zlib 头文件，SDK 镜像里没有
         if (manifest.Image.Aot)
         {
             builder.Append("RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*\n");
@@ -51,17 +58,21 @@ internal static class DockerfileGenerator
         builder.Append(CultureInfo.InvariantCulture, $"RUN dotnet publish {HealthProbe.SourceDirectory}/{HealthProbe.Name}.csproj --configuration Release");
         builder.Append(manifest.Image.Aot ? " --arch $TARGETARCH" : string.Empty);
         builder.Append(CultureInfo.InvariantCulture, $" --output {HealthProbe.PublishDirectory}\n");
+        // 应用源码在探针之后复制进来，改了源码只重建这之后的几层
         builder.Append("WORKDIR /src\n");
         builder.Append("COPY . .\n");
         builder.Append(CultureInfo.InvariantCulture, $"RUN dotnet publish \"{projectInContext}\" --configuration Release --arch $TARGETARCH --output /app/publish");
         builder.Append(manifest.Image.Aot ? " --self-contained true -p:PublishAot=true\n" : " --self-contained false\n");
         builder.Append('\n');
+        // 运行阶段：AOT 产物自带运行时，只要最小的依赖镜像；否则用 ASP.NET Core 运行时镜像
         builder.Append(manifest.Image.Aot ? "FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled AS runtime\n" : "FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled AS runtime\n");
         builder.Append("WORKDIR /app\n");
         builder.Append("COPY --from=build /app/publish .\n");
+        // AOT 的探针是单个可执行文件，否则连同运行所需的文件整个目录复制
         builder.Append(manifest.Image.Aot
             ? $"COPY --from=build {HealthProbe.PublishDirectory}/{HealthProbe.Name} {HealthProbe.Directory}/{HealthProbe.Name}\n"
             : $"COPY --from=build {HealthProbe.PublishDirectory} {HealthProbe.Directory}\n");
+        // 监听地址与停止宽限以环境变量写进镜像，部署时仍可覆盖
         builder.Append(CultureInfo.InvariantCulture, $"ENV Kestrel__Endpoints__Http__Url=http://0.0.0.0:{manifest.Ports.Http}\n");
         if (manifest.Ports.Grpc is { } grpc)
         {
@@ -70,12 +81,14 @@ internal static class DockerfileGenerator
 
         builder.Append(CultureInfo.InvariantCulture, $"ENV XiHan__Kernel__StopTimeoutSeconds={manifest.Shutdown.GraceSeconds}\n");
         builder.Append(CultureInfo.InvariantCulture, $"EXPOSE {manifest.Ports.Http}");
+        // 有独立的 gRPC 端口时一并声明
         if (manifest.Ports.Grpc is { } exposed)
         {
             builder.Append(CultureInfo.InvariantCulture, $" {exposed}");
         }
 
         builder.Append('\n');
+        // 用 .NET 镜像内置的非 root 用户运行
         builder.Append("USER $APP_UID\n");
         builder.Append(manifest.Image.Aot
             ? $"ENTRYPOINT [\"./{manifest.AssemblyName}\"]\n"

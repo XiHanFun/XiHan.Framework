@@ -21,6 +21,8 @@ internal static class RecordMapping
     /// <summary>
     /// 作业记录 → 行
     /// </summary>
+    /// <param name="record">作业记录</param>
+    /// <returns>新的作业行</returns>
     public static JobEntity ToEntity(JobRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -32,6 +34,8 @@ internal static class RecordMapping
     /// <summary>
     /// 作业行 → 记录
     /// </summary>
+    /// <param name="row">作业行</param>
+    /// <returns>作业记录</returns>
     public static JobRecord ToRecord(JobEntity row)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -57,6 +61,8 @@ internal static class RecordMapping
     /// <summary>
     /// 把新作业行的内容复制到已有行上
     /// </summary>
+    /// <param name="source">新内容</param>
+    /// <param name="target">已取回的行，标识与并发戳不动</param>
     public static void Copy(JobEntity source, JobEntity target)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -82,6 +88,8 @@ internal static class RecordMapping
     /// <summary>
     /// 触发器记录 → 行
     /// </summary>
+    /// <param name="record">触发器记录</param>
+    /// <returns>新的触发器行，标识是键文本</returns>
     public static TriggerEntity ToEntity(TriggerRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -93,6 +101,8 @@ internal static class RecordMapping
     /// <summary>
     /// 触发器行 → 记录
     /// </summary>
+    /// <param name="row">触发器行</param>
+    /// <returns>触发器记录；计划文本读不回来时抛出</returns>
     public static TriggerRecord ToRecord(TriggerEntity row)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -100,6 +110,7 @@ internal static class RecordMapping
         {
             Job = new JobName(row.Job),
             Name = row.Name,
+            // 计划按文本存，读出时再解析
             Schedule = JobSchedule.Parse(row.Schedule),
             Data = ParseData(row.Data),
             Priority = row.Priority,
@@ -123,10 +134,13 @@ internal static class RecordMapping
     /// <summary>
     /// 把新触发器行的内容复制到已有行上
     /// </summary>
+    /// <param name="source">新内容</param>
+    /// <param name="target">已取回的行，标识与并发戳不动</param>
     public static void Copy(TriggerEntity source, TriggerEntity target)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
+        // 除标识与并发戳外整体替换
         target.Job = source.Job;
         target.Name = source.Name;
         target.Schedule = source.Schedule;
@@ -154,6 +168,9 @@ internal static class RecordMapping
     /// <remarks>
     /// <paramref name="sequence"/> 只对新增的行生效，替换已有行时 <see cref="Copy(JobRunEntity, JobRunEntity)"/> 不复制它
     /// </remarks>
+    /// <param name="record">运行记录</param>
+    /// <param name="sequence">写入序号，同刻的运行按它排先后</param>
+    /// <returns>新的运行行</returns>
     public static JobRunEntity ToEntity(JobRunRecord record, long sequence)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -165,6 +182,8 @@ internal static class RecordMapping
     /// <summary>
     /// 运行行 → 记录
     /// </summary>
+    /// <param name="row">运行行</param>
+    /// <returns>运行记录</returns>
     public static JobRunRecord ToRecord(JobRunEntity row)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -191,10 +210,13 @@ internal static class RecordMapping
     /// <summary>
     /// 把新运行行的内容复制到已有行上
     /// </summary>
+    /// <param name="source">新内容</param>
+    /// <param name="target">已取回的行，标识与写入序号不动</param>
     public static void Copy(JobRunEntity source, JobRunEntity target)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
+        // 除标识与写入序号外整体替换
         target.Job = source.Job;
         target.TriggerName = source.TriggerName;
         target.Trigger = source.Trigger;
@@ -214,6 +236,8 @@ internal static class RecordMapping
     /// <summary>
     /// 节点记录 → 行
     /// </summary>
+    /// <param name="record">节点记录</param>
+    /// <returns>新的节点行</returns>
     public static SchedulerNodeEntity ToEntity(SchedulerNodeRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -223,6 +247,8 @@ internal static class RecordMapping
     /// <summary>
     /// 节点行 → 记录
     /// </summary>
+    /// <param name="row">节点行</param>
+    /// <returns>节点记录</returns>
     public static SchedulerNodeRecord ToRecord(SchedulerNodeEntity row)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -232,6 +258,8 @@ internal static class RecordMapping
     /// <summary>
     /// 把新节点行的内容复制到已有行上
     /// </summary>
+    /// <param name="source">新内容</param>
+    /// <param name="target">已取回的行，标识不动</param>
     public static void Copy(SchedulerNodeEntity source, SchedulerNodeEntity target)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -243,8 +271,11 @@ internal static class RecordMapping
     /// <summary>
     /// 作业记录的字段写到行上（标识除外）
     /// </summary>
+    /// <param name="record">作业记录</param>
+    /// <param name="row">要写的作业行</param>
     private static void Copy(JobRecord record, JobEntity row)
     {
+        // 数据存 JSON 文本，枚举存整数值，时长存整毫秒
         row.JobTypeName = record.JobTypeName;
         row.Data = record.Data.ToJsonString();
         row.AllowConcurrent = record.AllowConcurrent;
@@ -266,8 +297,11 @@ internal static class RecordMapping
     /// <summary>
     /// 触发器记录的字段写到行上（标识除外）
     /// </summary>
+    /// <param name="record">触发器记录</param>
+    /// <param name="row">要写的触发器行</param>
     private static void Copy(TriggerRecord record, TriggerEntity row)
     {
+        // 计划与数据存文本，枚举存整数值
         row.Job = record.Job.Value;
         row.Name = record.Name;
         row.Schedule = record.Schedule.ToString();
@@ -292,8 +326,11 @@ internal static class RecordMapping
     /// <summary>
     /// 运行记录的字段写到行上（标识与序号除外）
     /// </summary>
+    /// <param name="record">运行记录</param>
+    /// <param name="row">要写的运行行</param>
     private static void Copy(JobRunRecord record, JobRunEntity row)
     {
+        // 数据存 JSON 文本，枚举存整数值
         row.Job = record.Job.Value;
         row.TriggerName = record.TriggerName;
         row.Trigger = (int)record.Trigger;
@@ -316,6 +353,8 @@ internal static class RecordMapping
     /// <remarks>
     /// 次数与等待时间都有值才算有策略；时间按毫秒存
     /// </remarks>
+    /// <param name="row">作业行</param>
+    /// <returns>重试策略；没有为 <see langword="null"/></returns>
     private static JobRetryPolicy? RetryOf(JobEntity row)
         => row.RetryMaxRetries is { } retries && row.RetryDelayMilliseconds is { } delay
             ? new JobRetryPolicy(retries, TimeSpan.FromMilliseconds(delay))
@@ -331,6 +370,8 @@ internal static class RecordMapping
     /// <remarks>
     /// 空文本或不是对象的文本按空对象处理
     /// </remarks>
+    /// <param name="text">JSON 文本</param>
+    /// <returns>JSON 对象</returns>
     private static JsonObject ParseData(string text)
         => string.IsNullOrWhiteSpace(text) ? [] : JsonNode.Parse(text) as JsonObject ?? [];
 }

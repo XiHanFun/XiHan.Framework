@@ -20,5 +20,8 @@ public interface IChunkingStrategy
     /// <remarks>
     /// 空白文本返回空列表
     /// </remarks>
+    /// <param name="text">文档正文</param>
+    /// <param name="options">切块选项：块的大小与相邻块的重叠</param>
+    /// <returns>按原文顺序排列的块</returns>
     IReadOnlyList<string> Chunk(string text, ChunkingOptions options);
 }

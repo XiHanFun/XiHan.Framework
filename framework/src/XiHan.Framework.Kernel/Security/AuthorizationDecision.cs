@@ -39,11 +39,14 @@ public readonly record struct AuthorizationDecision
     /// <summary>
     /// 允许
     /// </summary>
+    /// <returns>允许的判定结果</returns>
     public static AuthorizationDecision Allow() => new(null) { IsAllowed = true };
 
     /// <summary>
     /// 拒绝
     /// </summary>
+    /// <param name="reason">拒绝的原因，会作为调用的失败返回</param>
+    /// <returns>拒绝的判定结果</returns>
     public static AuthorizationDecision Deny(Error reason)
     {
         ArgumentNullException.ThrowIfNull(reason);
@@ -53,6 +56,7 @@ public readonly record struct AuthorizationDecision
     /// <summary>
     /// 转换为 <see cref="Result"/>：拒绝时携带原因，未给出原因时使用 <see cref="KernelErrors"/> 的通用拒绝码
     /// </summary>
+    /// <returns>允许时为成功，拒绝时为带原因的失败</returns>
     public Result ToResult() => IsAllowed
         ? Result.Success()
         // 只有 default 实例才会没有原因：它表示"从未判定"，按拒绝处理以免放行

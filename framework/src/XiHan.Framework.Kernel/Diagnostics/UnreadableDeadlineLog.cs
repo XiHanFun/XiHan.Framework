@@ -71,6 +71,7 @@ public sealed partial class UnreadableDeadlineLog
             return;
         }
 
+        // 匹配到操作时带上操作 ID，便于定位是哪个接口的调用方写错
         if (operationId is null)
         {
             LogHeader(_logger, header, length, suppressed);
@@ -103,18 +104,31 @@ public sealed partial class UnreadableDeadlineLog
     /// <summary>
     /// 请求头读不出，请求没有匹配到操作
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="header">头名</param>
+    /// <param name="length">头的原值的字符数，不记原值</param>
+    /// <param name="suppressed">上一次放行以来被压掉的条数</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The value of request header '{Header}' ({Length} characters) could not be read as a deadline and is ignored; the invocation continues without it. Similar warnings suppressed since the previous one: {Suppressed}.")]
     private static partial void LogHeader(ILogger logger, string header, int length, long suppressed);
 
     /// <summary>
     /// 请求头读不出，请求匹配到了操作
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="header">头名</param>
+    /// <param name="length">头的原值的字符数，不记原值</param>
+    /// <param name="operation">请求匹配到的操作 ID</param>
+    /// <param name="suppressed">上一次放行以来被压掉的条数</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The value of request header '{Header}' ({Length} characters) could not be read as a deadline and is ignored; the invocation of operation '{Operation}' continues without it. Similar warnings suppressed since the previous one: {Suppressed}.")]
     private static partial void LogHeaderOfOperation(ILogger logger, string header, int length, string operation, long suppressed);
 
     /// <summary>
     /// 插件回调的元数据读不出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="plugin">插件的清单 ID</param>
+    /// <param name="length">原文的字符数，不记原文</param>
+    /// <param name="suppressed">上一次放行以来被压掉的条数</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The deadline in the callback metadata of plugin '{Plugin}' ({Length} characters) could not be read and is ignored; the callback continues without it. Similar warnings suppressed since the previous one: {Suppressed}.")]
     private static partial void LogPluginMetadata(ILogger logger, string plugin, int length, long suppressed);
 }

@@ -20,5 +20,8 @@ public interface IMessageHandler
     /// <remarks>
     /// 取消与截止时间在 <see cref="InvocationContext.CancellationToken"/> 上，与操作的处理器、作业一样不另传令牌（ADR-0263）
     /// </remarks>
+    /// <param name="delivery">这次投递，带主题、信封、尝试号与订阅方式</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>处理结果；返回失败即这次投递失败，由代理重试，到次数上限后进死信（广播则丢弃）</returns>
     ValueTask<Result> HandleAsync(MessageDelivery delivery, InvocationContext context);
 }

@@ -51,5 +51,6 @@ internal interface IPluginRuntime : IPluginInvoker
     /// </summary>
     /// <param name="delivery">投递</param>
     /// <param name="context">调用上下文</param>
+    /// <returns>插件确认为成功；失败时是宿主或插件给出的错误</returns>
     ValueTask<Result> DeliverAsync(MessageDelivery delivery, InvocationContext context);
 }

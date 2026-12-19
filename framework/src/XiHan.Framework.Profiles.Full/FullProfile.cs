@@ -33,9 +33,12 @@ public static class FullProfile
     /// <remarks>
     /// 协议端点仍需在宿主上 <c>MapXiHanOperations()</c>、<c>MapXiHanGrpc()</c>、<c>MapXiHanMcp()</c>、<c>MapXiHanCloudEvents()</c> 映射
     /// </remarks>
+    /// <param name="builder">应用构建器</param>
+    /// <returns>传入的构建器，便于连写</returns>
     public static AppBuilder UseFullProfile(this AppBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        // 先装配 Standard，再加上 Full 独有的存储、调度、审计、工作流、AI、可观测性与协议
         return builder
             .UseStandardProfile()
             .UseFeature<FileSystemObjectStorageFeature>()

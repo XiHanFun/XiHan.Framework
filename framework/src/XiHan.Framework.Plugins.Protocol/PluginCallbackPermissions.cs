@@ -27,6 +27,10 @@ internal static class PluginCallbackPermissions
     /// <summary>
     /// 该权限是否既在清单里声明又已被授予
     /// </summary>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="granted">宿主授予的权限</param>
+    /// <param name="permission">这次回调需要的权限码</param>
+    /// <returns>既声明又授予为真</returns>
     public static bool IsAllowed(Manifest manifest, PluginPermissions granted, string permission)
     {
         ArgumentNullException.ThrowIfNull(manifest);

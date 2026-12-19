@@ -51,11 +51,13 @@ public sealed class DirectScheduler(IDelayedMessageBroker broker, IInvocationAcc
     public ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(messages);
+        // 主题不合法：整批每一项都是同一个错误，不碰代理
         if (!TopicName.IsValid(topic))
         {
             return ValueTask.FromResult(DirectPublisher.Repeat(DirectPublisher.InvalidTopic(topic), messages.Count));
         }
 
+        // 空集合不碰代理；其余从当前调用补齐扩展后一次交给代理
         return messages.Count == 0
             ? ValueTask.FromResult<IReadOnlyList<Result>>([])
             : _broker.ScheduleManyAsync(topic, InvocationEnvelopes.Enrich(messages, _invocation), cancellationToken);

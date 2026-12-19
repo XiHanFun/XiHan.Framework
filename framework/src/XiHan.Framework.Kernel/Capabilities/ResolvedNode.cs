@@ -80,6 +80,8 @@ public sealed class ResolvedNode
     /// <summary>
     /// 本节点是否被选中提供该能力
     /// </summary>
+    /// <param name="capabilityId">能力 ID</param>
+    /// <returns>被选中为真；清单没有提供该能力或由别的节点提供时为假</returns>
     public bool IsSelectedFor(string capabilityId)
     {
         ArgumentNullException.ThrowIfNull(capabilityId);
@@ -94,6 +96,8 @@ public sealed class ResolvedNode
     /// 没人依赖也没人指定、只按「没被依赖的能力也选出提供者」的规则选出的是兜底选出，返回 <see langword="false"/>；兜底选出照样算选中（<see cref="IsSelectedFor"/>）
     /// 特性据此只为被要求的能力承担跨能力的一致性约束（RFC-0002 解析规则 4）
     /// </remarks>
+    /// <param name="capabilityId">能力 ID</param>
+    /// <returns>被选中且是被要求的为真</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public bool IsRequestedFor(string capabilityId)
     {
@@ -107,6 +111,7 @@ public sealed class ResolvedNode
     /// <remarks>
     /// 求解期调用
     /// </remarks>
+    /// <param name="node">被选中满足某条依赖的提供者</param>
     internal void AddDependency(ResolvedNode node) => _dependencies.Add(node);
 
     /// <summary>
@@ -115,6 +120,7 @@ public sealed class ResolvedNode
     /// <remarks>
     /// 求解期调用
     /// </remarks>
+    /// <param name="requirement">找不到提供者的可选依赖</param>
     internal void AddMissingOptional(CapabilityRequirement requirement) => _missingOptional.Add(requirement);
 
     /// <summary>
@@ -128,6 +134,7 @@ public sealed class ResolvedNode
     internal void AddSelected(string capabilityId, bool requested)
     {
         _selected.Add(capabilityId);
+        // 被要求的选择另记一份，兜底选出的只记在选中集合里
         if (requested)
         {
             _requested.Add(capabilityId);

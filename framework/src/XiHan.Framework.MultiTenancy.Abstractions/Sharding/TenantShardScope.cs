@@ -25,6 +25,7 @@ public sealed class TenantShardScope
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="resolver">分片解析器；没有装配分片能力时为 <see langword="null"/></param>
     public TenantShardScope(ITenantShardResolver? resolver = null)
     {
         _resolver = resolver;
@@ -52,9 +53,11 @@ public sealed class TenantShardScope
     /// <remarks>
     /// 客户端已经取过连接、或已绑定另一个分片时抛出 <see cref="InvalidOperationException"/>；同一个分片重复绑定无副作用
     /// </remarks>
+    /// <param name="shard">要绑定的分片</param>
     public void Bind(TenantShard shard)
     {
         ArgumentNullException.ThrowIfNull(shard);
+        // 已经绑定过：同一个连接再绑一次是空操作，换另一个就报错
         if (Shard.TryGetValue(out var bound))
         {
             if (SameConnection(bound, shard))
@@ -65,6 +68,7 @@ public sealed class TenantShardScope
             throw new InvalidOperationException($"The scope is already bound to the shard of tenant '{bound.TenantId}' and cannot be rebound to tenant '{shard.TenantId}'.");
         }
 
+        // 客户端已经按原来的连接建好：现在绑定也不会生效，直接报错
         if (IsConnected)
         {
             throw new InvalidOperationException($"The scope's persistence client was already created; bind the shard of tenant '{shard.TenantId}' before resolving persistence services.");
@@ -79,15 +83,20 @@ public sealed class TenantShardScope
     /// <remarks>
     /// 返回解析出的分片：共库租户或没有装配分片能力时成功且无值、不绑定；解析失败返回错误、不绑定。不看租户是否启用
     /// </remarks>
+    /// <param name="tenantId">租户 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>解析出的分片；无值时没有绑定，解析失败时为对应的错误</returns>
     public async ValueTask<Result<Maybe<TenantShard>>> BindTenantAsync(string tenantId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        // 没有装配分片能力：所有租户共用默认连接
         if (_resolver is null)
         {
             return Result.Success(Maybe.None<TenantShard>());
         }
 
         var resolved = await _resolver.ResolveAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        // 解析出分片才绑定；共库或失败时作用域保持原样
         if (resolved.TryGetValue(out var found) && found.TryGetValue(out var shard))
         {
             Bind(shard);
@@ -107,6 +116,9 @@ public sealed class TenantShardScope
     /// <summary>
     /// 两个分片是否指向同一个连接
     /// </summary>
+    /// <param name="left">一个分片</param>
+    /// <param name="right">另一个分片</param>
+    /// <returns>租户、连接串与数据库类型都相同为真；附加属性不参与比较</returns>
     private static bool SameConnection(TenantShard left, TenantShard right)
         => string.Equals(left.TenantId, right.TenantId, StringComparison.Ordinal)
             && string.Equals(left.ConnectionString, right.ConnectionString, StringComparison.Ordinal)

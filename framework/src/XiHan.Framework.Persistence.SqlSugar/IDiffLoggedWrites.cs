@@ -19,6 +19,11 @@ internal interface IDiffLoggedWrites
     /// <remarks>
     /// <paramref name="split"/> 时按分表字段落表
     /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="entityOrList">单个实体，或 <c>List&lt;实体&gt;</c></param>
+    /// <param name="split">实体是否分表</param>
+    /// <param name="data">随差异日志带出的数据</param>
+    /// <returns>SqlSugar 报告的受影响行数</returns>
     Task<int> InsertAsync(ISqlSugarClient client, object entityOrList, bool split, SqlSugarDiffLogData data);
 
     /// <summary>
@@ -27,6 +32,11 @@ internal interface IDiffLoggedWrites
     /// <remarks>
     /// <paramref name="split"/> 时按分表字段定位所在的表
     /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="entityOrList">单个实体，或 <c>List&lt;实体&gt;</c></param>
+    /// <param name="split">实体是否分表</param>
+    /// <param name="data">随差异日志带出的数据</param>
+    /// <returns>SqlSugar 报告的受影响行数</returns>
     Task<int> UpdateAsync(ISqlSugarClient client, object entityOrList, bool split, SqlSugarDiffLogData data);
 
     /// <summary>
@@ -35,5 +45,10 @@ internal interface IDiffLoggedWrites
     /// <remarks>
     /// <paramref name="split"/> 时按分表字段定位所在的表
     /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="entityOrList">单个实体，或 <c>List&lt;实体&gt;</c></param>
+    /// <param name="split">实体是否分表</param>
+    /// <param name="data">随差异日志带出的数据</param>
+    /// <returns>SqlSugar 报告的受影响行数；分表时为各张表之和</returns>
     Task<int> DeleteAsync(ISqlSugarClient client, object entityOrList, bool split, SqlSugarDiffLogData data);
 }

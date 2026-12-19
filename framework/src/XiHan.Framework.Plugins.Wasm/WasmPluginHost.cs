@@ -140,6 +140,8 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 未加载时无值
     /// </remarks>
+    /// <param name="manifestId">插件的清单 ID</param>
+    /// <returns>诊断快照；没有加载这个插件时无值</returns>
     public Maybe<WasmPluginStatus> FindStatus(string manifestId)
     {
         ArgumentNullException.ThrowIfNull(manifestId);
@@ -149,11 +151,13 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <summary>
     /// 指定代理操作的登记表
     /// </summary>
+    /// <param name="registry">宿主的操作登记表</param>
     internal void UseRegistry(OperationRegistry registry) => _roster.UseRegistry(registry);
 
     /// <summary>
     /// 指定插件中间件的管道
     /// </summary>
+    /// <param name="pipeline">宿主的管道</param>
     internal void UsePipeline(PipelineBuilder pipeline) => _pipeline = pipeline;
 
     /// <summary>
@@ -162,11 +166,14 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 每个贡献项一个实例，以 <c>&lt;清单 ID&gt;:&lt;中间件名&gt;</c> 为名登记在所在阶段末尾，归属为清单 ID（<c>spec/plugin/wasm.md</c> §6）。<c>before</c> / <c>after</c> 的每一项先按本插件的中间件名解析，否则原样作为管道里的中间件名（另一个插件的 <c>&lt;清单 ID&gt;:&lt;中间件名&gt;</c>，或只登记一次的宿主中间件类型全名）。配置阶段直接登记，目标在构建管道时解析；运行期加载时在 <see cref="PipelineBuilder.UseOwned"/> 里登记、立即核对。约束只声明在本插件的中间件上，按归属撤回时一并撤掉
     /// </remarks>
+    /// <param name="pipeline">要登记到的管道</param>
+    /// <param name="runtime">贡献中间件的插件</param>
     internal static void AddMiddleware(PipelineBuilder pipeline, WasmPluginRuntime runtime)
     {
         var contributions = runtime.Manifest.Contributes.Pipeline;
         var own = contributions.Select(static c => c.Middleware).ToHashSet(StringComparer.Ordinal);
         string Name(string middleware) => $"{runtime.Manifest.Id}:{middleware}";
+        // 引用先当作本插件的中间件名，不是就原样当作管道里的名字
         string Target(string reference) => own.Contains(reference) ? Name(reference) : reference;
 
         foreach (var contribution in contributions)
@@ -195,6 +202,8 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 读清单、按选项授予权限与映射、编译并握手。失败的插件仍登记在宿主里以 Failed 上报：发现时被拒的（清单、权限、模块文件不合格）可描述、是健康条目，清单读不出来的只作为健康条目 <c>plugins.&lt;目录名&gt;</c>（<c>lifecycle.md</c> §1）；附着到容器时逐个记日志
     /// </remarks>
+    /// <param name="directory">插件目录</param>
+    /// <returns>已握手的运行时；失败时是说明原因的错误</returns>
     internal Result<WasmPluginRuntime> Discover(string directory)
         => DiscoverAsync(directory, CancellationToken.None).GetAwaiter().GetResult();
 
@@ -206,12 +215,14 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     {
         ArgumentNullException.ThrowIfNull(source);
         var manifest = PluginManifests.Read(source.Directory, PluginIsolation.Wasm);
+        // 清单读不出，或不是 Wasm 插件：只返回错误，不进名册
         if (!manifest.TryGetValue(out var read))
         {
             return manifest.Error!;
         }
 
         var discovered = await DiscoverAsync(source, read, _options.MountsFor(read.Id), keepRejected: false, cancellationToken).ConfigureAwait(false);
+        // 检查没通过或握手失败：把原因返回给调用方
         if (!discovered.TryGetValue(out var runtime))
         {
             return discovered.Error!;
@@ -266,8 +277,11 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 换用宿主日志与时钟、开放回调、记录发现阶段失败的插件、启动 <c>onStartup</c> 的插件。启动失败的记日志并按重启策略在后台重建（<c>spec/plugin/wasm.md</c> §5，ADR-0337），发现阶段失败的（被拒、实例化或握手失败）不重试
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="cancellationToken">取消令牌</param>
     internal async Task AttachAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
+        // 换用容器里的时钟、消息目录、订阅表与日志；配置阶段拿不到它们
         ArgumentNullException.ThrowIfNull(services);
         // 在开放任何调用之前换钟：截止时间由 Resilience 阶段按容器的时钟落为定时取消，调用预算与回调计时必须用同一个时钟
         _context.Clock = services.GetService<TimeProvider>() ?? _context.Clock;
@@ -290,18 +304,21 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
 
         foreach (var runtime in _roster.Runtimes)
         {
+            // 没有握手结果：发现时被拒，或实例化、握手失败；只记日志，不重试
             if (runtime.Handshake is null)
             {
                 LogDiscoveryFailed(_logger, runtime.Manifest.Id, runtime.Error?.Code ?? string.Empty, runtime.Error?.Message ?? string.Empty);
                 continue;
             }
 
+            // 懒激活的不在这里启动，等首次调用或事件
             if (runtime.IsLazy)
             {
                 continue;
             }
 
             var started = await runtime.StartAsync(cancellationToken).ConfigureAwait(false);
+            // 一个插件启动失败不拖垮宿主：记日志，后台按重启策略重建
             if (started.IsFailure)
             {
                 LogStartFailed(_logger, runtime.Manifest.Id, started.Error!.Code, started.Error.Message);
@@ -313,6 +330,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <summary>
     /// 停止全部插件（与登记相反的顺序）
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     internal async Task StopAllAsync(CancellationToken cancellationToken)
     {
         foreach (var runtime in Enumerable.Reverse(_roster.Runtimes))
@@ -327,6 +345,9 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 第一个失败即为结果
     /// </remarks>
+    /// <param name="delivery">收到的投递</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>订阅了它的插件全部处理成功为成功；没有插件订阅也是成功</returns>
     internal ValueTask<Result> DeliverAsync(MessageDelivery delivery, InvocationContext context)
         => _roster.DeliverAsync(delivery, context);
 
@@ -338,6 +359,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// </summary>
     public async ValueTask DisposeAsync()
     {
+        // 重复释放：什么都不做
         if (_disposed)
         {
             return;
@@ -345,6 +367,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
 
         _disposed = true;
         await StopAllAsync(CancellationToken.None).ConfigureAwait(false);
+        // 等进行中的调用都离开，再释放各插件的锁与模块
         foreach (var runtime in _roster.Runtimes)
         {
             await runtime.DrainAsync().ConfigureAwait(false);
@@ -360,6 +383,9 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <summary>
     /// 按目录发现：读清单、按选项取授予与映射
     /// </summary>
+    /// <param name="directory">插件目录</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已握手的运行时；失败时是说明原因的错误</returns>
     private async Task<Result<WasmPluginRuntime>> DiscoverAsync(string directory, CancellationToken cancellationToken)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
@@ -374,6 +400,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
         var source = new PluginSource(full, _options.GrantsFor(read.Id));
         var mounts = _options.MountsFor(read.Id);
         var kind = PluginManifests.CheckKind(read, PluginIsolation.Wasm);
+        // 不是 Wasm 插件：以被拒登记，健康条目里能看到原因
         if (kind.IsFailure)
         {
             return await RejectAsync(source, read, mounts, kind.Error!, cancellationToken).ConfigureAwait(false);
@@ -388,20 +415,29 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 登记运行时并探测启动。<paramref name="keepRejected"/> 为真（按目录发现）时被拒的插件以 Failed 登记，否则（运行期加载）只把错误返回给调用方
     /// </remarks>
+    /// <param name="source">插件来源（目录与宿主的授予）</param>
+    /// <param name="manifest">插件清单，已核对过隔离级别</param>
+    /// <param name="mounts">文件系统映射：客体路径到宿主目录</param>
+    /// <param name="keepRejected">被拒时是否仍以 Failed 登记</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已握手的运行时；失败时是说明原因的错误</returns>
     private async Task<Result<WasmPluginRuntime>> DiscoverAsync(PluginSource source, Manifest manifest, IReadOnlyDictionary<string, string> mounts, bool keepRejected, CancellationToken cancellationToken)
     {
         var rejected = Preflight(source, manifest, mounts, out var modulePath);
+        // 检查没通过：按目录发现的登记下来供查看，运行期加载的只返回原因
         if (rejected is not null)
         {
             return keepRejected ? await RejectAsync(source, manifest, mounts, rejected, cancellationToken).ConfigureAwait(false) : rejected;
         }
 
         var added = await _roster.AddAsync(manifest.Id, () => new WasmPluginRuntime(manifest, source.Directory, modulePath!, source.Permissions, mounts, _context, _loggerFactory.CreateLogger<WasmPluginRuntime>()), cancellationToken).ConfigureAwait(false);
+        // 同一清单 ID 已在名册里：返回冲突
         if (!added.TryGetValue(out var runtime))
         {
             return added.Error!;
         }
 
+        // 实例化或握手失败的留在名册里，状态是 Failed
         var discovered = await runtime.DiscoverAsync(cancellationToken).ConfigureAwait(false);
         return discovered.IsSuccess ? runtime : discovered.Error!;
     }
@@ -412,11 +448,17 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 通过时返回空并给出模块文件的绝对路径
     /// </remarks>
+    /// <param name="source">插件来源（目录与宿主的授予）</param>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="mounts">文件系统映射：客体路径到宿主目录</param>
+    /// <param name="modulePath">模块文件的绝对路径；权限或入口不合格时为 <see langword="null"/></param>
+    /// <returns>第一处不合的错误；都通过为 <see langword="null"/></returns>
     private static Error? Preflight(PluginSource source, Manifest manifest, IReadOnlyDictionary<string, string> mounts, out string? modulePath)
     {
         modulePath = null;
         // Wasm 插件的权限按种类判定（capability 看授予、fs 看映射）；授予与入口的核对两个宿主相同
         var checkedEntry = PluginPreflight.Check(source, manifest, permission => IsGranted(permission, source.Permissions, mounts));
+        // 权限没有全部授予，或清单没写出合法的入口
         if (!checkedEntry.TryGetValue(out var entry))
         {
             return checkedEntry.Error;
@@ -432,12 +474,19 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 返回拒绝的原因；同一清单 ID 已登记时返回冲突
     /// </remarks>
+    /// <param name="source">插件来源（目录与宿主的授予）</param>
+    /// <param name="manifest">插件清单</param>
+    /// <param name="mounts">文件系统映射：客体路径到宿主目录</param>
+    /// <param name="error">拒绝的原因</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>总是失败：拒绝的原因，或清单 ID 冲突</returns>
     private async Task<Result<WasmPluginRuntime>> RejectAsync(PluginSource source, Manifest manifest, IReadOnlyDictionary<string, string> mounts, Error error, CancellationToken cancellationToken)
     {
         var added = await _roster.AddAsync(
             manifest.Id,
             () =>
             {
+                // 不会实例化，模块路径留空
                 var runtime = new WasmPluginRuntime(manifest, source.Directory, string.Empty, source.Permissions, mounts, _context, _loggerFactory.CreateLogger<WasmPluginRuntime>());
                 runtime.Reject(error);
                 return runtime;
@@ -452,18 +501,25 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// <c>capability:</c> 看宿主授予，<c>fs.read:</c> / <c>fs.write:</c> 看是否映射，其余（含 <c>net.outbound:</c>）不授予
     /// </remarks>
+    /// <param name="permission">清单里的权限</param>
+    /// <param name="granted">宿主授予的权限</param>
+    /// <param name="mounts">文件系统映射：客体路径到宿主目录</param>
+    /// <returns>已授予为真</returns>
     private static bool IsGranted(string permission, PluginPermissions granted, IReadOnlyDictionary<string, string> mounts)
     {
+        // 能力权限看宿主的授予
         if (permission.StartsWith("capability:", StringComparison.Ordinal))
         {
             return granted.IsGranted(permission);
         }
 
+        // 读目录看宿主有没有映射这个客体路径
         if (permission.StartsWith("fs.read:", StringComparison.Ordinal))
         {
             return mounts.ContainsKey(permission["fs.read:".Length..]);
         }
 
+        // 写目录同样看映射；别的权限都不授予
         return permission.StartsWith("fs.write:", StringComparison.Ordinal) && mounts.ContainsKey(permission["fs.write:".Length..]);
     }
 
@@ -473,8 +529,11 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 由名册在登记锁内、目录、权限码与代理操作登记成功之后调用。没有贡献中间件时什么都不做；登记被拒时管道不变，返回内核的错误（<c>KERNEL_PIPELINE_003</c> / <c>KERNEL_PIPELINE_001</c>），名册随即撤回刚登记的目录、操作与权限码
     /// </remarks>
+    /// <param name="runtime">刚登记的插件</param>
+    /// <returns>登记的结果；失败时管道不变</returns>
     private Result UseMiddleware(WasmPluginRuntime runtime)
     {
+        // 没有管道，或插件没贡献中间件：没有可登记的
         if (_pipeline is null || runtime.Manifest.Contributes.Pipeline.Count == 0)
         {
             return Result.Success();
@@ -488,6 +547,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
         }
         catch (FrameworkException exception)
         {
+            // 次序约束不成立：转成失败返回，由名册撤回整个插件
             return exception.ToError();
         }
     }
@@ -498,8 +558,11 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 卸载时由名册在加载卸载锁与登记锁内、把运行时移出名册之前调用。别的中间件以次序约束引用了它的中间件时撤不了（<c>KERNEL_PIPELINE_003</c>），这时管道不变，名册什么都不改、运行时照常服务
     /// </remarks>
+    /// <param name="runtime">要卸载的插件</param>
+    /// <returns>撤出的结果；失败时管道不变</returns>
     private Result RemoveMiddleware(WasmPluginRuntime runtime)
     {
+        // 没有管道：从没登记过中间件
         if (_pipeline is null)
         {
             return Result.Success();
@@ -512,6 +575,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
         }
         catch (FrameworkException exception)
         {
+            // 还有别的中间件引用着它：转成失败返回，卸载随之被拒
             return exception.ToError();
         }
     }
@@ -522,14 +586,17 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <remarks>
     /// 宿主只在配置阶段向消息代理订阅（ADR-0363）：配置阶段发现的插件订阅的与应用经 <see cref="WasmPluginSubscriptions"/> 预先登记的，别的这个插件收不到
     /// </remarks>
+    /// <param name="runtime">刚登记的插件</param>
     private void WarnUncovered(WasmPluginRuntime runtime)
     {
+        // 还没握手成功：没有声明可核对
         if (runtime.Handshake is not { } handshake)
         {
             return;
         }
 
         var uncovered = PluginSubscription.Uncovered(handshake, _subscriptions, typeof(WasmPluginEventHandler));
+        // 有收不到消息的订阅：插件照常服务，只记警告
         if (uncovered.Count > 0)
         {
             LogLateSubscriptions(_logger, runtime.Manifest.Id, uncovered.Count, string.Join(", ", uncovered.Select(static s => $"{s.Topic} ({PluginSubscriptionModes.ToProto(s.Mode)})")));
@@ -539,18 +606,30 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <summary>
     /// 记录运行期才登记的插件里宿主没订阅的主题
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="subscriptions">宿主没订阅的条数</param>
+    /// <param name="topics">这些主题与订阅方式，逗号分隔</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Wasm plugin {PluginId} was registered after startup; {Subscriptions} of its subscriptions are not subscribed by the host and receive no messages: {Topics}. Subscribe them while configuring with AddWasmPluginSubscription.")]
     private static partial void LogLateSubscriptions(ILogger logger, string pluginId, int subscriptions, string topics);
 
     /// <summary>
     /// 记录发现阶段失败的插件（宿主继续运行）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="plugin">插件的清单 ID；清单读不出来的是插件目录</param>
+    /// <param name="code">错误码</param>
+    /// <param name="message">错误消息</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Wasm plugin {Plugin} failed during discovery: {Code} {Message}")]
     private static partial void LogDiscoveryFailed(ILogger logger, string plugin, string code, string message);
 
     /// <summary>
     /// 记录插件启动失败（宿主继续运行）
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="code">错误码</param>
+    /// <param name="message">错误消息</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Wasm plugin {PluginId} failed to start: {Code} {Message}")]
     private static partial void LogStartFailed(ILogger logger, string pluginId, string code, string message);
 }

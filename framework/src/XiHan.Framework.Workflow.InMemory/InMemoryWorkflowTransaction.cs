@@ -27,6 +27,7 @@ public sealed class InMemoryWorkflowTransaction : IWorkflowTransaction
     /// <summary>
     /// 创建（作用域服务）
     /// </summary>
+    /// <param name="services">服务提供者</param>
     public InMemoryWorkflowTransaction(IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);

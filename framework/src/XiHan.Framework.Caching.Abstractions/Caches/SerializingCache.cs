@@ -13,6 +13,8 @@ namespace XiHan.Framework.Caching.Abstractions.Caches;
 /// <remarks>
 /// 同时实现 <see cref="ISharedCache"/>，由 Provider 决定注册为哪一个
 /// </remarks>
+/// <param name="store">底层字节存储</param>
+/// <param name="serializer">值与字节之间的序列化器</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class SerializingCache(ICacheStore store, ICacheSerializer serializer) : ISharedCache
 {

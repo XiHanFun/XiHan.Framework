@@ -29,6 +29,7 @@ public sealed record CacheKeyQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>这次查询要求 Provider 至少支持的修订号</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -86,6 +87,7 @@ public sealed record CacheKeyQuery
             return revision;
         }
 
+        // 前缀不合文法：键里不可能有这样的开头，按参数错误返回
         if (!CacheKey.IsValidPrefix(Prefix))
         {
             return PrefixInvalid(Prefix);
@@ -102,10 +104,12 @@ public sealed record CacheKeyQuery
     /// <remarks>
     /// 存储在 <c>RemoveByPrefixAsync</c> 开头调用，失败时原样返回、不访问后端。删除不接受空前缀，防止误删全部
     /// </remarks>
+    /// <param name="prefix">要删除的键的前缀</param>
     /// <returns>成功；空前缀与不合法的前缀为 <see cref="CachingErrors.PrefixInvalid"/>，空前缀的消息是 <see cref="CachingMessages.PrefixRequired"/></returns>
     public static Result ValidateRemovalPrefix(string prefix)
     {
         ArgumentNullException.ThrowIfNull(prefix);
+        // 空前缀等于删除全部键：拒绝
         if (prefix.Length == 0)
         {
             return Error.Validation(CachingErrors.PrefixInvalid, CachingMessages.PrefixRequired);
@@ -117,6 +121,8 @@ public sealed record CacheKeyQuery
     /// <summary>
     /// 前缀不合法的错误
     /// </summary>
+    /// <param name="prefix">不合法的前缀</param>
+    /// <returns>校验错误，参数带这个前缀与长度上限</returns>
     private static Error PrefixInvalid(string prefix)
         => Error.Validation(CachingErrors.PrefixInvalid, CachingMessages.PrefixInvalid, MessageArguments.Of(("prefix", prefix), ("max", CacheKey.MaxBytes)));
 }

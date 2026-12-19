@@ -131,15 +131,20 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <remarks>
     /// 没有登记返回 <see cref="PersistenceErrors.DataSourceNotFound"/>；不支持返回 <see cref="PersistenceErrors.NotSupported"/>。看不到别的实例上的修改：要用记录里当前的连接，调 <see cref="GetOrAddAsync"/>
     /// </remarks>
+    /// <param name="name">数据源名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>数据源；没有登记或不支持时为对应的错误</returns>
     public ValueTask<Result<IDataSource>> GetAsync(string name, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(name);
         cancellationToken.ThrowIfCancellationRequested();
+        // 没有登记任何 Provider：当前持久化实现不支持运行时数据源
         if (!IsSupported)
         {
             return ValueTask.FromResult<Result<IDataSource>>(NotSupported());
         }
 
+        // 只在锁内查表，不建也不连
         lock (_entries)
         {
             if (_entries.TryGetValue(name, out var entry))
@@ -157,23 +162,30 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <remarks>
     /// 同名同定义返回已有的；没有就建（不连库）；定义变了建新实例替换并释放旧的。数据库类型不认识或连接串格式错返回 <see cref="PersistenceErrors.DataSourceInvalid"/>，登记已满返回 <see cref="PersistenceErrors.DataSourceCapacityExceeded"/>，这几种情况同名的已登记实例都不受影响；不支持返回 <see cref="PersistenceErrors.NotSupported"/>
     /// </remarks>
+    /// <param name="definition">数据源的定义：名字、数据库类型与连接串</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>可用的数据源；不支持、定义不合法或登记已满时为对应的错误</returns>
     public async ValueTask<Result<IDataSource>> GetOrAddAsync(DataSourceDefinition definition, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        // 没有登记任何 Provider：当前持久化实现不支持运行时数据源
         if (!IsSupported)
         {
             return NotSupported();
         }
 
+        // 第一步：排队进入，同一时刻只有一个调用在建、替换或移除
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         Entry? replaced = null;
         Entry added;
         try
         {
             bool exists;
+            // 第二步：查已有的登记
             lock (_entries)
             {
                 exists = _entries.TryGetValue(definition.Name, out var existing);
+                // 同名且是同一个连接：直接复用，不重建
                 if (exists && existing!.Definition.Describes(definition))
                 {
                     return Result.Success(existing.Source);
@@ -186,7 +198,9 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
                 }
             }
 
+            // 第三步：在 _entries 的锁外建新实例，别的调用此时仍能取用旧的
             var created = await CreateAsync(definition, cancellationToken).ConfigureAwait(false);
+            // 类型不认识或连接串格式错：原样返回错误，已登记的同名实例不动
             if (!created.TryGetValue(out var pair))
             {
                 return created.Error!;
@@ -196,12 +210,14 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
             {
                 Data = new Dictionary<string, object?>(StringComparer.Ordinal) { ["databaseType"] = definition.DatabaseType, ["provider"] = pair.Provider.Name },
             });
+            // 第四步：登记新实例，同时取出被它换下的旧实例
             lock (_entries)
             {
                 _entries.TryGetValue(definition.Name, out replaced);
                 _entries[definition.Name] = added;
             }
 
+            // 登记第一个数据源时才起健康探测的定时器，之后沿用同一个
             _timer ??= _clock.CreateTimer(static state => ((DataSourceRegistry)state!).ProbeInBackground(), this, _options.HealthProbeInterval, _options.HealthProbeInterval);
         }
         finally
@@ -209,6 +225,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
             _gate.Release();
         }
 
+        // 第五步：释放换下来的旧实例，并按替换还是新登记各记一条日志
         if (replaced is not null)
         {
             LogReplaced(_logger, definition.Name, definition.DatabaseType);
@@ -230,10 +247,14 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <remarks>
     /// 逐项返回该名字是否登记过，与入参一一对应；同一批里重复的名字第二次为 <see langword="false"/>；空集合返回空列表；进入前检查取消。不支持时没有任何登记，逐项为 <see langword="false"/>。数据源记录改了、停用或删了时调用，旧的连接串不再被本进程使用
     /// </remarks>
+    /// <param name="names">要移除的数据源名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、按位对应的结果：该名字登记过并已移除为真</returns>
     public async ValueTask<IReadOnlyList<bool>> RemoveAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
         cancellationToken.ThrowIfCancellationRequested();
+        // 空集合：没有要移除的，直接返回空列表
         if (names.Count == 0)
         {
             return [];
@@ -250,6 +271,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
                 for (var i = 0; i < names.Count; i++)
                 {
                     ArgumentNullException.ThrowIfNull(names[i], nameof(names));
+                    // 登记过的才移除，记下来稍后在锁外释放
                     if (_entries.Remove(names[i], out var entry))
                     {
                         results[i] = true;
@@ -263,6 +285,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
             _gate.Release();
         }
 
+        // 移除完再逐个释放：释放要关连接，可能较慢，不占着锁做
         foreach (var entry in removed)
         {
             LogRemoved(_logger, entry.Definition.Name);
@@ -278,15 +301,21 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <remarks>
     /// 不登记、不占名额、不影响同名的已登记实例。成功返回成功；连不上返回 <see cref="PersistenceErrors.DataSourceUnavailable"/>（参数 <c>name</c>、<c>reason</c>，已脱敏）；定义不合法返回 <see cref="PersistenceErrors.DataSourceInvalid"/>；不支持返回 <see cref="PersistenceErrors.NotSupported"/>。等多久由 <paramref name="cancellationToken"/> 与连接串里驱动自己的连接超时决定
     /// </remarks>
+    /// <param name="definition">要测试的定义；不登记</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>连得上为成功；连不上、定义不合法或不支持时为对应的错误</returns>
     public async ValueTask<Result> TestAsync(DataSourceDefinition definition, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        // 没有登记任何 Provider：当前持久化实现不支持运行时数据源
         if (!IsSupported)
         {
             return NotSupported();
         }
 
+        // 按定义建一个临时实例，不放进登记表
         var created = await CreateAsync(definition, cancellationToken).ConfigureAwait(false);
+        // 类型不认识或连接串格式错：还没到连库这一步就失败
         if (!created.TryGetValue(out var pair))
         {
             return created.Error!;
@@ -301,6 +330,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            // 调用方没有取消，是自己设的上限到了：按连不上返回，原因写探测超时
             return Unavailable(definition, ProbeTimedOut());
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -310,6 +340,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
         }
         finally
         {
+            // 临时实例不论结果如何都释放
             await DisposeSourceAsync(pair.Source).ConfigureAwait(false);
         }
     }
@@ -317,9 +348,11 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <summary>
     /// 立即逐个探测全部已登记的数据源并更新健康项
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask ProbeAsync(CancellationToken cancellationToken)
     {
         Entry[] entries;
+        // 先在锁内取快照，再在锁外逐个探测，探测期间不挡住登记与取用
         lock (_entries)
         {
             entries = [.. _entries.Values];
@@ -344,12 +377,15 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
+        // 已经释放过：重复调用什么都不做
         if (_stopping.IsCancellationRequested)
         {
             return;
         }
 
+        // 先发停止信号让进行中的探测尽快结束，再停掉定时器
         await _stopping.CancelAsync().ConfigureAwait(false);
+        // 一个数据源都没登记过时没有定时器
         if (_timer is not null)
         {
             await _timer.DisposeAsync().ConfigureAwait(false);
@@ -366,6 +402,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
         await Task.WhenAll(probes).ConfigureAwait(false);
 
         Entry[] entries;
+        // 取出并清空全部登记，再在锁外逐个释放
         lock (_entries)
         {
             entries = [.. _entries.Values];
@@ -387,9 +424,14 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <remarks>
     /// 数据库类型没有 Provider 认得返回 <see cref="PersistenceErrors.DataSourceInvalid"/>；Provider 拒绝定义的结果原样返回（ADR-0150）
     /// </remarks>
+    /// <param name="definition">数据源的定义</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>建出的数据源与建它的 Provider；失败时为对应的错误</returns>
     private async ValueTask<Result<(IDataSourceProvider Provider, IDataSource Source)>> CreateAsync(DataSourceDefinition definition, CancellationToken cancellationToken)
     {
+        // 按登记顺序取第一个认得这个数据库类型的 Provider
         var provider = Array.Find(_providers, p => p.Supports(definition.DatabaseType));
+        // 没有 Provider 认得：多半是类型写错或没装对应的包
         if (provider is null)
         {
             return Error.Validation(PersistenceErrors.DataSourceInvalid, PersistenceMessages.DataSourceTypeUnknown, MessageArguments.Of(("name", definition.Name), ("databaseType", definition.DatabaseType)));
@@ -402,11 +444,15 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <summary>
     /// 不支持运行时数据源
     /// </summary>
+    /// <returns>不支持运行时数据源的错误</returns>
     private static Error NotSupported() => Error.Unavailable(PersistenceErrors.NotSupported, PersistenceMessages.DataSourcesNotSupported);
 
     /// <summary>
     /// 连不上：原因已脱敏
     /// </summary>
+    /// <param name="definition">连不上的数据源定义，错误里只带它的名字</param>
+    /// <param name="reason">已脱敏的原因</param>
+    /// <returns>数据源连不上的错误</returns>
     private static Error Unavailable(DataSourceDefinition definition, string reason)
         => Error.Unavailable(PersistenceErrors.DataSourceUnavailable, PersistenceMessages.DataSourceUnavailable, MessageArguments.Of(("name", definition.Name), ("reason", reason)));
 
@@ -415,6 +461,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// </summary>
     private void ProbeInBackground()
     {
+        // 原子地把标志从 0 换成 1；本来就是 1 说明上一轮还在探，跳过这一轮
         if (Interlocked.Exchange(ref _probing, 1) == 1)
         {
             return;
@@ -432,6 +479,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
             }
             finally
             {
+                // 不论结果如何都放下标志，让下一次定时器回调能开始新的一轮
                 Volatile.Write(ref _probing, 0);
             }
         }));
@@ -440,6 +488,7 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <summary>
     /// 记下一次后台探测，释放时等它
     /// </summary>
+    /// <param name="probe">正在进行的后台探测</param>
     private void Track(Task probe)
     {
         lock (_probes)
@@ -456,14 +505,18 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <remarks>
     /// 成功 Ready，失败、抛出或超时 Degraded 并带脱敏的原因；探测期间数据源被替换或移除时结果丢弃
     /// </remarks>
+    /// <param name="entry">要探测的登记项</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task ProbeEntryAsync(Entry entry, CancellationToken cancellationToken)
     {
         ContributorStatus status;
+        // 给这次探测设上限：停止信号或探测间隔到了都会取消
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_options.HealthProbeInterval);
         var started = _clock.GetTimestamp();
         try
         {
+            // 探得通记为 Ready，Provider 报告失败记为 Degraded 并带上它的错误
             var probed = await entry.Provider.ProbeAsync(entry.Source, timeout.Token).ConfigureAwait(false);
             status = probed.IsSuccess ? entry.Status with { State = LifecycleState.Ready, Error = null } : entry.Status with { State = LifecycleState.Degraded, Error = probed.Error };
         }
@@ -481,9 +534,12 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
             status = entry.Status with { State = LifecycleState.Degraded, Error = Unavailable(entry.Definition, reason) };
         }
 
+        // 补上探测时刻与耗时
         status = status with { CheckedAt = _clock.GetUtcNow(), Duration = _clock.GetElapsedTime(started) };
+        // 写回结果与核对登记在同一把锁内
         lock (_entries)
         {
+            // 登记表里仍是这一项才写回；探测期间已被替换或移除就丢弃结果
             if (_entries.TryGetValue(entry.Definition.Name, out var current) && ReferenceEquals(current, entry))
             {
                 entry.Status = status;
@@ -494,13 +550,16 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <summary>
     /// 探测超时的原因
     /// </summary>
+    /// <returns>超时的原因文本，写明等了多少秒</returns>
     private string ProbeTimedOut() => $"The probe did not finish within {_options.HealthProbeInterval.TotalSeconds} seconds.";
 
     /// <summary>
     /// 释放数据源持有的资源
     /// </summary>
+    /// <param name="source">要释放的数据源；没有实现释放接口时什么都不做</param>
     private static async ValueTask DisposeSourceAsync(IDataSource source)
     {
+        // 优先异步释放；只支持同步释放的走同步，两者都没有就没有要释放的
         switch (source)
         {
             case IAsyncDisposable asyncDisposable:
@@ -515,24 +574,36 @@ public sealed partial class DataSourceRegistry : IHealthContributor, IAsyncDispo
     /// <summary>
     /// 登记了新数据源
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">数据源名</param>
+    /// <param name="databaseType">数据库类型</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Data source '{Name}' ({DatabaseType}) registered.")]
     private static partial void LogRegistered(ILogger logger, string name, string databaseType);
 
     /// <summary>
     /// 定义变了，替换了数据源
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">数据源名</param>
+    /// <param name="databaseType">新定义的数据库类型</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Data source '{Name}' ({DatabaseType}) replaced because its definition changed.")]
     private static partial void LogReplaced(ILogger logger, string name, string databaseType);
 
     /// <summary>
     /// 移除了数据源
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="name">数据源名</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Data source '{Name}' removed.")]
     private static partial void LogRemoved(ILogger logger, string name);
 
     /// <summary>
     /// 一个已登记的数据源
     /// </summary>
+    /// <param name="definition">定义</param>
+    /// <param name="provider">建它的 Provider</param>
+    /// <param name="source">数据源实例，登记项被替换、移除或注册表释放时由注册表释放</param>
+    /// <param name="status">初始的健康状态</param>
     private sealed class Entry(DataSourceDefinition definition, IDataSourceProvider provider, IDataSource source, ContributorStatus status)
     {
         /// <summary>

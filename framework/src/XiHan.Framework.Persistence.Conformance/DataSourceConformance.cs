@@ -28,11 +28,13 @@ public abstract class DataSourceConformance
     /// <summary>
     /// 创建被测 Provider 的特性
     /// </summary>
+    /// <returns>被测特性的新实例</returns>
     protected abstract IFeature CreateFeature();
 
     /// <summary>
     /// 附加服务注册
     /// </summary>
+    /// <param name="services">服务集合</param>
     protected virtual void ConfigureServices(IServiceCollection services)
     {
     }
@@ -44,6 +46,7 @@ public abstract class DataSourceConformance
     /// 在连接串末尾加一个分号后仍须连得上（用例以此构造「定义变了」）。Provider 不支持运行时数据源时返回 <see langword="null"/>
     /// </remarks>
     /// <param name="name">数据源名</param>
+    /// <returns>连得上的数据源定义；不支持时为 <see langword="null"/></returns>
     protected abstract DataSourceDefinition? CreateDefinition(string name);
 
     /// <summary>
@@ -53,6 +56,7 @@ public abstract class DataSourceConformance
     /// 用例断言测试连接的错误里没有连接串与口令。Provider 不支持运行时数据源时返回 <see langword="null"/>
     /// </remarks>
     /// <param name="name">数据源名</param>
+    /// <returns>连不上的数据源定义；不支持时为 <see langword="null"/></returns>
     protected abstract DataSourceDefinition? CreateUnreachableDefinition(string name);
 
     /// <summary>
@@ -67,6 +71,7 @@ public abstract class DataSourceConformance
         await using var host = await StartAsync().ConfigureAwait(false);
         var registry = host.Services.GetRequiredService<DataSourceRegistry>();
         var definition = CreateDefinition("conformance-test");
+        // Provider 不支持运行时数据源：应当明确返回不支持，而不是假装连上了
         if (definition is null)
         {
             var unsupported = await registry.TestAsync(new DataSourceDefinition("conformance-test", DatabaseTypes.Sqlite, "Data Source=conformance.db"), TestContext.Current.CancellationToken).ConfigureAwait(false);
@@ -75,6 +80,7 @@ public abstract class DataSourceConformance
             return;
         }
 
+        // 支持的：连得上即成功，并且测试过的定义不会留在登记表里
         var tested = await registry.TestAsync(definition, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
         Assert.True(tested.IsSuccess, tested.ToString());
@@ -93,6 +99,7 @@ public abstract class DataSourceConformance
         await using var host = await StartAsync().ConfigureAwait(false);
         var registry = host.Services.GetRequiredService<DataSourceRegistry>();
         var definition = CreateDefinition("conformance-a");
+        // Provider 不支持运行时数据源：取用时同样明确返回不支持
         if (definition is null)
         {
             var unsupported = await registry.GetOrAddAsync(new DataSourceDefinition("conformance-a", DatabaseTypes.Sqlite, "Data Source=conformance.db"), TestContext.Current.CancellationToken).ConfigureAwait(false);
@@ -100,15 +107,19 @@ public abstract class DataSourceConformance
             return;
         }
 
+        // 同一个名字依次取三次：第一次建出，第二次定义相同，第三次连接串多一个分号
         var first = (await registry.GetOrAddAsync(definition, TestContext.Current.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
         var same = (await registry.GetOrAddAsync(new DataSourceDefinition(definition.Name, definition.DatabaseType, definition.ConnectionString), TestContext.Current.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
         var changed = (await registry.GetOrAddAsync(new DataSourceDefinition(definition.Name, definition.DatabaseType, definition.ConnectionString + ";"), TestContext.Current.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+        // 一批里有已登记的、没登记的和重复的名字，移除之后再去取
         var removed = await registry.RemoveAsync([definition.Name, "conformance-missing", definition.Name], TestContext.Current.CancellationToken).ConfigureAwait(false);
         var lookup = await registry.GetAsync(definition.Name, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
+        // 定义相同复用同一个实例，定义变了换成新实例，名字不变
         Assert.Same(first, same);
         Assert.NotSame(first, changed);
         Assert.Equal(definition.Name, changed.Name);
+        // 只有第一次移除报告存在过；移除后取不到，也没有配置可以重新建出
         Assert.Equal([true, false, false], removed);
         Assert.Equal(PersistenceErrors.DataSourceNotFound, lookup.Error?.Code);
     }
@@ -125,6 +136,7 @@ public abstract class DataSourceConformance
         await using var host = await StartAsync().ConfigureAwait(false);
         var registry = host.Services.GetRequiredService<DataSourceRegistry>();
         var definition = CreateUnreachableDefinition("conformance-down");
+        // Provider 不支持运行时数据源：没有连接可测，用例到此为止
         if (definition is null)
         {
             Assert.False(registry.IsSupported);
@@ -133,6 +145,7 @@ public abstract class DataSourceConformance
 
         var tested = await registry.TestAsync(definition, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
+        // 归为数据源不可用，并点名是哪一个
         Assert.Equal(PersistenceErrors.DataSourceUnavailable, tested.Error?.Code);
         Assert.Equal("conformance-down", tested.Error!.Details!["name"]);
         // 脱敏后不变，说明错误里已经没有连接串与口令类键的值
@@ -152,16 +165,19 @@ public abstract class DataSourceConformance
         await using var host = await StartAsync().ConfigureAwait(false);
         var registry = host.Services.GetRequiredService<DataSourceRegistry>();
         var definition = CreateDefinition("conformance-health");
+        // Provider 不支持运行时数据源：不应当报出任何数据源的健康项
         if (definition is null)
         {
             Assert.Empty(registry.Check());
             return;
         }
 
+        // 登记一个连得上的数据源并立即探测，再从宿主的健康项里找到它
         (await registry.GetOrAddAsync(definition, TestContext.Current.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
         await registry.ProbeAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         var status = Assert.Single(host.Services.GetServices<IHealthContributor>().SelectMany(static c => c.Check()), static s => s.Name == DataSourceRegistry.HealthPrefix + "conformance-health");
 
+        // 状态可用，带上数据库类型，但不带连接串
         Assert.Equal(LifecycleState.Ready, status.State);
         Assert.Equal(definition.DatabaseType, status.Data["databaseType"]);
         Assert.DoesNotContain(definition.ConnectionString, status.ToString(), StringComparison.Ordinal);
@@ -170,6 +186,7 @@ public abstract class DataSourceConformance
     /// <summary>
     /// 装配并启动宿主：被测特性与附加服务
     /// </summary>
+    /// <returns>已启动的宿主，由用例释放</returns>
     protected Task<TestHost> StartAsync() => TestHost.StartAsync(
         builder => builder.UseFeature(CreateFeature()),
         Configuration,

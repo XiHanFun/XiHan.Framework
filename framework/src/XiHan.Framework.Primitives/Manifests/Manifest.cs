@@ -144,6 +144,7 @@ public sealed partial record Manifest
     /// <remarks>
     /// 插件必须声明隔离边界；非插件不得声明隔离边界或权限；同一能力不得重复提供或重复依赖；绑定名不得重复；插件不得声明节点角色
     /// </remarks>
+    /// <returns>满足全部约束时成功；否则是第一条不满足的约束</returns>
     public Result Validate()
     {
         // 单字段格式在 init 访问器里已经拦截，这里只做字段之间的组合约束
@@ -152,11 +153,13 @@ public sealed partial record Manifest
             return Error.Validation(ErrorCode.InvalidArgument, ManifestMessages.IsolationRequired, MessageArguments.Of(("id", Id)));
         }
 
+        // 不是插件却写了隔离边界或权限：这两项只对插件有意义
         if (Kind != ManifestKind.Plugin && (Isolation is not null || Permissions.Count > 0))
         {
             return Error.Validation(ErrorCode.InvalidArgument, ManifestMessages.IsolationNotAllowed, MessageArguments.Of(("id", Id)));
         }
 
+        // 同一种能力、依赖或绑定名写了两次，装配时分不清该用哪一条
         if (HasDuplicates(Provides.Select(static p => p.Id)))
         {
             return Error.Validation(ErrorCode.InvalidArgument, ManifestMessages.DuplicateProvides, MessageArguments.Of(("id", Id)));
@@ -188,6 +191,7 @@ public sealed partial record Manifest
     /// 通过时原样返回列表
     /// </remarks>
     /// <param name="values">节点角色</param>
+    /// <returns>原样的列表</returns>
     private static IReadOnlyList<string> ValidateNodeRoles(IReadOnlyList<string> values)
     {
         ValidateAll(values, NodeRoleName.IsValid, "Node role");
@@ -208,9 +212,11 @@ public sealed partial record Manifest
     /// <param name="values">待校验的值</param>
     /// <param name="accepts">每一项必须通过的判定</param>
     /// <param name="what">出错时用于描述该项的名词，例如 <c>Activation event</c></param>
+    /// <returns>原样的列表</returns>
     private static IReadOnlyList<string> ValidateAll(IReadOnlyList<string> values, Func<string, bool> accepts, string what)
     {
         ArgumentNullException.ThrowIfNull(values);
+        // 逐项核对，有一项不合格就整个拒绝
         foreach (var value in values)
         {
             if (value is null || !accepts(value))
@@ -225,11 +231,14 @@ public sealed partial record Manifest
     /// <summary>
     /// 序列中是否有重复项（序号比较）
     /// </summary>
+    /// <param name="values">要检查的文本</param>
+    /// <returns>有重复项时为真</returns>
     private static bool HasDuplicates(IEnumerable<string> values)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var value in values)
         {
+            // 加不进集合说明前面已经出现过
             if (!seen.Add(value))
             {
                 return true;
@@ -242,12 +251,14 @@ public sealed partial record Manifest
     /// <summary>
     /// SemVer 2.0 版本号的正则：三段数字，可选预发布与构建元数据
     /// </summary>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?\\z")]
     private static partial Regex SemVerPattern();
 
     /// <summary>
     /// 插件权限的正则：<c>net.outbound</c>、<c>fs.read</c>、<c>fs.write</c> 或 <c>capability</c> 前缀加冒号与目标
     /// </summary>
+    /// <returns>源生成的正则</returns>
     [GeneratedRegex("^(net\\.outbound|fs\\.read|fs\\.write|capability):.+\\z")]
     private static partial Regex PermissionPattern();
 }

@@ -28,6 +28,7 @@ internal sealed class OpenApiDocumentCache
     /// </summary>
     /// <param name="key">组名（全量文档为 <see langword="null"/>）与区域（没有装配本地化时为空串）</param>
     /// <param name="generate">生成文档；这一组不存在时返回 <see langword="null"/></param>
+    /// <returns>UTF-8 JSON；这一组不存在时为 <see langword="null"/></returns>
     public byte[]? GetOrAdd((string? Group, string Locale) key, Func<(string? Group, string Locale), byte[]?> generate)
         => Volatile.Read(ref _documents).GetOrAdd(key, static (key, generate) => new Lazy<byte[]?>(() => generate(key)), generate).Value;
 
@@ -44,6 +45,7 @@ internal sealed class OpenApiDocumentCache
     /// </remarks>
     /// <param name="registry">操作登记表</param>
     /// <param name="sources">分组来源</param>
+    /// <returns>触发一次即失效的令牌，变化后要重新取</returns>
     public static IChangeToken ChangeOf(OperationRegistry registry, IReadOnlyList<IOpenApiGroupSource> sources)
         => sources.Count == 0 ? registry.GetChangeToken() : new CompositeChangeToken([registry.GetChangeToken(), .. sources.Select(static source => source.GetChangeToken())]);
 }

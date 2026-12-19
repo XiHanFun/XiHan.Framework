@@ -19,10 +19,13 @@ public sealed record JobDefinition
     /// <remarks>
     /// <paramref name="jobType"/> 必须实现 <see cref="IJob"/>
     /// </remarks>
+    /// <param name="name">作业名</param>
+    /// <param name="jobType">作业类型，必须实现 <c>IJob</c></param>
     public JobDefinition(JobName name, Type jobType)
     {
         Name = name;
         JobType = jobType ?? throw new ArgumentNullException(nameof(jobType));
+        // 类型不对在定义时就拒绝，不等到运行时解析出来才发现
         if (!typeof(IJob).IsAssignableFrom(jobType))
         {
             throw new ArgumentException($"Job type '{jobType}' must implement {nameof(IJob)}.", nameof(jobType));
@@ -35,10 +38,14 @@ public sealed record JobDefinition
     /// <remarks>
     /// 手动计划即没有触发器
     /// </remarks>
+    /// <param name="name">作业名</param>
+    /// <param name="schedule">计划；手动计划表示没有触发器</param>
+    /// <param name="jobType">作业类型，必须实现 <c>IJob</c></param>
     public JobDefinition(JobName name, JobSchedule schedule, Type jobType)
         : this(name, jobType)
     {
         ArgumentNullException.ThrowIfNull(schedule);
+        // 手动计划没有到期时刻，建触发器没有意义：留空即只能手动触发
         Triggers = schedule.Kind == JobScheduleKind.Manual ? [] : [new JobTriggerDefinition(JobTriggerDefinition.DefaultName, schedule)];
     }
 

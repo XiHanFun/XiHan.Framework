@@ -30,6 +30,7 @@ public sealed record TableListQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>修订号，Provider 认识的低于它就拒绝这次查询</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -73,6 +74,7 @@ public sealed record TableListQuery
             return revision;
         }
 
+        // 跳过数为负或取出数小于 1：构不成一页
         if (Skip < 0 || Take < 1)
         {
             return Error.Validation(PersistenceErrors.ListPageInvalid, PersistenceMessages.ListPageInvalid, MessageArguments.Of(("skip", Skip), ("take", Take)));

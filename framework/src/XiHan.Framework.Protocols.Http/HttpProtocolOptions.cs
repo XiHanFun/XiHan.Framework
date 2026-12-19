@@ -88,13 +88,17 @@ public sealed record HttpProtocolOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用的根配置</param>
+    /// <returns>配置覆盖后的选项；没写的用默认值</returns>
     public static HttpProtocolOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var routes = new Dictionary<string, HttpRoute>(StringComparer.Ordinal);
+        // 逐个读显式指定的路由：键是操作 ID，值是路由文本
         foreach (var child in section.GetSection("Routes").GetChildren())
         {
+            // 没有值的键（只有子节点）不是覆盖项；写法不对由 Parse 抛出
             if (child.Value is { } text)
             {
                 routes[child.Key] = HttpRoute.Parse(text);
@@ -116,16 +120,21 @@ public sealed record HttpProtocolOptions
     /// <remarks>
     /// 显式覆盖 → 操作声明的 <see cref="OperationContract.HttpRoute"/> → 按约定推导，取先有的那个；都加上前缀
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>带前缀的最终路由</returns>
     public HttpRoute RouteFor(OperationDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         var route = Routes.TryGetValue(descriptor.Id, out var overridden) ? overridden : DeclaredOrDerived(descriptor);
+        // 前缀只加在模板上，方法不变
         return RoutePrefix.Length == 0 ? route : new HttpRoute(route.Method, RoutePrefix + route.Template);
     }
 
     /// <summary>
     /// 操作声明的路由，没有声明时按约定推导
     /// </summary>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>声明的或推导出的路由，不含前缀</returns>
     private static HttpRoute DeclaredOrDerived(OperationDescriptor descriptor) => descriptor.Contract.HttpRoute switch
     {
         null => HttpRouteConvention.Derive(descriptor),

@@ -22,13 +22,17 @@ public static class WebhookKind
     /// <summary>
     /// 是否合文法
     /// </summary>
+    /// <param name="kind">要判定的类型；可以为 <see langword="null"/></param>
+    /// <returns>合文法为真</returns>
     public static bool IsValid(string? kind)
     {
+        // 先判整体：非空、不超长、小写字母开头、不以连字符结尾
         if (string.IsNullOrEmpty(kind) || kind.Length > MaxLength || kind[0] is < 'a' or > 'z' || kind[^1] == '-')
         {
             return false;
         }
 
+        // 再逐字符判：小写字母、数字，或者前面不是连字符的单个连字符
         for (var index = 1; index < kind.Length; index++)
         {
             var current = kind[index];
@@ -45,6 +49,8 @@ public static class WebhookKind
     /// <summary>
     /// 核对文法并原样返回
     /// </summary>
+    /// <param name="kind">要核对的类型</param>
+    /// <returns>原样返回合文法的类型</returns>
     /// <exception cref="ArgumentException"><paramref name="kind"/> 不合文法</exception>
     public static string Validate(string kind)
         => IsValid(kind)

@@ -95,6 +95,7 @@ public sealed class SnowflakeIdFeature : IHostedFeature
     public async Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 没有配置固定机器位：启动时经分布式锁分配一个，分不到即启动失败
         if (_leasing)
         {
             _leased = services.GetRequiredService<LeasedWorkerIdSource>();
@@ -108,6 +109,7 @@ public sealed class SnowflakeIdFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 用的是固定机器位，或已经停止过：没有租约要释放
         if (_leased is null)
         {
             return;

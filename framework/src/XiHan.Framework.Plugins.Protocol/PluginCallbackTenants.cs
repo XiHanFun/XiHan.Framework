@@ -25,6 +25,7 @@ internal static class PluginCallbackTenants
     /// <param name="metadata">回调的元数据</param>
     /// <param name="pluginId">插件的清单 ID</param>
     /// <param name="allows">该租户是不是宿主交给插件处理的调用的租户</param>
+    /// <returns>越界的错误；没带租户或租户允许时为 <see langword="null"/></returns>
     public static Error? Check(InvocationMetadata? metadata, string pluginId, Func<string, bool> allows)
     {
         ArgumentNullException.ThrowIfNull(pluginId);
@@ -41,6 +42,7 @@ internal static class PluginCallbackTenants
     /// <param name="envelope">发布的信封</param>
     /// <param name="pluginId">插件的清单 ID</param>
     /// <param name="allows">该租户是不是宿主交给插件处理的调用的租户</param>
+    /// <returns>越界的错误；没带租户或租户允许时为 <see langword="null"/></returns>
     public static Error? Check(Envelope envelope, string pluginId, Func<string, bool> allows)
     {
         ArgumentNullException.ThrowIfNull(envelope);
@@ -52,6 +54,9 @@ internal static class PluginCallbackTenants
     /// <summary>
     /// 租户越界的错误
     /// </summary>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="tenant">越界的租户 ID</param>
+    /// <returns>拒绝回调的错误</returns>
     private static Error Denied(string pluginId, string tenant)
         => Error.Denied(PluginErrors.CallbackDenied, PluginMessages.CallbackTenantDenied, MessageArguments.Of(("id", pluginId), ("tenant", tenant)));
 }

@@ -77,6 +77,7 @@ internal sealed class DomainEventRegistration
     /// <param name="id">信封标识</param>
     /// <param name="tenantId">当前工作单元的租户；没有为 <see langword="null"/></param>
     /// <param name="dataSchema">登记的数据模式；没有为 <see langword="null"/></param>
+    /// <returns>可以直接发布的信封</returns>
     public MessageEnvelope ToEnvelope(IDomainEvent domainEvent, Guid id, string? tenantId, string? dataSchema)
     {
         ArgumentNullException.ThrowIfNull(domainEvent);
@@ -90,6 +91,7 @@ internal sealed class DomainEventRegistration
             DataSchema = dataSchema,
             Data = JsonSerializer.SerializeToUtf8Bytes(domainEvent, Info),
         };
+        // 有租户才写租户扩展：消费一侧派发时据此恢复租户
         return tenantId is null ? envelope : envelope.WithExtension(EnvelopeExtensions.Tenant, tenantId);
     }
 }

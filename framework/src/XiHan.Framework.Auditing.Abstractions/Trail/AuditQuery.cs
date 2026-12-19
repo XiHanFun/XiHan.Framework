@@ -30,6 +30,7 @@ public sealed record AuditQuery
     /// <remarks>
     /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
+    /// <returns>这次查询要求 Provider 至少支持的修订号</returns>
     private static int RequiredRevision() => 1;
 
     /// <summary>
@@ -114,6 +115,7 @@ public sealed record AuditQuery
     /// 不合法返回 <see cref="AuditingErrors.QueryInvalid"/>。续页令牌由实现自己校验
     /// </remarks>
     /// <param name="supportedRevision">Provider 编译时取到的 <see cref="Revision"/>，先于其余校验核对</param>
+    /// <returns>合法时成功；修订号不受支持、页大小越界或时间范围颠倒时失败</returns>
     public Result Validate(int supportedRevision)
     {
         // 先核对修订号：用到了 Provider 不认识的条件时，其余校验无从谈起
@@ -123,11 +125,13 @@ public sealed record AuditQuery
             return revision;
         }
 
+        // 页大小越界直接拒绝，不悄悄改成上限
         if (PageSize is < 1 or > MaxPageSize)
         {
             return Error.Validation(AuditingErrors.QueryInvalid, AuditingMessages.QueryInvalid, MessageArguments.Of(("reason", $"page size must be between 1 and {MaxPageSize}")));
         }
 
+        // 起点晚于终点的范围不可能有结果，多半是参数写反了
         if (From is { } from && To is { } to && from > to)
         {
             return Error.Validation(AuditingErrors.QueryInvalid, AuditingMessages.QueryInvalid, MessageArguments.Of(("reason", "from must not be later than to")));
@@ -139,9 +143,12 @@ public sealed record AuditQuery
     /// <summary>
     /// 事件是否满足全部过滤项（不含分页）
     /// </summary>
+    /// <param name="auditEvent">要判断的审计事件</param>
+    /// <returns>满足全部已设置的条件为真；没有设置的条件不参与判断</returns>
     public bool Matches(AuditEvent auditEvent)
     {
         ArgumentNullException.ThrowIfNull(auditEvent);
+        // 每一行是一个条件：没设置就放行，设置了就必须满足，全部取交集
         return (From is not { } from || auditEvent.Timestamp >= from)
             && (To is not { } to || auditEvent.Timestamp <= to)
             && (Action is null || string.Equals(Action, auditEvent.Action, StringComparison.Ordinal))

@@ -93,6 +93,10 @@ public sealed record ProblemResponse
     /// <c>detail</c> 给出时作为本地化后的说明，否则用 <see cref="Error.Message"/>；<c>translate</c> 把一条违规翻译成字段消息（宿主按调用方区域取文案），不给时用违规的原因文本
     /// <c>detail</c> 取 <c>null</c>、<c>translate</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="error">要回给调用方的错误</param>
+    /// <param name="instance">出错的请求路径</param>
+    /// <param name="traceId">调用的 trace-id；还没有调用上下文时为空字符串</param>
+    /// <returns>响应体</returns>
     public static ProblemResponse FromError(Error error, string instance, string traceId)
         => FromError(error, instance, traceId, null, null);
 
@@ -103,6 +107,11 @@ public sealed record ProblemResponse
     /// <c>detail</c> 给出时作为本地化后的说明，否则用 <see cref="Error.Message"/>；<c>translate</c> 把一条违规翻译成字段消息（宿主按调用方区域取文案），不给时用违规的原因文本
     /// <c>translate</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="error">要回给调用方的错误</param>
+    /// <param name="instance">出错的请求路径</param>
+    /// <param name="traceId">调用的 trace-id；还没有调用上下文时为空字符串</param>
+    /// <param name="detail">已翻译的说明；为 <see langword="null"/> 时用错误自带的消息</param>
+    /// <returns>响应体</returns>
     public static ProblemResponse FromError(Error error, string instance, string traceId, string? detail)
         => FromError(error, instance, traceId, detail, null);
 
@@ -112,6 +121,12 @@ public sealed record ProblemResponse
     /// <remarks>
     /// <paramref name="detail"/> 给出时作为本地化后的说明，否则用 <see cref="Error.Message"/>；<paramref name="translate"/> 把一条违规翻译成字段消息（宿主按调用方区域取文案），不给时用违规的原因文本
     /// </remarks>
+    /// <param name="error">要回给调用方的错误</param>
+    /// <param name="instance">出错的请求路径</param>
+    /// <param name="traceId">调用的 trace-id；还没有调用上下文时为空字符串</param>
+    /// <param name="detail">已翻译的说明；为 <see langword="null"/> 时用错误自带的消息</param>
+    /// <param name="translate">把一条违规变成给调用方看的文案；为 <see langword="null"/> 时用违规的原因文本</param>
+    /// <returns>响应体</returns>
     public static ProblemResponse FromError(Error error, string instance, string traceId, string? detail, Func<SchemaViolation, string>? translate)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -137,6 +152,8 @@ public sealed record ProblemResponse
     /// <remarks>
     /// 两处按错误码细分：DENIED 里的认证失败（<see cref="IsAuthenticationFailure"/>）与需要二次验证（<see cref="IsStepUpRequired"/>）是 401，UNAVAILABLE 里的限流 <see cref="KernelErrors.RateLimited"/> 是 429
     /// </remarks>
+    /// <param name="error">错误</param>
+    /// <returns>HTTP 状态码</returns>
     public static int StatusCodeFor(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -165,6 +182,8 @@ public sealed record ProblemResponse
     /// <remarks>
     /// <see cref="SecurityErrors.NotAuthenticated"/>（未认证）或 <see cref="SecurityErrors.InvalidCredential"/>（凭据无效、过期或签名不符）
     /// </remarks>
+    /// <param name="error">错误</param>
+    /// <returns>没有认证或凭据无效时为真</returns>
     public static bool IsAuthenticationFailure(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -178,6 +197,8 @@ public sealed record ProblemResponse
     /// <remarks>
     /// <see cref="SecurityErrors.StepUpRequired"/>：已认证，但最近一次认证超过了操作声明的有效期（RFC 9470，ADR-0365）
     /// </remarks>
+    /// <param name="error">错误</param>
+    /// <returns>要求重新验证身份时为真</returns>
     [ApiLevel(Stability.Preview, "5.0")]
     public static bool IsStepUpRequired(Error error)
     {
@@ -191,10 +212,14 @@ public sealed record ProblemResponse
     /// <remarks>
     /// 细节 <c>errors</c> 里的违规按字段键分组（保持出现顺序），每条经 <paramref name="translate"/> 成文案；其他种类或没有违规为 <see langword="null"/>
     /// </remarks>
+    /// <param name="error">错误</param>
+    /// <param name="translate">把一条违规变成给调用方看的文案</param>
+    /// <returns>字段键到文案的映射；不是校验错误或没有违规时为 <see langword="null"/></returns>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>>? FieldErrorsOf(Error error, Func<SchemaViolation, string> translate)
     {
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(translate);
+        // 只有校验错误带违规列表，其余错误没有字段级信息
         if (!string.Equals(error.Kind, "VALIDATION", StringComparison.Ordinal)
             || error.Details is null
             || !error.Details.TryGetValue(ErrorsKey, out var raw)
@@ -205,8 +230,10 @@ public sealed record ProblemResponse
 
         var errors = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         var order = new List<string>();
+        // 同一字段的多条违规归到一起
         foreach (var violation in violations)
         {
+            // 第一次见到这个字段：建列表并记下它的先后
             if (!errors.TryGetValue(violation.Field, out var messages))
             {
                 messages = new List<string>();
@@ -227,9 +254,12 @@ public sealed record ProblemResponse
     /// <remarks>
     /// 字符串、布尔、整数与浮点、<see cref="decimal"/>、<see cref="Guid"/>、<see cref="DateTimeOffset"/> / <see cref="DateTime"/> / <see cref="TimeSpan"/>、字符；其余（集合、对象、违规列表）不收，<see cref="ErrorsKey"/> 也不收。没有标量为 <see langword="null"/>
     /// </remarks>
+    /// <param name="error">错误</param>
+    /// <returns>标量细节；一个都没有时为 <see langword="null"/></returns>
     public static IReadOnlyDictionary<string, object?>? ScalarDetailsOf(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        // 错误没有带细节
         if (error.Details is null)
         {
             return null;
@@ -238,6 +268,7 @@ public sealed record ProblemResponse
         Dictionary<string, object?>? scalars = null;
         foreach (var (name, value) in error.Details)
         {
+            // 违规列表单独写成 errors；集合与对象可能带着内部结构，不写给调用方
             if (string.Equals(name, ErrorsKey, StringComparison.Ordinal) || !IsScalar(value))
             {
                 continue;
@@ -253,6 +284,7 @@ public sealed record ProblemResponse
     /// <summary>
     /// 按 RFC 9457 写出响应体：七个标准 / 已有成员，再按有无写 <c>errors</c> 与 <c>details</c>
     /// </summary>
+    /// <param name="writer">JSON 写入器</param>
     public void WriteTo(Utf8JsonWriter writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
@@ -264,6 +296,7 @@ public sealed record ProblemResponse
         writer.WriteString("instance", Instance);
         writer.WriteString("code", Code);
         writer.WriteString("traceId", TraceId);
+        // 有字段级错误才写 errors
         if (Errors is { Count: > 0 })
         {
             writer.WriteStartObject("errors");
@@ -281,6 +314,7 @@ public sealed record ProblemResponse
             writer.WriteEndObject();
         }
 
+        // 有标量细节才写 details
         if (Details is { Count: > 0 })
         {
             writer.WriteStartObject("details");
@@ -301,8 +335,12 @@ public sealed record ProblemResponse
     /// <remarks>
     /// 状态码是 429 或 503、<see cref="Error.Details"/> 的 <c>retryAfter</c> 是非负数值时给出，带小数的向上取整；没有、为负、不是数值或超出 <see cref="int"/> 时为空，其余状态码也为空（ADR-0360）
     /// </remarks>
+    /// <param name="error">错误</param>
+    /// <param name="status">响应的状态码</param>
+    /// <returns>非负的整秒数；不该写这个头时为 <see langword="null"/></returns>
     internal static int? RetryAfterSecondsOf(Error error, int status)
     {
+        // 其他状态码不写这个头；错误没有给出等待时长时也不写
         if (status is not (StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable) || error.Details is not { } details || !details.TryGetValue(RetryAfterKey, out var value))
         {
             return null;
@@ -336,6 +374,8 @@ public sealed record ProblemResponse
     /// <summary>
     /// 值是否属于白名单标量
     /// </summary>
+    /// <param name="value">细节的值</param>
+    /// <returns>可以直接写进 JSON 时为真</returns>
     private static bool IsScalar(object? value)
         => value is null or string or bool or int or long or short or byte or sbyte or uint or ulong or ushort or double or float or decimal or Guid or DateTimeOffset or DateTime or TimeSpan or char;
 
@@ -345,6 +385,9 @@ public sealed record ProblemResponse
     /// <remarks>
     /// 数值按数值、布尔按布尔、其余按字符串（时间为 ISO 8601，时长为不变区域文本）
     /// </remarks>
+    /// <param name="writer">JSON 写入器</param>
+    /// <param name="name">成员名</param>
+    /// <param name="value">已确认是标量的值</param>
     private static void WriteScalar(Utf8JsonWriter writer, string name, object? value)
     {
         switch (value)

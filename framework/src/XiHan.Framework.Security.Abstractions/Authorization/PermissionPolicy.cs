@@ -32,6 +32,8 @@ public sealed class PermissionPolicy : IPolicy
     /// <summary>
     /// 创建权限策略
     /// </summary>
+    /// <param name="permissionCode">权限码，不能为空白</param>
+    /// <param name="checker">权限检查器</param>
     public PermissionPolicy(string permissionCode, IPermissionChecker checker)
     {
         PermissionCode = !string.IsNullOrWhiteSpace(permissionCode) ? permissionCode : throw new ArgumentException("The permission code must not be empty.", nameof(permissionCode));
@@ -49,6 +51,8 @@ public sealed class PermissionPolicy : IPolicy
     /// <summary>
     /// 权限码对应的策略名
     /// </summary>
+    /// <param name="permissionCode">权限码，不能为空白</param>
+    /// <returns>带 <c>permission:</c> 前缀的策略名</returns>
     public static string NameFor(string permissionCode)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(permissionCode);
@@ -61,6 +65,8 @@ public sealed class PermissionPolicy : IPolicy
     /// <remarks>
     /// 不是权限策略返回 <see langword="null"/>
     /// </remarks>
+    /// <param name="policyName">策略名</param>
+    /// <returns>权限码；不是权限策略时为 <see langword="null"/></returns>
     public static string? CodeOf(string policyName)
         // 前缀之后必须还有内容："permission:" 本身不是权限策略
         => policyName is not null && policyName.StartsWith(Prefix, StringComparison.Ordinal) && policyName.Length > Prefix.Length

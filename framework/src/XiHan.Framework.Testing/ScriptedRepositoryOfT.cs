@@ -73,6 +73,8 @@ public sealed class ScriptedRepository<TEntity, TKey> : IRepository<TEntity, TKe
     /// <summary>
     /// 读到的行
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>预设的那一行；没有预设时为空集合</returns>
     private IReadOnlyList<TEntity> Rows(CancellationToken cancellationToken)
     {
         Guard(cancellationToken);
@@ -82,6 +84,8 @@ public sealed class ScriptedRepository<TEntity, TKey> : IRepository<TEntity, TKe
     /// <summary>
     /// 一条写入的结果
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>预设的写入结果</returns>
     private Result Write(CancellationToken cancellationToken)
     {
         Guard(cancellationToken);
@@ -91,6 +95,9 @@ public sealed class ScriptedRepository<TEntity, TKey> : IRepository<TEntity, TKe
     /// <summary>
     /// 一批写入的逐项结果
     /// </summary>
+    /// <param name="entities">要写入的实体</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与输入等长，每一项都是预设的写入结果</returns>
     private IReadOnlyList<Result> Write(IReadOnlyList<TEntity> entities, CancellationToken cancellationToken)
     {
         Guard(cancellationToken);
@@ -100,9 +107,11 @@ public sealed class ScriptedRepository<TEntity, TKey> : IRepository<TEntity, TKe
     /// <summary>
     /// 已取消就按取消抛出，预设了失败就抛出它
     /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
     private void Guard(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // 预设了失败：模拟驱动在读写时抛出
         if (Failure is not null)
         {
             throw Failure;

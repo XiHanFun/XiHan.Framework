@@ -28,6 +28,8 @@ public static class HttpRouteConvention
     /// <summary>
     /// 按约定从操作描述推导路由：自定义动词的实例级 / 集合级由请求的序列化元数据决定
     /// </summary>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>推导出的路由，不含前缀</returns>
     public static HttpRoute Derive(OperationDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -40,12 +42,14 @@ public static class HttpRouteConvention
     /// <param name="contract">契约</param>
     /// <param name="hasIdentifier">请求是否声明 <c>id</c> 属性；有则路由带 <c>/{id}</c> 段，没有则落在集合（或单例资源）上</param>
     /// <param name="hasNestedFields">请求是否有嵌套对象字段；有则 <c>get</c> / <c>list</c> / <c>delete</c> 与只读的自定义动词改用 POST</param>
+    /// <returns>推导出的路由，不含前缀</returns>
     internal static HttpRoute Derive(OperationContract contract, bool hasIdentifier, bool hasNestedFields = false)
     {
         ArgumentNullException.ThrowIfNull(contract);
         var resource = contract.Resource;
         // 请求带标识是对某个实例的动作，路径带 /{id}；不带标识是对集合（或单例资源，如 profile）的动作，去掉这一段（Google AIP 的两种形态）
         var target = hasIdentifier ? $"/{resource}/{{id}}" : $"/{resource}";
+        // 标准动词各有固定的 HTTP 方法，其余动词写成「资源:动词」
         return contract.Verb switch
         {
             "create" => new HttpRoute("POST", $"/{resource}"),
@@ -68,9 +72,12 @@ public static class HttpRouteConvention
     /// <remarks>
     /// 先看源生成的序列化元数据（不用反射），没有类型化元数据的描述（插件代理）看请求 Schema 的 <c>properties</c>，两者都没有按集合级处理
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>声明了标识属性为真</returns>
     public static bool HasIdentifier(OperationDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
+        // 有序列化元数据就以它为准，不再看 Schema
         if (descriptor.RequestInfo is { } requestInfo)
         {
             return HasIdentifier(requestInfo);
@@ -85,11 +92,14 @@ public static class HttpRouteConvention
     /// <remarks>
     /// Schema 不是合法 JSON 对象时视为未声明
     /// </remarks>
+    /// <param name="requestSchema">请求的 JSON Schema 文本</param>
+    /// <returns>声明了标识属性为真</returns>
     private static bool SchemaDeclaresIdentifier(string requestSchema)
     {
         try
         {
             using var document = JsonDocument.Parse(requestSchema);
+            // 不是带 properties 的对象 Schema：没有属性可找
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("properties", out var properties)
                 || properties.ValueKind != JsonValueKind.Object)
@@ -97,6 +107,7 @@ public static class HttpRouteConvention
                 return false;
             }
 
+            // 属性名不分大小写比较，与请求绑定的做法一致
             foreach (var property in properties.EnumerateObject())
             {
                 if (string.Equals(property.Name, IdentifierProperty, StringComparison.OrdinalIgnoreCase))
@@ -109,6 +120,7 @@ public static class HttpRouteConvention
         }
         catch (JsonException)
         {
+            // Schema 损坏：按没有声明处理，路由落在集合上
             return false;
         }
     }
@@ -119,9 +131,12 @@ public static class HttpRouteConvention
     /// <remarks>
     /// 先看序列化元数据，没有类型化元数据的描述看请求 Schema；都没有按扁平处理
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>有嵌套对象字段为真</returns>
     public static bool HasNestedFields(OperationDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
+        // 有序列化元数据就以它为准，不再看 Schema
         if (descriptor.RequestInfo is { } requestInfo)
         {
             return HasNestedFields(requestInfo);
@@ -136,14 +151,18 @@ public static class HttpRouteConvention
     /// <remarks>
     /// 属性类型的元数据取自同一序列化上下文，不用反射
     /// </remarks>
+    /// <param name="requestInfo">请求类型的序列化元数据</param>
+    /// <returns>有嵌套对象字段为真</returns>
     public static bool HasNestedFields(JsonTypeInfo requestInfo)
     {
         ArgumentNullException.ThrowIfNull(requestInfo);
+        // 请求本身不是对象（如标量或自定义转换器）：没有字段可看
         if (requestInfo.Kind != JsonTypeInfoKind.Object)
         {
             return false;
         }
 
+        // 对象与字典算嵌套；集合要看元素，元素是标量的不算
         foreach (var property in requestInfo.Properties)
         {
             var info = TryGetTypeInfo(requestInfo.Options, property.PropertyType);
@@ -168,6 +187,9 @@ public static class HttpRouteConvention
     /// <remarks>
     /// 上下文不支持该类型时返回 null（按标量处理）
     /// </remarks>
+    /// <param name="options">序列化上下文所在的选项</param>
+    /// <param name="type">要查的类型</param>
+    /// <returns>类型元数据；上下文不支持时为 <see langword="null"/></returns>
     private static JsonTypeInfo? TryGetTypeInfo(JsonSerializerOptions options, Type type)
     {
         try
@@ -176,6 +198,7 @@ public static class HttpRouteConvention
         }
         catch (NotSupportedException)
         {
+            // 源生成的上下文没有登记这个类型
             return null;
         }
     }
@@ -186,12 +209,15 @@ public static class HttpRouteConvention
     /// <remarks>
     /// <c>type: object</c>、<c>properties</c>，或 <c>$ref</c> 到对象定义。Schema 不是合法 JSON 对象时视为没有
     /// </remarks>
+    /// <param name="requestSchema">请求的 JSON Schema 文本</param>
+    /// <returns>有嵌套对象字段为真</returns>
     private static bool SchemaDeclaresNestedFields(string requestSchema)
     {
         try
         {
             using var document = JsonDocument.Parse(requestSchema);
             var root = document.RootElement;
+            // 不是带 properties 的对象 Schema：没有属性可看
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("properties", out var properties)
                 || properties.ValueKind != JsonValueKind.Object)
@@ -199,6 +225,7 @@ public static class HttpRouteConvention
                 return false;
             }
 
+            // 属性自己是对象，或者是元素为对象的数组，都算嵌套
             foreach (var property in properties.EnumerateObject())
             {
                 var schema = property.Value;
@@ -213,6 +240,7 @@ public static class HttpRouteConvention
         }
         catch (JsonException)
         {
+            // Schema 损坏：按没有嵌套处理
             return false;
         }
     }
@@ -228,28 +256,37 @@ public static class HttpRouteConvention
     /// <remarks>
     /// <c>$ref</c> 按根 <c>$defs</c> 里的定义判定（字符串枚举这类标量定义不是对象），解析不到的引用按对象处理
     /// </remarks>
+    /// <param name="root">请求 Schema 的根对象，用来解析引用</param>
+    /// <param name="schema">要判定的 Schema</param>
+    /// <param name="depth">已经展开的引用层数</param>
+    /// <returns>描述对象为真</returns>
     private static bool IsObjectSchema(JsonElement root, JsonElement schema, int depth)
     {
+        // 布尔形式的 Schema 没有类型可言
         if (schema.ValueKind != JsonValueKind.Object)
         {
             return false;
         }
 
+        // 引用：展开后再判定；展开得太深或找不到定义时宁可当作对象，改用请求体传输
         if (schema.TryGetProperty("$ref", out var reference))
         {
             return depth >= MaxReferenceDepth || !TryResolve(root, reference, out var target) || IsObjectSchema(root, target, depth + 1);
         }
 
+        // 列了属性就是对象，不必再看 type
         if (schema.TryGetProperty("properties", out _))
         {
             return true;
         }
 
+        // 既没有属性也没有类型：不能断定是对象
         if (!schema.TryGetProperty("type", out var type))
         {
             return false;
         }
 
+        // type 可以是单个名字或名字的数组，含 object 即是对象
         return type.ValueKind switch
         {
             JsonValueKind.String => type.ValueEquals("object"u8),
@@ -261,6 +298,10 @@ public static class HttpRouteConvention
     /// <summary>
     /// 解析本地 <c>$ref</c>（只支持 <c>#/$defs/名字</c>）
     /// </summary>
+    /// <param name="root">请求 Schema 的根对象</param>
+    /// <param name="reference"><c>$ref</c> 的值</param>
+    /// <param name="target">引用指向的定义</param>
+    /// <returns>找到定义为真</returns>
     private static bool TryResolve(JsonElement root, JsonElement reference, out JsonElement target)
     {
         const string prefix = "#/$defs/";
@@ -276,9 +317,12 @@ public static class HttpRouteConvention
     /// <summary>
     /// 请求类型的序列化元数据是否声明了 <see cref="IdentifierProperty"/>
     /// </summary>
+    /// <param name="requestInfo">请求类型的序列化元数据</param>
+    /// <returns>声明了标识属性为真</returns>
     public static bool HasIdentifier(JsonTypeInfo requestInfo)
     {
         ArgumentNullException.ThrowIfNull(requestInfo);
+        // 属性名不分大小写比较，与请求绑定的做法一致
         foreach (var property in requestInfo.Properties)
         {
             if (string.Equals(property.Name, IdentifierProperty, StringComparison.OrdinalIgnoreCase))
@@ -293,6 +337,8 @@ public static class HttpRouteConvention
     /// <summary>
     /// 成功时的状态码：<c>create</c> 为 201，其余 200
     /// </summary>
+    /// <param name="contract">操作契约</param>
+    /// <returns>201 或 200</returns>
     public static int SuccessStatusCode(OperationContract contract)
     {
         ArgumentNullException.ThrowIfNull(contract);

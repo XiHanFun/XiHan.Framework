@@ -29,12 +29,14 @@ public sealed class MemoizingConditionAttributeSource(IConditionAttributeSource 
     public async ValueTask<ConditionAttributeValue> GetAsync(string canonicalName, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(canonicalName);
+        // 取过的直接用，同一个属性只问一次内层来源
         if (_values.TryGetValue(canonicalName, out var cached))
         {
             return cached;
         }
 
         var value = await _inner.GetAsync(canonicalName, cancellationToken).ConfigureAwait(false);
+        // 暂不可得的不记：之后可能就取得到了；取不到的会记住
         if (value.State != ConditionAttributeValueState.Deferred)
         {
             _values[canonicalName] = value;

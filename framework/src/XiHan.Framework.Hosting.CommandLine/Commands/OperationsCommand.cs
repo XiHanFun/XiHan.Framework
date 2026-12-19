@@ -25,6 +25,7 @@ internal sealed class OperationsCommand : ICommand
     public async ValueTask<int> ExecuteAsync(CommandContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 每个操作一行，列以制表符分隔：ID、稳定性、暴露范围、授权要求
         foreach (var descriptor in context.Services.GetRequiredService<OperationRegistry>().All())
         {
             var contract = descriptor.Contract;

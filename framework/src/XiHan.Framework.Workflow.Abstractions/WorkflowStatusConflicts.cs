@@ -18,9 +18,12 @@ internal static class WorkflowStatusConflicts
     /// <summary>
     /// 实例的状态不允许该操作
     /// </summary>
+    /// <param name="instance">流程实例</param>
+    /// <returns>带实例 ID 与状态的冲突错误</returns>
     public static Error Of(WorkflowInstance instance)
     {
         var details = MessageArguments.Of(("id", instance.Id), ("status", instance.Status.ToString()));
+        // 错误码相同，消息键按状态区分，调用方看得到具体原因
         return instance.Status switch
         {
             WorkflowInstanceStatus.Running => Error.Conflict(WorkflowErrors.InstanceStatus, WorkflowMessages.InstanceIsRunning, details),
@@ -36,9 +39,12 @@ internal static class WorkflowStatusConflicts
     /// <summary>
     /// 定义的状态不允许该操作
     /// </summary>
+    /// <param name="definition">流程定义</param>
+    /// <returns>带定义 ID 与状态的冲突错误</returns>
     public static Error Of(WorkflowDefinition definition)
     {
         var details = MessageArguments.Of(("id", definition.Id), ("status", definition.Status.ToString()));
+        // 错误码相同，消息键按状态区分
         return definition.Status switch
         {
             WorkflowDefinitionStatus.Draft => Error.Conflict(WorkflowErrors.DefinitionStatus, WorkflowMessages.DefinitionIsDraft, details),

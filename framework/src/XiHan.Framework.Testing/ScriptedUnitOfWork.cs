@@ -85,8 +85,10 @@ public sealed class ScriptedUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// <inheritdoc />
     public ValueTask BeginAsync(UnitOfWorkOptions options, CancellationToken cancellationToken)
     {
+        // 先记下调用与令牌，失败的调用也留有记录
         Calls.Add("begin");
         Tokens.Add(cancellationToken);
+        // 预设了开始失败：状态不变，仍未开始
         if (BeginFailure is not null)
         {
             throw BeginFailure;
@@ -102,17 +104,20 @@ public sealed class ScriptedUnitOfWork : IUnitOfWork, IAsyncDisposable
     {
         Calls.Add("commit");
         Tokens.Add(cancellationToken);
+        // 预设了提交抛出：状态不变，仍活动
         if (CommitFailure is not null)
         {
             throw CommitFailure;
         }
 
+        // 提交成功：活动 → 已提交
         if (CommitResult.IsSuccess)
         {
             State = UnitOfWorkState.Committed;
         }
         else if (!StaysActiveAfterFailedCommit)
         {
+            // 返回失败且没有要求保持活动：活动 → 已回滚
             State = UnitOfWorkState.RolledBack;
         }
 
@@ -124,6 +129,7 @@ public sealed class ScriptedUnitOfWork : IUnitOfWork, IAsyncDisposable
     {
         Calls.Add("rollback");
         Tokens.Add(cancellationToken);
+        // 预设了回滚抛出：状态不变，仍活动
         if (RollbackFailure is not null)
         {
             throw RollbackFailure;

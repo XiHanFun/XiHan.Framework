@@ -19,6 +19,8 @@ public static class MinimalProfile
     /// <remarks>
     /// 内存本地化默认实现；内核与宿主由 <c>AddXiHan()</c> 与 <c>UseXiHan()</c> 提供
     /// </remarks>
+    /// <param name="builder">应用构建器</param>
+    /// <returns>传入的构建器，便于连写</returns>
     public static AppBuilder UseMinimalProfile(this AppBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);

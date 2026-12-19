@@ -54,6 +54,9 @@ internal sealed class CircuitBreaker
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="failureThreshold">关闭态下连续失败多少次后打开，至少为 1</param>
+    /// <param name="breakDuration">打开后持续多久才允许试探，必须为正</param>
+    /// <param name="clock">时钟</param>
     public CircuitBreaker(int failureThreshold, TimeSpan breakDuration, TimeProvider clock)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(failureThreshold, 1);
@@ -83,16 +86,21 @@ internal sealed class CircuitBreaker
     /// <remarks>
     /// 关闭态放行；打开态未到期拒绝并给出剩余时长，到期转半开放出一次试探；半开态已有试探在途时拒绝
     /// </remarks>
+    /// <param name="retryAfter">拒绝时建议的等待时长，放行时为零</param>
+    /// <returns>放行为真，之后必须以成功、失败或放弃之一结束；拒绝为假</returns>
     public bool TryEnter(out TimeSpan retryAfter)
     {
+        // 判断与状态转移在锁内完成，到期时只有一个调用能拿到试探名额
         lock (_gate)
         {
             var now = _clock.GetUtcNow();
             switch (_state)
             {
+                // 关闭：正常放行
                 case CircuitState.Closed:
                     retryAfter = TimeSpan.Zero;
                     return true;
+                // 打开且没到期：拒绝，并告诉调用方还要等多久
                 case CircuitState.Open when now < _openUntil:
                     retryAfter = _openUntil - now;
                     return false;
@@ -103,6 +111,7 @@ internal sealed class CircuitBreaker
                     retryAfter = TimeSpan.Zero;
                     return true;
                 default:
+                    // 半开：已有试探在途就拒绝，否则这一个成为新的试探
                     if (_probing)
                     {
                         retryAfter = _breakDuration;
@@ -124,8 +133,10 @@ internal sealed class CircuitBreaker
     /// </remarks>
     public void Abandon()
     {
+        // 状态与试探名额在锁内一起判断
         lock (_gate)
         {
+            // 只有半开态才有试探名额要让出；关闭与打开态不变
             if (_state == CircuitState.HalfOpen)
             {
                 _probing = false;
@@ -141,9 +152,11 @@ internal sealed class CircuitBreaker
     /// </remarks>
     public void RecordSuccess()
     {
+        // 清零计数与状态转移在锁内一起完成
         lock (_gate)
         {
             _failures = 0;
+            // 半开到关闭：试探成功，说明下游已恢复
             if (_state == CircuitState.HalfOpen)
             {
                 _state = CircuitState.Closed;
@@ -160,8 +173,10 @@ internal sealed class CircuitBreaker
     /// </remarks>
     public void RecordFailure()
     {
+        // 计数与状态转移在锁内一起完成，并发失败不会漏计
         lock (_gate)
         {
+            // 半开态试探失败立即重新打开；关闭态累计到阈值才打开；已打开的不重复打开
             switch (_state)
             {
                 case CircuitState.HalfOpen:

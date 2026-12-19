@@ -35,6 +35,7 @@ internal sealed class DomainEventRegistry
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="capacity">最多能登记的事件类型数，至少为 1</param>
     public DomainEventRegistry(int capacity = DefaultCapacity)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
@@ -52,6 +53,7 @@ internal sealed class DomainEventRegistry
     /// <remarks>
     /// 重复或超容抛出 <see cref="FrameworkException"/>
     /// </remarks>
+    /// <param name="registration">一种事件类型与它的主题、<c>type</c> 和序列化元数据</param>
     public void Add(DomainEventRegistration registration)
     {
         ArgumentNullException.ThrowIfNull(registration);
@@ -61,6 +63,7 @@ internal sealed class DomainEventRegistry
             throw new FrameworkException(MessagingErrors.DomainEventRegistration, $"The domain event registry has reached its capacity of {_capacity}.");
         }
 
+        // 同一事件类型只能对应一个主题与 type：再次登记是装配错误，直接抛出
         if (!_registrations.TryAdd(registration.EventType, registration))
         {
             throw new FrameworkException(MessagingErrors.DomainEventRegistration, $"Domain event '{registration.EventType.FullName}' is already registered; each event type maps to one topic and type.");
@@ -70,6 +73,8 @@ internal sealed class DomainEventRegistry
     /// <summary>
     /// 按事件类型查找
     /// </summary>
+    /// <param name="eventType">事件的 CLR 类型</param>
+    /// <returns>登记的映射；没有登记过这个类型时为无值</returns>
     public Maybe<DomainEventRegistration> Find(Type eventType)
     {
         ArgumentNullException.ThrowIfNull(eventType);

@@ -17,6 +17,8 @@ public sealed record AuditPrincipalFilter
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="isAny">为真时不按主体过滤，此时 <paramref name="principalId"/> 不起作用</param>
+    /// <param name="principalId">要匹配的主体 ID；<see langword="null"/> 表示只要匿名调用的事件</param>
     private AuditPrincipalFilter(bool isAny, string? principalId)
     {
         IsAny = isAny;
@@ -49,6 +51,8 @@ public sealed record AuditPrincipalFilter
     /// <summary>
     /// 只要某个主体的事件
     /// </summary>
+    /// <param name="principalId">主体 ID，区分大小写</param>
+    /// <returns>只匹配这个主体的过滤</returns>
     /// <exception cref="ArgumentException"><paramref name="principalId"/> 为空或空白</exception>
     public static AuditPrincipalFilter Of(string principalId)
     {
@@ -59,5 +63,7 @@ public sealed record AuditPrincipalFilter
     /// <summary>
     /// 事件的主体是否满足过滤
     /// </summary>
+    /// <param name="principalId">事件的主体 ID；匿名调用为 <see langword="null"/></param>
+    /// <returns>不过滤主体，或主体与要求的相同为真</returns>
     public bool Matches(string? principalId) => IsAny || string.Equals(PrincipalId, principalId, StringComparison.Ordinal);
 }

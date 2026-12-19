@@ -47,6 +47,8 @@ public sealed record BindingValue
     /// <summary>
     /// 取属性
     /// </summary>
+    /// <param name="key">属性名</param>
+    /// <returns>属性的值；绑定没有这个属性时无值</returns>
     public Maybe<string> Property(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -59,6 +61,8 @@ public sealed record BindingValue
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，主值（连接串或带用户信息的 URI）不能明文出现（RFC-0014「选项里的凭据」）。属性只打印名字（按序数排序），值常是凭据、一个都不打印（ADR-0285）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>总为真：有成员写出，编译器据此在花括号里留出空格</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值

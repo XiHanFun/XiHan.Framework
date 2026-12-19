@@ -45,6 +45,8 @@ public sealed class OpenIdConnectCredentialHandler : ICredentialHandler
     /// <summary>
     /// 创建处理器
     /// </summary>
+    /// <param name="options">选项：受众、签发者、时钟偏移与主体声明类型</param>
+    /// <param name="metadata">签发者元数据的缓存，签名密钥从这里取</param>
     public OpenIdConnectCredentialHandler(OpenIdConnectOptions options, OpenIdConnectMetadataCache metadata)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -69,10 +71,12 @@ public sealed class OpenIdConnectCredentialHandler : ICredentialHandler
         }
         catch (Exception exception) when (exception is ArgumentException or SecurityTokenException)
         {
+            // 不是合法的 JWT
             return InvalidToken();
         }
 
         var metadata = await _metadata.GetAsync(context.CancellationToken).ConfigureAwait(false);
+        // 拿不到签发者的密钥：报签发者不可用，不当作令牌无效
         if (!metadata.TryGetValue(out var current))
         {
             return metadata.Error!;
@@ -98,6 +102,7 @@ public sealed class OpenIdConnectCredentialHandler : ICredentialHandler
         // MapInboundClaims 已关闭：sub、role 等声明按原始类型名进入主体，与 JWT、ApiKey 处理器的声明形态一致
         var claims = validation.ClaimsIdentity.Claims.Select(static c => new KeyValuePair<string, string>(c.Type, c.Value)).ToList();
         var subject = validation.ClaimsIdentity.FindFirst(_options.NameClaim)?.Value;
+        // 令牌有效但没有主体声明：认不出是谁，拒绝
         if (string.IsNullOrWhiteSpace(subject))
         {
             return Result.Failure<Principal>(Error.Denied(SecurityErrors.InvalidCredential, SecurityMessages.TokenSubjectMissing, MessageArguments.Of(("claim", _options.NameClaim))));
@@ -116,6 +121,8 @@ public sealed class OpenIdConnectCredentialHandler : ICredentialHandler
     /// <remarks>
     /// 签名、过期与有效期始终强制，签发者取选项覆盖或发现文档，受众缺省校验（只有显式关掉 <see cref="OpenIdConnectOptions.ValidateAudience"/> 才不校验）
     /// </remarks>
+    /// <param name="metadata">签发者元数据：签发者名与签名密钥</param>
+    /// <returns>校验参数</returns>
     private TokenValidationParameters Parameters(OpenIdConnectMetadata metadata) => new()
     {
         IssuerSigningKeys = metadata.SigningKeys,
@@ -134,6 +141,7 @@ public sealed class OpenIdConnectCredentialHandler : ICredentialHandler
     /// <summary>
     /// 令牌无效的失败结果
     /// </summary>
+    /// <returns>凭据无效的失败结果，不带具体原因</returns>
     private static Result<Principal> InvalidToken()
         => Result.Failure<Principal>(Error.Denied(SecurityErrors.InvalidCredential, SecurityMessages.InvalidToken));
 }

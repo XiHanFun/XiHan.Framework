@@ -57,6 +57,7 @@ internal sealed class SessionGuard : Interceptor
     /// <summary>
     /// 令牌缺失或不匹配即以 <c>Unauthenticated</c> 结束调用
     /// </summary>
+    /// <param name="context">宿主调用的上下文，从请求头里取令牌</param>
     private void Require(ServerCallContext context)
     {
         // GetValue 只取最后一个值：两个值里一个对一个错也能过，所以先数个数

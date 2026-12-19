@@ -53,12 +53,15 @@ public sealed record DataSourceOptions
     /// <summary>
     /// 从配置读取：<c>MaxCount</c>、<c>HealthProbeIntervalSeconds</c>
     /// </summary>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Persistence:DataSources</c> 节读取</param>
+    /// <returns>读出的选项；没配置的项保持默认值</returns>
     /// <exception cref="ArgumentException">值不合法</exception>
     public static DataSourceOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new DataSourceOptions();
+        // 配了才覆盖默认值；值不合法时读取方法直接抛配置错误
         if (ConfigurationValues.ReadInt32(section, "MaxCount", 1, MaxCountLimit) is { } count)
         {
             options = options with { MaxCount = count };

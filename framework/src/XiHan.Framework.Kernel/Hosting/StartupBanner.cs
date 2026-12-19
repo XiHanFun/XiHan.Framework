@@ -57,8 +57,10 @@ internal static class StartupBanner
     /// <param name="environmentName">环境名；为空时不打印环境一行</param>
     /// <param name="resolver">按默认区域解析标签的解析器；为空时退回当前作用域</param>
     /// <param name="color">Logo 是否带 24 位色</param>
+    /// <returns>多行文本，末尾带换行</returns>
     internal static string Render(string? applicationName, string? applicationVersion, string? environmentName, IMessageResolver? resolver, bool color)
     {
+        // 从上到下依次是 Logo、框架版本、标语、寄语，再是应用与运行环境
         var builder = new StringBuilder();
         builder.AppendLine();
         AppendLogo(builder, color);
@@ -71,12 +73,14 @@ internal static class StartupBanner
         }
 
         builder.AppendLine();
+        // 没有应用名时不打印应用一行，免得只剩标签
         if (!string.IsNullOrEmpty(applicationName))
         {
             var application = string.IsNullOrEmpty(applicationVersion) ? applicationName : $"{applicationName} v{applicationVersion}";
             builder.AppendLine(Localize(resolver, KernelMessages.BannerApplication, MessageArguments.Of(("application", application))));
         }
 
+        // 没有环境名时同样不打印环境一行
         if (!string.IsNullOrEmpty(environmentName))
         {
             builder.AppendLine(Localize(resolver, KernelMessages.BannerEnvironment, MessageArguments.Of(("environment", environmentName))));
@@ -90,9 +94,12 @@ internal static class StartupBanner
     /// <summary>
     /// 按列写 Logo，带颜色时每个非空格字符按所在列取色
     /// </summary>
+    /// <param name="builder">输出</param>
+    /// <param name="color">是否带 24 位色</param>
     private static void AppendLogo(StringBuilder builder, bool color)
     {
         var lines = Lines(Logo);
+        // 不着色：逐行原样写出，不含任何转义序列
         if (!color)
         {
             foreach (var line in lines)
@@ -108,6 +115,7 @@ internal static class StartupBanner
         foreach (var line in lines)
         {
             (int R, int G, int B)? current = null;
+            // 逐字符写出，颜色与上一个字符不同时才写颜色序列
             for (var column = 0; column < line.Length; column++)
             {
                 var character = line[column];
@@ -115,6 +123,7 @@ internal static class StartupBanner
                 if (character != ' ')
                 {
                     var rgb = Rainbow((double)column / Math.Max(1, width - 1));
+                    // 颜色变了才写新的序列，减少输出长度
                     if (rgb != current)
                     {
                         builder.Append(CultureInfo.InvariantCulture, $"\u001b[38;2;{rgb.R};{rgb.G};{rgb.B}m");
@@ -134,12 +143,15 @@ internal static class StartupBanner
     /// 渐变进度对应的颜色
     /// </summary>
     /// <param name="progress">0 到 1 的进度</param>
+    /// <returns>红、绿、蓝三个分量，各为 0 到 255</returns>
     private static (int R, int G, int B) Rainbow(double progress)
     {
+        // 进度换算成色相角度，0 为红色
         var hue = (int)(Math.Clamp(progress, 0, 1) * HueSpan);
         // HSV 转 RGB，饱和度与明度都取 1
         var h = hue / 60.0;
         var x = 1 - Math.Abs((h % 2) - 1);
+        // 色相每 60 度一段，各段由哪个分量取满、哪个分量渐变不同
         var (r, g, b) = h switch
         {
             < 1 => (1.0, x, 0.0),
@@ -158,6 +170,10 @@ internal static class StartupBanner
     /// <remarks>
     /// Banner 在特性启动之前打印，本地化特性还没有设置进程默认作用域：有解析器时以空区域（即默认区域）直接解析，没有解析器或找不到键时退回 <c>key.L()</c>
     /// </remarks>
+    /// <param name="resolver">文案解析器；没有装配时为 <see langword="null"/></param>
+    /// <param name="key">消息键</param>
+    /// <param name="arguments">占位符的值；没有占位符时为 <see langword="null"/></param>
+    /// <returns>默认区域的文案</returns>
     private static string Localize(IMessageResolver? resolver, string key, IReadOnlyDictionary<string, object?>? arguments)
         => resolver is not null && resolver.TryResolve(key, null, arguments, out var text) ? text : key.L(arguments);
 
@@ -167,5 +183,7 @@ internal static class StartupBanner
     /// <remarks>
     /// 原始字符串的换行随源文件而定，这里统一去掉 <c>\r</c>，再由 <see cref="StringBuilder.AppendLine()"/> 按当前平台换行
     /// </remarks>
+    /// <param name="text">多行文本</param>
+    /// <returns>各行，不含换行符</returns>
     private static string[] Lines(string text) => text.Replace("\r", string.Empty, StringComparison.Ordinal).Split('\n');
 }

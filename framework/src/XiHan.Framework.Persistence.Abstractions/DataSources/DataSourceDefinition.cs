@@ -62,6 +62,8 @@ public sealed partial class DataSourceDefinition
     /// <remarks>
     /// 合乎文法且不是 <see cref="DefaultName"/>
     /// </remarks>
+    /// <param name="name">待检查的数据源名</param>
+    /// <returns>合法为真；<see langword="null"/>、不合文法或是保留名为假</returns>
     public static bool IsValidName(string? name) => name is not null && NamePattern().IsMatch(name) && !string.Equals(name, DefaultName, StringComparison.Ordinal);
 
     /// <summary>
@@ -70,6 +72,8 @@ public sealed partial class DataSourceDefinition
     /// <remarks>
     /// 名字、数据库类型（不区分大小写）与连接串（区分大小写）都相同
     /// </remarks>
+    /// <param name="other">要比较的定义</param>
+    /// <returns>三项都相同为真</returns>
     public bool Describes(DataSourceDefinition other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -84,16 +88,20 @@ public sealed partial class DataSourceDefinition
     /// <remarks>
     /// 见 <see cref="ConnectionStrings.Redact"/>
     /// </remarks>
+    /// <param name="text">要脱敏的文本（如异常消息）</param>
+    /// <returns>脱敏后的文本</returns>
     public string Redact(string text) => ConnectionStrings.Redact(text, ConnectionString);
 
     /// <summary>
     /// 名字与数据库类型，不含连接串
     /// </summary>
+    /// <returns>名字与数据库类型的文本，可以放进日志</returns>
     public override string ToString() => $"DataSourceDefinition {{ Name = {Name}, DatabaseType = {DatabaseType} }}";
 
     /// <summary>
     /// 名字的匹配
     /// </summary>
+    /// <returns>编译期生成的正则：1 到 64 个小写字母、数字或连字符，且不以连字符开头</returns>
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,63}\\z")]
     private static partial Regex NamePattern();
 }

@@ -55,6 +55,9 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
     /// <remarks>
     /// <paramref name="ownsClient"/> 为真时客户端归本 Provider 所有，释放时一并释放（实现 <see cref="IDisposable"/> 时）
     /// </remarks>
+    /// <param name="client">远程配置客户端</param>
+    /// <param name="options">命名空间、加载超时与轮询间隔等选项</param>
+    /// <param name="ownsClient">客户端是否归本 Provider 释放</param>
     public RemoteConfigurationProvider(IRemoteConfigurationClient client, RemoteConfigurationOptions options, bool ownsClient = false)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
@@ -75,6 +78,7 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
+            // 到了加载时限：记成加载超时，后面与其他失败一样处理
             fetched = Unavailable("load timeout");
         }
         catch (Exception exception)
@@ -91,10 +95,12 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
             fetched = Unavailable("load timeout");
         }
 
+        // 没有取到：先报告，再看这个源能不能缺
         if (!fetched.TryGetValue(out var maybe))
         {
             var error = fetched.Error!;
             Report(error);
+            // 不是可选的源：让配置构建失败，应用不会带着缺失的配置启动
             if (!_options.Optional)
             {
                 throw new FrameworkException(error.Code, $"Remote configuration namespace '{_options.Namespace}' could not be loaded ({error.Code}).", thrown);
@@ -102,6 +108,7 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
         }
         else if (maybe.TryGetValue(out var document))
         {
+            // 取到了文档：装入；加载由配置系统发起，这里不另外触发重载
             Apply(document, notify: false);
         }
 
@@ -136,9 +143,12 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
     /// <summary>
     /// 把文档按前缀挂进键值表
     /// </summary>
+    /// <param name="document">取到的文档</param>
+    /// <param name="notify">内容有变化时是否触发重载</param>
     private void Apply(ConfigurationDocument document, bool notify)
     {
         var values = document.Values;
+        // 配置了挂载的节：每个键前面都加上它
         if (_options.Prefix is { } prefix)
         {
             var prefixed = new Dictionary<string, string?>(values.Count, StringComparer.OrdinalIgnoreCase);
@@ -157,6 +167,8 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
     /// <summary>
     /// 不可达的失败，原因写进参数
     /// </summary>
+    /// <param name="reason">取不到的原因，英文，写进错误参数</param>
+    /// <returns>远程配置不可用的错误</returns>
     private Error Unavailable(string reason)
         => Error.Unavailable(ConfigurationErrors.RemoteUnavailable, ConfigurationMessages.RemoteUnavailable, MessageArguments.Of(("namespace", _options.Namespace), ("reason", reason)));
 
@@ -166,6 +178,7 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
     /// <remarks>
     /// 回调是唯一的报告渠道，它自己抛出的异常没有更上一层可报告，丢弃：不改变首次加载的结果，也不终止轮询
     /// </remarks>
+    /// <param name="error">要报告的失败</param>
     private void Report(Error error)
     {
         try
@@ -184,10 +197,13 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
     /// <remarks>
     /// 带已知版本取值，拿到新文档就替换并触发重载；失败只回调，不丢弃已有数据。停止之后的任何异常都不再报告
     /// </remarks>
+    /// <param name="timer">轮询定时器，由本 Provider 释放</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private async Task PollAsync(PeriodicTimer timer, CancellationToken cancellationToken)
     {
         try
         {
+            // 每到一个轮询间隔就问一次远端，直到停止
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
                 Result<Maybe<ConfigurationDocument>> fetched;
@@ -197,6 +213,7 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
                 }
                 catch (Exception) when (cancellationToken.IsCancellationRequested)
                 {
+                    // 停止引起的异常：直接结束，不报告
                     return;
                 }
                 catch (Exception exception)
@@ -205,17 +222,20 @@ internal sealed class RemoteConfigurationProvider : KeyValueConfigurationProvide
                     fetched = Unavailable(exception.Message);
                 }
 
+                // 取值途中已经停止：结果作废
                 if (cancellationToken.IsCancellationRequested)
                 {
                     return;
                 }
 
+                // 没有取到：只报告，继续用最后一份成功的数据
                 if (!fetched.TryGetValue(out var maybe))
                 {
                     Report(fetched.Error!);
                 }
                 else if (maybe.TryGetValue(out var document) && document.Version != _version)
                 {
+                    // 版本真的变了才替换；没有变化时客户端返回无值，什么也不做
                     Apply(document, notify: true);
                 }
             }

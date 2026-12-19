@@ -78,10 +78,13 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// <c>Content-Type</c> 是结构化或批量格式，否则有 <c>ce-specversion</c> 头即 binary；都不是则无值
     /// </remarks>
+    /// <param name="request">入站请求</param>
+    /// <returns>内容模式；不是 CloudEvent 请求时为无值</returns>
     public static Maybe<CloudEventsContentMode> ModeOf(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         var mediaType = MediaTypeOf(request.ContentType);
+        // 先看 Content-Type：结构化与批量各有自己的媒体类型
         if (string.Equals(mediaType, StructuredContentType, StringComparison.OrdinalIgnoreCase))
         {
             return CloudEventsContentMode.Structured;
@@ -92,6 +95,7 @@ public static class CloudEventsHttpBinding
             return CloudEventsContentMode.Batch;
         }
 
+        // binary 模式的 Content-Type 是数据自己的类型，只能靠 ce-specversion 头认出来
         return request.Headers.ContainsKey(SpecVersionHeader) ? CloudEventsContentMode.Binary : default(Maybe<CloudEventsContentMode>);
     }
 
@@ -101,21 +105,28 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// batch 以外总是一个元素。不是 CloudEvent 返回 <see cref="CloudEventsErrors.UnsupportedContentType"/>，信封不合法返回 <see cref="MessagingErrors.InvalidEnvelope"/>；请求体超过 <see cref="CloudEventsProtocolOptions.MaxRequestBodyBytes"/> 返回 <see cref="CloudEventsErrors.BodyTooLarge"/>，batch 的事件数超过 <see cref="CloudEventsProtocolOptions.MaxBatchSize"/> 返回 <see cref="CloudEventsErrors.BatchTooLarge"/>（ADR-0187）
     /// </remarks>
+    /// <param name="request">入站请求</param>
+    /// <param name="options">协议选项，取请求体的字节上限与批量的事件数上限</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>读出的事件；请求不合法时返回验证错误</returns>
     public static async ValueTask<Result<IReadOnlyList<MessageEnvelope>>> ReadAsync(HttpRequest request, CloudEventsProtocolOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(options);
+        // 认不出内容模式：不是 CloudEvent 请求
         if (!ModeOf(request).TryGetValue(out var mode))
         {
             return Error.Validation(CloudEventsErrors.UnsupportedContentType, CloudEventsMessages.ContentTypeUnsupported, MessageArguments.Of(("contentType", request.ContentType ?? string.Empty)));
         }
 
         var read = await HttpInvocation.ReadBodyAsync(request.HttpContext, options.MaxRequestBodyBytes, cancellationToken).ConfigureAwait(false);
+        // 边读边计数，超过上限就不再读：一个事件也不处理
         if (!read.TryGetValue(out var body))
         {
             return Error.Validation(CloudEventsErrors.BodyTooLarge, CloudEventsMessages.BodyTooLarge, MessageArguments.Of(("max", options.MaxRequestBodyBytes)));
         }
 
+        // 按内容模式解码：结构化是一个 JSON 文档，批量是文档的数组，binary 由头与请求体拼成
         switch (mode)
         {
             case CloudEventsContentMode.Structured:
@@ -134,12 +145,15 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// <c>application/cloudevents-batch+json</c>，请求体是结构化 JSON 事件的数组，顺序同入参
     /// </remarks>
+    /// <param name="envelopes">要写的信封</param>
+    /// <param name="request">要写入的出站请求</param>
     public static void WriteBatch(IReadOnlyList<MessageEnvelope> envelopes, HttpRequestMessage request)
     {
         ArgumentNullException.ThrowIfNull(envelopes);
         ArgumentNullException.ThrowIfNull(request);
         var buffer = new ArrayBufferWriter<byte>();
         buffer.Write("["u8);
+        // 逐个编码成结构化 JSON，中间用逗号隔开，首尾的方括号拼成数组
         for (var index = 0; index < envelopes.Count; index++)
         {
             ArgumentNullException.ThrowIfNull(envelopes[index]);
@@ -162,6 +176,9 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// binary 模式写 <c>ce-*</c> 头与数据体，structured 模式写结构化 JSON 体；多条用 <see cref="WriteBatch"/>。写不出的信封在动请求之前抛出携带 <see cref="MessagingErrors.InvalidEnvelope"/> 的 <see cref="FrameworkException"/>：structured 照 <see cref="CloudEventsFormat.Encode"/>；binary 的字符串属性有孤立的代理项时同样抛出，消息与 <see cref="CloudEventsFormat.Encode"/> 的相同、带属性名（<c>spec/protocol/cloudevents.md</c>「出站」，ADR-0318，以前编成 U+FFFD 的 <c>%EF%BF%BD</c>）。binary 声明为 JSON 的数据（<see cref="MessageEnvelope.IsJsonData"/>）照 <see cref="CloudEventsFormat.Encode"/> 核对，structured 写不出的（不是 JSON、重复的成员、嵌套让文档超过 64 层、字符串不是合法的 Unicode）抛出同样的异常（ADR-0323，以前原样作请求体发出）
     /// </remarks>
+    /// <param name="envelope">消息信封</param>
+    /// <param name="request">要写入的出站请求</param>
+    /// <param name="mode">内容模式，只收 binary 与 structured</param>
     public static void Write(MessageEnvelope envelope, HttpRequestMessage request, CloudEventsContentMode mode)
     {
         ArgumentNullException.ThrowIfNull(envelope);
@@ -189,6 +206,7 @@ public static class CloudEventsHttpBinding
                 request.Headers.TryAddWithoutValidation(HeaderPrefix + "id", EncodeHeaderValue(envelope.Id));
                 request.Headers.TryAddWithoutValidation(HeaderPrefix + "source", EncodeHeaderValue(envelope.Source));
                 request.Headers.TryAddWithoutValidation(HeaderPrefix + "type", EncodeHeaderValue(envelope.Type));
+                // 可选的规范属性有值才写头，没有值的不写空头
                 if (envelope.Time is { } time)
                 {
                     request.Headers.TryAddWithoutValidation(HeaderPrefix + "time", time.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
@@ -204,11 +222,13 @@ public static class CloudEventsHttpBinding
                     request.Headers.TryAddWithoutValidation(HeaderPrefix + "dataschema", EncodeHeaderValue(dataSchema));
                 }
 
+                // 每个扩展属性各写一个 ce- 头
                 foreach (var (name, value) in envelope.Extensions)
                 {
                     request.Headers.TryAddWithoutValidation(HeaderPrefix + name, EncodeHeaderValue(value));
                 }
 
+                // 数据原样作请求体，数据内容类型写进 Content-Type
                 request.Content = new ByteArrayContent(envelope.Data.ToArray());
                 request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(envelope.DataContentType);
                 break;
@@ -224,6 +244,8 @@ public static class CloudEventsHttpBinding
     /// CloudEvents HTTP 绑定 1.0.2 §3.1.3.2：空格（U+0020）、双引号（U+0022）、<c>%</c> 与可打印 ASCII（U+0021–U+007E）之外的字符按 UTF-8 字节写成 <c>%XX</c>（十六进制大写），其余原样；编出的值不含空格与双引号，不用引号括起（ADR-0332，以前空格与双引号原样写出）。
     /// 孤立的代理项没有 UTF-8 字节，抛出 <see cref="ArgumentException"/>（ADR-0318，以前编成 U+FFFD 的 <c>%EF%BF%BD</c>）
     /// </remarks>
+    /// <param name="value">头值的原文</param>
+    /// <returns>编码后的文本，只含可打印的 ASCII</returns>
     public static string EncodeHeaderValue(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -243,6 +265,7 @@ public static class CloudEventsHttpBinding
                 continue;
             }
 
+            // 其余字符：它的每个 UTF-8 字节各写成一个 %XX
             var length = rune.EncodeToUtf8(utf8);
             for (var index = 0; index < length; index++)
             {
@@ -259,6 +282,7 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// 属性与先后都与 <see cref="CloudEventsFormat.Encode"/> 的核对相同：规范属性按结构化文档里的先后，再按扩展属性的顺序；扩展属性名合文法（ASCII），只查值
     /// </remarks>
+    /// <param name="envelope">消息信封</param>
     /// <returns>都能严格编码成 UTF-8 时为 <see langword="null"/>；否则是属性名</returns>
     private static string? LoneSurrogateAttributeOf(MessageEnvelope envelope)
     {
@@ -273,14 +297,17 @@ public static class CloudEventsHttpBinding
         ];
         foreach (var (name, value) in attributes)
         {
+            // 没有值的属性不写头，不用查；遇到第一个编不出来的就返回它的名字
             if (value is not null && !IsEncodable(value))
             {
                 return name;
             }
         }
 
+        // 规范属性都没问题，再查扩展属性的值
         foreach (var (name, value) in envelope.Extensions)
         {
+            // 扩展属性一定有值，直接查能否编码
             if (!IsEncodable(value))
             {
                 return name;
@@ -296,15 +323,19 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// 编码不成的只有孤立的代理项
     /// </remarks>
+    /// <param name="text">要核对的字符串</param>
+    /// <returns>能严格编码为真；有孤立的代理项为假</returns>
     private static bool IsEncodable(string text)
     {
         try
         {
+            // 只数字节数、不产生输出：严格编码遇到编不出来的字符就抛异常，借它判断
             _strictUtf8.GetByteCount(text);
             return true;
         }
         catch (EncoderFallbackException)
         {
+            // 抛了就是有孤立的代理项
             return false;
         }
     }
@@ -316,6 +347,7 @@ public static class CloudEventsHttpBinding
     /// CloudEvents HTTP 绑定 1.0.2 §3.1.3.2 的解码（<c>spec/protocol/cloudevents.md</c>「binary 的头值」）：先按 RFC 7230 §3.2.6 解开双引号括起的部分（<see cref="UnquoteOf"/>，ADR-0332；以前引号读成值的一部分），再做一轮百分号解码（ADR-0323）——逐个字符换成字节，<c>%</c> 与紧跟的两位十六进制数字（大小写都收）是一个字节，其余字符是它的 UTF-8 编码，再按 UTF-8 严格解码；不必要的编码照收。
     /// 坏的 quoted-string（引号不配对、有控制字符、反斜杠在末尾）、<c>%</c> 后不是两位十六进制数字、字节不是合法的 UTF-8、值里有孤立的代理项时无值（ADR-0323 以前用 <see cref="Uri.UnescapeDataString(string)"/>，原样留成百分号文本，返回 <see langword="string"/>）
     /// </remarks>
+    /// <param name="value">头里的原文</param>
     /// <returns>解码出的值；读不出时无值</returns>
     public static Maybe<string> DecodeHeaderValue(string value)
     {
@@ -340,6 +372,7 @@ public static class CloudEventsHttpBinding
         try
         {
             var length = 0;
+            // 逐个字符换成字节：百分号序列换成一个字节，其余字符换成它的 UTF-8 编码
             for (var index = 0; index < value.Length; index++)
             {
                 if (value[index] == '%')
@@ -370,6 +403,7 @@ public static class CloudEventsHttpBinding
         }
         finally
         {
+            // 不论从哪里返回都归还租来的缓冲
             ArrayPool<byte>.Shared.Return(bytes);
         }
     }
@@ -381,6 +415,7 @@ public static class CloudEventsHttpBinding
     /// RFC 7230 §3.2.6：从左到右，引号之外的字符照原样（反斜杠也是普通字符）；<c>"</c> 开始一个 quoted-string，到下一个没有转义的 <c>"</c> 为止，两个引号不算内容；里面 <c>\</c> 与紧跟的一个字符（quoted-pair）是这个字符本身。
     /// qdtext 与 quoted-pair 收水平制表符、空格、可见的 ASCII 与 obs-text（U+0080 及以上都按它收，孤立的代理项留给百分号解码那一步拒绝）；引号不配对、里面有其余的控制字符（U+0000–U+001F、U+007F）、反斜杠在末尾时无值（ADR-0332）
     /// </remarks>
+    /// <param name="value">头里的原文</param>
     /// <returns>解开之后的文本；quoted-string 是坏的时无值</returns>
     private static Maybe<string> UnquoteOf(string value)
     {
@@ -392,9 +427,11 @@ public static class CloudEventsHttpBinding
 
         var builder = new StringBuilder(value.Length);
         var quoted = false;
+        // 逐个字符走，记着此刻在引号之外还是引号之内
         for (var index = 0; index < value.Length; index++)
         {
             var character = value[index];
+            // 引号之外：遇到引号就进入引号之内，引号本身不算内容；其余字符照原样
             if (!quoted)
             {
                 if (character == '"')
@@ -409,6 +446,7 @@ public static class CloudEventsHttpBinding
                 continue;
             }
 
+            // 引号之内遇到没有转义的引号：回到引号之外
             if (character == '"')
             {
                 quoted = false;
@@ -445,6 +483,9 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// JSON 数组，每个元素一个结构化事件；元素数超过 <paramref name="max"/> 时整批失败、一个也不解码，第一个不合法的元素让整批失败
     /// </remarks>
+    /// <param name="body">整个请求体</param>
+    /// <param name="max">最多收多少个事件</param>
+    /// <returns>按数组顺序的事件；不合法或超过上限时返回验证错误</returns>
     private static Result<IReadOnlyList<MessageEnvelope>> ReadBatch(byte[] body, int max)
     {
         JsonDocument document;
@@ -454,23 +495,27 @@ public static class CloudEventsHttpBinding
         }
         catch (JsonException exception)
         {
+            // 整个请求体不是合法的 JSON
             return Error.Validation(MessagingErrors.InvalidEnvelope, MessagingMessages.EnvelopeInvalidJson, MessageArguments.Of(("reason", exception.Message)));
         }
 
         using (document)
         {
+            // 顶层必须是数组
             if (document.RootElement.ValueKind != JsonValueKind.Array)
             {
                 return Error.Validation(MessagingErrors.InvalidEnvelope, MessagingMessages.EnvelopeInvalidJson, MessageArguments.Of(("reason", "a batch must be a JSON array of events")));
             }
 
             var count = document.RootElement.GetArrayLength();
+            // 先数个数再解码：超过上限时一个也不解码
             if (count > max)
             {
                 return Error.Validation(CloudEventsErrors.BatchTooLarge, CloudEventsMessages.BatchTooLarge, MessageArguments.Of(("count", count), ("max", max)));
             }
 
             var envelopes = new List<MessageEnvelope>();
+            // 每个元素按一个结构化事件解码，遇到第一个不合法的就放弃整批
             foreach (var element in document.RootElement.EnumerateArray())
             {
                 var decoded = CloudEventsFormat.Decode(Encoding.UTF8.GetBytes(element.GetRawText()));
@@ -492,6 +537,9 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// <c>ce-specversion</c>、<c>ce-id</c>、<c>ce-source</c>、<c>ce-type</c> 必填，<c>ce-time</c>（<see cref="TimestampText"/> 的文法，读出 UTC 时刻）、<c>ce-subject</c>、<c>ce-dataschema</c>（ADR-0305）可选，三者的值为空都与结构化 JSON 的空串一样不合法（<c>ce-dataschema</c> ADR-0323，<c>ce-subject</c> 与 <c>ce-time</c> ADR-0332：以前与没有这个头相同），其余 <c>ce-*</c> 是扩展属性（名字不能是保留名，<c>ce-data</c> 因此不合法，ADR-0298）；每个 <c>ce-*</c> 头的值经 <see cref="DecodeHeaderValue"/> 解码，读不出即 <see cref="CloudEventsMessages.HeaderInvalid"/>（ADR-0323）；数据内容类型取 <c>Content-Type</c>，数据取请求体，声明为 JSON 的数据过与 structured 相同的检查（<see cref="DataProblemOf"/>，ADR-0323）
     /// </remarks>
+    /// <param name="request">入站请求，规范属性与扩展属性都在它的头里</param>
+    /// <param name="body">整个请求体，就是事件的数据</param>
+    /// <returns>只有一个事件的列表；信封不合法时返回验证错误</returns>
     private static Result<IReadOnlyList<MessageEnvelope>> ReadBinary(HttpRequest request, byte[] body)
     {
         var headers = request.Headers;
@@ -500,6 +548,7 @@ public static class CloudEventsHttpBinding
         var core = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var attribute in _coreAttributes)
         {
+            // 没有的头不放进表里：后面要分清「没有这个头」与「头的值是空的」
             if (headers.TryGetValue(HeaderPrefix + attribute, out var raw))
             {
                 if (!DecodeHeaderValue(raw.ToString()).TryGetValue(out var decoded))
@@ -514,6 +563,7 @@ public static class CloudEventsHttpBinding
         // 缺失的头为空串
         string HeaderValue(string name) => core.GetValueOrDefault(name, string.Empty);
 
+        // 不是 1.0 版：不认识的版本不猜着读
         if (!string.Equals(HeaderValue("specversion"), MessageEnvelope.SpecVersion, StringComparison.Ordinal))
         {
             return Error.Validation(MessagingErrors.InvalidEnvelope, MessagingMessages.EnvelopeSpecVersion, MessageArguments.Of(("specVersion", MessageEnvelope.SpecVersion)));
@@ -522,6 +572,7 @@ public static class CloudEventsHttpBinding
         var id = HeaderValue("id");
         var source = HeaderValue("source");
         var type = HeaderValue("type");
+        // 必填属性的头缺失或为空
         if (id.Length == 0 || source.Length == 0 || type.Length == 0)
         {
             return Error.Validation(MessagingErrors.InvalidEnvelope, MessagingMessages.EnvelopeAttributesRequired);
@@ -545,24 +596,29 @@ public static class CloudEventsHttpBinding
         var contentType = explicitContentType.Length > 0 ? explicitContentType : request.ContentType;
 
         var extensions = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 余下的 ce- 头都是扩展属性
         foreach (var header in headers)
         {
+            // 不带 ce- 前缀的是普通 HTTP 头，与事件无关
             if (!header.Key.StartsWith(HeaderPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
             var name = header.Key[HeaderPrefix.Length..].ToLowerInvariant();
+            // 规范属性上面已经读过
             if (_coreAttributes.Contains(name, StringComparer.Ordinal))
             {
                 continue;
             }
 
+            // 名字不合文法或撞上保留名：整个信封不合法，不悄悄丢掉这一个
             if (!EnvelopeExtensions.IsValidName(name))
             {
                 return Error.Validation(MessagingErrors.InvalidEnvelope, MessagingMessages.EnvelopeInvalidExtension, MessageArguments.Of(("name", name)));
             }
 
+            // 值读不出：不当作别的值收下，整个信封不合法
             if (!DecodeHeaderValue(header.Value.ToString()).TryGetValue(out var value))
             {
                 return HeaderInvalid(HeaderPrefix + name);
@@ -586,6 +642,7 @@ public static class CloudEventsHttpBinding
                 Data = body,
                 Extensions = extensions,
             };
+            // 没有给内容类型时保持信封的缺省值
             if (!string.IsNullOrWhiteSpace(contentType))
             {
                 envelope = envelope with { DataContentType = contentType };
@@ -601,6 +658,7 @@ public static class CloudEventsHttpBinding
         }
         catch (ArgumentException exception)
         {
+            // 构造器的校验没过（如空的 ce-subject）：原因放进验证错误返回
             return Error.Validation(MessagingErrors.InvalidEnvelope, MessagingMessages.EnvelopeInvalid, MessageArguments.Of(("reason", exception.Message)));
         }
     }
@@ -611,6 +669,7 @@ public static class CloudEventsHttpBinding
     /// <remarks>
     /// 照 structured 读同一个事件：把数据当作结构化文档里的 <c>data</c> 成员（第 2 层），这份文档过 RFC-0001「JSON 文本」的共同检查，位置写法与 <see cref="CloudEventsFormat.Decode"/> 的相同；包进去之后合法、单独却不是一个 JSON 值的（如 <c>1,"a":2</c>）同样不合法，位置为 <c>$</c>
     /// </remarks>
+    /// <param name="data">请求体里的数据</param>
     /// <returns>通过时无值；否则是 <c>reason</c> 参数</returns>
     private static Maybe<string> DataProblemOf(byte[] data)
     {
@@ -621,6 +680,7 @@ public static class CloudEventsHttpBinding
             DataMemberPrefix.CopyTo(rented);
             data.CopyTo(rented.AsSpan(DataMemberPrefix.Length));
             rented[length - 1] = (byte)'}';
+            // 没过检查：位置就是数据里出错的地方
             if (JsonText.FindProblem(rented.AsSpan(0, length)).TryGetValue(out var problem))
             {
                 return problem.Path;
@@ -628,6 +688,7 @@ public static class CloudEventsHttpBinding
         }
         finally
         {
+            // 不论从哪里返回都归还租来的缓冲
             ArrayPool<byte>.Shared.Return(rented);
         }
 
@@ -635,6 +696,7 @@ public static class CloudEventsHttpBinding
         var reader = new Utf8JsonReader(data);
         try
         {
+            // 读到末尾都不抛出，就是恰好一个合法的 JSON 值
             while (reader.Read())
             {
             }
@@ -643,6 +705,7 @@ public static class CloudEventsHttpBinding
         }
         catch (JsonException)
         {
+            // 读不完：后面还有多余的内容，整段不是一个值
             return RootPath;
         }
     }
@@ -651,12 +714,15 @@ public static class CloudEventsHttpBinding
     /// 头值读不出的错误
     /// </summary>
     /// <param name="header">头名，小写</param>
+    /// <returns>验证错误，带上头名</returns>
     private static Error HeaderInvalid(string header)
         => Error.Validation(MessagingErrors.InvalidEnvelope, CloudEventsMessages.HeaderInvalid, MessageArguments.Of(("header", header)));
 
     /// <summary>
     /// <c>Content-Type</c> 的媒体类型段（去掉参数，小写）
     /// </summary>
+    /// <param name="contentType"><c>Content-Type</c> 头的原文；没有为 <see langword="null"/></param>
+    /// <returns>媒体类型；没有这个头时为空串</returns>
     private static string MediaTypeOf(string? contentType)
         => string.IsNullOrWhiteSpace(contentType) ? string.Empty : contentType.Split(';', 2)[0].Trim().ToLowerInvariant();
 }

@@ -17,5 +17,7 @@ internal static class JsonMaybe
     /// <summary>
     /// 无值换成 <see langword="null"/>
     /// </summary>
+    /// <param name="value">求值结果</param>
+    /// <returns>JSON 值；无值为 <see langword="null"/></returns>
     public static JsonNode? OrNull(this Maybe<JsonNode> value) => value.TryGetValue(out var node) ? node : null;
 }

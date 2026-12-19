@@ -18,6 +18,8 @@ public sealed record MessageTranslationKey
     /// <remarks>
     /// 区域会规范化大小写
     /// </remarks>
+    /// <param name="key">消息键，格式不对时抛出</param>
+    /// <param name="locale">区域名，不合法时抛出</param>
     public MessageTranslationKey(string key, string locale)
     {
         ArgumentNullException.ThrowIfNull(key);

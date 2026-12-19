@@ -53,6 +53,9 @@ public sealed class HybridObjectCache : ICache, IDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="shared">L2：共享缓存</param>
+    /// <param name="options">L1 的容量与最长存活时间</param>
+    /// <param name="clock">时钟</param>
     public HybridObjectCache(ISharedCache shared, HybridCachingOptions options, TimeProvider clock)
     {
         _shared = shared ?? throw new ArgumentNullException(nameof(shared));
@@ -76,8 +79,10 @@ public sealed class HybridObjectCache : ICache, IDisposable
     /// <remarks>
     /// 通知到达之后才来的调用不加入通知之前开始的回源（它读到的可能是变更之前的数据），重新去读 L2
     /// </remarks>
+    /// <param name="change">L2 存储的一次变更：一组键，或一个前缀</param>
     private void Invalidate(CacheChange change)
     {
+        // 按前缀删除：前缀下的键全部作废
         if (change.Prefix is { } prefix)
         {
             _loads.SupersedePrefix(prefix);
@@ -136,6 +141,7 @@ public sealed class HybridObjectCache : ICache, IDisposable
         ArgumentNullException.ThrowIfNull(keys);
         var results = new Maybe<T>[keys.Count];
         var missing = new List<int>();
+        // 第一步：逐键查 L1；存的是别的类型时当作未命中
         for (var index = 0; index < keys.Count; index++)
         {
             if (_local.Get(keys[index].Value) is T hit)
@@ -148,6 +154,7 @@ public sealed class HybridObjectCache : ICache, IDisposable
             }
         }
 
+        // L1 全部命中：不用去 L2
         if (missing.Count == 0)
         {
             return results;
@@ -162,6 +169,7 @@ public sealed class HybridObjectCache : ICache, IDisposable
 
         var fetched = await _shared.GetManyAsync<T>([.. missing.Select(index => keys[index])], cancellationToken).ConfigureAwait(false);
         var expiresAt = ExpiresAt(CacheEntryOptions.Default);
+        // 第二步：L2 的结果放回各自的位置，命中的顺手回填 L1
         for (var position = 0; position < missing.Count; position++)
         {
             var index = missing[position];
@@ -197,12 +205,14 @@ public sealed class HybridObjectCache : ICache, IDisposable
         ArgumentNullException.ThrowIfNull(options);
         var validated = options.Validated();
         var keys = new CacheKey[entries.Count];
+        // 先核对整批并取出键：有一个空值就整批不写
         for (var index = 0; index < entries.Count; index++)
         {
             ArgumentNullException.ThrowIfNull(entries[index].Value);
             keys[index] = entries[index].Key;
         }
 
+        // 先让在途的回源脱钩，再写 L2，最后写 L1：旧值不会在写入之后又被回填
         _loads.Supersede(keys);
         await _shared.SetManyAsync(entries, validated, cancellationToken).ConfigureAwait(false);
         var expiresAt = ExpiresAt(validated);
@@ -293,6 +303,11 @@ public sealed class HybridObjectCache : ICache, IDisposable
     /// <remarks>
     /// 两道核对：回源没有被取代（本实例的写入不改失效轮次，只能靠它挡住；与取代互斥，被取代之后一定不回填），且键所在条带的失效轮次没有变过
     /// </remarks>
+    /// <param name="load">得到这个值的在途回源</param>
+    /// <param name="key">缓存键的文本</param>
+    /// <param name="value">要回填的值</param>
+    /// <param name="expiresAt">在 L1 里的过期时刻</param>
+    /// <param name="epoch">读 L2 之前记下的失效轮次</param>
     private void Backfill(InFlightLoad load, string key, object value, DateTimeOffset expiresAt, long epoch)
         => load.TryWrite((Local: _local, Key: key, Value: value, ExpiresAt: expiresAt, Epoch: epoch), static entry => entry.Local.SetIfUnchanged(entry.Key, entry.Value, entry.ExpiresAt, entry.Epoch));
 
@@ -302,6 +317,8 @@ public sealed class HybridObjectCache : ICache, IDisposable
     /// <remarks>
     /// 条目自己的存活或滑动时长与 <see cref="HybridCachingOptions.LocalTimeToLive"/> 的较小者（滑动在 L1 里按绝对时间处理）
     /// </remarks>
+    /// <param name="options">条目的过期选项</param>
+    /// <returns>从现在起算的过期时刻</returns>
     private DateTimeOffset ExpiresAt(CacheEntryOptions options)
     {
         var limit = _options.LocalTimeToLive;

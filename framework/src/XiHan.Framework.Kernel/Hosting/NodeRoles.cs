@@ -87,6 +87,7 @@ public sealed class NodeRoles
     /// 只承担给定角色的节点
     /// </summary>
     /// <param name="roles">至少一项，每一项合 <see cref="NodeRoleName"/> 的文法、不重复</param>
+    /// <returns>只承担这些角色的节点</returns>
     /// <exception cref="ArgumentException">为空、有不合文法或重复的项</exception>
     public static NodeRoles Of(params IReadOnlyList<string> roles)
     {
@@ -97,6 +98,7 @@ public sealed class NodeRoles
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // 逐项核对文法与重复，任一不合即抛出
         foreach (var role in roles)
         {
             if (!NodeRoleName.IsValid(role))
@@ -119,6 +121,8 @@ public sealed class NodeRoles
     /// <remarks>
     /// 读 <c>XiHan:Hosting:Roles</c>：没有这一节（含 JSON 里写成空数组）是全部角色；否则必须是列表（键是下标，环境变量写成 <c>XiHan__Hosting__Roles__0</c>），每一项是合文法的角色名、不重复，按下标顺序
     /// </remarks>
+    /// <param name="configuration">宿主配置，从根开始</param>
+    /// <returns>本节点的角色；没有配置时为 <c>All</c></returns>
     /// <exception cref="FrameworkException">配置不合法（<see cref="KernelErrors.InvalidNodeRoles"/>），消息写明配置键与原值</exception>
     public static NodeRoles FromConfiguration(IConfiguration configuration)
     {
@@ -131,6 +135,7 @@ public sealed class NodeRoles
             throw Invalid($"'{section.Path}' must be a list of node roles such as ['http', 'worker'], with each role as its own item ('{section.Path}:0', '{section.Path}:1', ...), but was the single value '{single}'.");
         }
 
+        // 没有配置角色：承担全部角色，与不分角色时一样
         if (items.Count == 0)
         {
             return All;
@@ -138,6 +143,7 @@ public sealed class NodeRoles
 
         var roles = new string[items.Count];
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // 逐项核对：键是下标、值是文本、合角色名文法、不重复
         for (var index = 0; index < items.Count; index++)
         {
             var item = items[index];
@@ -147,16 +153,19 @@ public sealed class NodeRoles
                 throw Invalid($"'{section.Path}' must be a list of node roles, but has the key '{item.Key}'.");
             }
 
+            // 这一项下面还有子键：不是角色名
             if (item.Value is not { } role)
             {
                 throw Invalid($"'{item.Path}' must be a node role name, but is a section.");
             }
 
+            // 角色名不合文法：大小写或字符写错，不猜测本意
             if (!NodeRoleName.IsValid(role))
             {
                 throw Invalid($"'{item.Path}' must be a node role name that starts with a lowercase letter, contains only lowercase letters, digits and hyphens, and is at most {NodeRoleName.MaxLength.ToString(CultureInfo.InvariantCulture)} characters long, but was '{role}'.");
             }
 
+            // 同一角色写了两遍：多半是合并配置时出错
             if (!seen.Add(role))
             {
                 throw Invalid($"'{item.Path}' repeats the node role '{role}'.");
@@ -174,6 +183,8 @@ public sealed class NodeRoles
     /// <remarks>
     /// 承担全部角色时总为真；按序数比较，角色名区分大小写
     /// </remarks>
+    /// <param name="role">角色名，区分大小写</param>
+    /// <returns>承担该角色为真</returns>
     public bool Has(string role)
     {
         ArgumentNullException.ThrowIfNull(role);
@@ -186,6 +197,8 @@ public sealed class NodeRoles
     /// <remarks>
     /// 清单没有声明 <c>nodeRoles</c>、本节点承担全部角色，或两者至少有一个相同的角色时为真
     /// </remarks>
+    /// <param name="manifest">特性的清单</param>
+    /// <returns>应在本节点启动为真；为假时特性照常装配、只是休眠</returns>
     public bool Admits(Manifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -202,5 +215,6 @@ public sealed class NodeRoles
     /// 节点角色配置不合法的异常
     /// </summary>
     /// <param name="message">写明配置键与原值的说明</param>
+    /// <returns>带错误码的异常，由调用方抛出</returns>
     private static FrameworkException Invalid(string message) => new(KernelErrors.InvalidNodeRoles, message);
 }

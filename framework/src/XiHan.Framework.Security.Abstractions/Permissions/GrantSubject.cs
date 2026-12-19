@@ -55,11 +55,15 @@ public readonly record struct GrantSubject(string Kind, string Id)
     /// <summary>
     /// 用户主体
     /// </summary>
+    /// <param name="userId">用户 ID，不能为空白</param>
+    /// <returns>用户主体</returns>
     public static GrantSubject ForUser(string userId) => new(User, userId);
 
     /// <summary>
     /// 角色主体
     /// </summary>
+    /// <param name="role">角色名，不能为空白</param>
+    /// <returns>角色主体</returns>
     public static GrantSubject ForRole(string role) => new(Role, role);
 
     /// <inheritdoc />

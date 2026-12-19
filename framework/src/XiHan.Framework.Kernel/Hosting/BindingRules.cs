@@ -23,6 +23,8 @@ public static class BindingRules
     /// <remarks>
     /// 主值或至少一个属性；只给了类型（或一个空的绑定目录）的没有
     /// </remarks>
+    /// <param name="binding">解析出的绑定</param>
+    /// <returns>有主值或至少一个属性为真</returns>
     public static bool HasContent(BindingValue binding)
     {
         ArgumentNullException.ThrowIfNull(binding);
@@ -38,6 +40,7 @@ public static class BindingRules
     /// </remarks>
     /// <param name="declared">清单里的声明</param>
     /// <param name="resolved">按 RFC-0016 解析出的同名绑定；两种来源都没给时为 <see langword="null"/></param>
+    /// <returns>违反的说明；没有问题时无值</returns>
     public static Maybe<string> FindViolation(Binding declared, BindingValue? resolved)
     {
         ArgumentNullException.ThrowIfNull(declared);

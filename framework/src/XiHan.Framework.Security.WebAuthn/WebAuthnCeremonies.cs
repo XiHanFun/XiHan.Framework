@@ -135,47 +135,57 @@ public sealed class WebAuthnCeremonies
     {
         ArgumentNullException.ThrowIfNull(response);
         var challenge = DecodeChallenge(expectedChallenge);
+        // 第一步：凭据类型与 ID 要合法，并带有响应正文
         if (!TryReadId(response.Type, response.Id, response.RawId, out var rawId) || response.Response is not { } attestationResponse)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.Id);
         }
 
+        // 第二步：解出客户端数据，再核对类型、挑战与来源
         if (!Base64UrlText.TryDecode(attestationResponse.ClientDataJson, out var clientDataJson) || !ClientData.TryParse(clientDataJson, out var clientData) || clientData is null)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.ClientData);
         }
 
+        // 客户端数据解得出，但不是这次仪式的
         if (CheckClientData(clientData, CreateCeremonyType, challenge) is { } clientFailure)
         {
             return clientFailure;
         }
 
+        // 第三步：解出证明对象与里面的认证器数据
         if (!Base64UrlText.TryDecode(attestationResponse.AttestationObject, out var encoded) || !AttestationObject.TryParse(encoded, out var attestation) || attestation is null)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.AttestationObject);
         }
 
+        // 证明对象里的认证器数据结构不对
         if (!AuthenticatorData.TryParse(attestation.AuthenticatorData, out var authenticatorData) || authenticatorData is null)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.AuthenticatorData);
         }
 
+        // 第四步：核对 RP ID、用户在场与验证、备份标志
         if (CheckAuthenticatorData(authenticatorData) is { } dataFailure)
         {
             return dataFailure;
         }
 
+        // 第五步：注册必须带上新凭据的 ID 与公钥
         if (!authenticatorData.HasAttestedCredential || authenticatorData.CredentialId is not { } credentialId || authenticatorData.CredentialPublicKey is not { } publicKey)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.AttestedCredential);
         }
 
+        // 凭据 ID 超长，或与响应外层写的 ID 不一致
         if (credentialId.Length > MaximumCredentialIdLength || credentialId.Length == 0 || !credentialId.AsSpan().SequenceEqual(rawId))
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.CredentialId);
         }
 
+        // 第六步：公钥要能读出，且是支持的算法
         var key = CoseKey.Read(publicKey);
+        // 公钥结构不合法或算法不支持，错误里已经区分
         if (!key.TryGetValue(out var coseKey))
         {
             return key.Error!;
@@ -187,6 +197,7 @@ public sealed class WebAuthnCeremonies
             return WebAuthnFailures.Malformed(WebAuthnReasons.Attestation);
         }
 
+        // 传输方式只是提示：去掉空白与重复，没报告就留空
         var transports = attestationResponse.Transports is { } reported
             ? [.. reported.Where(static t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.Ordinal)]
             : Array.Empty<string>();
@@ -219,6 +230,7 @@ public sealed class WebAuthnCeremonies
     {
         ArgumentNullException.ThrowIfNull(response);
         ArgumentNullException.ThrowIfNull(credential);
+        // 先解应用自己传入的值：这里出错是应用存错或传错了，抛异常而不是返回失败
         var challenge = DecodeChallenge(expectedChallenge);
         if (!Base64UrlText.TryDecode(credential.CredentialId, out var storedId))
         {
@@ -236,42 +248,50 @@ public sealed class WebAuthnCeremonies
             throw new ArgumentException("The expected user handle must be base64url.", nameof(expectedUserHandle));
         }
 
+        // 第一步：凭据类型与 ID 要合法，并带有响应正文
         if (!TryReadId(response.Type, response.Id, response.RawId, out var rawId) || response.Response is not { } assertionResponse)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.Id);
         }
 
+        // 响应用的不是应用找出来的这一把凭据
         if (!rawId.AsSpan().SequenceEqual(storedId))
         {
             return WebAuthnFailures.Denied(WebAuthnReasons.Credential);
         }
 
+        // 第二步：解出客户端数据，再核对类型、挑战与来源
         if (!Base64UrlText.TryDecode(assertionResponse.ClientDataJson, out var clientDataJson) || !ClientData.TryParse(clientDataJson, out var clientData) || clientData is null)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.ClientData);
         }
 
+        // 客户端数据解得出，但不是这次仪式的
         if (CheckClientData(clientData, GetCeremonyType, challenge) is { } clientFailure)
         {
             return clientFailure;
         }
 
+        // 第三步：解出认证器数据，再核对 RP ID、用户在场与验证、备份标志
         if (!Base64UrlText.TryDecode(assertionResponse.AuthenticatorData, out var authenticatorBytes) || !AuthenticatorData.TryParse(authenticatorBytes, out var authenticatorData) || authenticatorData is null)
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.AuthenticatorData);
         }
 
+        // 认证器数据解得出，但有一项核对不通过
         if (CheckAuthenticatorData(authenticatorData) is { } dataFailure)
         {
             return dataFailure;
         }
 
+        // 第四步：用存储的公钥验签
         if (!Base64UrlText.TryDecode(credential.PublicKey, out var publicKey))
         {
             return WebAuthnFailures.Malformed(WebAuthnReasons.PublicKey);
         }
 
         var key = CoseKey.Read(publicKey);
+        // 存储的公钥读不出，或算法不支持
         if (!key.TryGetValue(out var coseKey))
         {
             return key.Error!;
@@ -294,8 +314,10 @@ public sealed class WebAuthnCeremonies
             return WebAuthnFailures.Denied(WebAuthnReasons.UserHandle);
         }
 
+        // 响应带了句柄：必须就是凭据的所属用户
         if (assertionResponse.UserHandle is { Length: > 0 } receivedHandle)
         {
+            // 句柄解不出，或是别的用户
             if (!Base64UrlText.TryDecode(receivedHandle, out var actualHandle) || !actualHandle.AsSpan().SequenceEqual(ownerHandle))
             {
                 return WebAuthnFailures.Denied(WebAuthnReasons.UserHandle);
@@ -303,6 +325,7 @@ public sealed class WebAuthnCeremonies
         }
         else if (expectedOwner is null)
         {
+            // 既没有预先认出用户，响应也没带句柄：不知道是谁在登录
             return WebAuthnFailures.Denied(WebAuthnReasons.UserHandle);
         }
 
@@ -319,19 +342,28 @@ public sealed class WebAuthnCeremonies
     /// <summary>
     /// 要求程度在 JSON 里的写法
     /// </summary>
+    /// <param name="requirement">要求程度</param>
+    /// <returns>小写的名字</returns>
     private static string ToJson(WebAuthnRequirement requirement) => requirement switch
     {
         WebAuthnRequirement.Preferred => "preferred",
         WebAuthnRequirement.Discouraged => "discouraged",
+        // 其余都按必须处理，取最严的一档
         _ => "required",
     };
 
     /// <summary>
     /// 核对凭据类型并解出 rawId
     /// </summary>
+    /// <param name="type">凭据类型，只认 <c>public-key</c></param>
+    /// <param name="id">凭据 ID 的 base64url 文本</param>
+    /// <param name="rawIdText">原始凭据 ID 的 base64url 文本</param>
+    /// <param name="rawId">解出的凭据 ID；失败时不可使用</param>
+    /// <returns>类型正确、两个 ID 都解得出且一致为真</returns>
     private static bool TryReadId(string? type, string? id, string? rawIdText, out byte[] rawId)
     {
         rawId = [];
+        // 两个字段是同一个 ID，内容不一致说明响应被改过或拼错了
         return string.Equals(type, PublicKeyType, StringComparison.Ordinal)
             && Base64UrlText.TryDecode(id, out var idBytes)
             && Base64UrlText.TryDecode(rawIdText, out rawId)
@@ -341,6 +373,8 @@ public sealed class WebAuthnCeremonies
     /// <summary>
     /// 解出应用保存的挑战
     /// </summary>
+    /// <param name="expectedChallenge">应用保存的挑战（base64url）</param>
+    /// <returns>挑战的字节</returns>
     private static byte[] DecodeChallenge(string expectedChallenge)
     {
         ArgumentNullException.ThrowIfNull(expectedChallenge);
@@ -352,18 +386,25 @@ public sealed class WebAuthnCeremonies
     /// <summary>
     /// 新挑战
     /// </summary>
+    /// <returns>随机挑战（base64url）</returns>
     private string NewChallenge() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(Options.ChallengeSize));
 
     /// <summary>
     /// 超时的毫秒数
     /// </summary>
+    /// <returns>毫秒数</returns>
     private long TimeoutMilliseconds() => (long)Options.Timeout.TotalMilliseconds;
 
     /// <summary>
     /// 核对客户端数据：类型、挑战、来源、跨源
     /// </summary>
+    /// <param name="clientData">解出的客户端数据</param>
+    /// <param name="expectedType">这次仪式应有的类型</param>
+    /// <param name="challenge">应用保存的挑战</param>
+    /// <returns>核对不通过的错误；通过时为 <see langword="null"/></returns>
     private Error? CheckClientData(ClientData clientData, string expectedType, byte[] challenge)
     {
+        // 仪式类型不对：例如拿注册的响应来登录
         if (!string.Equals(clientData.Type, expectedType, StringComparison.Ordinal))
         {
             return WebAuthnFailures.Denied(WebAuthnReasons.Type);
@@ -375,34 +416,42 @@ public sealed class WebAuthnCeremonies
             return WebAuthnFailures.Denied(WebAuthnReasons.Challenge);
         }
 
+        // 来源不在允许的列表里：钓鱼站点转交的响应在这里被挡下
         if (!Options.Origins.Contains(clientData.Origin, StringComparer.Ordinal))
         {
             return WebAuthnFailures.Denied(WebAuthnReasons.Origin);
         }
 
+        // 不接受在跨源框架里发起的仪式
         return clientData.CrossOrigin ? WebAuthnFailures.Denied(WebAuthnReasons.CrossOrigin) : null;
     }
 
     /// <summary>
     /// 核对认证器数据：RP ID、用户在场与验证、备份标志
     /// </summary>
+    /// <param name="data">解出的认证器数据</param>
+    /// <returns>核对不通过的错误；通过时为 <see langword="null"/></returns>
     private Error? CheckAuthenticatorData(AuthenticatorData data)
     {
+        // 认证器是为别的 RP ID 签的
         if (!CryptographicOperations.FixedTimeEquals(data.RpIdHash, _rpIdHash))
         {
             return WebAuthnFailures.Denied(WebAuthnReasons.RelyingPartyId);
         }
 
+        // 认证器没有确认用户在场
         if (!data.UserPresent)
         {
             return WebAuthnFailures.Denied(WebAuthnReasons.UserPresent);
         }
 
+        // 选项要求验证用户身份，认证器却没有验证
         if (Options.UserVerification == WebAuthnRequirement.Required && !data.UserVerified)
         {
             return WebAuthnFailures.Denied(WebAuthnReasons.UserVerified);
         }
 
+        // 已经备份却声明不可备份：标志自相矛盾
         return data.BackedUp && !data.BackupEligible ? WebAuthnFailures.Malformed(WebAuthnReasons.Flags) : null;
     }
 }

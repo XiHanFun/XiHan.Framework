@@ -19,6 +19,9 @@ internal static class InvocationEnvelopes
     /// <summary>
     /// 补齐一个信封
     /// </summary>
+    /// <param name="envelope">消息信封</param>
+    /// <param name="invocation">当前调用的访问器；没有为 <see langword="null"/></param>
+    /// <returns>补齐后的信封；不在调用内时是原信封</returns>
     public static MessageEnvelope Enrich(MessageEnvelope envelope, IInvocationAccessor? invocation)
     {
         ArgumentNullException.ThrowIfNull(envelope);
@@ -31,9 +34,13 @@ internal static class InvocationEnvelopes
     /// <remarks>
     /// 从调用取值只做一次；没有要补的扩展时返回原列表
     /// </remarks>
+    /// <param name="envelopes">要补齐的信封</param>
+    /// <param name="invocation">当前调用的访问器；没有为 <see langword="null"/></param>
+    /// <returns>与 <paramref name="envelopes"/> 同序的信封；不在调用内时是原列表</returns>
     public static IReadOnlyList<MessageEnvelope> Enrich(IReadOnlyList<MessageEnvelope> envelopes, IInvocationAccessor? invocation)
     {
         ArgumentNullException.ThrowIfNull(envelopes);
+        // 空列表，或不在调用内（如后台任务）：没有可补的
         if (envelopes.Count == 0 || Current(invocation) is not { } context)
         {
             return envelopes;
@@ -41,6 +48,7 @@ internal static class InvocationEnvelopes
 
         var extensions = FromContext(context);
         var enriched = new MessageEnvelope[envelopes.Count];
+        // 逐条并进同一份扩展：一次调用里的消息来源相同
         for (var index = 0; index < envelopes.Count; index++)
         {
             ArgumentNullException.ThrowIfNull(envelopes[index]);
@@ -56,9 +64,13 @@ internal static class InvocationEnvelopes
     /// <remarks>
     /// 最早投递时刻原样保留；从调用取值只做一次，不在调用内时返回原列表（RFC-0009「延迟投递」第 2 条）
     /// </remarks>
+    /// <param name="messages">要补齐的排期消息</param>
+    /// <param name="invocation">当前调用的访问器；没有为 <see langword="null"/></param>
+    /// <returns>与 <paramref name="messages"/> 同序的排期消息；不在调用内时是原列表</returns>
     public static IReadOnlyList<ScheduledMessage> Enrich(IReadOnlyList<ScheduledMessage> messages, IInvocationAccessor? invocation)
     {
         ArgumentNullException.ThrowIfNull(messages);
+        // 空列表，或不在调用内：没有可补的
         if (messages.Count == 0 || Current(invocation) is not { } context)
         {
             return messages;
@@ -66,6 +78,7 @@ internal static class InvocationEnvelopes
 
         var extensions = FromContext(context);
         var enriched = new ScheduledMessage[messages.Count];
+        // 只换信封，最早投递时刻照旧
         for (var index = 0; index < messages.Count; index++)
         {
             ArgumentNullException.ThrowIfNull(messages[index]);
@@ -81,12 +94,16 @@ internal static class InvocationEnvelopes
     /// <remarks>
     /// 没有访问器或不在调用内为 <see langword="null"/>
     /// </remarks>
+    /// <param name="invocation">当前调用的访问器；没有为 <see langword="null"/></param>
+    /// <returns>当前调用的上下文</returns>
     private static InvocationContext? Current(IInvocationAccessor? invocation)
         => invocation is not null && invocation.Current.TryGetValue(out var context) ? context : null;
 
     /// <summary>
     /// 从调用上下文算出要补的扩展
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>扩展属性名到值；调用里没有的项不在其中</returns>
     private static Dictionary<string, string> FromContext(InvocationContext context)
     {
         var extensions = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -98,12 +115,14 @@ internal static class InvocationEnvelopes
         var security = context.GetSecurity();
         foreach (var (extension, baggageKey) in EnvelopeExtensions.BaggageMappings)
         {
+            // 租户与主体按安全上下文取，取不到再看 Baggage；关联与区域只看 Baggage
             var value = extension switch
             {
                 EnvelopeExtensions.Tenant when security.Tenant is { } tenant => tenant.Id,
                 EnvelopeExtensions.Principal when security.Principal.IsAuthenticated => security.Principal.Id,
                 _ => context.TryGetBaggage(baggageKey, out var carried) ? carried : null,
             };
+            // 空值视为没有，不写空的扩展属性
             if (!string.IsNullOrEmpty(value))
             {
                 extensions[extension] = value;
@@ -119,8 +138,12 @@ internal static class InvocationEnvelopes
     /// <remarks>
     /// 都已存在时返回原信封
     /// </remarks>
+    /// <param name="envelope">消息信封</param>
+    /// <param name="extensions">从调用上下文取出的扩展</param>
+    /// <returns>补齐后的信封</returns>
     private static MessageEnvelope Merge(MessageEnvelope envelope, Dictionary<string, string> extensions)
     {
+        // 该有的扩展信封自己都带了：不必再拷贝一份
         if (extensions.Keys.All(envelope.Extensions.ContainsKey))
         {
             return envelope;

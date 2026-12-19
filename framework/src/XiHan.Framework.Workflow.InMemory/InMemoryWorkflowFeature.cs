@@ -89,6 +89,7 @@ public sealed class InMemoryWorkflowFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 启动时取到了轮询器才有要停的；停过一次就清空，重复停止无害
         if (_poller is not null)
         {
             await _poller.StopAsync(cancellationToken).ConfigureAwait(false);

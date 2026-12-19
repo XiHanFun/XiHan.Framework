@@ -25,10 +25,16 @@ public interface IPluginHost
     /// <remarks>
     /// 失败以 <see cref="Result{T}"/> 返回，不抛出
     /// </remarks>
+    /// <param name="source">插件的来源</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>加载后的插件状态；加载或启动失败时为错误</returns>
     Task<Result<PluginStatus>> LoadAsync(PluginSource source, CancellationToken cancellationToken);
 
     /// <summary>
     /// 停止并卸载插件
     /// </summary>
+    /// <param name="manifestId">插件的清单 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已停止并卸载，或说明原因的错误</returns>
     Task<Result> UnloadAsync(string manifestId, CancellationToken cancellationToken);
 }

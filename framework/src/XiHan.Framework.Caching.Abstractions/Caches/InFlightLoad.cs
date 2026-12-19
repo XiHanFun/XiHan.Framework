@@ -57,12 +57,17 @@ public abstract class InFlightLoad
     /// <remarks>
     /// 核对与写回在同一个临界区里，取代在临界区之外等它结束：取代返回之后这次回源不会再写；在那之前写下的，随后的写入或删除会盖掉它。<paramref name="write"/> 里不要再进本表
     /// </remarks>
+    /// <typeparam name="TState">传给写回函数的状态的类型</typeparam>
+    /// <param name="state">传给 <paramref name="write"/> 的状态，用它避免捕获变量</param>
+    /// <param name="write">同步的写回，在临界区里执行</param>
     /// <returns>执行了写回为 <see langword="true"/>，已被取代为 <see langword="false"/></returns>
     public bool TryWrite<TState>(TState state, Action<TState> write)
     {
         ArgumentNullException.ThrowIfNull(write);
+        // 核对与写回在同一把锁内：取代方也要拿这把锁，不会在两步之间插进来
         lock (_writeGate)
         {
+            // 已被取代：回源期间这个键被写入或删除，手里的值可能已经过时，不写回
             if (_superseded)
             {
                 return false;

@@ -20,6 +20,9 @@ public interface ITenantAdministration
     /// <remarks>
     /// 替换是整份覆盖：没给的显示名与属性被清空。新增超出容量返回 <see cref="MultiTenancyErrors.CapacityExceeded"/>；同一批里同一 ID 出现多次，后一项覆盖前一项
     /// </remarks>
+    /// <param name="tenants">要新增或替换的租户</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     ValueTask<IReadOnlyList<Result>> UpsertAsync(IReadOnlyList<TenantInfo> tenants, CancellationToken cancellationToken);
 
     /// <summary>
@@ -28,5 +31,8 @@ public interface ITenantAdministration
     /// <remarks>
     /// 不存在返回 <see cref="MultiTenancyErrors.NotFound"/>，同一批里同一 ID 第二次同样不存在
     /// </remarks>
+    /// <param name="tenantIds">要删除的租户 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与入参等长、按位对应的结果</returns>
     ValueTask<IReadOnlyList<Result>> RemoveAsync(IReadOnlyList<string> tenantIds, CancellationToken cancellationToken);
 }

@@ -20,6 +20,7 @@ public sealed class Greet : IOperation<GreetRequest, GreetResponse>
     /// <inheritdoc />
     public ValueTask<Result<GreetResponse>> HandleAsync(GreetRequest request, InvocationContext context)
     {
+        // 次数不在 1–10：返回校验失败，文案按消息键翻译成调用方的语言
         if (request.Times is < 1 or > 10)
         {
             return ValueTask.FromResult<Result<GreetResponse>>(Error.Validation("SAMPLES_VALIDATION_001", CliMessages.TimesInvalid, MessageArguments.Of(("times", request.Times))));

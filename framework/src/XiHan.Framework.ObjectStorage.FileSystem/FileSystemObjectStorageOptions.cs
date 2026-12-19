@@ -89,6 +89,8 @@ public sealed record FileSystemObjectStorageOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">宿主配置</param>
+    /// <returns>存储选项；没有配置的项取缺省值</returns>
     public static FileSystemObjectStorageOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -98,15 +100,19 @@ public sealed record FileSystemObjectStorageOptions
     /// <summary>
     /// 从命名实例的设置读取（键同配置节，不区分大小写）：<c>RootPath</c> 必填，未知的键抛出
     /// </summary>
+    /// <param name="settings">命名实例的设置</param>
+    /// <returns>存储选项；除根目录外没有设置的项取缺省值</returns>
     public static FileSystemObjectStorageOptions FromSettings(IReadOnlyDictionary<string, string> settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        // 键不区分大小写；出现不认识的键当场报错，拼错的键不会被悄悄忽略
         var lookup = new Dictionary<string, string>(settings, StringComparer.OrdinalIgnoreCase);
         if (lookup.Keys.FirstOrDefault(static key => !_settingKeys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
             throw new ArgumentException($"Unknown file system setting '{unknown}'; the known settings are {string.Join(", ", _settingKeys)}.", nameof(settings));
         }
 
+        // 命名实例不给缺省根目录：几个实例共用一个目录会互相混入对象
         if (!lookup.TryGetValue("RootPath", out var root) || string.IsNullOrWhiteSpace(root))
         {
             throw new ArgumentException("RootPath is required for a named file system store.", nameof(settings));
@@ -121,15 +127,20 @@ public sealed record FileSystemObjectStorageOptions
     /// <remarks>
     /// <paramref name="prefix"/> 只用于报错
     /// </remarks>
+    /// <param name="read">按名取原始文本；没有这一项时返回 <see langword="null"/></param>
+    /// <param name="prefix">报错时加在键名前面的配置路径</param>
+    /// <returns>存储选项；没有给出的项保持缺省值</returns>
     private static FileSystemObjectStorageOptions Parse(Func<string, string?> read, string prefix)
     {
         var options = new FileSystemObjectStorageOptions();
+        // 根目录：空白视为没有配置，保持缺省
         if (read("RootPath") is { } root && !string.IsNullOrWhiteSpace(root))
         {
             options = options with { RootPath = root };
         }
 
         var total = read("MaxTotalBytes");
+        // 总配额：配置了就必须是正整数
         if (total is not null)
         {
             options = long.TryParse(total, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value >= 1
@@ -138,6 +149,7 @@ public sealed record FileSystemObjectStorageOptions
         }
 
         var blob = read("MaxBlobBytes");
+        // 单对象上限：配置了就必须是正整数
         if (blob is not null)
         {
             options = long.TryParse(blob, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value >= 1
@@ -146,6 +158,7 @@ public sealed record FileSystemObjectStorageOptions
         }
 
         var expiry = read("MultipartExpiryHours");
+        // 分片上传的保留时长：单位小时，可以是小数
         if (expiry is not null)
         {
             options = double.TryParse(expiry, NumberStyles.Float, CultureInfo.InvariantCulture, out var hours) && hours > 0 && !double.IsInfinity(hours)
@@ -154,6 +167,7 @@ public sealed record FileSystemObjectStorageOptions
         }
 
         var uploads = read("MaxMultipartUploads");
+        // 未完成上传数的上限：配置了就必须是正整数
         if (uploads is not null)
         {
             options = int.TryParse(uploads, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value >= 1

@@ -158,6 +158,7 @@ public sealed record OpenApiDocumentSource
     /// <param name="endpoints">候选的普通端点，通常是宿主全部 <c>EndpointDataSource</c> 的端点</param>
     /// <param name="locale">文案的区域</param>
     /// <param name="group">只出这一组；为 <see langword="null"/> 出全量文档</param>
+    /// <returns>生成文档的全部输入</returns>
     public static OpenApiDocumentSource FromServices(IServiceProvider services, OpenApiOptions? options, IEnumerable<Endpoint> endpoints, string? locale = null, string? group = null)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -186,6 +187,9 @@ public sealed record OpenApiDocumentSource
     /// <remarks>
     /// 选项的分组在前，容器里各个 <see cref="IOpenApiGroupSource"/> 的按登记顺序在后，合在一起按 <see cref="OpenApiOptions.Groups"/> 的规则核对
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="options">文档选项</param>
+    /// <returns>选项里的与运行期来源的全部分组</returns>
     /// <exception cref="ArgumentException">合在一起组名重复或保留、一个归属属于多个组</exception>
     internal static IReadOnlyList<OpenApiGroup> GroupsOf(IServiceProvider services, OpenApiOptions options)
     {
@@ -196,6 +200,9 @@ public sealed record OpenApiDocumentSource
     /// <summary>
     /// 按键取某个区域的文案：键不合文法或目录里没有就不给
     /// </summary>
+    /// <param name="localizer">消息本地化器</param>
+    /// <param name="locale">文案的区域</param>
+    /// <returns>按键与参数取文案的函数；取不到时返回 <see langword="null"/></returns>
     private static Func<string, IReadOnlyDictionary<string, object?>?, string?> LocalizerOf(IMessageLocalizer localizer, string locale)
         => (key, arguments) => MessageTemplate.IsValidKey(key) && localizer.Resolve(key, locale, arguments).TryGetValue(out var text) ? text.Text : null;
 }

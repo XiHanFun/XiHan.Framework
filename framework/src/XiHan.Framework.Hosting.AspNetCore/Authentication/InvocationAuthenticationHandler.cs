@@ -55,6 +55,7 @@ public sealed class InvocationAuthenticationHandler(IOptionsMonitor<InvocationAu
             return AuthenticateResult.NoResult();
         }
 
+        // 按与管道相同的规则取凭据，没有凭据就不发表意见，由端点的授权要求决定拒不拒绝
         _presented = HttpInvocation.CredentialOf(Context);
         if (!_presented.TryGetValue(out var credential))
         {
@@ -62,7 +63,9 @@ public sealed class InvocationAuthenticationHandler(IOptionsMonitor<InvocationAu
         }
 
         var services = Context.RequestServices;
+        // 按方案名找处理器，方案名不区分大小写
         var handler = services.GetServices<ICredentialHandler>().FirstOrDefault(h => string.Equals(h.Scheme, credential.Scheme, StringComparison.OrdinalIgnoreCase));
+        // 出示了凭据，但没有装配认得这种方案的处理器
         if (handler is null)
         {
             return Fail(Error.Validation(SecurityErrors.UnsupportedScheme, SecurityMessages.UnsupportedScheme, MessageArguments.Of(("scheme", credential.Scheme))));
@@ -84,6 +87,7 @@ public sealed class InvocationAuthenticationHandler(IOptionsMonitor<InvocationAu
         }
 
         context.SetSecurity(new SecurityContext { Principal = principal, Tenant = context.GetSecurity().Tenant });
+        // 凭据有效之后依次过各个挂点，任何一个拒绝都算认证失败
         foreach (var filter in services.GetServices<IInvocationAuthenticationFilter>())
         {
             var checkedPrincipal = await filter.AuthenticatedAsync(principal, context).ConfigureAwait(false);
@@ -93,12 +97,14 @@ public sealed class InvocationAuthenticationHandler(IOptionsMonitor<InvocationAu
             }
         }
 
+        // 把主体转成 ASP.NET Core 的身份，声明按原来的类型名保留
         var identity = new ClaimsIdentity(Scheme.Name, ClaimTypes.NameIdentifier, services.GetRequiredService<SecurityOptions>().RoleClaim);
         foreach (var (type, value) in principal.Claims)
         {
             identity.AddClaim(new Claim(type, value));
         }
 
+        // 处理器没有给出主体标识声明时补上，ASP.NET Core 靠它取用户 ID
         if (!identity.HasClaim(ClaimTypes.NameIdentifier, principal.Id))
         {
             identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, principal.Id));
@@ -131,6 +137,8 @@ public sealed class InvocationAuthenticationHandler(IOptionsMonitor<InvocationAu
     /// <remarks>
     /// 失败原因只进日志，响应只有状态码与质询
     /// </remarks>
+    /// <param name="error">认证失败的错误，留给质询时用</param>
+    /// <returns>失败的认证结果</returns>
     private AuthenticateResult Fail(Error error)
     {
         _failure = error;

@@ -22,6 +22,7 @@ internal sealed class WebhookReceiverTable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="registrations">全部登记，类型不能重复</param>
     public WebhookReceiverTable(IEnumerable<WebhookReceiverRegistration> registrations)
     {
         ArgumentNullException.ThrowIfNull(registrations);
@@ -34,6 +35,8 @@ internal sealed class WebhookReceiverTable
     /// <remarks>
     /// 没有登记时无值
     /// </remarks>
+    /// <param name="kind">接收方类型，大小写敏感</param>
+    /// <returns>该类型的登记；没有登记时无值</returns>
     public Maybe<WebhookReceiverRegistration> Find(string kind)
         => _registrations.TryGetValue(kind, out var registration) ? Maybe.Some(registration) : Maybe.None<WebhookReceiverRegistration>();
 }

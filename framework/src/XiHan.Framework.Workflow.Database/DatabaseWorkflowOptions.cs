@@ -109,36 +109,44 @@ public sealed record DatabaseWorkflowOptions
     /// <remarks>
     /// <c>PollIntervalSeconds</c>、<c>BatchSize</c>、<c>LockLeaseSeconds</c>、<c>HolderId</c>、<c>LockConnection</c>、<c>HealthProbeIntervalSeconds</c>。值不合法抛出 <see cref="ArgumentException"/>（消息带配置键与原值），不按缺省处理；<c>HolderId</c> 与 <c>LockConnection</c> 空白视为未配置，与调度选项的 <c>NodeId</c> 一致
     /// </remarks>
+    /// <param name="configuration">应用配置</param>
+    /// <returns>选项；没有配置的键保留默认值</returns>
     public static DatabaseWorkflowOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(ConfigurationSection);
         var options = new DatabaseWorkflowOptions();
+        // 以下各项配置了才覆盖默认值；先是轮询间隔
         if (ConfigurationValues.ReadSeconds(section, "PollIntervalSeconds") is { } poll)
         {
             options = options with { PollInterval = poll };
         }
 
+        // 每个周期最多恢复的书签数，至少 1
         if (ConfigurationValues.ReadInt32(section, "BatchSize", 1) is { } batch)
         {
             options = options with { BatchSize = batch };
         }
 
+        // 实例锁与轮询领导权共用的租约时长
         if (ConfigurationValues.ReadSeconds(section, "LockLeaseSeconds") is { } lease)
         {
             options = options with { LockLease = lease };
         }
 
+        // 空白视为没有配置：沿用本进程默认的持有者标识
         if (configuration[$"{ConfigurationSection}:HolderId"] is { } holder && !string.IsNullOrWhiteSpace(holder))
         {
             options = options with { HolderId = holder };
         }
 
+        // 空白视为没有配置：租约表落在平台库
         if (configuration[$"{ConfigurationSection}:LockConnection"] is { } connection && !string.IsNullOrWhiteSpace(connection))
         {
             options = options with { LockConnection = connection };
         }
 
+        // 健康探针的探测间隔
         if (ConfigurationValues.ReadSeconds(section, "HealthProbeIntervalSeconds") is { } probe)
         {
             options = options with { HealthProbeInterval = probe };

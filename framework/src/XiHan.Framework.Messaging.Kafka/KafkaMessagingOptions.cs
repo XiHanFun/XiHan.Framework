@@ -116,6 +116,9 @@ public sealed record KafkaMessagingOptions
     /// <remarks>
     /// <c>BootstrapServers</c>（绑定 <c>stream</c> 的主值优先于配置，RFC-0016）、<c>ConsumerGroup</c>、<c>TopicPrefix</c>、<c>HealthProbeIntervalSeconds</c>、<c>RedeliveryDelaySeconds</c>、<c>DelayTiersSeconds</c>（数组，整秒）、<c>Properties:*</c>；绑定的属性 <c>security.protocol</c>、<c>sasl.mechanism</c>、<c>sasl.username</c>、<c>sasl.password</c> 各自覆盖 <c>Properties</c> 里的同名键，空白的不算给出
     /// </remarks>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Messaging:Kafka</c> 节读取</param>
+    /// <param name="binding">部署环境给出的 <c>stream</c> 绑定；没有时为无值</param>
+    /// <returns>读出的选项；没有配置的项保持默认值</returns>
     public static KafkaMessagingOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -125,6 +128,7 @@ public sealed record KafkaMessagingOptions
             ?? configuration[$"{ConfigurationSection}:BootstrapServers"]
             ?? throw new ArgumentException($"No Kafka bootstrap servers are configured: provide the 'stream' binding or set {ConfigurationSection}:BootstrapServers.");
         var options = new KafkaMessagingOptions { BootstrapServers = servers };
+        // 以下逐项读：配了才覆盖默认值，值不合法时直接抛出配置错误
         if (configuration[$"{ConfigurationSection}:ConsumerGroup"] is { } group)
         {
             options = options with { ConsumerGroup = group };
@@ -152,6 +156,7 @@ public sealed record KafkaMessagingOptions
         }
 
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Properties 节下的键原样透传给客户端，没有值的子节跳过
         foreach (var child in configuration.GetSection($"{ConfigurationSection}:Properties").GetChildren())
         {
             if (child.Value is { } value)
@@ -165,6 +170,7 @@ public sealed record KafkaMessagingOptions
         {
             foreach (var key in _boundProperties)
             {
+                // 绑定里空白的属性不算给出，照用配置节的值
                 if (credentials.Property(key).TryGetValue(out var value) && !string.IsNullOrWhiteSpace(value))
                 {
                     properties[key] = value;

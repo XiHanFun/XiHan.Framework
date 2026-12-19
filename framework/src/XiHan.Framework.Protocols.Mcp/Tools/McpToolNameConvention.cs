@@ -21,6 +21,8 @@ public static class McpToolNameConvention
     /// <remarks>
     /// 结果可能超过 <see cref="McpToolName.MaxLength"/>，由调用方校验并用配置覆盖
     /// </remarks>
+    /// <param name="contract">操作契约</param>
+    /// <returns>形如 <c>资源_动词</c> 的名字</returns>
     public static string Derive(OperationContract contract)
     {
         ArgumentNullException.ThrowIfNull(contract);

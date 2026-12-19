@@ -58,6 +58,10 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="repository">调用方作用域里的授予仓储，写入随调用方的工作单元提交</param>
+    /// <param name="ids">新行 ID 的生成器</param>
+    /// <param name="grants">单例授予存储，写入后让它丢弃缓存</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public PermissionGrantRecordStore(IRepository<PermissionGrantRecord, Guid> repository, IIdGenerator<Guid> ids, DatabasePermissionGrantStore grants, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -74,16 +78,19 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     public async ValueTask<IReadOnlyList<Result>> GrantAsync(IReadOnlyList<PermissionGrant> grants, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grants);
+        // 空集合：不访问数据库
         if (grants.Count == 0)
         {
             return [];
         }
 
+        // 第一步：触库之前核对全部入参，有一项不合法就整批抛出
         foreach (var grant in grants)
         {
             ValidateTenant(grant);
         }
 
+        // 第二步：一次查回已有的授予，再给每一项分配槽位
         var existing = await GrantRows.FindManyAsync(_repository, grants, cancellationToken).ConfigureAwait(false);
         // 已有的项不写、记为成功（槽位 -1）；一批里第一次出现且没有的项新增一行，之后重复出现的指向同一行的结果
         var additions = new List<PermissionGrantRecord>();
@@ -92,12 +99,14 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
         for (var index = 0; index < grants.Count; index++)
         {
             var grant = grants[index];
+            // 已经有这条授予
             if (existing.ContainsKey(grant))
             {
                 slots[index] = -1;
                 continue;
             }
 
+            // 这一批里第一次出现：新增一行
             if (!slotOf.TryGetValue(grant, out var slot))
             {
                 additions.Add(new PermissionGrantRecord
@@ -115,8 +124,10 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
             slots[index] = slot;
         }
 
+        // 第三步：一次批量新增，再让涉及的主体失效缓存；失效失败即抛出，调用方的事务随之回滚
         var added = additions.Count == 0 ? [] : await _repository.AddRangeAsync(additions, cancellationToken).ConfigureAwait(false);
         await InvalidateSubjectsAsync(additions, cancellationToken).ConfigureAwait(false);
+        // 第四步：按槽位对应回入参的顺序
         var results = new Result[grants.Count];
         for (var index = 0; index < grants.Count; index++)
         {
@@ -130,16 +141,19 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     public async ValueTask<IReadOnlyList<Result>> RevokeAsync(IReadOnlyList<PermissionGrant> grants, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grants);
+        // 空集合：不访问数据库
         if (grants.Count == 0)
         {
             return [];
         }
 
+        // 第一步：触库之前核对全部入参，有一项不合法就整批抛出
         foreach (var grant in grants)
         {
             ValidateTenant(grant);
         }
 
+        // 第二步：一次查回已有的授予，挑出要删的；槽位是 removals 的下标，-1 表示不存在
         var existing = await GrantRows.FindManyAsync(_repository, grants, cancellationToken).ConfigureAwait(false);
         var removals = new List<PermissionGrantRecord>();
         var slots = new int[grants.Count];
@@ -158,9 +172,11 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
             }
         }
 
+        // 第三步：一次批量删除，再让涉及的主体失效缓存；失效失败即抛出，调用方的事务随之回滚
         var removed = removals.Count == 0 ? [] : await _repository.RemoveRangeAsync(removals, cancellationToken).ConfigureAwait(false);
         await InvalidateSubjectsAsync(removals, cancellationToken).ConfigureAwait(false);
         var results = new Result[grants.Count];
+        // 第四步：按槽位对应回入参的顺序；找不到时平台授予与租户授予的文案不同
         for (var index = 0; index < grants.Count; index++)
         {
             var grant = grants[index];
@@ -182,6 +198,7 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     public async ValueTask<Result<PermissionGrantPage>> ListAsync(PermissionGrantQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
+        // 用到了不认识的条件，或分页越界
         if (query.Validate(PermissionGrantQuery.Revision) is { IsFailure: true } invalid)
         {
             return invalid.Error!;
@@ -189,6 +206,7 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
 
         cancellationToken.ThrowIfCancellationRequested();
         var filter = EntityQuery.All<PermissionGrantRecord>();
+        // 指定了主体才按主体过滤
         if (query.Subject is { } target)
         {
             var kind = target.Kind;
@@ -203,6 +221,7 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
             filter = filter.Where(new Specification<PermissionGrantRecord>(r => r.TenantId == tenant));
         }
 
+        // 先算过滤后的总数，再按契约规定的顺序取一页
         var total = await _repository.CountAsync(filter, cancellationToken).ConfigureAwait(false);
         var rows = await _repository.ListAsync(
             filter
@@ -218,6 +237,7 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     /// <summary>
     /// 租户专属授予的租户不能是空白：空字符串是全局行在列里的表示，契约里全局用 <see langword="null"/>
     /// </summary>
+    /// <param name="grant">要核对的授予</param>
     private static void ValidateTenant(PermissionGrant grant)
     {
         ArgumentNullException.ThrowIfNull(grant);
@@ -233,6 +253,8 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     /// <remarks>
     /// 缓存后端故障时抛出：写入还没提交，调用失败即回滚
     /// </remarks>
+    /// <param name="rows">写过的授予行</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private ValueTask InvalidateSubjectsAsync(List<PermissionGrantRecord> rows, CancellationToken cancellationToken)
     {
         var subjects = new HashSet<GrantSubject>();
@@ -254,11 +276,13 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
+        // 这个作用域没写过授予，或已经释放过
         if (_written.Count == 0)
         {
             return;
         }
 
+        // 先取走再清空：重复释放时不会再失效一遍
         GrantSubject[] written = [.. _written];
         _written.Clear();
         try
@@ -268,6 +292,7 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
         }
         catch (FrameworkException exception) when (exception.Code == CachingErrors.StoreUnavailable)
         {
+            // 缓存后端故障：只记日志，别的实例等缓存条目过期后看到变化
             LogInvalidationFailed(_logger, written.Length, exception);
         }
     }
@@ -281,6 +306,7 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     public void Dispose()
     {
         var pending = DisposeAsync();
+        // 没有同步完成才需要阻塞等待
         if (!pending.IsCompletedSuccessfully)
         {
             pending.AsTask().GetAwaiter().GetResult();
@@ -290,6 +316,9 @@ public sealed partial class PermissionGrantRecordStore : IPermissionGrantAdminis
     /// <summary>
     /// 释放时失效失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="count">没能失效的主体数</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Invalidating the cached grants of {Count} subjects after the write failed because the cache is unavailable; other instances see the change once their cached entries expire.")]
     private static partial void LogInvalidationFailed(ILogger logger, int count, Exception exception);
 }

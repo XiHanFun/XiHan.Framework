@@ -17,10 +17,15 @@ public static class PermissionGrantAdministrationExtensions
     /// <summary>
     /// 授予一条
     /// </summary>
+    /// <param name="grants">授予管理</param>
+    /// <param name="grant">要授予的权限授予</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功，或这一条的错误</returns>
     public static async ValueTask<Result> GrantAsync(this IPermissionGrantAdministration grants, PermissionGrant grant, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grants);
         ArgumentNullException.ThrowIfNull(grant);
+        // 转调批量方法，只有一项，取第一个结果
         var results = await grants.GrantAsync([grant], cancellationToken).ConfigureAwait(false);
         return results[0];
     }
@@ -31,10 +36,15 @@ public static class PermissionGrantAdministrationExtensions
     /// <remarks>
     /// 不存在返回 <see cref="SecurityErrors.GrantNotFound"/>
     /// </remarks>
+    /// <param name="grants">授予管理</param>
+    /// <param name="grant">要撤销的权限授予</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功，或这一条的错误</returns>
     public static async ValueTask<Result> RevokeAsync(this IPermissionGrantAdministration grants, PermissionGrant grant, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grants);
         ArgumentNullException.ThrowIfNull(grant);
+        // 转调批量方法，只有一项，取第一个结果
         var results = await grants.RevokeAsync([grant], cancellationToken).ConfigureAwait(false);
         return results[0];
     }

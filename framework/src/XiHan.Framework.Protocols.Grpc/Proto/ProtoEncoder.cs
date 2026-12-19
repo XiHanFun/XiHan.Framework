@@ -41,15 +41,20 @@ public static class ProtoEncoder
     /// <summary>
     /// 编码一个消息
     /// </summary>
+    /// <param name="message">消息描述</param>
+    /// <param name="value">要编码的 JSON 对象</param>
+    /// <param name="output">写出 protobuf 字节的缓冲区</param>
     public static void Encode(ProtoMessage message, JsonElement value, IBufferWriter<byte> output)
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(output);
+        // 消息只能由 JSON 对象表示：响应不是对象即与 Schema 不符
         if (value.ValueKind != JsonValueKind.Object)
         {
             throw new ProtoException($"Message '{message.Name}' requires a JSON object but the value is {value.ValueKind}.");
         }
 
+        // 按 JSON 属性的次序写，protobuf 不要求字段有序
         foreach (var property in value.EnumerateObject())
         {
             // 描述里没有的属性与 null 都不上线：protobuf 没有"显式 null"，缺席就是 null
@@ -65,8 +70,13 @@ public static class ProtoEncoder
     /// <summary>
     /// 编码一个字段：按基数分派
     /// </summary>
+    /// <param name="field">字段描述</param>
+    /// <param name="value">字段的 JSON 值</param>
+    /// <param name="output">写出 protobuf 字节的缓冲区</param>
+    /// <param name="path">字段路径，用在错误消息里</param>
     private static void WriteField(ProtoField field, JsonElement value, IBufferWriter<byte> output, string path)
     {
+        // 重复字段写成打包或逐个带标签的值，映射写成一组条目消息，其余写成单值
         switch (field.Cardinality)
         {
             case ProtoCardinality.Repeated:
@@ -81,12 +91,14 @@ public static class ProtoEncoder
                     var packed = new ArrayBufferWriter<byte>();
                     foreach (var item in value.EnumerateArray())
                     {
+                        // protobuf 的列表装不下 null：跳过这一项
                         if (item.ValueKind != JsonValueKind.Null)
                         {
                             WriteScalarPayload(field.Value, item, packed, path);
                         }
                     }
 
+                    // 没有元素就不写这个字段，缺席即空列表
                     if (packed.WrittenCount > 0)
                     {
                         WriteTag(output, field.Number, WireLengthDelimited);
@@ -95,6 +107,7 @@ public static class ProtoEncoder
                 }
                 else
                 {
+                    // 不可打包的类型（文本、字节、消息）每个元素各带一次标签
                     foreach (var item in value.EnumerateArray())
                     {
                         if (item.ValueKind != JsonValueKind.Null)
@@ -136,8 +149,14 @@ public static class ProtoEncoder
     /// <summary>
     /// 写一个带标签的值
     /// </summary>
+    /// <param name="number">字段号</param>
+    /// <param name="type">值的类型</param>
+    /// <param name="value">字段的 JSON 值</param>
+    /// <param name="output">写出 protobuf 字节的缓冲区</param>
+    /// <param name="path">字段路径，用在错误消息里</param>
     private static void WriteValue(int number, ProtoValueType type, JsonElement value, IBufferWriter<byte> output, string path)
     {
+        // 先写标签再写载荷：标量定长或 varint，其余都是长度前缀
         switch (type.Kind)
         {
             case ProtoKind.Bool:
@@ -164,6 +183,7 @@ public static class ProtoEncoder
                 WriteLengthDelimited(output, Encoding.UTF8.GetBytes(value.GetString()!));
                 break;
             case ProtoKind.Bytes:
+                // 字节数组在 JSON 里是 base64 文本，解不开即与 Schema 不符
                 if (value.ValueKind != JsonValueKind.String || !value.TryGetBytesFromBase64(out var bytes))
                 {
                     throw new ProtoException($"'{path}' must be a base64 string.");
@@ -187,6 +207,7 @@ public static class ProtoEncoder
                 WriteLengthDelimited(output, Encoding.UTF8.GetBytes(value.GetRawText()));
                 break;
             case ProtoKind.Message:
+                // 嵌套消息要先编码完才知道长度，用单独的缓冲区攒好再写
                 var nested = new ArrayBufferWriter<byte>();
                 Encode(type.Message!, value, nested);
                 WriteTag(output, number, WireLengthDelimited);
@@ -200,8 +221,13 @@ public static class ProtoEncoder
     /// <summary>
     /// 写可打包标量的载荷（不带标签）：varint、fixed32 或 fixed64
     /// </summary>
+    /// <param name="type">值的类型</param>
+    /// <param name="value">字段的 JSON 值</param>
+    /// <param name="output">写出 protobuf 字节的缓冲区</param>
+    /// <param name="path">字段路径，用在错误消息里</param>
     private static void WriteScalarPayload(ProtoValueType type, JsonElement value, IBufferWriter<byte> output, string path)
     {
+        // 每种类型先核对 JSON 值的种类与范围，再写出载荷
         switch (type.Kind)
         {
             case ProtoKind.Bool:
@@ -235,6 +261,7 @@ public static class ProtoEncoder
                     throw new ProtoException($"'{path}' must be a number.");
                 }
 
+                // 浮点数按位写成小端定长整数
                 BinaryPrimitives.WriteUInt32LittleEndian(output.GetSpan(sizeof(uint)), BitConverter.SingleToUInt32Bits(single));
                 output.Advance(sizeof(uint));
                 break;
@@ -255,11 +282,16 @@ public static class ProtoEncoder
     /// <summary>
     /// 写字段标签：<c>(字段号 &lt;&lt; 3) | 线类型</c> 的 varint
     /// </summary>
+    /// <param name="output">写出 protobuf 字节的缓冲区</param>
+    /// <param name="number">字段号</param>
+    /// <param name="wireType">线类型</param>
     private static void WriteTag(IBufferWriter<byte> output, int number, uint wireType) => WriteVarint(output, ((ulong)number << 3) | wireType);
 
     /// <summary>
     /// 写长度前缀与内容
     /// </summary>
+    /// <param name="output">写出 protobuf 字节的缓冲区</param>
+    /// <param name="data">要写出的内容</param>
     private static void WriteLengthDelimited(IBufferWriter<byte> output, ReadOnlySpan<byte> data)
     {
         WriteVarint(output, (ulong)data.Length);
@@ -270,10 +302,13 @@ public static class ProtoEncoder
     /// <summary>
     /// 写 varint（最多 10 字节）
     /// </summary>
+    /// <param name="output">写出 protobuf 字节的缓冲区</param>
+    /// <param name="value">要写出的无符号值</param>
     private static void WriteVarint(IBufferWriter<byte> output, ulong value)
     {
         var span = output.GetSpan(10);
         var written = 0;
+        // 剩余超过 7 位：写低 7 位并把最高位置 1，表示后面还有
         while (value >= 0x80)
         {
             span[written++] = (byte)(value | 0x80);

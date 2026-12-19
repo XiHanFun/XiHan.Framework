@@ -59,6 +59,7 @@ public abstract class OutboxConformance
     /// <remarks>
     /// 每个用例调用一次
     /// </remarks>
+    /// <returns>新建的特性实例</returns>
     protected abstract IFeature CreateFeature();
 
     /// <summary>
@@ -145,6 +146,7 @@ public abstract class OutboxConformance
     [Fact]
     public async Task FailedAndThrownPublishes_FollowTheSameRetryRules()
     {
+        // 两条消息走两条失败的路：一条由代理返回失败，一条由代理抛出
         var clock = new FakeTimeProvider(_start);
         await using var host = await StartAsync(clock).ConfigureAwait(false);
         await SeedAsync(host, clock, OrdersTopic, "nacked").ConfigureAwait(false);
@@ -155,13 +157,16 @@ public abstract class OutboxConformance
         var dispatcher = Dispatcher(host, broker, clock, new OutboxOptions { MaxAttempts = 3, RetryDelay = TimeSpan.FromSeconds(10), MaxRetryDelay = TimeSpan.FromSeconds(15) });
         var t0 = clock.GetUtcNow();
 
+        // 第 1 次失败：退避 10 秒
         Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
         await AssertSameStateAsync(host, attempts: 1, nextAttemptAt: t0.AddSeconds(10), deadLetteredAt: null).ConfigureAwait(false);
 
+        // 第 2 次失败：退避翻倍成 20 秒，被上限压到 15 秒
         clock.Advance(TimeSpan.FromSeconds(10));
         Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
         await AssertSameStateAsync(host, attempts: 2, nextAttemptAt: t0.AddSeconds(25), deadLetteredAt: null).ConfigureAwait(false);
 
+        // 第 3 次用尽次数：进死信，再过多久都不再尝试
         clock.Advance(TimeSpan.FromSeconds(15));
         Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
         clock.Advance(TimeSpan.FromMinutes(10));
@@ -186,6 +191,7 @@ public abstract class OutboxConformance
         using var stopping = new CancellationTokenSource();
         var broker = new ScriptedOutboxBroker((topic, envelopes) =>
         {
+            // 第一个主题发布成功，第二个主题触发取消
             if (topic == OrdersTopic)
             {
                 return ScriptedOutboxBroker.Succeeded(envelopes);
@@ -199,6 +205,7 @@ public abstract class OutboxConformance
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatcher.RunOnceAsync(stopping.Token)).ConfigureAwait(false);
         var rows = await RowsAsync(host).ConfigureAwait(false);
+        // 整轮已经回滚：两条都没有计尝试、没有投递时间，也没有进死信
         foreach (var row in rows.Values)
         {
             Assert.Equal(0, row.Attempts);
@@ -225,6 +232,7 @@ public abstract class OutboxConformance
     [Fact]
     public async Task OperationCanceled_NotRequestedByTheCaller_CountsAsAFailedAttempt()
     {
+        // 令牌没有取消，取消异常是代理自己抛出的：应当按普通失败计入
         var clock = new FakeTimeProvider(_start);
         await using var host = await StartAsync(clock).ConfigureAwait(false);
         await SeedAsync(host, clock, OrdersTopic, "timed-out").ConfigureAwait(false);
@@ -232,12 +240,14 @@ public abstract class OutboxConformance
         var dispatcher = Dispatcher(host, broker, clock, new OutboxOptions { MaxAttempts = 2, RetryDelay = TimeSpan.FromSeconds(5) });
         var t0 = clock.GetUtcNow();
 
+        // 第 1 次失败：退避 5 秒，失败原因带代理不可用的错误码
         Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
         var row = (await RowsAsync(host).ConfigureAwait(false))["timed-out"];
         Assert.Equal(1, row.Attempts);
         Assert.Equal(t0.AddSeconds(5), row.NextAttemptAt);
         Assert.Equal(MessagingErrors.BrokerUnavailable, ErrorCodeOf(row));
 
+        // 第 2 次失败：到了上限，进死信
         clock.Advance(TimeSpan.FromSeconds(5));
         Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
         row = (await RowsAsync(host).ConfigureAwait(false))["timed-out"];
@@ -351,6 +361,7 @@ public abstract class OutboxConformance
     [Fact]
     public async Task ScheduledOutsideAUnitOfWork_GoesToTheProvider_WithoutARow()
     {
+        // 不在工作单元里排期，核对代理直接收到了它、表里没有行
         var clock = new FakeTimeProvider(_start);
         await using var host = await StartAsync(clock).ConfigureAwait(false);
         var delayed = new RecordingDelayedBroker();
@@ -380,6 +391,7 @@ public abstract class OutboxConformance
     [Fact]
     public async Task ClockTurnedBack_DoesNotDispatchScheduledRowsEarly()
     {
+        // 先排期到 60 秒之后，再把时钟回拨 1 小时
         var clock = new RewindableTimeProvider(_start);
         await using var host = await StartAsync(clock).ConfigureAwait(false);
         var t0 = clock.GetUtcNow();
@@ -387,6 +399,7 @@ public abstract class OutboxConformance
         var broker = new ScriptedOutboxBroker(static (_, envelopes) => ScriptedOutboxBroker.Succeeded(envelopes));
         var dispatcher = Dispatcher(host, broker, clock, new OutboxOptions { DispatchedRetention = TimeSpan.FromHours(1) });
 
+        // 回拨之后走 60 秒、再走 59 分钟都还没到期；再走 1 分钟才取到并发出
         clock.Rewind(TimeSpan.FromHours(1));
         clock.Advance(TimeSpan.FromSeconds(60));
         Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None).ConfigureAwait(false));
@@ -447,6 +460,8 @@ public abstract class OutboxConformance
     /// <remarks>
     /// 时钟也是仓储记创建时间用的时间源
     /// </remarks>
+    /// <param name="clock">时钟</param>
+    /// <returns>已启动的宿主，由调用方释放</returns>
     private async Task<TestHost> StartAsync(TimeProvider clock)
         => await TestHost.StartAsync(
             builder => builder.UseFeature(CreateFeature()),
@@ -460,23 +475,37 @@ public abstract class OutboxConformance
     /// <summary>
     /// 以给定代理、时钟与选项创建投递循环
     /// </summary>
+    /// <param name="host">已启动的宿主，提供仓储与工作单元</param>
+    /// <param name="broker">按脚本应答的代理</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="options">发件箱选项：尝试上限、退避与保留期</param>
+    /// <returns>没有启动循环的投递器，由用例逐轮调用</returns>
     private static OutboxDispatcher Dispatcher(TestHost host, ScriptedOutboxBroker broker, TimeProvider clock, OutboxOptions options)
         => new(host.Services, broker, options, clock, NullLoggerFactory.Instance);
 
     /// <summary>
     /// 以当前作用域的工作单元、发件箱仓储与 ID 生成器创建事务性排期
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="delayed">没有活动工作单元时直接排期的代理</param>
+    /// <param name="clock">时钟</param>
+    /// <returns>事务性排期</returns>
     private static OutboxScheduler Scheduler(IServiceProvider services, IDelayedMessageBroker delayed, TimeProvider clock)
         => new(services.GetRequiredService<IUnitOfWork>(), services.GetRequiredService<IRepository<OutboxMessage, Guid>>(), services.GetRequiredService<IIdGenerator<Guid>>(), delayed, clock);
 
     /// <summary>
     /// 套件的排期消息
     /// </summary>
+    /// <param name="id">事件 ID</param>
+    /// <param name="notBefore">最早投递时刻</param>
+    /// <returns>可以直接排期的消息</returns>
     private static ScheduledMessage Scheduled(string id, DateTimeOffset notBefore) => new(new MessageEnvelope { Id = id, Source = "/conformance", Type = "conformance.outbox" }, notBefore);
 
     /// <summary>
     /// 立即探一次发件箱的健康项，返回探测之后的状态
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <returns>发件箱健康项的状态</returns>
     private static async Task<ContributorStatus> ProbeAsync(TestHost host)
     {
         await host.Services.GetRequiredKeyedService<PeriodicHealthContributor>(OutboxFeature.HealthName).ProbeAsync(CancellationToken.None).ConfigureAwait(false);
@@ -489,6 +518,10 @@ public abstract class OutboxConformance
     /// <remarks>
     /// 写入前推进时钟 1 毫秒：创建时间（仓储按时钟写入）各不相同，投递顺序确定；下一次投递时间等于创建时间，与发件箱发布者写入的一致
     /// </remarks>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="clock">宿主用的假时钟</param>
+    /// <param name="topic">主题</param>
+    /// <param name="id">载荷里的事件 ID</param>
     private static async Task SeedAsync(TestHost host, FakeTimeProvider clock, string topic, string id)
     {
         clock.Advance(TimeSpan.FromMilliseconds(1));
@@ -513,6 +546,8 @@ public abstract class OutboxConformance
     /// <summary>
     /// 读出全部行，按载荷里的事件 ID 索引
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <returns>事件 ID 到发件箱行</returns>
     private static async Task<Dictionary<string, OutboxMessage>> RowsAsync(TestHost host)
     {
         IReadOnlyList<OutboxMessage> rows = [];
@@ -523,9 +558,14 @@ public abstract class OutboxConformance
     /// <summary>
     /// 断言失败结果的那条与抛出的那条处在同一状态
     /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <param name="attempts">期望的尝试次数</param>
+    /// <param name="nextAttemptAt">期望的下一次投递时刻</param>
+    /// <param name="deadLetteredAt">期望的进死信时刻；还没进死信为 <see langword="null"/></param>
     private static async Task AssertSameStateAsync(TestHost host, int attempts, DateTimeOffset nextAttemptAt, DateTimeOffset? deadLetteredAt)
     {
         var rows = await RowsAsync(host).ConfigureAwait(false);
+        // 两行逐项比对同一组期望值
         foreach (var row in (OutboxMessage[])[rows["nacked"], rows["thrown"]])
         {
             Assert.Equal(attempts, row.Attempts);
@@ -539,6 +579,8 @@ public abstract class OutboxConformance
     /// <summary>
     /// 行里记下的失败原因（<c>[错误码] 文案</c>）的错误码
     /// </summary>
+    /// <param name="row">发件箱行</param>
+    /// <returns>错误码；没有失败原因或不是这个格式时为 <see langword="null"/></returns>
     private static string? ErrorCodeOf(OutboxMessage row)
         => row.LastError is { } error && error.StartsWith('[') ? error[1..error.IndexOf(']', StringComparison.Ordinal)] : null;
 }

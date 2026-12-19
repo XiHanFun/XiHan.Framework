@@ -21,6 +21,8 @@ public sealed class Greeter
     /// <summary>
     /// 问候指定对象并计数
     /// </summary>
+    /// <param name="name">问候的对象</param>
+    /// <returns>问候语</returns>
     public string Greet(string name)
     {
         _greetings++;

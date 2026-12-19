@@ -21,5 +21,7 @@ public interface IIpRegionResolver
     /// <remarks>
     /// IPv4 映射的 IPv6 地址按 IPv4 查。回环与内网地址、数据库不可用、查不到时为无值
     /// </remarks>
+    /// <param name="address">要查的 IP 地址</param>
+    /// <returns>归属地；查不到时无值</returns>
     Maybe<IpRegion> Resolve(IPAddress address);
 }

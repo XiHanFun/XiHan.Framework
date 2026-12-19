@@ -132,6 +132,9 @@ public sealed class FeatureContext
     /// <remarks>
     /// <c>placement</c> 取 <c>Placement.End</c>
     /// </remarks>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="stage">加入的阶段</param>
+    /// <returns>自身，便于连写</returns>
     public FeatureContext AddMiddleware<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>(PipelineStage stage)
         where TMiddleware : class, IPipelineMiddleware
         => AddMiddleware<TMiddleware>(stage, Placement.End);
@@ -139,9 +142,14 @@ public sealed class FeatureContext
     /// <summary>
     /// 把中间件注册为单例并加入管道指定阶段，归属为本特性的清单 ID
     /// </summary>
+    /// <typeparam name="TMiddleware">中间件类型</typeparam>
+    /// <param name="stage">加入的阶段</param>
+    /// <param name="placement">在阶段内的位置</param>
+    /// <returns>自身，便于连写</returns>
     public FeatureContext AddMiddleware<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>(PipelineStage stage, Placement placement)
         where TMiddleware : class, IPipelineMiddleware
     {
+        // 应用或别的特性已登记同一中间件时沿用已有的登记，不覆盖
         Services.TryAddSingleton<TMiddleware>();
         Pipeline.UseAt<TMiddleware>(stage, placement, Manifest.Id);
         return this;
@@ -160,6 +168,7 @@ public sealed class FeatureContext
     /// <param name="contract">契约</param>
     /// <param name="requestInfo">请求类型的序列化元数据（源生成）</param>
     /// <param name="responseInfo">响应类型的序列化元数据（源生成）</param>
+    /// <returns>自身，便于连写</returns>
     public FeatureContext AddOperation<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TOperation, TRequest, TResponse>(
         OperationContract contract,
         JsonTypeInfo<TRequest> requestInfo,
@@ -180,6 +189,7 @@ public sealed class FeatureContext
     /// <param name="requestInfo">请求类型的序列化元数据（源生成）</param>
     /// <param name="responseInfo">响应类型的序列化元数据（源生成）</param>
     /// <param name="schema">请求与响应的 JSON Schema；由 <c>Kernel.Generators</c> 生成的登记代码提供，手写登记可省略</param>
+    /// <returns>自身，便于连写</returns>
     public FeatureContext AddOperation<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TOperation, TRequest, TResponse>(
         OperationContract contract,
         JsonTypeInfo<TRequest> requestInfo,
@@ -188,6 +198,7 @@ public sealed class FeatureContext
         where TOperation : class, IOperation<TRequest, TResponse>
     {
         ArgumentNullException.ThrowIfNull(contract);
+        // 操作的实现每次调用一个作用域、一个实例，描述则进入全应用共用的登记表
         Services.TryAddScoped<TOperation>();
         Operations.Add(new OperationDescriptor<TOperation, TRequest, TResponse>(contract, Manifest.Id, requestInfo, responseInfo, schema)).ThrowIfFailure();
         return this;
@@ -199,6 +210,8 @@ public sealed class FeatureContext
     /// <remarks>
     /// 必需的绑定在装配时已核对过有内容、类型与清单相同（ADR-0301），这里总取得到；取没给出的绑定抛出 <see cref="KernelErrors.MissingBinding"/>
     /// </remarks>
+    /// <param name="name">清单 <c>bindings</c> 里声明的绑定名</param>
+    /// <returns>绑定的值</returns>
     public BindingValue GetBinding(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -210,6 +223,8 @@ public sealed class FeatureContext
     /// <summary>
     /// 取可选绑定
     /// </summary>
+    /// <param name="name">清单 <c>bindings</c> 里声明的绑定名</param>
+    /// <returns>绑定的值；没有配置时无值</returns>
     public Maybe<BindingValue> FindBinding(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -222,6 +237,8 @@ public sealed class FeatureContext
     /// <remarks>
     /// 归属为本特性的清单 ID；重复或超限抛出对应错误
     /// </remarks>
+    /// <param name="permission">权限定义</param>
+    /// <returns>自身，便于连写</returns>
     public FeatureContext AddPermission(PermissionDefinition permission)
     {
         Permissions.Add(Manifest.Id, permission).ThrowIfFailure();
@@ -235,6 +252,7 @@ public sealed class FeatureContext
     /// 给容器建好才能做的装配核对用（如授权能力核对操作契约按名引用的策略，ADR-0085）。宿主启动应用时，内核在容器建好之后、第一个特性启动之前按登记顺序各执行一次：任一抛出即终止启动，异常原样抛出（不包成 <see cref="KernelErrors.FeatureStartFailed"/>），之后的核对与全部特性都不再执行；重复启动时通过过的核对不再执行。启动核对不归 <see cref="KernelOptions.FailurePolicy"/> 管：它核对的是装配错误，隔离哪个特性都修不好。核对不通过时抛出携带错误码的 <see cref="FrameworkException"/>，一次列出全部问题
     /// </remarks>
     /// <param name="check">核对：参数是根服务提供器；通过时正常返回，不通过时抛出</param>
+    /// <returns>自身，便于连写</returns>
     public FeatureContext AddStartupCheck(Action<IServiceProvider> check)
     {
         ArgumentNullException.ThrowIfNull(check);

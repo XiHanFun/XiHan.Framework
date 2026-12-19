@@ -25,17 +25,20 @@ internal sealed class ConfigurationKeyOrder : IComparer<string>
         var xs = (x ?? string.Empty).Split(ConfigurationPath.KeyDelimiter, StringSplitOptions.RemoveEmptyEntries);
         var ys = (y ?? string.Empty).Split(ConfigurationPath.KeyDelimiter, StringSplitOptions.RemoveEmptyEntries);
         var length = Math.Min(xs.Length, ys.Length);
+        // 从左到右逐段比较：两边都是整数按数值比（9 在 10 之前），否则按不分大小写的文本比
         for (var i = 0; i < length; i++)
         {
             var result = int.TryParse(xs[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var xn) && int.TryParse(ys[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var yn)
                 ? xn.CompareTo(yn)
                 : string.Compare(xs[i], ys[i], StringComparison.OrdinalIgnoreCase);
+            // 这一段已经分出先后，后面的不用再看
             if (result != 0)
             {
                 return result;
             }
         }
 
+        // 前面各段都相同：段数少的（上级键）排在前面
         return xs.Length.CompareTo(ys.Length);
     }
 }

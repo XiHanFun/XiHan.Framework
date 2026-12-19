@@ -41,6 +41,9 @@ public sealed class TestHost : IAsyncDisposable
     /// <remarks>
     /// 只由 <see cref="StartAsync"/> 调用
     /// </remarks>
+    /// <param name="provider">根服务提供器，由宿主释放</param>
+    /// <param name="app">已启动的应用</param>
+    /// <param name="configuration">应用使用的配置</param>
     private TestHost(ServiceProvider provider, App app, IConfiguration configuration)
     {
         _provider = provider;
@@ -70,6 +73,7 @@ public sealed class TestHost : IAsyncDisposable
     /// <param name="configuration">内存配置键值</param>
     /// <param name="services">附加服务注册</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已启动的测试宿主，由调用方释放</returns>
     public static async Task<TestHost> StartAsync(
         Action<AppBuilder> configure,
         IEnumerable<KeyValuePair<string, string?>>? configuration = null,
@@ -77,10 +81,12 @@ public sealed class TestHost : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(configure);
+        // 配置只来自传入的键值，不读文件与环境变量
         var config = new ConfigurationBuilder().AddInMemoryCollection(configuration ?? []).Build();
         var collection = new ServiceCollection();
         services?.Invoke(collection);
 
+        // 与真实宿主相同的装配步骤：声明特性、解析依赖、登记服务
         var builder = new AppBuilder(collection, config);
         configure(builder);
         builder.Build();
@@ -105,6 +111,11 @@ public sealed class TestHost : IAsyncDisposable
     /// <summary>
     /// 在新的服务作用域内创建调用上下文并走完整管道
     /// </summary>
+    /// <param name="handler">代替 Handle 阶段业务逻辑的处理委托</param>
+    /// <param name="deadline">截止时间；为 <see langword="null"/> 时没有</param>
+    /// <param name="baggage">随调用传播的键值；为 <see langword="null"/> 时没有</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>管道的结果</returns>
     public async ValueTask<Result> InvokeAsync(
         PipelineStep handler,
         DateTimeOffset? deadline = null,
@@ -126,6 +137,10 @@ public sealed class TestHost : IAsyncDisposable
     /// <remarks>
     /// 每次调用一个独立作用域
     /// </remarks>
+    /// <param name="request">操作请求，载荷是已编码的字节</param>
+    /// <param name="baggage">随调用传播的键值；为 <see langword="null"/> 时没有</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>操作响应，载荷是编码后的字节</returns>
     public async ValueTask<OperationResponse> InvokeOperationRawAsync(
         OperationRequest request,
         IReadOnlyDictionary<string, string>? baggage = null,
@@ -144,6 +159,13 @@ public sealed class TestHost : IAsyncDisposable
     /// <remarks>
     /// 每次调用一个独立作用域
     /// </remarks>
+    /// <typeparam name="TRequest">请求类型</typeparam>
+    /// <typeparam name="TResponse">响应类型</typeparam>
+    /// <param name="operationId">操作 ID</param>
+    /// <param name="request">请求</param>
+    /// <param name="baggage">随调用传播的键值；为 <see langword="null"/> 时没有</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>响应，或调用失败的错误</returns>
     public async ValueTask<Result<TResponse>> InvokeOperationAsync<TRequest, TResponse>(
         string operationId,
         TRequest request,

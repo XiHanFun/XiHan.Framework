@@ -55,10 +55,14 @@ public sealed record McpTool
     /// <remarks>
     /// MCP 要求输入为对象、结构化输出为对象，所以只有 <c>type</c> 为 <c>object</c> 的 Schema 被采用
     /// </remarks>
+    /// <param name="name">tool 名，须符合 tool 名的文法</param>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>可发布的 tool</returns>
     public static McpTool Create(string name, OperationDescriptor descriptor)
     {
         McpToolName.Validate(name, nameof(name));
         ArgumentNullException.ThrowIfNull(descriptor);
+        // 输入 Schema 不是对象时退回默认的输入 Schema；输出 Schema 不是对象时不给
         var input = descriptor.Schema is { } request && IsObjectSchema(request.Request) ? request.Request : DefaultInputSchema;
         var output = descriptor.Schema is { } response && IsObjectSchema(response.Response) ? response.Response : null;
         return new McpTool { Name = name, Descriptor = descriptor, InputSchema = input, OutputSchema = output, Annotations = McpToolAnnotations.For(descriptor.Contract) };
@@ -67,6 +71,8 @@ public sealed record McpTool
     /// <summary>
     /// Schema 的 <c>type</c> 是否恰为 <c>object</c>
     /// </summary>
+    /// <param name="schema">JSON Schema 文本</param>
+    /// <returns>类型恰为对象为真；类型是数组（如可空对象）为假</returns>
     private static bool IsObjectSchema(string schema)
     {
         using var document = JsonDocument.Parse(schema);

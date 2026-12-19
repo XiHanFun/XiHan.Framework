@@ -15,6 +15,8 @@ internal readonly record struct WasmCallOutcome(WasmCallStatus Status, byte[]? R
     /// <summary>
     /// 成功
     /// </summary>
+    /// <param name="response">响应的 UTF-8 JSON 字节</param>
+    /// <returns>成功的结果</returns>
     public static WasmCallOutcome Succeeded(byte[] response) => new(WasmCallStatus.Success, response, null, null);
 
     /// <summary>
@@ -23,5 +25,9 @@ internal readonly record struct WasmCallOutcome(WasmCallStatus Status, byte[]? R
     /// <remarks>
     /// <paramref name="summary"/> 为空表示 <paramref name="detail"/> 是框架自己写的，可以原样写进错误
     /// </remarks>
+    /// <param name="status">失败的种类</param>
+    /// <param name="detail">失败原因的原文，只进日志</param>
+    /// <param name="summary">可以写进错误的失败原因；<see langword="null"/> 时用 <paramref name="detail"/></param>
+    /// <returns>失败的结果</returns>
     public static WasmCallOutcome Failed(WasmCallStatus status, string detail, string? summary = null) => new(status, null, detail, summary ?? detail);
 }

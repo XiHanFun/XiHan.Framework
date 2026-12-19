@@ -34,6 +34,8 @@ public sealed class ExpressionScope
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="variables">实例变量，直接引用，不拷贝</param>
+    /// <param name="clock">时钟</param>
     public ExpressionScope(JsonObject variables, TimeProvider clock)
     {
         _variables = variables ?? throw new ArgumentNullException(nameof(variables));
@@ -51,6 +53,9 @@ public sealed class ExpressionScope
     /// <remarks>
     /// 返回自身便于链式调用
     /// </remarks>
+    /// <param name="name">根名字，不能为空或只有空白</param>
+    /// <param name="value">值；可以为 <see langword="null"/></param>
+    /// <returns>本作用域</returns>
     public ExpressionScope With(string name, JsonNode? value)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -64,9 +69,13 @@ public sealed class ExpressionScope
     /// <remarks>
     /// 先临时值，再变量；都没有返回 <see langword="false"/>。名字区分大小写，变量对象本身不区分大小写时也一样
     /// </remarks>
+    /// <param name="name">根名字</param>
+    /// <param name="value">找到的值，可以是 <see langword="null"/>；没找到为 <see langword="null"/></param>
+    /// <returns>找到为真</returns>
     public bool TryResolve(string name, out JsonNode? value)
     {
         ArgumentNullException.ThrowIfNull(name);
+        // 临时值盖住同名的变量
         if (_extras.TryGetValue(name, out value))
         {
             return true;

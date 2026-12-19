@@ -50,6 +50,13 @@ internal sealed class KubernetesLeaderLease : LeaderLease
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="client">Lease 客户端</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="resource">资源名</param>
+    /// <param name="holder">持有者标识</param>
+    /// <param name="timeToLive">存活时间，每次续约按它延长</param>
+    /// <param name="document">获取时写入后返回的 Lease 对象，续约从它的版本开始</param>
+    /// <param name="failures">请求失败与恢复的日志，与选举共用</param>
     public KubernetesLeaderLease(KubernetesLeaseClient client, TimeProvider clock, JobName resource, string holder, TimeSpan timeToLive, LeaseDocument document, LeaseFailureLog failures)
         : base(resource, holder)
     {
@@ -69,6 +76,7 @@ internal sealed class KubernetesLeaderLease : LeaderLease
     /// <inheritdoc />
     public override async ValueTask<Result> RenewAsync(CancellationToken cancellationToken)
     {
+        // 已释放、已失去或已过期：续不了，只能重新竞选
         if (_lost || !IsHeld)
         {
             return Held();
@@ -81,6 +89,7 @@ internal sealed class KubernetesLeaderLease : LeaderLease
         _failures.Report(renewed.Metadata.Name, LeaseFailureLog.Renew, result.Error);
         if (!result.TryGetValue(out var written))
         {
+            // 版本过期或对象没了：租约已归别人，从持有转为失去；其余失败在到期前还能再试
             if (string.Equals(result.Error!.Code, SchedulingErrors.LeaseHeld, StringComparison.Ordinal))
             {
                 _lost = true;
@@ -96,6 +105,7 @@ internal sealed class KubernetesLeaderLease : LeaderLease
     /// <inheritdoc />
     public override async ValueTask<Result> ReleaseAsync(CancellationToken cancellationToken)
     {
+        // 已释放或已失去：没有可让出的
         if (_lost)
         {
             return Result.Success();
@@ -114,11 +124,14 @@ internal sealed class KubernetesLeaderLease : LeaderLease
     /// <summary>
     /// 被占用
     /// </summary>
+    /// <returns>租约被占用的冲突错误</returns>
     private Error Held() => Error.Conflict(SchedulingErrors.LeaseHeld, SchedulingMessages.LeaseHeld, MessageArguments.Of(("resource", Resource.Value)));
 
     /// <summary>
     /// 复制一份文档用于写入
     /// </summary>
+    /// <param name="source">要复制的文档</param>
+    /// <returns>内容相同的新文档，改它不影响原文档</returns>
     internal static LeaseDocument Clone(LeaseDocument source) => new()
     {
         ApiVersion = source.ApiVersion,

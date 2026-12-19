@@ -48,6 +48,9 @@ public sealed partial class DatabaseWorkflowBackfill
     /// <summary>
     /// 创建（由特性登记成单例）
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="locks">实例锁，改写行时与引擎互斥</param>
+    /// <param name="loggerFactory">日志工厂</param>
     internal DatabaseWorkflowBackfill(IServiceProvider services, DatabaseWorkflowInstanceLock locks, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -65,6 +68,7 @@ public sealed partial class DatabaseWorkflowBackfill
     /// <param name="partitions">分区：<see langword="null"/> 为平台，其余是租户 ID</param>
     /// <param name="batchSize">每批读的行数，1 到 <see cref="MaxBatchSize"/></param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>逐项结果，与分区等长同序</returns>
     public async ValueTask<IReadOnlyList<Result<DatabaseWorkflowBackfillReport>>> RunAsync(IReadOnlyList<string?> partitions, int batchSize, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(partitions);
@@ -80,6 +84,7 @@ public sealed partial class DatabaseWorkflowBackfill
         }
 
         var results = new List<Result<DatabaseWorkflowBackfillReport>>(partitions.Count);
+        // 逐个分区回填：空为平台的表，其余为租户的表
         foreach (var tenantId in partitions)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -94,6 +99,9 @@ public sealed partial class DatabaseWorkflowBackfill
     /// <summary>
     /// 回填的一个事务抛出异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="tenantId">分区的租户 ID，平台为空串</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Backfilling the workflow query columns of partition '{TenantId}' threw.")]
     internal static partial void LogBackfillThrew(ILogger logger, string tenantId, Exception exception);
 }

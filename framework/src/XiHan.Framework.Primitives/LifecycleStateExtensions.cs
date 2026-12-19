@@ -15,6 +15,9 @@ public static class LifecycleStateExtensions
     /// <remarks>
     /// 任何非终态都可以迁移到 <see cref="LifecycleState.Failed"/>；<see cref="LifecycleState.Failed"/> 只能回到<see cref="LifecycleState.Resolved"/>（重启）；<see cref="LifecycleState.Stopped"/> 是终态
     /// </remarks>
+    /// <param name="from">当前状态</param>
+    /// <param name="to">目标状态</param>
+    /// <returns>允许这样迁移时为真</returns>
     public static bool CanTransitionTo(this LifecycleState from, LifecycleState to)
     {
         // 自迁移不算迁移，避免状态机把重复进入同一状态当作合法事件
@@ -51,10 +54,14 @@ public static class LifecycleStateExtensions
     /// <summary>
     /// 状态是否表示可以接收调用（<see cref="LifecycleState.Ready"/> 或 <see cref="LifecycleState.Degraded"/>）
     /// </summary>
+    /// <param name="state">当前状态</param>
+    /// <returns>可以接收调用时为真</returns>
     public static bool IsServing(this LifecycleState state) => state is LifecycleState.Ready or LifecycleState.Degraded;
 
     /// <summary>
     /// 状态是否为终态（<see cref="LifecycleState.Stopped"/>）
     /// </summary>
+    /// <param name="state">当前状态</param>
+    /// <returns>不再有后续迁移时为真</returns>
     public static bool IsTerminal(this LifecycleState state) => state == LifecycleState.Stopped;
 }

@@ -25,6 +25,8 @@ internal static class TenantQueryFilters
     /// <summary>
     /// 记下上下文所在工作单元的租户
     /// </summary>
+    /// <param name="context">工作单元的 DbContext</param>
+    /// <param name="tenantId">工作单元的租户；不带租户时为 <see langword="null"/></param>
     public static void Bind(DbContext context, string? tenantId) => _tenants.AddOrUpdate(context, new Slot(tenantId));
 
     /// <summary>
@@ -33,6 +35,8 @@ internal static class TenantQueryFilters
     /// <remarks>
     /// 只在查询时由过滤器调用：参数是执行查询的上下文
     /// </remarks>
+    /// <param name="context">执行查询的 DbContext</param>
+    /// <returns>上下文已绑定到工作单元为真；为假时不按租户过滤</returns>
     public static bool Applies(DbContext context) => _tenants.TryGetValue(context, out _);
 
     /// <summary>
@@ -41,6 +45,8 @@ internal static class TenantQueryFilters
     /// <remarks>
     /// 没有记过或不带租户时为空：多租户实体的租户从不为空，空租户看不到任何行，与仓储同一规则
     /// </remarks>
+    /// <param name="context">执行查询的 DbContext</param>
+    /// <returns>工作单元的租户；没有记过或不带租户时为 <see langword="null"/></returns>
     public static string? TenantOf(DbContext context) => _tenants.TryGetValue(context, out var slot) ? slot.TenantId : null;
 
     /// <summary>

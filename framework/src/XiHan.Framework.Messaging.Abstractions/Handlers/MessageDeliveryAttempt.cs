@@ -131,11 +131,19 @@ public static partial class MessageDeliveryAttempt
     /// <summary>
     /// 等服务状态、派发一次并归类
     /// </summary>
+    /// <param name="dispatch">运行时交给代理的派发委托</param>
+    /// <param name="delivery">这次投递，带尝试号与订阅方式</param>
+    /// <param name="options">消息选项，取最多投递次数</param>
+    /// <param name="app">应用，进入服务状态之前不派发</param>
+    /// <param name="logger">日志</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>了结方式与失败的错误；不抛出派发的异常</returns>
     private static async ValueTask<MessageDeliveryOutcome> RunCoreAsync(MessageDispatch dispatch, MessageDelivery delivery, MessagingOptions options, App app, ILogger logger, CancellationToken cancellationToken)
     {
         Result result;
         try
         {
+            // 派发被管道以「应用不在服务状态」拒绝才会再转一圈，rejections 记被拒绝了几次
             for (var rejections = 0; ;)
             {
                 // 宿主未进入服务状态前不派发，避免处理器在特性尚未就绪时执行；排空中的应用同样等在这里，直到停止信号到来
@@ -179,6 +187,7 @@ public static partial class MessageDeliveryAttempt
             result = Fault(exception);
         }
 
+        // 处理成功：向代理确认，这条消息到此结束
         if (result.IsSuccess)
         {
             return new MessageDeliveryOutcome(DeliveryDisposition.Complete, null);
@@ -191,6 +200,7 @@ public static partial class MessageDeliveryAttempt
             return default;
         }
 
+        // 失败且还有次数：让代理重试；次数用完：竞争订阅进死信，广播订阅丢弃
         return delivery.Attempt < options.MaxAttempts
             ? new MessageDeliveryOutcome(DeliveryDisposition.Retry, result.Error)
             : Exhausted(delivery, result.Error, logger);
@@ -202,8 +212,11 @@ public static partial class MessageDeliveryAttempt
     /// <remarks>
     /// 异常消息是处理器或驱动写的，带什么不由框架决定：<c>reason</c> 只写类型全名；框架异常带着框架自己定的错误码，写它的错误码并把它转成的错误留作内部错误（ADR-0115、ADR-0259）
     /// </remarks>
+    /// <param name="exception">异常</param>
+    /// <returns>处理器失败错误，原因是异常类型的全名或框架错误码</returns>
     private static Error Fault(Exception exception)
     {
+        // 框架异常自带错误码：原因写错误码，原错误留作内部错误
         if (exception is FrameworkException framework)
         {
             return Error.Unexpected(MessagingErrors.HandlerFailed, MessagingMessages.HandlerFailed, MessageArguments.Of(("reason", framework.Code)), framework.ToError());
@@ -219,36 +232,61 @@ public static partial class MessageDeliveryAttempt
     /// <remarks>
     /// Debug 级别：应用开始排空的那一刻正在派发的投递会遇到，是预期的状态，不是故障
     /// </remarks>
+    /// <param name="logger">日志</param>
+    /// <param name="messageId">消息 ID</param>
+    /// <param name="topic">主题</param>
+    /// <param name="attempt">第几次尝试，从 1 起</param>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Dispatching message {MessageId} on topic {Topic} was rejected because the application is not serving; attempt {Attempt} is not counted.")]
     private static partial void LogRejected(ILogger logger, string messageId, string topic, int attempt);
 
     /// <summary>
     /// 记录派发抛出了异常
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="messageId">消息 ID</param>
+    /// <param name="topic">主题</param>
+    /// <param name="attempt">第几次尝试，从 1 起</param>
+    /// <param name="exception">异常</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Dispatching message {MessageId} on topic {Topic} threw on attempt {Attempt}.")]
     private static partial void LogDispatchThrew(ILogger logger, string messageId, string topic, int attempt, Exception exception);
 
     /// <summary>
     /// 记录一条消息重试到上限后进入死信
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="messageId">消息 ID</param>
+    /// <param name="topic">主题</param>
+    /// <param name="attempt">最后一次尝试的尝试号</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Message {MessageId} on topic {Topic} was dead-lettered after attempt {Attempt} failed: {ErrorCode}")]
     private static partial void LogDeadLettered(ILogger logger, string messageId, string topic, int attempt, string errorCode);
 
     /// <summary>
     /// 记录一条广播投递重试到上限后被丢弃
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="messageId">消息 ID</param>
+    /// <param name="topic">主题</param>
+    /// <param name="attempt">最后一次尝试的尝试号</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Broadcast message {MessageId} on topic {Topic} was dropped after attempt {Attempt} failed: {ErrorCode}")]
     private static partial void LogBroadcastDropped(ILogger logger, string messageId, string topic, int attempt, string errorCode);
 
     /// <summary>
     /// 记录一条无法解码的消息进入死信
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="topic">主题</param>
+    /// <param name="reason">解码失败的原因</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Topic {Topic} received an undecodable message; it was dead-lettered: {Reason}")]
     private static partial void LogUndecodable(ILogger logger, string topic, string reason);
 
     /// <summary>
     /// 记录一条无法解码的广播消息被丢弃
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="topic">主题</param>
+    /// <param name="reason">解码失败的原因</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Topic {Topic} delivered an undecodable broadcast message; it was dropped: {Reason}")]
     private static partial void LogBroadcastUndecodable(ILogger logger, string topic, string reason);
 }

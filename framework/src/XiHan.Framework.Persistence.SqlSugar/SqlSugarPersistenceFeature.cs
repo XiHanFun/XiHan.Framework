@@ -156,6 +156,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
         ArgumentNullException.ThrowIfNull(context);
         // 本子系统错误码的多语言目录；同名目录只注册一次，多个 Provider 同时装配也不重复
         context.Services.AddMessageCatalog(PersistenceMessages.Catalog);
+        // 第一步：读选项；代码里给的差异日志范围合并进去
         _options = SqlSugarPersistenceOptions.FromConfiguration(context.Configuration);
         if (DiffLog is { } diffLog)
         {
@@ -164,6 +165,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
 
         context.Services.AddSingleton(_options);
 
+        // 第二步：应用给了连接回调，由本特性建客户端；没给则客户端由应用自己登记
         if (_configure is { } configure)
         {
             // 绑定可选：缺失时把 Maybe 原样交给回调，由应用决定回退到何种连接
@@ -179,16 +181,19 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
             // 配了从库才有下面这些：没配时没有探测、没有健康条目（RFC-0005「读写分离」）
             var replicated = new[] { shared }.Concat(named).Where(SqlSugarReplicaRules.HasReplicas).ToList();
             var owners = SqlSugarReplicaRules.Owners(replicated);
+            // 有连接配了从库：登记读路由与从库探测
             if (replicated.Count > 0)
             {
                 RegisterReplicas(context.Services, replicated);
             }
 
+            // 每个作用域建一个客户端：先看这次调用有没有租户分片，再取此刻能读的从库
             context.Services.AddScoped<ISqlSugarClient>(sp =>
             {
                 var shard = TenantShardBinding.Resolve(sp, ConnectionBinding, ConnectionBindingType, binding);
                 var replicas = replicated.Count > 0 ? sp.GetRequiredService<SqlSugarReplicaMonitor>() : null;
                 var root = ForScope(shared, replicas);
+                // 没有分片也没有命名连接：单连接的客户端就够
                 if (!shard.HasValue && named.Count == 0)
                 {
                     return WithCommandTimeout(new SqlSugarClient(root), [], commandTimeout);
@@ -221,6 +226,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
             throw new ArgumentException($"'{SqlSugarPersistenceOptions.ConfigurationSection}:CommandTimeoutSeconds' only applies when the feature creates the client from a configure callback; the application registers its own ISqlSugarClient, so set 'Ado.CommandTimeOut' on it instead.");
         }
 
+        // 第三步：登记落点规则、工作单元、标识生成器等；应用先登记的不覆盖
         context.Services.TryAddSingleton<IEntityConnectionSelector, SqlSugarConnectionSelector>();
         context.Services.TryAddScoped<SqlSugarShardTenant>();
         // 先取客户端：建出带分片的客户端时才写入分片的租户，工作单元开始时核对
@@ -246,8 +252,10 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     public async Task StartAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // 先核对装配错误（落点、部分唯一索引），再建表，最后起健康探针
         await ValidatePlacementsAsync(services).ConfigureAwait(false);
         await ValidatePartialIndexesAsync(services).ConfigureAwait(false);
+        // 开着自动建表且登记了实体才建
         if (_options.InitTables && _entityTypes.Count > 0)
         {
             await InitTablesAsync(services).ConfigureAwait(false);
@@ -266,12 +274,14 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 探针起过才需要停；停止后清空，重复停止不会再停一次
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
             _health = null;
         }
 
+        // 没配从库或关掉探测时没有从库探针
         if (_replicaHealth is not null)
         {
             await _replicaHealth.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -285,12 +295,15 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// 用缺省落点规则时，带 <c>[Tenant(configId)]</c> 或登记到命名连接的已登记实体指向客户端里没有的连接、两者指向不同的连接，即以 <see cref="PersistenceErrors.UnknownConnection"/> 中断启动，不等第一次使用才报。<see cref="SqlSugarConnections.Shard"/> 只在带租户分片的调用里存在，不在启动时校验；应用替换了落点规则的不校验。没有这样的实体时不取客户端
     /// </remarks>
+    /// <param name="services">服务提供者</param>
     private async Task ValidatePlacementsAsync(IServiceProvider services)
     {
+        // 只挑出显式指定了落点的实体，其余落默认连接，不必核对
         var registrations = services.GetRequiredService<RepositoryRegistrations>();
         var placed = _entityTypes
             .Where(type => SqlSugarConnectionSelector.PinnedConnection(type) is not null || registrations.ConnectionOf(type) is not null)
             .ToList();
+        // 没有这样的实体：不必取客户端
         if (placed.Count == 0)
         {
             return;
@@ -298,6 +311,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
 
         // 客户端是作用域服务，在独立作用域里取；与建表、健康探针一样不经管道
         await using var scope = services.CreateAsyncScope();
+        // 应用换了自己的落点规则：缺省规则的核对不适用
         if (scope.ServiceProvider.GetRequiredService<IEntityConnectionSelector>() is not SqlSugarConnectionSelector)
         {
             return;
@@ -308,6 +322,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
         {
             // [Tenant] 与登记的连接不一致在这里抛出；shard 只在带分片的调用里存在
             var configId = SqlSugarConnectionSelector.Placement(type, registrations.ConnectionOf(type));
+            // 落点指向客户端里没有的连接：中断启动
             if (configId is not null && configId != SqlSugarConnections.Shard && !tenant.IsAnyConnection(configId))
             {
                 throw SqlSugarConnectionSelector.UnknownConnection(type, configId);
@@ -321,9 +336,12 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// 已登记的软删除实体声明了唯一索引（只约束未删除的行），而它落的连接的数据库类型不支持部分索引（PostgreSQL、SQLite、SQL Server、MySQL、Oracle 之外）时，一次列出全部实体、以 <see cref="PersistenceErrors.NotSupported"/> 中断启动——不论是否开着 <c>InitTables</c>：生产库由迁移脚本建表时，唯一约束同样建不出来，不能等到写入时才发现。<see cref="SqlSugarConnections.Shard"/> 只在带租户分片的调用里存在，不在启动时核对，分片库由应用经 <see cref="SqlSugarConventions.InitTables"/> 建表时核对。没有这样的实体时不取客户端
     /// </remarks>
+    /// <param name="services">服务提供者</param>
     private async Task ValidatePartialIndexesAsync(IServiceProvider services)
     {
+        // 只挑出声明了部分唯一索引的实体
         var declaring = _entityTypes.Where(PartialUniqueIndexes.Declares).ToList();
+        // 没有这样的实体：不必取客户端
         if (declaring.Count == 0)
         {
             return;
@@ -336,6 +354,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
             .Select(type => (EntityType: type, unitOfWork.ConnectionFor(type).CurrentConnectionConfig.DbType))
             .Where(static entry => !PartialUniqueIndexes.IsSupported(entry.DbType))
             .ToList();
+        // 有数据库做不到：一次列出全部实体并中断启动
         if (offenders.Count > 0)
         {
             throw PartialUniqueIndexes.NotSupported(offenders);
@@ -348,6 +367,7 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// 客户端是作用域服务，建表要在独立作用域内完成，不能从根容器直接解析；CodeFirst 只有同步 API。按落点分组建表：启动时没有调用也就没有分片，租户实体落默认连接；带 <c>[Tenant]</c> 或登记到命名连接的实体在各自的连接上建表。每个连接经 <see cref="SqlSugarConventions.InitTables"/> 建表，软删除实体的部分唯一索引随之建出
     /// </remarks>
+    /// <param name="services">服务提供者</param>
     private async Task InitTablesAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
@@ -364,6 +384,9 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// 对默认连接走一次数据库往返（ADR-0123）；不开工作单元，不经管道。失败时异常原样抛出，由 <see cref="PeriodicHealthContributor"/> 记成 Degraded：原因只写类型，完整异常进日志
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>连得上为成功；连不上时抛出异常，不返回失败</returns>
     private static async ValueTask<Result> ProbeAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -379,6 +402,9 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// 主值是命名连接的连接串，名字、类型与属性（库类型等）沿用 <see cref="ConnectionBinding"/>；没有这个绑定时只有主值
     /// </remarks>
+    /// <param name="binding">宿主解析出的连接绑定；可以没有</param>
+    /// <param name="connectionString">命名连接的连接串</param>
+    /// <returns>主值换成命名连接的绑定</returns>
     private static Maybe<BindingValue> NamedBinding(Maybe<BindingValue> binding, string connectionString)
         => Maybe.Some(binding.TryGetValue(out var value)
             ? value with { Value = connectionString }
@@ -390,10 +416,16 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// 应用回调设置数据库类型与连接串，然后施加协议约定；<c>ConfigId</c> 由本特性决定，它是落点规则的依据，回调改了也以特性为准
     /// </remarks>
+    /// <param name="configure">应用提供的连接配置回调</param>
+    /// <param name="binding">交给回调的绑定；可以没有</param>
+    /// <param name="configId">连接名，落点规则按它找连接</param>
+    /// <param name="defaultHitRate">从库没写权重时用的权重</param>
+    /// <returns>归一化从库并施加了约定的连接配置</returns>
     private static ConnectionConfig CreateConfig(Action<Maybe<BindingValue>, ConnectionConfig> configure, Maybe<BindingValue> binding, string configId, int defaultHitRate)
     {
         var config = new ConnectionConfig { ConfigId = configId, IsAutoCloseConnection = true };
         configure(binding, config);
+        // 回调可能改过连接名：以本特性给的为准，再补从库权重
         config.ConfigId = configId;
         SqlSugarReplicaRules.Normalize(config, defaultHitRate);
         return SqlSugarConventions.Apply(config);
@@ -407,8 +439,10 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// </remarks>
     /// <param name="shared">回调建的那份配置</param>
     /// <param name="replicas">从库路由，没配从库时为空</param>
+    /// <returns>这个作用域独有的连接配置</returns>
     private static ConnectionConfig ForScope(ConnectionConfig shared, SqlSugarReplicaMonitor? replicas)
     {
+        // 先复制再按此刻的状态换从库，改动只影响副本
         var scoped = UtilMethods.CopyConfig(shared);
         replicas?.Route(shared, scoped);
         return scoped;
@@ -420,8 +454,13 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// <c>Ado</c> 每个连接一个，连接配置上没有这一项，应用的回调也碰不到建好的客户端，所以在这里设（RFC-0005「命令超时」）。多连接时要把各连接的上下文都建出来，缺省值与 SqlSugar 相同，不必设，也就不多这一步
     /// </remarks>
+    /// <param name="client">刚建出的客户端</param>
+    /// <param name="connections">各连接的配置；只有一个连接时为空列表</param>
+    /// <param name="timeout">一条命令的超时</param>
+    /// <returns>传入的同一个客户端</returns>
     private static SqlSugarClient WithCommandTimeout(SqlSugarClient client, List<ConnectionConfig> connections, TimeSpan timeout)
     {
+        // 就是 SqlSugar 的缺省值：不必设，也省得提前建出各连接的上下文
         if (timeout == SqlSugarPersistenceOptions.StandardCommandTimeout)
         {
             return client;
@@ -445,10 +484,13 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     /// <remarks>
     /// 关掉探测时只有路由：权重不再变化，也没有健康条目
     /// </remarks>
+    /// <param name="services">服务集合</param>
+    /// <param name="replicated">配了从库的固定连接</param>
     private void RegisterReplicas(IServiceCollection services, List<ConnectionConfig> replicated)
     {
         var options = _options.Replicas;
         services.AddSingleton(sp => new SqlSugarReplicaMonitor(replicated, options, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>()));
+        // 没有关掉探测才登记健康探针与健康条目
         if (options.HealthCheck)
         {
             services.AddKeyedSingleton(ReplicaHealthName, (sp, _) => new PeriodicHealthContributor(ReplicaHealthName, ct => sp.GetRequiredService<SqlSugarReplicaMonitor>().ProbeAsync(ct), options.HealthCheckInterval, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>()));

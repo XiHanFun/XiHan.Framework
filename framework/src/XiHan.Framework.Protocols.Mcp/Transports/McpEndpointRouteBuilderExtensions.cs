@@ -28,6 +28,9 @@ public static class McpEndpointRouteBuilderExtensions
     /// <remarks>
     /// 需要 <see cref="McpProtocolFeature"/> 已装配。本节点没有 <see cref="NodeRoles.Http"/> 角色时不映射，返回不含端点的路由组（RFC-0002「节点角色」，ADR-0370）
     /// </remarks>
+    /// <param name="endpoints">路由构建器</param>
+    /// <param name="pattern">端点的路径</param>
+    /// <returns>端点约定构建器，可继续加授权等约定</returns>
     public static IEndpointConventionBuilder MapXiHanMcp(this IEndpointRouteBuilder endpoints, string pattern = "/mcp")
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -51,8 +54,12 @@ public static class McpEndpointRouteBuilderExtensions
     /// <remarks>
     /// 先做入口校验（源、内容类型、请求体大小，ADR-0199），再校验协议版本头，读请求体，交给服务端；通知回 202，不合法的消息回 400，其余 200
     /// </remarks>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="server">MCP 服务端</param>
+    /// <param name="options">MCP 协议的选项</param>
     private static async Task HandleAsync(HttpContext httpContext, McpServer server, McpProtocolOptions options)
     {
+        // 没有调用上下文说明 UseXiHan() 没有先执行：宿主装配错误，不是调用方的错
         if (!httpContext.FindXiHanContext().TryGetValue(out var context))
         {
             throw new FrameworkException(KernelErrors.InvalidAppState, "The MCP endpoint requires UseXiHan() to run after routing and before the endpoint executes; the invocation context is missing.");
@@ -83,6 +90,7 @@ public static class McpEndpointRouteBuilderExtensions
         }
 
         var read = await HttpInvocation.ReadBodyAsync(httpContext, options.MaxRequestBodyBytes, context.CancellationToken).ConfigureAwait(false);
+        // 请求体超过上限：按 413 答复，不解析
         if (!read.TryGetValue(out var body))
         {
             await WriteAsync(httpContext, StatusCodes.Status413PayloadTooLarge, McpServer.TransportErrorReply(McpErrors.BodyTooLarge, McpMessages.BodyTooLarge.L(("max", options.MaxRequestBodyBytes))), context.CancellationToken).ConfigureAwait(false);
@@ -92,12 +100,14 @@ public static class McpEndpointRouteBuilderExtensions
         // 每个 tools/call 在自己的服务作用域里执行：工作单元等作用域服务不与本次 HTTP 请求的外层调用共享
         await using var scope = httpContext.RequestServices.CreateAsyncScope();
         var reply = await server.HandleAsync(body, context, () => HttpInvocation.CreateContext(httpContext, scope.ServiceProvider)).ConfigureAwait(false);
+        // 没有答复即通知或客户端的响应：只告诉对方已收到
         if (!reply.TryGetValue(out var response))
         {
             httpContext.Response.StatusCode = StatusCodes.Status202Accepted;
             return;
         }
 
+        // 消息不合法回 400；操作失败写在响应里，HTTP 状态仍是 200
         await WriteAsync(httpContext, response.IsMalformed ? StatusCodes.Status400BadRequest : StatusCodes.Status200OK, response.Body, context.CancellationToken).ConfigureAwait(false);
     }
 
@@ -107,8 +117,11 @@ public static class McpEndpointRouteBuilderExtensions
     /// <remarks>
     /// 不分大小写，忽略参数（如 <c>charset</c>）
     /// </remarks>
+    /// <param name="contentType">内容类型，可带参数；没有时为 <see langword="null"/></param>
+    /// <returns>是 JSON 为真</returns>
     private static bool IsJson(string? contentType)
     {
+        // 没有声明内容类型：不当作 JSON
         if (string.IsNullOrEmpty(contentType))
         {
             return false;
@@ -122,6 +135,10 @@ public static class McpEndpointRouteBuilderExtensions
     /// <summary>
     /// 写 JSON 响应
     /// </summary>
+    /// <param name="httpContext">当前请求</param>
+    /// <param name="statusCode">HTTP 状态码</param>
+    /// <param name="body">响应的 UTF-8 JSON</param>
+    /// <param name="cancellationToken">取消令牌</param>
     private static async Task WriteAsync(HttpContext httpContext, int statusCode, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
         httpContext.Response.StatusCode = statusCode;

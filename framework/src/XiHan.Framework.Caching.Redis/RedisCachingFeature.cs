@@ -129,12 +129,14 @@ public sealed class RedisCachingFeature : IHostedFeature
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 先停健康探针，它不会在连接关闭之后还去探测
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
             _health = null;
         }
 
+        // 再关闭启动时取得的连接；清空后重复停止不会再关一次
         if (_connection is not null)
         {
             await _connection.CloseAsync().ConfigureAwait(false);
@@ -148,6 +150,8 @@ public sealed class RedisCachingFeature : IHostedFeature
     /// <remarks>
     /// 连接或超时失败包装成携带 <see cref="CachingErrors.StoreUnavailable"/> 的框架异常
     /// </remarks>
+    /// <param name="options">Redis 选项，从中取连接与凭据</param>
+    /// <returns>已建立的连接，归调用方释放</returns>
     private static ConnectionMultiplexer Connect(RedisCachingOptions options)
     {
         try
@@ -156,6 +160,7 @@ public sealed class RedisCachingFeature : IHostedFeature
         }
         catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
+            // 连不上或超时：换成带框架错误码的异常，原异常留作内部异常
             throw new FrameworkException(CachingErrors.StoreUnavailable, $"Failed to connect to Redis: {exception.Message}", exception);
         }
     }
@@ -166,6 +171,8 @@ public sealed class RedisCachingFeature : IHostedFeature
     /// <remarks>
     /// 连接字符串给出地址与缺省凭据；选项里的用户名与密码（来自绑定的属性，RFC-0016）以属性设置覆盖，不改写字符串
     /// </remarks>
+    /// <param name="options">Redis 选项，从中取连接字符串与凭据</param>
+    /// <returns>客户端的连接选项</returns>
     internal static ConfigurationOptions ConnectionOptions(RedisCachingOptions options)
     {
         // 直接往字符串里拼 password= 遇到含逗号的密码会把字符串拆错，所以解析后按属性覆盖
@@ -189,6 +196,9 @@ public sealed class RedisCachingFeature : IHostedFeature
     /// <remarks>
     /// 对共享连接发一次 PING。连接断开时 PING 抛出连接或超时异常，由探针宿主记成 Degraded 并带异常消息
     /// </remarks>
+    /// <param name="services">服务提供者</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>PING 有回应时为成功；没有回应以异常表示</returns>
     private static async ValueTask<Result> ProbeAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         var connection = services.GetRequiredService<IConnectionMultiplexer>();

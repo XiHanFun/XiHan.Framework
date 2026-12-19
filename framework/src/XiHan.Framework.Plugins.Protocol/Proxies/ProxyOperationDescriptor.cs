@@ -17,6 +17,10 @@ namespace XiHan.Framework.Plugins.Protocol.Proxies;
 /// <remarks>
 /// 插件交回的应答载荷不为空时先过 RFC-0001「JSON 文本」的共同检查再交出去（<c>spec/plugin/invocation.md</c> §1，ADR-0315）：进程外与 Wasm 两种载体都经这里，检查只有这一处
 /// </remarks>
+/// <param name="contract">插件声明的操作契约</param>
+/// <param name="ownerId">插件的清单 ID，卸载时按它撤回</param>
+/// <param name="invoker">执行时转交的载体运行时</param>
+/// <param name="schema">插件声明的 Schema；没有声明时为 <see langword="null"/></param>
 internal sealed class ProxyOperationDescriptor(OperationContract contract, string ownerId, IPluginInvoker invoker, OperationSchema? schema)
     : OperationDescriptor(contract, ownerId, typeof(ProxyOperationDescriptor), typeof(PluginPayload), typeof(PluginPayload), schema)
 {
@@ -62,6 +66,7 @@ internal sealed class ProxyOperationDescriptor(OperationContract contract, strin
     /// <remarks>
     /// 空的载荷不查：以前就原样交回，协议适配器按没有响应体处理
     /// </remarks>
+    /// <param name="payload">插件交回的应答载荷</param>
     /// <returns>为空或通过时为 <see langword="null"/>；否则语法错误是 <c>$</c>，重复成员是第一处重复的路径</returns>
     private static string? ProblemPathOf(ReadOnlyMemory<byte> payload)
         => !payload.IsEmpty && JsonText.FindProblem(payload.Span).TryGetValue(out var problem) ? problem.Path : null;

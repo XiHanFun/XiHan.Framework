@@ -36,6 +36,8 @@ public sealed class OpenAIChatClientFactory : IChatClientFactory
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="httpClients">HttpClient 工厂；为 <see langword="null"/> 时走 SDK 自己的传输</param>
+    /// <param name="loggers">日志工厂</param>
     public OpenAIChatClientFactory(IHttpClientFactory? httpClients = null, ILoggerFactory? loggers = null)
     {
         _clients = new OpenAIClientFactory(httpClients);
@@ -49,11 +51,13 @@ public sealed class OpenAIChatClientFactory : IChatClientFactory
     public Result<IChatClient> Create(AIProviderOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // 没写聊天模型：没法调用，按配置缺项返回
         if (string.IsNullOrWhiteSpace(options.ChatModel))
         {
             return Error.Validation(AIErrors.RequestInvalid, AIMessages.ProviderInvalid, MessageArguments.Of(("name", options.Name), ("reason", "ChatModel is required")));
         }
 
+        // 外面包一层函数调用：模型要求调用工具时自动执行并把结果送回模型
         var client = _clients.Create(options).GetChatClient(options.ChatModel).AsIChatClient();
         return Result.Success(client.AsBuilder().UseFunctionInvocation(_loggers).Build());
     }

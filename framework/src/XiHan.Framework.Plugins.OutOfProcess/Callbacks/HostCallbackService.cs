@@ -24,6 +24,7 @@ namespace XiHan.Framework.Plugins.OutOfProcess.Callbacks;
 /// <remarks>
 /// 以插件身份经完整管道调用操作、经消息发布器发布消息；所需权限要在清单里声明并且已被宿主授予（<c>spec/plugin/invocation.md</c> §5）。依次核对会话令牌（拦截器）、权限、元数据的租户，然后执行。两者都按 <c>invocation.md</c> §2 从元数据建调用上下文，截止时间取元数据与 gRPC 调用自身截止时间中较早的
 /// </remarks>
+/// <param name="host">宿主服务，回调从它的根容器建作用域</param>
 internal sealed class HostCallbackService(HostServices host) : Host.HostBase
 {
     /// <inheritdoc />
@@ -92,12 +93,19 @@ internal sealed class HostCallbackService(HostServices host) : Host.HostBase
     /// <remarks>
     /// 宿主以插件身份执行：主体 ID 为清单 ID、方案 Plugin、无声明，元数据里的 <c>xihan.principal</c> 被覆盖；租户由 Tenant 阶段按 Baggage 解析（调用方已限定为在途调用的租户）。截止时间取元数据与 gRPC 调用自身截止时间中较早的（<c>invocation.md</c> §2）
     /// </remarks>
+    /// <param name="scopedServices">这次回调的作用域服务</param>
+    /// <param name="metadata">插件随回调带来的元数据；没有时为 <see langword="null"/></param>
+    /// <param name="runtime">发起回调的插件运行时</param>
+    /// <param name="call">gRPC 调用上下文，从中取截止时间与取消令牌</param>
+    /// <returns>以插件身份执行的调用上下文</returns>
     private static InvocationContext CreateContext(IServiceProvider scopedServices, InvocationMetadata? metadata, PluginRuntime runtime, ServerCallContext call)
         => PluginIdentity.CreateContext(scopedServices, metadata, runtime.Manifest.Id, PluginDeadlines.FromCall(call.Deadline), call.CancellationToken);
 
     /// <summary>
     /// 拦截器放进调用状态的运行时
     /// </summary>
+    /// <param name="context">gRPC 调用上下文</param>
+    /// <returns>发起回调的插件运行时；没有时以 <c>Unauthenticated</c> 结束调用</returns>
     private static PluginRuntime RuntimeOf(ServerCallContext context)
         => context.UserState.TryGetValue(SessionInterceptor.RuntimeKey, out var value) && value is PluginRuntime runtime
             ? runtime
@@ -109,8 +117,11 @@ internal sealed class HostCallbackService(HostServices host) : Host.HostBase
     /// <remarks>
     /// 授予多于声明的部分不放行（RFC-0017）
     /// </remarks>
+    /// <param name="runtime">发起回调的插件运行时</param>
+    /// <param name="permission">这次回调需要的权限码</param>
     private static void Require(PluginRuntime runtime, string permission)
     {
+        // 清单没声明或宿主没授予，缺一样就拒绝
         if (!PluginCallbackPermissions.IsAllowed(runtime.Manifest, runtime.Permissions, permission))
         {
             throw new RpcException(new Grpc.Core.Status(StatusCode.PermissionDenied, $"Permission '{permission}' is not both declared in the manifest of plugin '{runtime.Manifest.Id}' and granted to it."), new Metadata { { PluginProtocol.ErrorCodeTrailer, PluginErrors.CallbackDenied } });

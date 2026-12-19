@@ -24,6 +24,7 @@ internal sealed class CatalogMessageResolver : IMessageResolver
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="catalogs">宿主登记的消息目录</param>
     public CatalogMessageResolver(IEnumerable<MessageCatalog> catalogs)
     {
         ArgumentNullException.ThrowIfNull(catalogs);
@@ -35,11 +36,13 @@ internal sealed class CatalogMessageResolver : IMessageResolver
     {
         ArgumentNullException.ThrowIfNull(key);
         text = null;
+        // 没有指定区域：套件不替它选默认区域，按没有文案处理
         if (locale is null)
         {
             return false;
         }
 
+        // 按登记的先后找，第一个有这条文案的目录说了算
         foreach (var catalog in _catalogs)
         {
             if (catalog.Find(key, locale).TryGetValue(out var template))

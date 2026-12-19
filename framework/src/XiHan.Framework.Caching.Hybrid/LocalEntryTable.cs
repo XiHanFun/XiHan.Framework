@@ -56,6 +56,8 @@ internal sealed class LocalEntryTable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="capacity">条目数上限</param>
+    /// <param name="clock">时钟</param>
     public LocalEntryTable(int capacity, TimeProvider clock)
     {
         _capacity = capacity;
@@ -82,10 +84,14 @@ internal sealed class LocalEntryTable
     /// <remarks>
     /// 不存在或已过期为 <see langword="null"/>。命中即移到最近访问
     /// </remarks>
+    /// <param name="key">缓存键的文本</param>
+    /// <returns>保存的对象；不存在或已过期时为 <see langword="null"/></returns>
     public object? Get(string key)
     {
+        // 查找、清理过期与移到最近访问在同一把锁内，表与链表始终一致
         lock (_gate)
         {
+            // L1 里没有这个键
             if (!_entries.TryGetValue(key, out var node))
             {
                 return null;
@@ -99,6 +105,7 @@ internal sealed class LocalEntryTable
                 return null;
             }
 
+            // 命中：移到链表头部，淘汰时最后才轮到它
             _order.Remove(node);
             _order.AddFirst(node);
             return node.Value.Value;
@@ -111,6 +118,8 @@ internal sealed class LocalEntryTable
     /// <remarks>
     /// 读 L2 之前取，回填时交给 <see cref="SetIfUnchanged"/> 核对
     /// </remarks>
+    /// <param name="key">缓存键的文本</param>
+    /// <returns>失效轮次，只增不减</returns>
     public long EpochOf(string key)
     {
         lock (_gate)
@@ -125,6 +134,9 @@ internal sealed class LocalEntryTable
     /// <remarks>
     /// 容量满时先淘汰链表尾部
     /// </remarks>
+    /// <param name="key">缓存键的文本</param>
+    /// <param name="value">要保存的对象</param>
+    /// <param name="expiresAt">过期时刻</param>
     public void Set(string key, object value, DateTimeOffset expiresAt)
     {
         lock (_gate)
@@ -139,6 +151,11 @@ internal sealed class LocalEntryTable
     /// <remarks>
     /// 回填用：读 L2 的途中收到过这个条带的失效（别的实例刚写了这个键），读回的值可能早于那次写入，不回填，下一次读取再去 L2。返回是否写入
     /// </remarks>
+    /// <param name="key">缓存键的文本</param>
+    /// <param name="value">要保存的对象</param>
+    /// <param name="expiresAt">过期时刻</param>
+    /// <param name="epoch">读 L2 之前取到的失效轮次</param>
+    /// <returns>写入了为真；期间有过失效、没有写入为假</returns>
     public bool SetIfUnchanged(string key, object value, DateTimeOffset expiresAt, long epoch)
     {
         lock (_gate)
@@ -160,8 +177,11 @@ internal sealed class LocalEntryTable
     /// <remarks>
     /// 全部条带的失效轮次加一：前缀可能覆盖任意条带里的键
     /// </remarks>
+    /// <param name="prefix">要删除的键的前缀</param>
+    /// <returns>删除的条目数，含已过期但未清理的</returns>
     public int RemovePrefix(string prefix)
     {
+        // 轮次加一与删除条目在同一把锁内，回填不会在两步之间把旧值放回来
         lock (_gate)
         {
             for (var stripe = 0; stripe < _epochs.Length; stripe++)
@@ -170,6 +190,7 @@ internal sealed class LocalEntryTable
             }
 
             var matched = _entries.Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal)).Select(static pair => pair.Value).ToList();
+            // 已取好快照再逐个删除，避免边遍历边改
             foreach (var node in matched)
             {
                 _entries.Remove(node.Value.Key);
@@ -186,11 +207,15 @@ internal sealed class LocalEntryTable
     /// <remarks>
     /// 返回是否存在过（过期但未清理的也算存在）。不论是否存在，键所在条带的失效轮次都加一：正在读 L2 的回填不能把旧值放回来
     /// </remarks>
+    /// <param name="key">缓存键的文本</param>
+    /// <returns>删除前在表里为真</returns>
     public bool Remove(string key)
     {
+        // 轮次加一与删除条目在同一把锁内，回填不会在两步之间把旧值放回来
         lock (_gate)
         {
             _epochs[Stripe(key)]++;
+            // L1 里没有这个键：轮次已经加过，挡得住正在进行的回填
             if (!_entries.Remove(key, out var node))
             {
                 return false;
@@ -204,8 +229,12 @@ internal sealed class LocalEntryTable
     /// <summary>
     /// 写入或覆盖，调用方已持锁
     /// </summary>
+    /// <param name="key">缓存键的文本</param>
+    /// <param name="value">要保存的对象</param>
+    /// <param name="expiresAt">过期时刻</param>
     private void SetCore(string key, object value, DateTimeOffset expiresAt)
     {
+        // 覆盖写先去掉旧节点，同一个键不占两个位置
         if (_entries.TryGetValue(key, out var existing))
         {
             _order.Remove(existing);
@@ -227,10 +256,15 @@ internal sealed class LocalEntryTable
     /// <summary>
     /// 键所在的条带
     /// </summary>
+    /// <param name="key">缓存键的文本</param>
+    /// <returns>条带的下标；不同的键可能落在同一个条带</returns>
     private static int Stripe(string key) => (int)((uint)StringComparer.Ordinal.GetHashCode(key) % EpochStripes);
 
     /// <summary>
     /// 一个条目
     /// </summary>
+    /// <param name="Key">缓存键的文本，淘汰时据此从表里移除</param>
+    /// <param name="Value">保存的对象</param>
+    /// <param name="ExpiresAt">过期时刻</param>
     private sealed record Entry(string Key, object Value, DateTimeOffset ExpiresAt);
 }

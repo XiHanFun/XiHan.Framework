@@ -101,6 +101,7 @@ public sealed class JobRecord
     /// <remarks>
     /// 不含引擎的簿记字段；数据是副本
     /// </remarks>
+    /// <returns>只读视图</returns>
     internal JobView ToView() => new()
     {
         Name = Name,
@@ -120,6 +121,7 @@ public sealed class JobRecord
     /// <summary>
     /// 深拷贝
     /// </summary>
+    /// <returns>独立的副本，改它不影响原记录</returns>
     public JobRecord Clone() => new()
     {
         Retry = Retry,

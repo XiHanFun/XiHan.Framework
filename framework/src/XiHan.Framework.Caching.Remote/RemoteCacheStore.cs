@@ -68,6 +68,7 @@ public sealed class RemoteCacheStore : ICacheStore
     public async ValueTask<IReadOnlyList<Maybe<ReadOnlyMemory<byte>>>> GetManyAsync(IReadOnlyList<CacheKey> keys, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
+        // 没有要读的键：不调用插件
         if (keys.Count == 0)
         {
             return [];
@@ -104,6 +105,7 @@ public sealed class RemoteCacheStore : ICacheStore
             items[index] = Write(entry.Key, entry.Value, entry.Options.Validated());
         }
 
+        // 空的一批：不调用插件
         if (items.Length == 0)
         {
             return;
@@ -131,6 +133,7 @@ public sealed class RemoteCacheStore : ICacheStore
     public async ValueTask<IReadOnlyList<bool>> RemoveManyAsync(IReadOnlyList<CacheKey> keys, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
+        // 没有要删的键：不调用插件
         if (keys.Count == 0)
         {
             return [];
@@ -160,6 +163,10 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <summary>
     /// 组装写入请求：过期时间换算成毫秒，没有设置的字段不写出
     /// </summary>
+    /// <param name="key">缓存键</param>
+    /// <param name="value">值的字节</param>
+    /// <param name="options">已校验过的过期选项</param>
+    /// <returns>写入请求，值以 base64 表示</returns>
     private static RemoteCacheOperations.SetRequest Write(CacheKey key, ReadOnlyMemory<byte> value, CacheEntryOptions options)
         => new(
             KeyText(key),
@@ -170,6 +177,8 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <summary>
     /// 取键的字符串形式
     /// </summary>
+    /// <param name="keys">缓存键</param>
+    /// <returns>与 <paramref name="keys"/> 一一对应的文本</returns>
     private static string[] Names(IReadOnlyList<CacheKey> keys)
     {
         var names = new string[keys.Count];
@@ -187,6 +196,8 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <remarks>
     /// System.Text.Json 把孤立的代理项写成转义的 U+FFFD、不报错，两个不同的键到了插件就是同一个条目。<see cref="CacheKey"/> 已经拒收孤立的代理项，这里是第二道防线（provider/caching-distributed.md §2，ADR-0316）
     /// </remarks>
+    /// <param name="key">缓存键</param>
+    /// <returns>键的文本</returns>
     /// <exception cref="ArgumentException">键编不成 UTF-8：它绕过了 <see cref="CacheKey"/> 的核对</exception>
     private static string KeyText(CacheKey key)
     {
@@ -207,6 +218,11 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <summary>
     /// 校验批量响应的数组：缺失或长度与请求不符视为插件违反协议
     /// </summary>
+    /// <typeparam name="T">数组项的类型</typeparam>
+    /// <param name="values">插件返回的数组；缺失时为 <see langword="null"/></param>
+    /// <param name="expected">请求里的键数</param>
+    /// <param name="operation">操作 ID，写进异常</param>
+    /// <returns>原样返回 <paramref name="values"/>；不符时抛出存储不可用</returns>
     private static IReadOnlyList<T> Sized<T>(IReadOnlyList<T>? values, int expected, string operation)
         => values is not null && values.Count == expected
             ? values
@@ -215,6 +231,8 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <summary>
     /// 过期时间换算成至少 1 的毫秒整数（向上取整，亚毫秒的过期不会被截成 0）
     /// </summary>
+    /// <param name="duration">过期时间，为正</param>
+    /// <returns>毫秒数，至少为 1</returns>
     private static long Milliseconds(TimeSpan duration) => Math.Max(1, (long)Math.Ceiling(duration.TotalMilliseconds));
 
     /// <summary>
@@ -223,6 +241,9 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <remarks>
     /// 不合法视为插件违反协议
     /// </remarks>
+    /// <param name="value">插件返回的 base64 文本</param>
+    /// <param name="operation">操作 ID，写进异常</param>
+    /// <returns>值的字节</returns>
     private static ReadOnlyMemory<byte> Decode(string value, string operation)
     {
         try
@@ -231,6 +252,7 @@ public sealed class RemoteCacheStore : ICacheStore
         }
         catch (FormatException exception)
         {
+            // 插件返回的不是 base64：违反协议，按存储不可用抛出
             throw new FrameworkException(CachingErrors.StoreUnavailable, $"The remote cache operation '{operation}' returned a value that is not base64.", exception);
         }
     }
@@ -238,6 +260,14 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <summary>
     /// 在新作用域里构造带截止时间的上下文，直接执行代理操作并解码响应
     /// </summary>
+    /// <typeparam name="TRequest">请求的类型</typeparam>
+    /// <typeparam name="TResponse">响应的类型</typeparam>
+    /// <param name="operation">操作 ID</param>
+    /// <param name="request">请求</param>
+    /// <param name="requestInfo">请求的序列化元数据</param>
+    /// <param name="responseInfo">响应的序列化元数据</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>插件返回的响应；失败时抛出，不返回 <see langword="null"/></returns>
     private async ValueTask<TResponse> ExecuteAsync<TRequest, TResponse>(string operation, TRequest request, JsonTypeInfo<TRequest> requestInfo, JsonTypeInfo<TResponse> responseInfo, CancellationToken cancellationToken)
         where TResponse : class
     {
@@ -252,6 +282,7 @@ public sealed class RemoteCacheStore : ICacheStore
             throw Translate(response.Error!, operation);
         }
 
+        // 插件没有返回载荷：只有本来就没有响应内容的操作可以这样，其他操作算违反协议
         if (response.Payload.IsEmpty)
         {
             return typeof(TResponse) == typeof(RemoteCacheOperations.EmptyResponse)
@@ -266,6 +297,7 @@ public sealed class RemoteCacheStore : ICacheStore
         }
         catch (JsonException exception)
         {
+            // 载荷不是合法的 JSON：违反协议，按存储不可用抛出
             throw new FrameworkException(CachingErrors.StoreUnavailable, $"The remote cache operation '{operation}' returned a payload that is not valid JSON.", exception);
         }
     }
@@ -276,6 +308,9 @@ public sealed class RemoteCacheStore : ICacheStore
     /// <remarks>
     /// 缓存域的错误码原样（插件侧的键与选项校验），其余（插件未加载、未登记、不可达、超时）为存储不可用并带原错误码
     /// </remarks>
+    /// <param name="error">操作返回的错误</param>
+    /// <param name="operation">操作 ID，写进异常</param>
+    /// <returns>由调用方抛出的异常</returns>
     private static FrameworkException Translate(Error error, string operation)
         => string.Equals(ErrorCode.DomainOf(error.Code), "CACHING", StringComparison.Ordinal)
             ? new FrameworkException(error.Code, $"The remote cache operation '{operation}' failed: {error.Message}")

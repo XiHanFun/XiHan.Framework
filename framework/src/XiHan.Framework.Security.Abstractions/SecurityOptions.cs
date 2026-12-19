@@ -44,10 +44,13 @@ public sealed record SecurityOptions
     /// <summary>
     /// 从配置读取：<c>RequireAuthentication</c>、<c>RoleClaim</c>
     /// </summary>
+    /// <param name="configuration">应用配置，选项从其中的 <c>XiHan:Security</c> 节读取</param>
+    /// <returns>读出的选项；没写的项保持默认值</returns>
     public static SecurityOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new SecurityOptions();
+        // 以下各项都是写了才覆盖默认值；布尔项写了就必须是 true 或 false
         if (ConfigurationValues.ReadBoolean(configuration, $"{ConfigurationSection}:RequireAuthentication") is { } require)
         {
             options = options with { RequireAuthentication = require };

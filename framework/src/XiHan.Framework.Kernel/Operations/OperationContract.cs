@@ -205,18 +205,24 @@ public sealed record OperationContract
     /// <remarks>
     /// <see cref="Operations.Expose.None"/> 永远为 <see langword="false"/>
     /// </remarks>
+    /// <param name="protocol">协议，可以是多个的组合，组合时要全部暴露才为真</param>
+    /// <returns>暴露给指定协议为真</returns>
     public bool IsExposedTo(Expose protocol) => protocol != Expose.None && (Expose & protocol) == protocol;
 
     /// <summary>
     /// 是否 <c>/template</c> 或 <c>METHOD /template</c>
     /// </summary>
+    /// <param name="value">路由文本</param>
+    /// <returns>写法合法为真</returns>
     private static bool IsHttpRoute(string value)
     {
+        // 只写了模板、没写方法：方法由协议适配器推导
         if (value.StartsWith('/'))
         {
             return true;
         }
 
+        // 带方法的写法：空格前是允许的方法，空格后是以斜杠开头的模板
         var space = value.IndexOf(' ', StringComparison.Ordinal);
         return space > 0
             && _httpMethods.Contains(value[..space], StringComparer.OrdinalIgnoreCase)

@@ -35,6 +35,7 @@ public readonly partial record struct SecretName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">密钥名的文本</param>
     public SecretName(string value)
     {
         _value = Validate(value);
@@ -54,11 +55,15 @@ public readonly partial record struct SecretName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>；会抛出的转换不做成隐式（RFC-0001「标识值」）
     /// </remarks>
+    /// <param name="value">密钥名的文本</param>
+    /// <returns>校验过的密钥名</returns>
     public static explicit operator SecretName(string value) => new(value);
 
     /// <summary>
     /// 是否合法
     /// </summary>
+    /// <param name="value">要判断的文本</param>
+    /// <returns>合法为真；<see langword="null"/> 为假</returns>
     public static bool IsValid([NotNullWhen(true)] string? value)
         => value is not null && Pattern().IsMatch(value) && !value.Contains("..", StringComparison.Ordinal) && !value.Contains("//", StringComparison.Ordinal) && !value.EndsWith('/');
 
@@ -68,6 +73,8 @@ public readonly partial record struct SecretName
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">要校验的文本</param>
+    /// <returns>原样返回 <paramref name="value"/>；不合法时抛出</returns>
     public static string Validate(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -82,6 +89,7 @@ public readonly partial record struct SecretName
     /// <summary>
     /// 名字的匹配
     /// </summary>
+    /// <returns>匹配开头、字符与长度的正则；连续的点、连续与结尾的斜杠另行判断</returns>
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}\\z")]
     private static partial Regex Pattern();
 }

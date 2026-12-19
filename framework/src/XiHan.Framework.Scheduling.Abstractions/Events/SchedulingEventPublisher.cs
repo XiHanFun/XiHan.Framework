@@ -59,8 +59,12 @@ internal sealed partial class SchedulingEventPublisher
     /// <summary>
     /// 发布一个事件
     /// </summary>
+    /// <param name="topic">主题，同时作为信封的 <c>type</c></param>
+    /// <param name="data">事件数据</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public async ValueTask PublishAsync(string topic, SchedulingEventData data, CancellationToken cancellationToken)
     {
+        // 没有装配消息能力：事件是可选的，直接跳过
         if (_publisher is null)
         {
             return;
@@ -69,6 +73,7 @@ internal sealed partial class SchedulingEventPublisher
         // 主题就是 type：应用给它登记了数据模式才带上 dataschema（RFC-0009「框架事件的数据模式」，ADR-0323）
         string? dataSchema = null;
         _ = _schemas?.Find(topic).TryGetValue(out dataSchema);
+        // 组装 CloudEvents 信封：主体优先取运行 ID，与运行无关的事件取作业名
         var envelope = new MessageEnvelope
         {
             Id = JobRun.NewId(),
@@ -82,6 +87,7 @@ internal sealed partial class SchedulingEventPublisher
         try
         {
             var result = await _publisher.PublishAsync(topic, envelope, cancellationToken).ConfigureAwait(false);
+            // 发布者报告失败：只记日志，不把失败带回调度流程
             if (result.IsFailure)
             {
                 LogPublishFailed(_logger, topic, result.Error!.Code);
@@ -89,6 +95,7 @@ internal sealed partial class SchedulingEventPublisher
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // 发布者抛出异常同样只记日志；取消不在此列，照常抛给调用方
             LogPublishThrew(_logger, exception, topic);
         }
     }
@@ -96,12 +103,18 @@ internal sealed partial class SchedulingEventPublisher
     /// <summary>
     /// 发布失败
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="topic">没发出去的主题</param>
+    /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Publishing scheduling event '{Topic}' failed with '{ErrorCode}'.")]
     private static partial void LogPublishFailed(ILogger logger, string topic, string errorCode);
 
     /// <summary>
     /// 发布抛出
     /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="topic">发布时抛出异常的主题</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Publishing scheduling event '{Topic}' threw.")]
     private static partial void LogPublishThrew(ILogger logger, Exception exception, string topic);
 }

@@ -41,6 +41,8 @@ public sealed record HostObservabilityOptions
     /// <summary>
     /// 从配置读取
     /// </summary>
+    /// <param name="configuration">应用的根配置</param>
+    /// <returns>配置覆盖后的选项；没写的键用默认值</returns>
     public static HostObservabilityOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);

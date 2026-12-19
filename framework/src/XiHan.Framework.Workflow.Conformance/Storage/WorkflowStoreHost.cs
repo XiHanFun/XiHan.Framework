@@ -52,11 +52,16 @@ public sealed class WorkflowStoreHost : IAsyncDisposable
     /// <remarks>
     /// 用例里的断言失败不交给管道翻译成意外错误：记下来在调用之外原样抛出；调用本身失败（提交失败）以断言失败报告
     /// </remarks>
+    /// <typeparam name="T">动作返回值的类型</typeparam>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <param name="action">对该分区的三个存储执行的动作</param>
+    /// <returns>动作的返回值</returns>
     public async Task<T> InPartitionAsync<T>(string? tenantId, Func<WorkflowStores, Task<T>> action)
     {
         ArgumentNullException.ThrowIfNull(action);
         await using var scope = Services.CreateAsyncScope();
         var context = App.CreateContext(scope.ServiceProvider, CancellationToken.None);
+        // 给了租户：写进调用的上下文，存取落在它的分区
         if (tenantId is not null)
         {
             context.SetTenant(new TenantContext { Id = tenantId });
@@ -77,9 +82,11 @@ public sealed class WorkflowStoreHost : IAsyncDisposable
             }
             catch (Exception exception)
             {
+                // 断言失败等异常先记下，离开管道后再抛
                 failure = ExceptionDispatchInfo.Capture(exception);
             }
         }).ConfigureAwait(false);
+        // 先抛出动作里的失败，再核对调用本身是否提交成功
         failure?.Throw();
         Assert.True(invoked.IsSuccess, invoked.Error?.Code);
         return outcome!;
@@ -88,6 +95,8 @@ public sealed class WorkflowStoreHost : IAsyncDisposable
     /// <summary>
     /// 没有返回值的 <see cref="InPartitionAsync{T}"/>
     /// </summary>
+    /// <param name="tenantId">租户 ID；为 <see langword="null"/> 时为平台</param>
+    /// <param name="action">对该分区的三个存储执行的动作</param>
     public Task InPartitionAsync(string? tenantId, Func<WorkflowStores, Task> action)
     {
         ArgumentNullException.ThrowIfNull(action);

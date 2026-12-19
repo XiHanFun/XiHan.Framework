@@ -37,6 +37,7 @@ internal sealed class OpenAIClientFactory
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="httpClients">HttpClient 工厂；为 <see langword="null"/> 时走 SDK 自己的传输</param>
     public OpenAIClientFactory(IHttpClientFactory? httpClients = null)
     {
         _httpClients = httpClients;
@@ -45,10 +46,13 @@ internal sealed class OpenAIClientFactory
     /// <summary>
     /// 创建客户端
     /// </summary>
+    /// <param name="options">Provider 选项</param>
+    /// <returns>新建的 OpenAI 客户端</returns>
     public OpenAIClient Create(AIProviderOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         var clientOptions = new OpenAIClientOptions { NetworkTimeout = options.Timeout };
+        // 配了端点就发往该端点，没配时用 SDK 的官方地址
         if (options.Endpoint is not null)
         {
             clientOptions.Endpoint = options.Endpoint;
@@ -63,6 +67,7 @@ internal sealed class OpenAIClientFactory
             clientOptions.Transport = new HttpClientPipelineTransport(http);
         }
 
+        // 没配密钥时给占位凭据：SDK 要求非空，本地兼容端点通常不校验
         return new OpenAIClient(new ApiKeyCredential(string.IsNullOrWhiteSpace(options.ApiKey) ? PlaceholderApiKey : options.ApiKey), clientOptions);
     }
 }

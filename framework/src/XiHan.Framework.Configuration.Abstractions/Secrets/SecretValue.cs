@@ -25,6 +25,7 @@ public sealed class SecretValue
     /// <remarks>
     /// <c>version</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="value">密钥的明文，可以是空字符串</param>
     public SecretValue(string value)
         : this(value, null)
     {
@@ -33,6 +34,8 @@ public sealed class SecretValue
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="value">密钥的明文，可以是空字符串</param>
+    /// <param name="version">密钥的版本；密钥库没有版本时为 <see langword="null"/></param>
     public SecretValue(string value, string? version)
     {
         Value = value ?? throw new ArgumentNullException(nameof(value));

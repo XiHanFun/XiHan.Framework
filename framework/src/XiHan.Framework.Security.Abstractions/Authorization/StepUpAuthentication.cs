@@ -42,11 +42,13 @@ public static partial class StepUpAuthentication
     /// <param name="principal">调用的主体</param>
     /// <param name="maxAge">有效期（秒），正数</param>
     /// <param name="now">现在</param>
+    /// <returns>满足为成功；不满足时为对应的错误</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxAge"/> 不是正数</exception>
     public static Result Evaluate(Principal principal, int maxAge, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAge);
+        // 没登录：先去登录，谈不上二次验证
         if (!principal.IsAuthenticated)
         {
             return Result.Failure(Error.Denied(SecurityErrors.NotAuthenticated, SecurityMessages.AuthenticationRequired));
@@ -60,6 +62,7 @@ public static partial class StepUpAuthentication
 
         // 比较按秒的实数、不取整：签发方写的小数秒照算，等于有效期仍满足；auth_time 晚于现在（签发方时钟快）差值为负，同样满足
         var required = Result.Failure(Error.Denied(SecurityErrors.StepUpRequired, SecurityMessages.StepUpRequired, MessageArguments.Of(("maxAge", maxAge))));
+        // 读不出最近一次认证的时刻：按没验证过处理
         if (!TryReadAuthTime(principal, out var authTime))
         {
             return required;
@@ -77,17 +80,20 @@ public static partial class StepUpAuthentication
     /// </remarks>
     /// <param name="principal">主体</param>
     /// <param name="seconds">自 1970-01-01T00:00:00Z 起的秒数</param>
+    /// <returns>读出来为真；没有、不止一个或写法不对为假</returns>
     public static bool TryReadAuthTime(Principal principal, out double seconds)
     {
         ArgumentNullException.ThrowIfNull(principal);
         seconds = 0;
         using var values = principal.ClaimValues(AuthTimeClaim).GetEnumerator();
+        // 没有这个声明
         if (!values.MoveNext())
         {
             return false;
         }
 
         var text = values.Current;
+        // 不止一个值，或不是 JSON 数字的写法
         if (values.MoveNext() || !JsonNumber().IsMatch(text))
         {
             return false;
@@ -103,6 +109,7 @@ public static partial class StepUpAuthentication
     /// <remarks>
     /// RFC 8259 §6：可带负号、不带 + 号与前导零，小数点两侧都要有数字，指数可带符号
     /// </remarks>
+    /// <returns>编译期生成的正则</returns>
     [GeneratedRegex("^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?\\z", RegexOptions.CultureInvariant)]
     private static partial Regex JsonNumber();
 }

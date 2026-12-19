@@ -21,5 +21,10 @@ public interface IBlobUrlSigner
     /// <remarks>
     /// 分片上传的地址（<see cref="BlobUrlRequest.Upload"/>）要求其容器与键就是 <paramref name="container"/> 与 <paramref name="key"/>
     /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="request">要签的地址：方法、有效期与各限定项</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>签好的地址；签不出来时为错误</returns>
     ValueTask<Result<BlobSignedUrl>> SignAsync(ContainerName container, BlobKey key, BlobUrlRequest request, CancellationToken cancellationToken);
 }

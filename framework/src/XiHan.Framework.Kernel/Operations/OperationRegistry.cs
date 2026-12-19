@@ -106,6 +106,8 @@ public sealed class OperationRegistry
     /// <remarks>
     /// 是 <see cref="AddRange"/> 只有一个操作、没有权限码、归属取 <see cref="OperationDescriptor.OwnerId"/> 的特例：重复 ID 返回 <see cref="KernelErrors.DuplicateOperation"/>；装配完成之后登记、引用了未登记权限码的返回 <see cref="KernelErrors.UnregisteredPermission"/>；超限返回 <see cref="KernelErrors.OperationRegistryFull"/>
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>成功，或说明哪一项不过的错误</returns>
     public Result Add(OperationDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -122,6 +124,7 @@ public sealed class OperationRegistry
     /// <param name="ownerId">归属：特性或插件的清单 ID；每个操作的 <see cref="OperationDescriptor.OwnerId"/> 都必须是它，权限码按它记下归属</param>
     /// <param name="descriptors">操作</param>
     /// <param name="permissions">这个归属定义的权限码；没有时传空集合</param>
+    /// <returns>全部登记时为成功；任一项不过时为第一项的错误，两个登记表都不变</returns>
     public Result AddRange(string ownerId, IReadOnlyList<OperationDescriptor> descriptors, IReadOnlyList<PermissionDefinition> permissions)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
@@ -144,8 +147,10 @@ public sealed class OperationRegistry
         lock (_gate)
         {
             var batch = new Dictionary<string, OperationDescriptor>(StringComparer.Ordinal);
+            // 第一步：操作 ID 不能与已登记的重复，同一批里也不能重复
             foreach (var descriptor in descriptors)
             {
+                // 重复：错误里带上先登记的一方，便于定位冲突
                 if (_operations.TryGetValue(descriptor.Id, out var existing) || batch.TryGetValue(descriptor.Id, out existing))
                 {
                     return new Error(KernelErrors.DuplicateOperation, KernelMessages.DuplicateOperation, MessageArguments.Of(("id", descriptor.Id), ("owner", existing.OwnerId)));
@@ -154,6 +159,7 @@ public sealed class OperationRegistry
                 batch.Add(descriptor.Id, descriptor);
             }
 
+            // 第二步：整批放不下就全部拒绝，不登记其中一部分
             if (_operations.Count + batch.Count > _capacity)
             {
                 return new Error(KernelErrors.OperationRegistryFull, KernelMessages.OperationRegistryFull, MessageArguments.Of(("capacity", _capacity)));
@@ -167,10 +173,12 @@ public sealed class OperationRegistry
                 return registered;
             }
 
+            // 第三步：逐个操作经过挂上的核对（权限码、策略名等）
             foreach (var descriptor in batch.Values)
             {
                 foreach (var check in _checks)
                 {
+                    // 有一项不过：撤回刚登记的权限码，整组不登记
                     if (check(descriptor) is { } error)
                     {
                         _permissions.RemoveRange(permissions);
@@ -184,8 +192,10 @@ public sealed class OperationRegistry
             {
                 var existing = All();
                 var additions = batch.Values.OrderBy(static d => d.Id, StringComparer.Ordinal).ToList();
+                // 第四步：整组一起核对，例如协议路由之间是否冲突
                 foreach (var check in _additionChecks)
                 {
+                    // 整组不过：同样撤回权限码，一个操作也不写入
                     if (check(existing, additions) is { } error)
                     {
                         _permissions.RemoveRange(permissions);
@@ -194,6 +204,7 @@ public sealed class OperationRegistry
                 }
             }
 
+            // 全部通过才写入操作，并换上新一代的变更令牌
             foreach (var (id, descriptor) in batch)
             {
                 _operations[id] = descriptor;
@@ -202,6 +213,7 @@ public sealed class OperationRegistry
             changed = batch.Count > 0 || permissions.Count > 0 ? SwapChanges() : null;
         }
 
+        // 订阅者的回调可能再读或再登记，所以在锁外通知
         Notify(changed);
         return Result.Success();
     }
@@ -246,8 +258,10 @@ public sealed class OperationRegistry
     /// <remarks>
     /// 此后 <see cref="AddRange"/> 写入了操作或权限码、或 <see cref="RemoveOwnedBy"/> 撤回了操作或权限码时触发一次；登记失败、空组与没有登记过的归属不触发。触发之后再取得到的是新令牌。令牌在登记表的锁外触发，回调里可以读登记表，也可以再登记。协议适配器据此重建发布的端点、文档与 tool 表（ADR-0251）
     /// </remarks>
+    /// <returns>当前这一代的令牌，触发一次之后要重新取</returns>
     public IChangeToken GetChangeToken()
     {
+        // 在锁内取，与登记时换上新令牌互斥
         lock (_gate)
         {
             return _changes;
@@ -257,6 +271,8 @@ public sealed class OperationRegistry
     /// <summary>
     /// 按操作 ID 查找
     /// </summary>
+    /// <param name="id">操作 ID，区分大小写</param>
+    /// <returns>操作的描述；没有登记时无值</returns>
     public Maybe<OperationDescriptor> Find(string id)
     {
         ArgumentNullException.ThrowIfNull(id);
@@ -272,6 +288,7 @@ public sealed class OperationRegistry
     internal void RequireRegisteredPermissions()
     {
         var unregistered = Enforce(UnregisteredPermissionOf);
+        // 有操作引用了没人定义的权限码：属于装配错误，列出全部后终止启动
         if (unregistered.Count > 0)
         {
             var violations = unregistered.Select(static d => $"'{d.Id}' of '{d.OwnerId}' requires '{d.Contract.Permission}'");
@@ -288,6 +305,7 @@ public sealed class OperationRegistry
     internal void RequireNoAuthorization()
     {
         var unguarded = Enforce(UnguardedOf);
+        // 有操作要求授权却没有环节会判定：宁可不启动，也不让它们敞开
         if (unguarded.Count > 0)
         {
             var violations = unguarded.Select(static d => $"'{d.Id}' of '{d.OwnerId}' requires '{d.Contract.Permission ?? d.Contract.Policy ?? $"step-up within {d.Contract.StepUpMaxAge}s"}'");
@@ -298,11 +316,14 @@ public sealed class OperationRegistry
     /// <summary>
     /// 全部操作，按 ID 排序
     /// </summary>
+    /// <returns>调用时刻的快照，之后的登记不会反映进来</returns>
     public IReadOnlyList<OperationDescriptor> All() => _operations.Values.OrderBy(static d => d.Id, StringComparer.Ordinal).ToList();
 
     /// <summary>
     /// 暴露给指定协议的操作，按 ID 排序
     /// </summary>
+    /// <param name="protocol">协议，可以是多个的组合，组合时要全部暴露才算</param>
+    /// <returns>暴露给该协议的操作</returns>
     public IReadOnlyList<OperationDescriptor> ExposedTo(Expose protocol)
         => _operations.Values.Where(d => d.Contract.IsExposedTo(protocol)).OrderBy(static d => d.Id, StringComparer.Ordinal).ToList();
 
@@ -313,6 +334,7 @@ public sealed class OperationRegistry
     /// 供容器建好才有判定依据的子系统使用：授权能力启动时才知道有哪些策略，经它核对契约的策略名（ADR-0080）。返回已登记的操作里不通过的（按 ID 排序），由调用方决定怎样失败（通常是启动失败）；此后 <see cref="AddRange"/> 的任一项不通过，整组不登记并返回核对给出的错误
     /// </remarks>
     /// <param name="check">核对一项：通过返回 <see langword="null"/>，否则返回错误</param>
+    /// <returns>已登记的操作里不通过的，按 ID 排序；全部通过时为空</returns>
     public IReadOnlyList<OperationDescriptor> Enforce(Func<OperationDescriptor, Error?> check)
     {
         ArgumentNullException.ThrowIfNull(check);
@@ -351,6 +373,7 @@ public sealed class OperationRegistry
     /// <remarks>
     /// 只在 <see cref="_gate"/> 内调用；返回的旧一代由调用方在锁外经 <see cref="Notify"/> 触发
     /// </remarks>
+    /// <returns>换下的旧令牌，由调用方在锁外触发</returns>
     private RegistryChangeToken SwapChanges()
     {
         var previous = _changes;
@@ -364,6 +387,7 @@ public sealed class OperationRegistry
     /// <remarks>
     /// 在锁外调用：订阅者的回调同步执行，可能回头读登记表或再登记
     /// </remarks>
+    /// <param name="previous">换下的旧令牌；为 <see langword="null"/> 表示没有变化，不通知</param>
     private static void Notify(RegistryChangeToken? previous) => previous?.Fire();
 
     /// <summary>
@@ -372,6 +396,8 @@ public sealed class OperationRegistry
     /// <remarks>
     /// 契约没有权限码、策略与二次验证时为 <see langword="null"/>
     /// </remarks>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>缺少授权判定者的错误；没有要求授权时为 <see langword="null"/></returns>
     private static Error? UnguardedOf(OperationDescriptor descriptor)
         => descriptor.Contract.Permission is not null || descriptor.Contract.Policy is not null || descriptor.Contract.StepUpMaxAge is not null
             ? Error.Validation(KernelErrors.AuthorizationMissing, KernelMessages.OperationAuthorizationMissing, MessageArguments.Of(("id", descriptor.Id), ("owner", descriptor.OwnerId)))
@@ -380,6 +406,8 @@ public sealed class OperationRegistry
     /// <summary>
     /// 操作引用了未登记的权限码时的错误
     /// </summary>
+    /// <param name="descriptor">操作描述符</param>
+    /// <returns>权限码未登记的错误；没有要求权限或权限码已登记时为 <see langword="null"/></returns>
     private Error? UnregisteredPermissionOf(OperationDescriptor descriptor)
         => descriptor.Contract.Permission is { } code && !_permissions.Find(code).HasValue
             ? Error.Validation(KernelErrors.UnregisteredPermission, KernelMessages.OperationPermissionUnregistered, MessageArguments.Of(("id", descriptor.Id), ("owner", descriptor.OwnerId), ("permission", code)))

@@ -39,6 +39,7 @@ public sealed record NacosOptions
                 throw new ArgumentException("At least one Nacos server address is required.", nameof(value));
             }
 
+            // 逐个核对：都必须是绝对的 http 或 https 地址，有一个不对就拒绝
             foreach (var address in value)
             {
                 if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
@@ -148,6 +149,9 @@ public sealed record NacosOptions
     /// <remarks>
     /// 地址：绑定 <c>nacos</c> 的主值优先于 <c>ServerAddresses</c>；用户名与密码：绑定的属性 <c>username</c> / <c>password</c> 各自优先于 <c>UserName</c> / <c>Password</c>。空白的主值与属性不算给出。<c>Format</c>、<c>ApiVersion</c>、<c>LongPollTimeoutSeconds</c>、<c>RequestTimeoutSeconds</c> 与 <c>AllowInsecureHttp</c> 写了值（含空串）就必须合法，不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="configuration">应用配置的根</param>
+    /// <param name="binding"><c>nacos</c> 绑定；没有绑定时无值</param>
+    /// <returns>Nacos 选项；地址必须给出，其余没有配置的项保持默认值</returns>
     public static NacosOptions FromConfiguration(IConfiguration configuration, Maybe<BindingValue> binding = default)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -175,6 +179,7 @@ public sealed record NacosOptions
             options = options with { Format = format };
         }
 
+        // 以下各项都是配了才覆盖默认值；写了值却不合法由读取方法抛出
         if (ConfigurationValues.ReadEnum<NacosApiVersion>(section, "ApiVersion") is { } apiVersion)
         {
             options = options with { ApiVersion = apiVersion };
@@ -204,6 +209,9 @@ public sealed record NacosOptions
     /// <remarks>
     /// 没有绑定、没有该属性或属性空白为 <see langword="null"/>
     /// </remarks>
+    /// <param name="binding"><c>nacos</c> 绑定；没有绑定时无值</param>
+    /// <param name="key">属性名</param>
+    /// <returns>属性的值；没有给出或空白时为 <see langword="null"/></returns>
     private static string? BoundText(Maybe<BindingValue> binding, string key)
         => binding.TryGetValue(out var bound) && bound.Property(key).TryGetValue(out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
 
@@ -213,6 +221,9 @@ public sealed record NacosOptions
     /// <remarks>
     /// 缺失或空白为 <see langword="null"/>
     /// </remarks>
+    /// <param name="configuration">应用配置的根</param>
+    /// <param name="name">相对本配置节的键</param>
+    /// <returns>键的值；没有配置或空白时为 <see langword="null"/></returns>
     private static string? Text(IConfiguration configuration, string name)
         => configuration[$"{ConfigurationSection}:{name}"] is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
 
@@ -222,6 +233,8 @@ public sealed record NacosOptions
     /// <remarks>
     /// 记录的 <c>ToString()</c> 经它输出：对象可能整个进日志与异常消息，用户名与口令不能明文出现（RFC-0014「选项里的凭据」，ADR-0090）。其余成员同编译器生成的写法；新加属性时在这里一并补上，架构测试 <c>CredentialRedactionTests</c> 会核对
     /// </remarks>
+    /// <param name="builder">输出</param>
+    /// <returns>总是为真，表示写出了成员</returns>
     private bool PrintMembers(StringBuilder builder)
     {
         // 凭据只打印遮蔽文本，null 仍打印为空：看得出有没有配置，看不到值

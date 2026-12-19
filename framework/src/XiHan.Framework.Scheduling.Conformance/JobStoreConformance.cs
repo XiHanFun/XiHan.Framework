@@ -24,6 +24,7 @@ public abstract class JobStoreConformance
     /// <summary>
     /// 创建被测存储及其释放句柄
     /// </summary>
+    /// <returns>被测存储，与释放它所用资源的句柄</returns>
     protected abstract Task<(IJobStore Store, IAsyncDisposable Host)> CreateAsync();
 
     /// <summary>
@@ -339,6 +340,8 @@ public abstract class JobStoreConformance
     /// <summary>
     /// 作业记录样本
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <returns>允许并发的作业记录</returns>
     protected static JobRecord Job(string name) => new()
     {
         Name = new JobName(name),
@@ -352,6 +355,13 @@ public abstract class JobStoreConformance
     /// <summary>
     /// 触发器记录样本
     /// </summary>
+    /// <param name="job">作业名</param>
+    /// <param name="name">触发器名</param>
+    /// <param name="nextFireAt">下一次运行时刻</param>
+    /// <param name="priority">优先级</param>
+    /// <param name="state">状态</param>
+    /// <param name="local">是否为本地触发器</param>
+    /// <returns>触发器记录</returns>
     protected static TriggerRecord Trigger(JobName job, string name, DateTimeOffset nextFireAt, int priority = JobTriggerDefinition.DefaultPriority, TriggerState state = TriggerState.Waiting, bool local = false) => new()
     {
         Job = job,
@@ -366,6 +376,10 @@ public abstract class JobStoreConformance
     /// <summary>
     /// 运行记录样本
     /// </summary>
+    /// <param name="job">作业名</param>
+    /// <param name="nodeId">执行它的节点 ID</param>
+    /// <param name="scheduledAt">计划时刻，同时作为开始时刻</param>
+    /// <returns>运行中的记录</returns>
     protected static JobRunRecord Run(JobName job, string nodeId, DateTimeOffset scheduledAt) => new()
     {
         Id = JobRun.NewId(),

@@ -29,5 +29,6 @@ public sealed class SchedulerNodeRecord
     /// <summary>
     /// 深拷贝
     /// </summary>
+    /// <returns>独立的副本，改它不影响原记录</returns>
     public SchedulerNodeRecord Clone() => new() { Id = Id, StartedAt = StartedAt, LastHeartbeatAt = LastHeartbeatAt };
 }

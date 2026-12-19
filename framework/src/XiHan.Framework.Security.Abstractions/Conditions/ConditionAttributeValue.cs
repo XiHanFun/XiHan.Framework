@@ -23,6 +23,8 @@ public sealed class ConditionAttributeValue
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="state">取值状态</param>
+    /// <param name="values">值元素；取不到或暂不可得时为空</param>
     private ConditionAttributeValue(ConditionAttributeValueState state, IReadOnlyList<object> values)
     {
         State = state;
@@ -55,8 +57,11 @@ public sealed class ConditionAttributeValue
     /// <remarks>
     /// 非字符串的可枚举对象展开成多个元素；<paramref name="value"/> 为 <see langword="null"/> 时等同 <see cref="Missing"/>
     /// </remarks>
+    /// <param name="value">原始值；为 <see langword="null"/> 时视为取不到</param>
+    /// <returns>属性取值</returns>
     public static ConditionAttributeValue Of(object? value) => value switch
     {
+        // 这里只决定展不展开，种类转换留给求值器；字符串虽可枚举但按一个值算
         null => Missing,
         string text => new ConditionAttributeValue(ConditionAttributeValueState.Present, [text]),
         IEnumerable items => new ConditionAttributeValue(ConditionAttributeValueState.Present, [.. items.Cast<object?>().Where(static item => item is not null).Select(static item => item!)]),

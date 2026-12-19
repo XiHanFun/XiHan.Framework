@@ -9,6 +9,7 @@ namespace XiHan.Framework.MultiTenancy.Abstractions.Resolution;
 /// <summary>
 /// 从已认证主体的声明解析租户（声明类型见 <see cref="MultiTenancyOptions.TenantClaim"/>）
 /// </summary>
+/// <param name="options">多租户选项，从中取承载租户 ID 的声明类型</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class ClaimTenantResolver(MultiTenancyOptions options) : ITenantResolver
 {
@@ -32,16 +33,19 @@ public sealed class ClaimTenantResolver(MultiTenancyOptions options) : ITenantRe
         string? tenant = null;
         foreach (var value in principal.ClaimValues(_options.TenantClaim))
         {
+            // 第一个值：记下，后面的都与它比
             if (tenant is null)
             {
                 tenant = value;
             }
             else if (!string.Equals(tenant, value, StringComparison.Ordinal))
             {
+                // 出现了不同的值：拒绝这次调用
                 return ValueTask.FromResult<Result<Maybe<string>>>(Error.Validation(MultiTenancyErrors.ClaimsConflict, MultiTenancyMessages.ClaimsConflict));
             }
         }
 
+        // 没有这类声明：交给下一个解析器
         return ValueTask.FromResult(Result.Success(tenant is null ? Maybe.None<string>() : Maybe.Some(tenant)));
     }
 }

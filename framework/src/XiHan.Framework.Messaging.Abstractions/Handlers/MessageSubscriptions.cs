@@ -58,6 +58,9 @@ public sealed class MessageSubscriptions
     /// <remarks>
     /// 没有订阅时为空
     /// </remarks>
+    /// <param name="topic">主题；不合主题文法时视为没有订阅</param>
+    /// <param name="mode">订阅方式</param>
+    /// <returns>处理器类型的只读视图；没有订阅时为空列表</returns>
     public IReadOnlyList<Type> HandlersFor(string topic, SubscriptionMode mode)
     {
         ArgumentNullException.ThrowIfNull(topic);
@@ -70,6 +73,10 @@ public sealed class MessageSubscriptions
     /// <remarks>
     /// 只在装配时调用；消息运行时或派发器取用之后登记抛出 <see cref="InvalidOperationException"/>
     /// </remarks>
+    /// <param name="topic">主题，须合主题文法</param>
+    /// <param name="handlerType">处理器类型，派发时从作用域里解析</param>
+    /// <param name="mode">订阅方式</param>
+    /// <returns>订阅表自身，便于连续登记</returns>
     public MessageSubscriptions Add(string topic, Type handlerType, SubscriptionMode mode)
     {
         ArgumentNullException.ThrowIfNull(handlerType);
@@ -81,6 +88,7 @@ public sealed class MessageSubscriptions
         }
 
         var subscription = new MessageSubscription(topic, mode);
+        // 这个主题第一次以这种方式被订阅：建处理器列表，并记下登记的先后
         if (!_handlers.TryGetValue(subscription, out var handlers))
         {
             handlers = [];
@@ -104,6 +112,7 @@ public sealed class MessageSubscriptions
     /// <remarks>
     /// 消息运行时与派发器在构造时调用：此后只读，可被并发读取
     /// </remarks>
+    /// <returns>订阅表自身</returns>
     internal MessageSubscriptions Frozen()
     {
         _frozen = true;

@@ -29,6 +29,8 @@ internal static class PluginSubscriptionModes
     /// <remarks>
     /// 宿主投递时总是写出方式、不写空，插件据此只交给以这种方式订阅的处理器（<c>spec/plugin/invocation.md</c> §4）
     /// </remarks>
+    /// <param name="mode">订阅方式</param>
+    /// <returns>协议里的写法</returns>
     public static string ToProto(SubscriptionMode mode) => mode switch
     {
         SubscriptionMode.Competing => Competing,
@@ -42,6 +44,9 @@ internal static class PluginSubscriptionModes
     /// <remarks>
     /// 空即竞争消费（协议 v1 加这个字段之前的插件照旧），大小写不同或别的值都不认
     /// </remarks>
+    /// <param name="text">协议里写的方式</param>
+    /// <param name="mode">解析出的方式；不认识时为类型的缺省值</param>
+    /// <returns>认识为真</returns>
     public static bool TryParse(string text, out SubscriptionMode mode)
     {
         switch (text)

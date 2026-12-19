@@ -59,6 +59,7 @@ public readonly record struct BlobKey
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">键文本</param>
     public BlobKey(string value)
     {
         _value = Validate(value);
@@ -78,6 +79,8 @@ public readonly record struct BlobKey
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>；会抛出的转换不做成隐式（RFC-0001「标识值」）
     /// </remarks>
+    /// <param name="value">键文本</param>
+    /// <returns>校验过的对象键</returns>
     public static explicit operator BlobKey(string value) => new(value);
 
     /// <summary>
@@ -86,6 +89,8 @@ public readonly record struct BlobKey
     /// <remarks>
     /// 长度按 UTF-8 字节计，不按 <see cref="string.Length"/>
     /// </remarks>
+    /// <param name="value">键文本；为 <see langword="null"/> 时不合法</param>
+    /// <returns>满足字符约束与字节上限、不在保留前缀下且各段都合法为真</returns>
     public static bool IsValid([NotNullWhen(true)] string? value)
     {
         // 字符约束与字节上限同前缀；保留前缀下的是框架自己的对象：不让业务写入，列举时以同一判定跳过
@@ -112,7 +117,10 @@ public readonly record struct BlobKey
     /// <remarks>
     /// 只看首段且区分大小写：<c>.xihanx/a</c>、<c>.XiHan/a</c>、<c>a/.xihan/b</c> 都不是
     /// </remarks>
+    /// <param name="value">键或前缀文本；为 <see langword="null"/> 时不算保留</param>
+    /// <returns>首段恰好是保留段为真</returns>
     public static bool IsReserved([NotNullWhen(true)] string? value)
+        // 保留段之后要么结束，要么紧跟分隔符，只是开头几个字符相同的不算
         => value is not null
             && value.StartsWith(ReservedSegment, StringComparison.Ordinal)
             && (value.Length == ReservedSegment.Length || value[ReservedSegment.Length] == Separator);
@@ -123,6 +131,8 @@ public readonly record struct BlobKey
     /// <remarks>
     /// 前缀只是筛选：对各段不作要求，也不受保留前缀限制（以保留段开头的前缀列举总是空的）。上限同样按 UTF-8 字节计（ADR-0282），同样不能含孤立的代理项（ADR-0316）
     /// </remarks>
+    /// <param name="value">前缀文本；空串合法，为 <see langword="null"/> 时不合法</param>
+    /// <returns>满足字符约束与字节上限为真</returns>
     public static bool IsValidPrefix([NotNullWhen(true)] string? value)
     {
         // 每个码元至少编成一个字节：码元数已经超过上限的不必再数字节。
@@ -133,6 +143,7 @@ public readonly record struct BlobKey
             return false;
         }
 
+        // 空白、控制字符与反斜杠一个都不许有：反斜杠在 Windows 上是路径分隔符
         foreach (var c in value)
         {
             if (char.IsWhiteSpace(c) || char.IsControl(c) || c == '\\')
@@ -151,9 +162,12 @@ public readonly record struct BlobKey
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="value">键文本</param>
+    /// <returns>原样返回的键文本</returns>
     public static string Validate(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        // 保留前缀单独报错，让调用方知道不是写错了字符，而是占用了框架自己的段
         if (IsReserved(value))
         {
             throw new ArgumentException($"Blob key '{value}' is reserved: keys whose first segment is '{ReservedSegment}' belong to the framework and are skipped when listing.", nameof(value));

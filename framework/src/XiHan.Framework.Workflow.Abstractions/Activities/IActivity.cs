@@ -17,5 +17,8 @@ public interface IActivity
     /// <summary>
     /// 执行
     /// </summary>
+    /// <param name="context">活动执行的上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>活动的结果：完成、挂起、结束或终止实例；失败即节点故障</returns>
     ValueTask<Result<ActivityOutcome>> ExecuteAsync(ActivityContext context, CancellationToken cancellationToken);
 }

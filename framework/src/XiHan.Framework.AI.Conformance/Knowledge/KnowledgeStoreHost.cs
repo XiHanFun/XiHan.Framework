@@ -20,6 +20,9 @@ public sealed class KnowledgeStoreHost : IAsyncDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="store">被测存储</param>
+    /// <param name="dimensions">被测存储接受的向量维度，至少为 1</param>
+    /// <param name="host">夹具背后的宿主，随夹具一起释放</param>
     public KnowledgeStoreHost(IKnowledgeStore store, int dimensions, IAsyncDisposable host)
     {
         Store = store ?? throw new ArgumentNullException(nameof(store));

@@ -47,8 +47,10 @@ public sealed record JobStatusQuery
     /// <remarks>
     /// 越界或令牌不是调度器给出的返回 <see cref="SchedulingErrors.StatusQueryInvalid"/>
     /// </remarks>
+    /// <returns>合法为成功；否则是校验错误</returns>
     public Result Validate()
     {
+        // 每页条数越界：报告给调用方改正，不悄悄截到上限
         if (PageSize is < 1 or > MaxPageSize)
         {
             return Error.Validation(SchedulingErrors.StatusQueryInvalid, SchedulingMessages.StatusQueryPageInvalid, MessageArguments.Of(("pageSize", PageSize), ("max", MaxPageSize)));

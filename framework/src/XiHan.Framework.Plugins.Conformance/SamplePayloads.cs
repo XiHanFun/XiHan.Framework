@@ -25,6 +25,7 @@ internal static class SamplePayloads
     /// </summary>
     /// <param name="operation">操作 ID，只用于异常消息</param>
     /// <param name="sample">示例请求的 JSON 文本</param>
+    /// <returns>UTF-8 编码的请求载荷</returns>
     /// <exception cref="InvalidOperationException">示例请求有孤立的代理项，编码不成 UTF-8</exception>
     public static ByteString Encode(string operation, string sample)
     {
@@ -34,6 +35,7 @@ internal static class SamplePayloads
         }
         catch (EncoderFallbackException exception)
         {
+            // 示例里有孤立的代理项：是继承者给的示例有错，指明操作并让用例失败
             throw new InvalidOperationException($"The sample request of operation '{operation}' has a lone surrogate and cannot be encoded as UTF-8; fix SampleRequests.", exception);
         }
     }

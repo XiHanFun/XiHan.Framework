@@ -58,6 +58,12 @@ public sealed record JobSchedule
     /// <summary>
     /// 由种类与参数创建
     /// </summary>
+    /// <param name="kind">种类</param>
+    /// <param name="interval">间隔；不是间隔计划为 <see langword="null"/></param>
+    /// <param name="repeatCount">总运行次数；不限次为 <see langword="null"/></param>
+    /// <param name="cron">cron 表达式；不是 cron 计划为 <see langword="null"/></param>
+    /// <param name="timeZoneId">cron 的时区名；按 UTC 为 <see langword="null"/></param>
+    /// <param name="at">运行时刻；不是一次性计划为 <see langword="null"/></param>
     private JobSchedule(JobScheduleKind kind, TimeSpan? interval, int? repeatCount, CronExpression? cron, string? timeZoneId, DateTimeOffset? at)
     {
         Kind = kind;
@@ -140,6 +146,8 @@ public sealed record JobSchedule
     /// 上一次完成后再等一个间隔；<paramref name="interval"/> 必须为正，<c>repeatCount</c> 为总运行次数（空为无限，否则至少 1）
     /// <c>repeatCount</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="interval">间隔，大于零</param>
+    /// <returns>不限次的间隔计划</returns>
     public static JobSchedule Every(TimeSpan interval)
         => Every(interval, null);
 
@@ -149,6 +157,9 @@ public sealed record JobSchedule
     /// <remarks>
     /// 上一次完成后再等一个间隔；<paramref name="interval"/> 必须为正，<paramref name="repeatCount"/> 为总运行次数（空为无限，否则至少 1）
     /// </remarks>
+    /// <param name="interval">间隔，大于零</param>
+    /// <param name="repeatCount">总运行次数，至少 1；不限次为 <see langword="null"/></param>
+    /// <returns>间隔计划</returns>
     public static JobSchedule Every(TimeSpan interval, int? repeatCount)
     {
         if (interval <= TimeSpan.Zero)
@@ -171,6 +182,8 @@ public sealed record JobSchedule
     /// 不合法抛出 <see cref="ArgumentException"/>；时区为 UTC
     /// <c>timeZoneId</c> 取 <c>null</c>
     /// </remarks>
+    /// <param name="expression">5、6 或 7 段的 cron 表达式</param>
+    /// <returns>按 UTC 匹配的 cron 计划</returns>
     public static JobSchedule FromCron(string expression)
         => FromCron(expression, null);
 
@@ -180,6 +193,9 @@ public sealed record JobSchedule
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>。<paramref name="timeZoneId"/> 是 IANA tz 数据库的名字（<c>Asia/Shanghai</c>、<c>UTC</c>），空为 UTC；不合时区名的文法、本机的时区库里找不到或不是 IANA 的名字（Windows 的时区 ID 等）都抛出 <see cref="ArgumentException"/>：写进计划文本的名字必须读得回来（RFC-0013「计划的文本形式」，ADR-0297）
     /// </remarks>
+    /// <param name="expression">5、6 或 7 段的 cron 表达式</param>
+    /// <param name="timeZoneId">IANA 时区名；为 <see langword="null"/> 或空白时按 UTC</param>
+    /// <returns>cron 计划</returns>
     public static JobSchedule FromCron(string expression, string? timeZoneId)
     {
         var cron = CronExpression.Parse(expression);
@@ -194,6 +210,8 @@ public sealed record JobSchedule
     /// <summary>
     /// 在 <paramref name="at"/> 运行一次
     /// </summary>
+    /// <param name="at">运行时刻</param>
+    /// <returns>一次性计划</returns>
     public static JobSchedule Once(DateTimeOffset at) => new(JobScheduleKind.Once, null, null, null, null, at);
 
     /// <summary>
@@ -202,6 +220,8 @@ public sealed record JobSchedule
     /// <remarks>
     /// 手动计划、超过 <see cref="EndAt"/> 或一次性计划已过都无值。间隔计划的 <paramref name="after"/> 应是上一次的完成时刻
     /// </remarks>
+    /// <param name="after">起点，不含</param>
+    /// <returns>下一次运行时刻；没有为无值</returns>
     public Maybe<DateTimeOffset> NextRun(DateTimeOffset after)
     {
         // 起始窗口：窗口开始之前的"之后"一律从窗口开始算（间隔计划的首次也落在窗口开始 + 间隔）
@@ -210,6 +230,7 @@ public sealed record JobSchedule
             after = start;
         }
 
+        // 按种类推算候选：间隔从起点往后加，cron 找下一个匹配，一次性的只在时刻还没到时有值
         Maybe<DateTimeOffset> next = Kind switch
         {
             JobScheduleKind.Interval when Interval is { } interval => after + interval,
@@ -217,6 +238,7 @@ public sealed record JobSchedule
             JobScheduleKind.Once when At is { } at => at > after ? Maybe.Some(at) : default,
             _ => default,
         };
+        // 候选晚于结束时刻：窗口已过，没有下一次
         return next.TryGetValue(out var value) && EndAt is { } end && value > end ? default : next;
     }
 
@@ -226,6 +248,8 @@ public sealed record JobSchedule
     /// <remarks>
     /// 不合法抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="text">计划文本</param>
+    /// <returns>计划</returns>
     public static JobSchedule Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -238,6 +262,9 @@ public sealed record JobSchedule
     /// <remarks>
     /// 文法见规范 RFC-0013「计划的文本形式」：各部分之间正好一个空格，种类之后是种类自己的部分，再按 <c>tz=</c>（只跟在 cron 后面）、<c>start=</c>、<c>end=</c>、<c>calendar=</c> 的次序接选项，每个至多一次；间隔、次数与 cron 的写法与 <see cref="ToString"/> 写出的相同，时刻按 RFC-0003 规则 8 的读法（<see cref="TimestampText"/>）。时区名在本机的时区库里找不到时也返回 <see langword="false"/>
     /// </remarks>
+    /// <param name="text">计划文本</param>
+    /// <param name="schedule">解析结果；失败时为 <see langword="null"/></param>
+    /// <returns>合法为真</returns>
     public static bool TryParse([NotNullWhen(true)] string? text, [NotNullWhen(true)] out JobSchedule? schedule)
     {
         schedule = null;
@@ -250,11 +277,13 @@ public sealed record JobSchedule
         }
 
         var parts = text.Split(Separator);
+        // 有空的部分：开头、结尾有空格，或连着几个空格
         if (Array.Exists(parts, static part => part.Length == 0))
         {
             return false;
         }
 
+        // 第一部分是种类；index 始终指向下一个还没读的部分
         var index = 1;
         JobSchedule parsed;
         switch (parts[0])
@@ -263,12 +292,14 @@ public sealed record JobSchedule
                 parsed = Manual;
                 break;
             case "every":
+                // 间隔必须写
                 if (index >= parts.Length || !TryParseInterval(parts[index++], out var interval))
                 {
                     return false;
                 }
 
                 int? repeat = null;
+                // 次数可以不写，写了以 x 开头
                 if (index < parts.Length && parts[index].StartsWith('x'))
                 {
                     if (!TryParseRepeatCount(parts[index++], out var count))
@@ -284,20 +315,24 @@ public sealed record JobSchedule
             case "cron":
                 // cron 的各段不含 '='，选项都含：表达式到第一个含 '=' 的部分为止
                 var first = index;
+                // 往后走到第一个选项，中间的部分都属于 cron 表达式
                 while (index < parts.Length && !parts[index].Contains('=', StringComparison.Ordinal))
                 {
                     index++;
                 }
 
+                // 表达式本身不合法
                 if (!CronExpression.TryParse(string.Join(Separator, parts, first, index - first), out var cron))
                 {
                     return false;
                 }
 
                 string? timeZoneId = null;
+                // 时区只能紧跟在 cron 表达式后面
                 if (index < parts.Length && parts[index].StartsWith(TimeZoneOption, StringComparison.Ordinal))
                 {
                     timeZoneId = parts[index++][TimeZoneOption.Length..];
+                    // 本机时区库里找不到，或不是 IANA 的名字
                     if (!TryResolveIanaTimeZone(timeZoneId, out _))
                     {
                         return false;
@@ -307,6 +342,7 @@ public sealed record JobSchedule
                 parsed = new JobSchedule(JobScheduleKind.Cron, null, null, cron, timeZoneId, null);
                 break;
             case "once":
+                // 运行时刻必须写
                 if (index >= parts.Length || !TimestampText.TryParse(parts[index++], out var at))
                 {
                     return false;
@@ -322,6 +358,7 @@ public sealed record JobSchedule
         DateTimeOffset? startAt = null;
         if (index < parts.Length && parts[index].StartsWith(StartOption, StringComparison.Ordinal))
         {
+            // 有 start= 但时刻不合法
             if (!TimestampText.TryParse(parts[index++][StartOption.Length..], out var start))
             {
                 return false;
@@ -331,8 +368,10 @@ public sealed record JobSchedule
         }
 
         DateTimeOffset? endAt = null;
+        // 结束时刻可以不写
         if (index < parts.Length && parts[index].StartsWith(EndOption, StringComparison.Ordinal))
         {
+            // 有 end= 但时刻不合法
             if (!TimestampText.TryParse(parts[index++][EndOption.Length..], out var end))
             {
                 return false;
@@ -342,15 +381,18 @@ public sealed record JobSchedule
         }
 
         string? calendar = null;
+        // 日历可以不写
         if (index < parts.Length && parts[index].StartsWith(CalendarOption, StringComparison.Ordinal))
         {
             calendar = parts[index++][CalendarOption.Length..];
+            // 只核对日历名的文法，有没有登记由作业定义的核对负责
             if (!JobName.IsValid(calendar))
             {
                 return false;
             }
         }
 
+        // 还有没读完的部分：选项次序不对、重复或不认得
         if (index != parts.Length)
         {
             return false;
@@ -363,6 +405,7 @@ public sealed record JobSchedule
     /// <inheritdoc />
     public override string ToString()
     {
+        // 先写种类自己的部分，与 TryParse 读的写法一一对应
         var text = Kind switch
         {
             JobScheduleKind.Interval when Interval is { } interval => "every " + interval.ToString("c", CultureInfo.InvariantCulture) + (RepeatCount is { } count ? " x" + count.ToString(CultureInfo.InvariantCulture) : string.Empty),
@@ -370,6 +413,7 @@ public sealed record JobSchedule
             JobScheduleKind.Once when At is { } at => "once " + Format(at),
             _ => "manual",
         };
+        // 再按固定次序接上选项，没设置的不写
         if (StartAt is { } start)
         {
             text += " " + StartOption + Format(start);
@@ -394,15 +438,21 @@ public sealed record JobSchedule
     /// <remarks>
     /// 找不到抛出 <see cref="ArgumentException"/>
     /// </remarks>
+    /// <param name="timeZoneId">时区 ID，IANA 与 Windows 的都接受</param>
+    /// <returns>时区</returns>
     public static TimeZoneInfo ResolveTimeZone(string timeZoneId)
         => TryResolveTimeZone(timeZoneId, out var zone) ? zone : throw new ArgumentException($"Time zone '{timeZoneId}' is unknown.", nameof(timeZoneId));
 
     /// <summary>
     /// 按 ID 找时区（IANA 与 Windows ID 都接受）
     /// </summary>
+    /// <param name="timeZoneId">时区 ID，IANA 与 Windows 的都接受</param>
+    /// <param name="zone">找到的时区；没找到为 <see langword="null"/></param>
+    /// <returns>找到为真</returns>
     private static bool TryResolveTimeZone(string timeZoneId, [NotNullWhen(true)] out TimeZoneInfo? zone)
     {
         zone = null;
+        // 空白按找不到处理，不当作 UTC
         if (string.IsNullOrWhiteSpace(timeZoneId))
         {
             return false;
@@ -417,6 +467,9 @@ public sealed record JobSchedule
     /// <remarks>
     /// 名字合时区名的文法、本机的时区库里找得到、且是 IANA 的名字（Windows 的时区 ID 不收：别的机器与别的语言读不出）
     /// </remarks>
+    /// <param name="timeZoneId">IANA 时区名</param>
+    /// <param name="zone">找到的时区；没找到为 <see langword="null"/></param>
+    /// <returns>名字合文法、找得到且是 IANA 的名字为真</returns>
     private static bool TryResolveIanaTimeZone(string timeZoneId, [NotNullWhen(true)] out TimeZoneInfo? zone)
     {
         zone = null;
@@ -429,13 +482,17 @@ public sealed record JobSchedule
     /// <remarks>
     /// 以 <c>/</c> 分开的一到多个部分，每部分是一个以上的 ASCII 字母、数字、<c>_</c>、<c>+</c> 或 <c>-</c>：<c>^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$</c>
     /// </remarks>
+    /// <param name="text">时区名</param>
+    /// <returns>合文法为真</returns>
     private static bool IsTimeZoneName(string text)
     {
+        // 以斜杠开头或结尾就会有空的部分
         if (text.Length == 0 || text[0] == '/' || text[^1] == '/')
         {
             return false;
         }
 
+        // 逐个字符核对
         for (var index = 0; index < text.Length; index++)
         {
             var character = text[index];
@@ -449,6 +506,7 @@ public sealed record JobSchedule
             }
             else if (!char.IsAsciiLetterOrDigit(character) && character is not ('_' or '+' or '-'))
             {
+                // 除斜杠外只收 ASCII 字母、数字、下划线、加号与减号
                 return false;
             }
         }
@@ -462,6 +520,9 @@ public sealed record JobSchedule
     /// <remarks>
     /// 与 <see cref="TimeSpan"/> 的 <c>c</c> 格式对正值写出的形状相同：天数不带前导 0、不足一天不写，时 00 到 23、分秒 00 到 59 各两位，不足一秒的部分正好七位、为 0 时不写；间隔大于 0、不超过 <see cref="TimeSpan.MaxValue"/>
     /// </remarks>
+    /// <param name="text">间隔文本</param>
+    /// <param name="interval">解析出的间隔；失败时为零</param>
+    /// <returns>合法且大于零为真</returns>
     private static bool TryParseInterval(string text, out TimeSpan interval)
     {
         interval = default;
@@ -469,6 +530,7 @@ public sealed record JobSchedule
         long days = 0;
         var colon = span.IndexOf(':');
         var dot = span.IndexOf('.');
+        // 点在第一个冒号之前才是天数的分隔；之后的点属于不足一秒的部分
         if (dot >= 0 && (colon < 0 || dot < colon))
         {
             // 天数：一到八位、不带前导 0
@@ -481,6 +543,7 @@ public sealed record JobSchedule
             span = span[(dot + 1)..];
         }
 
+        // 时分秒各两位、冒号位置固定，三个值都不能越界
         if (span.Length < 8 || span[2] != ':' || span[5] != ':'
             || !TryDigits(span[0..2], out var hours) || !TryDigits(span[3..5], out var minutes) || !TryDigits(span[6..8], out var seconds)
             || hours > 23 || minutes > 59 || seconds > 59)
@@ -514,6 +577,9 @@ public sealed record JobSchedule
     /// <summary>
     /// 解析总运行次数：<c>x</c> 接 1 到 2147483647、不带前导 0 的十进制整数
     /// </summary>
+    /// <param name="text">以 <c>x</c> 开头的次数文本</param>
+    /// <param name="count">解析出的次数；失败时为 0</param>
+    /// <returns>合法为真</returns>
     private static bool TryParseRepeatCount(string text, out int count)
     {
         count = 0;
@@ -524,9 +590,13 @@ public sealed record JobSchedule
     /// <summary>
     /// 只由 ASCII 数字组成的十进制数
     /// </summary>
+    /// <param name="text">数字文本，位数由调用方限制</param>
+    /// <param name="value">解析出的值；失败时不要使用</param>
+    /// <returns>全是 ASCII 数字为真</returns>
     private static bool TryDigits(ReadOnlySpan<char> text, out long value)
     {
         value = 0;
+        // 逐位累加，遇到非数字就失败
         foreach (var character in text)
         {
             if (!char.IsAsciiDigit(character))
@@ -543,6 +613,8 @@ public sealed record JobSchedule
     /// <summary>
     /// 时刻的往返格式
     /// </summary>
+    /// <param name="value">时刻</param>
+    /// <returns>UTC 的 ISO 8601 往返文本</returns>
     private static string Format(DateTimeOffset value) => value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 
 }

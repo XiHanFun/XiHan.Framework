@@ -63,8 +63,10 @@ public sealed class ReflectionUsageAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// 检查调用、构造与成员引用的目标是否为反射 API，是则报告 XH0005
     /// </summary>
+    /// <param name="context">操作的分析上下文</param>
     private static void Analyze(OperationAnalysisContext context)
     {
+        // 从三种操作里取出被使用的成员，其余操作不检查
         ISymbol? target = context.Operation switch
         {
             IInvocationOperation invocation => invocation.TargetMethod,
@@ -73,6 +75,7 @@ public sealed class ReflectionUsageAnalyzer : DiagnosticAnalyzer
             _ => null,
         };
 
+        // 没有目标成员，或目标不是反射 API
         if (target?.ContainingType is null || !IsReflective(target))
         {
             return;
@@ -90,6 +93,8 @@ public sealed class ReflectionUsageAnalyzer : DiagnosticAnalyzer
     /// <remarks>
     /// <c>System.Reflection</c> 命名空间（MemberInfo 的只读元数据除外）、<c>Activator</c>，以及 <c>System.Type</c> 上的成员查找与动态构造
     /// </remarks>
+    /// <param name="member">被使用的成员</param>
+    /// <returns>属于反射 API 时为真</returns>
     private static bool IsReflective(ISymbol member)
     {
         var containingType = member.ContainingType;

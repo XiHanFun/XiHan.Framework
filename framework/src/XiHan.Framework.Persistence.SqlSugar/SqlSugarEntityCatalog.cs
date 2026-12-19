@@ -38,16 +38,21 @@ internal sealed class SqlSugarEntityCatalog(IServiceProvider services, Repositor
     /// <remarks>
     /// 取实体信息只读特性与回调、不连库，所以同步算
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>目录与分表模板，首次调用算出，之后是同一份</returns>
     internal Snapshot GetSnapshot(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // 已经算好：不加锁直接返回
         if (Volatile.Read(ref _snapshot) is { } ready)
         {
             return ready;
         }
 
+        // 首次计算在锁内完成，并发的首次调用等同一个结果
         lock (_gate)
         {
+            // 排队期间别的调用已经算好：直接用它的结果
             if (_snapshot is { } computed)
             {
                 return computed;
@@ -58,6 +63,7 @@ internal sealed class SqlSugarEntityCatalog(IServiceProvider services, Repositor
             var client = scope.ServiceProvider.GetRequiredService<ISqlSugarClient>();
             var mappings = new List<EntityMapping>(registrations.Entities.Count);
             var templates = new List<SplitTableTemplate>();
+            // 逐个已登记的实体，从 SqlSugar 的实体信息取表名与列；分表实体另推出模板
             foreach (var entity in registrations.Entities)
             {
                 var info = client.EntityMaintenance.GetEntityInfo(entity.EntityType);
@@ -74,6 +80,7 @@ internal sealed class SqlSugarEntityCatalog(IServiceProvider services, Repositor
                     })
                     .ToList();
                 mappings.Add(new EntityMapping(entity, template?.LogicalName ?? info.DbTableName, template is not null, columns));
+                // 分表的模板另外收着，读库结构时用来把物理表折叠成一张
                 if (template is not null)
                 {
                     templates.Add(template);

@@ -18,6 +18,9 @@ public sealed record MessageTranslationEntry
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="key">消息键，格式不对时抛出</param>
+    /// <param name="locale">区域名，规范化大小写后保存；不合法时抛出</param>
+    /// <param name="template">模板，不能为空白</param>
     public MessageTranslationEntry(string key, string locale, string template)
     {
         ArgumentNullException.ThrowIfNull(key);

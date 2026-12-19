@@ -60,18 +60,22 @@ public sealed record LocalizationOptions
     /// <remarks>
     /// 请求的区域（规范化，非法时取默认区域）→ 启用列表里同语言的其他区域 → 默认区域 → 源语言；去重并保持顺序
     /// </remarks>
+    /// <param name="locale">请求的区域；不合法时按默认区域处理</param>
+    /// <returns>按次序尝试的区域，不重复，至少一个</returns>
     public IReadOnlyList<string> FallbackChain(string locale)
     {
         ArgumentNullException.ThrowIfNull(locale);
         var chain = new List<string>(4);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var requested = LocaleName.IsValid(locale) ? LocaleName.Normalize(locale) : DefaultLocale;
+        // 最先是请求的区域本身
         if (seen.Add(requested))
         {
             chain.Add(requested);
         }
 
         var language = LocaleName.LanguageOf(requested);
+        // 再是启用列表里同语言的其他区域，按列表的次序
         foreach (var enabled in Locales)
         {
             if (string.Equals(LocaleName.LanguageOf(enabled), language, StringComparison.Ordinal) && seen.Add(enabled))
@@ -80,6 +84,7 @@ public sealed record LocalizationOptions
             }
         }
 
+        // 然后是默认区域，前面已经有了就不重复加
         if (seen.Add(DefaultLocale))
         {
             chain.Add(DefaultLocale);
@@ -100,15 +105,19 @@ public sealed record LocalizationOptions
     /// <remarks>
     /// <c>DefaultLocale</c>、<c>Locales</c>（逗号分隔）。默认区域必须在启用列表里
     /// </remarks>
+    /// <param name="configuration">应用配置的根</param>
+    /// <returns>校验过的选项；没有配置的项保持默认值</returns>
     public static LocalizationOptions FromConfiguration(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var options = new LocalizationOptions();
+        // 给出了启用列表：整份替换内置的 10 种
         if (configuration[$"{ConfigurationSection}:Locales"] is { } locales)
         {
             options = options with { Locales = locales.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) };
         }
 
+        // 给出了默认区域：覆盖；是否在启用列表里由最后的校验判断
         if (configuration[$"{ConfigurationSection}:DefaultLocale"] is { } defaultLocale)
         {
             options = options with { DefaultLocale = defaultLocale };
@@ -120,6 +129,7 @@ public sealed record LocalizationOptions
     /// <summary>
     /// 校验组合约束：默认区域必须在启用列表里
     /// </summary>
+    /// <returns>本实例；默认区域不在启用列表里时抛出</returns>
     public LocalizationOptions Validated()
         => Locales.Any(l => LocaleName.AreEqual(l, DefaultLocale))
             ? this
@@ -131,6 +141,8 @@ public sealed record LocalizationOptions
     /// <remarks>
     /// 先精确匹配，再按语言匹配（<c>zh</c> 或 <c>zh-HK</c> 命中第一个 <c>zh-*</c>），都没有则用默认区域
     /// </remarks>
+    /// <param name="candidates">候选区域，偏好高的在前；空的与不合法的忽略</param>
+    /// <returns>启用列表里的区域，协商不到时为默认区域</returns>
     public string Negotiate(IEnumerable<string?> candidates)
     {
         ArgumentNullException.ThrowIfNull(candidates);
@@ -140,6 +152,7 @@ public sealed record LocalizationOptions
         foreach (var candidate in list)
         {
             var exact = Locales.FirstOrDefault(l => LocaleName.AreEqual(l, candidate));
+            // 精确命中：不再看偏好更低的候选
             if (exact is not null)
             {
                 return exact;
@@ -151,6 +164,7 @@ public sealed record LocalizationOptions
         {
             var language = LocaleName.LanguageOf(candidate);
             var sameLanguage = Locales.FirstOrDefault(l => string.Equals(LocaleName.LanguageOf(l), language, StringComparison.Ordinal));
+            // 启用了同语言的区域：用它
             if (sameLanguage is not null)
             {
                 return sameLanguage;
@@ -163,6 +177,8 @@ public sealed record LocalizationOptions
     /// <summary>
     /// 解析调用的区域：Baggage <see cref="BaggageKeys.Locale"/> 经协商，缺失时为默认区域
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>启用列表里的区域，协商不到时为默认区域</returns>
     public string Resolve(InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);

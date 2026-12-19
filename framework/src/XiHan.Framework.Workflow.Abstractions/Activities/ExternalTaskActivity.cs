@@ -37,11 +37,13 @@ public sealed class ExternalTaskActivity : IResumableActivity
     {
         ArgumentNullException.ThrowIfNull(context);
         var rendered = context.RenderProperty(TopicProperty);
+        // 主题的模板渲染失败：节点故障
         if (!rendered.TryGetValue(out var topic))
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(rendered.Error!));
         }
 
+        // 主题为空：工作者按主题领取，没有主题就领不到
         if (string.IsNullOrWhiteSpace(topic))
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.Empty(TopicProperty)));
@@ -56,6 +58,7 @@ public sealed class ExternalTaskActivity : IResumableActivity
                 if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text))
                 {
                     var renderedValue = context.Evaluator.Render(text, context.Scope());
+                    // 任一载荷值渲染失败：节点故障，不发出残缺的任务
                     if (!renderedValue.TryGetValue(out var renderedText))
                     {
                         return ValueTask.FromResult(Result.Failure<ActivityOutcome>(renderedValue.Error!));
@@ -70,6 +73,7 @@ public sealed class ExternalTaskActivity : IResumableActivity
             }
         }
 
+        // 以 External 书签挂起等工作者领取：主题作键，载荷与第 1 次尝试写进书签
         return ValueTask.FromResult(Result.Success(ActivityOutcome.Suspend(new BookmarkRequest
         {
             Kind = BookmarkKinds.External,
@@ -83,16 +87,19 @@ public sealed class ExternalTaskActivity : IResumableActivity
     public ValueTask<Result<ActivityOutcome>> ResumeAsync(ActivityResumeContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        // 节点级超时先到：节点故障
         if (context.IsTimeout)
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.TimedOut(context.Node)));
         }
 
+        // 工作者报告完成：带着它给的输出完成节点
         if (context.Inputs.TryGetPropertyValue(ExternalTaskPayloadKeys.Outputs, out var outputs))
         {
             return ValueTask.FromResult(Result.Success(ActivityOutcome.Complete(outputs as JsonObject)));
         }
 
+        // 工作者报告失败且不再重试：以它给的原因使节点故障
         if (context.Inputs.TryGetPropertyValue(ExternalTaskPayloadKeys.Error, out var error) && error is JsonValue errorValue)
         {
             return ValueTask.FromResult(Result.Failure<ActivityOutcome>(Error.Unexpected(WorkflowErrors.ActivityFailed, WorkflowMessages.ExternalTaskFailed, details: MessageArguments.Of(("reason", WorkflowValues.AsString(errorValue))))));

@@ -55,8 +55,11 @@ internal sealed record IdempotencyRecord(
     /// <summary>
     /// 由调用结果生成已完成记录
     /// </summary>
+    /// <param name="outcome">首次调用的结果</param>
+    /// <returns>状态为已完成的记录；失败时带着错误码、文案、消息键与参数</returns>
     public static IdempotencyRecord From(Result outcome)
     {
+        // 成功不带错误信息；响应体由中间件另行补上
         if (outcome.IsSuccess)
         {
             return new(CompletedState);
@@ -72,8 +75,10 @@ internal sealed record IdempotencyRecord(
     /// <remarks>
     /// 失败记录还原为带消息键与参数的 <see cref="Error"/>
     /// </remarks>
+    /// <returns>成功，或与首次调用等价的失败</returns>
     public Result ToResult()
     {
+        // 没有错误码的记录就是成功
         if (ErrorCode is null)
         {
             return Result.Success();
@@ -94,6 +99,8 @@ internal sealed record IdempotencyRecord(
     /// <summary>
     /// 把参数值按不变文化转成字符串，便于源生成序列化且回放时格式化结果与原始一致
     /// </summary>
+    /// <param name="details">错误的参数；没有时为 <see langword="null"/></param>
+    /// <returns>参数名到文本；没有参数时为 <see langword="null"/></returns>
     private static Dictionary<string, string>? Stringify(IReadOnlyDictionary<string, object?>? details)
         => details?.ToDictionary(static d => d.Key, static d => Convert.ToString(d.Value, CultureInfo.InvariantCulture) ?? string.Empty, StringComparer.Ordinal);
 }

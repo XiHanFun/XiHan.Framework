@@ -24,6 +24,7 @@ public sealed class ProtoException : Exception
     /// <summary>
     /// 创建，带诊断文本
     /// </summary>
+    /// <param name="message">诊断文本，指明出错的字段</param>
     public ProtoException(string message)
         : base(message)
     {
@@ -32,6 +33,8 @@ public sealed class ProtoException : Exception
     /// <summary>
     /// 创建，带诊断文本与原因
     /// </summary>
+    /// <param name="message">诊断文本，指明出错的字段</param>
+    /// <param name="innerException">引起失败的原因</param>
     public ProtoException(string message, Exception innerException)
         : base(message, innerException)
     {

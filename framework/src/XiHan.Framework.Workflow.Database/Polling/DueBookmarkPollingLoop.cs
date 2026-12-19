@@ -55,6 +55,12 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="poller">到期书签轮询器</param>
+    /// <param name="leadership">轮询的领导权</param>
+    /// <param name="options">数据库工作流选项，取其中的轮询间隔与每批条数</param>
+    /// <param name="app">应用，从它看服务状态与本节点角色</param>
+    /// <param name="clock">时钟</param>
+    /// <param name="loggerFactory">日志工厂</param>
     public DueBookmarkPollingLoop(DueBookmarkPoller poller, PollerLeadership leadership, DatabaseWorkflowOptions options, App app, TimeProvider clock, ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -83,6 +89,7 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     /// <remarks>
     /// 已在跑时什么也不做；本节点没有 <see cref="NodeRoles.Worker"/> 角色时不起循环，记一条 Information
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public Task StartAsync(CancellationToken cancellationToken)
     {
         // 到期书签的推进是后台工作：只在 worker 节点上轮询，其余节点不进领导权的竞争
@@ -102,8 +109,10 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     /// <remarks>
     /// 只在 <paramref name="cancellationToken"/> 内等；没在循环时什么也不做
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 循环没在跑：没有要停的
         if (!_loop.IsRunning)
         {
             return;
@@ -119,6 +128,7 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
         }
         finally
         {
+            // 释放领导权出错也要放开周期的互斥
             _cycle.Release();
         }
     }
@@ -129,6 +139,8 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     /// <remarks>
     /// 应用在服务状态时拿或续领导权，持有时轮询一次；不在服务状态时释放领导权（没持有时什么也不做）。本节点没有 <see cref="NodeRoles.Worker"/> 角色时直接返回 0、不碰领导权。循环的每个刻度调用它；测试推进注入的时钟后调用一次即可断言，不必等计时器。与循环互斥。返回成功恢复的书签数
     /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>成功恢复的书签数；没有轮询的周期为 0</returns>
     public async ValueTask<int> RunCycleAsync(CancellationToken cancellationToken)
     {
         // 没有 worker 角色的节点从不参与：手动调用的周期同样什么也不做，也就从不持有轮询领导权
@@ -159,6 +171,7 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
         }
         finally
         {
+            // 不论这个周期结果如何都放开互斥，下一个周期才进得来
             _cycle.Release();
         }
     }
@@ -173,6 +186,7 @@ internal sealed partial class DueBookmarkPollingLoop : IDisposable
     /// <summary>
     /// 本节点没有 worker 角色，不起轮询循环
     /// </summary>
+    /// <param name="logger">日志</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "This node does not have the 'worker' role; due workflow bookmarks are not polled here and the poller leadership is never taken.")]
     private static partial void LogNotWorker(ILogger logger);
 }

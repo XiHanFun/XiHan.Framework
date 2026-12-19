@@ -23,6 +23,8 @@ public static class TenantShardInvocationExtensions
     /// <remarks>
     /// 没有分片（共库租户或无租户）为空
     /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <returns>租户的分片；没有时无值</returns>
     public static Maybe<TenantShard> FindTenantShard(this InvocationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -32,6 +34,8 @@ public static class TenantShardInvocationExtensions
     /// <summary>
     /// 写入当前调用的租户分片
     /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="shard">租户的分片</param>
     public static void SetTenantShard(this InvocationContext context, TenantShard shard)
     {
         ArgumentNullException.ThrowIfNull(context);

@@ -26,6 +26,7 @@ public static class WorkflowKeyword
     /// <summary>
     /// 规范化关键字：去掉首尾空白后折叠
     /// </summary>
+    /// <param name="keyword">用户输入的关键字</param>
     /// <returns>折叠后的关键字；为 <see langword="null"/>、空或只有空白时为 <see langword="null"/>（不过滤）</returns>
     public static string? Normalize(string? keyword)
     {
@@ -39,6 +40,8 @@ public static class WorkflowKeyword
     /// <remarks>
     /// 逐个码位取 Unicode 的简单小写映射（UnicodeData.txt 的 Simple_Lowercase_Mapping），不做 SpecialCasing 的完全映射，也不随上下文与区域（RFC-0021「定义」的「关键字的小写」，ADR-0296）：<c>İ</c>（U+0130）折成 <c>i</c>，<c>Σ</c> 总是折成 <c>σ</c>，基本多文种平面以外的字母同样折叠，孤立的代理项不变；映射与表达式的 <c>lower</c> 是同一份（ADR-0303），结果以平台所带的 Unicode 数据为准。之后把字段分隔符换成空格。简单小写映射不跨平面，折叠前后的长度相同。幂等：折叠过的文本再折叠不变
     /// </remarks>
+    /// <param name="text">原文</param>
+    /// <returns>折叠后的文本，长度与原文相同</returns>
     public static string Fold(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -53,9 +56,12 @@ public static class WorkflowKeyword
     /// <remarks>
     /// 为 <see langword="null"/> 的字段按空串拼入，字段的位置不变。数据库实现用它写多字段的查询列
     /// </remarks>
+    /// <param name="fields">各字段的原文，按这个次序拼接</param>
+    /// <returns>一列的值</returns>
     public static string Join(params ReadOnlySpan<string?> fields)
     {
         var folded = new string[fields.Length];
+        // 逐个字段折叠；空字段占一个空位，别的字段位置不变
         for (var index = 0; index < fields.Length; index++)
         {
             folded[index] = fields[index] is { } field ? Fold(field) : string.Empty;
@@ -70,11 +76,16 @@ public static class WorkflowKeyword
     /// <remarks>
     /// <paramref name="keyword"/> 必须是 <see cref="Normalize"/> 的结果；为 <see langword="null"/> 的字段不匹配
     /// </remarks>
+    /// <param name="keyword">规范化后的关键字</param>
+    /// <param name="fields">各字段的原文</param>
+    /// <returns>有一个字段包含关键字为真</returns>
     public static bool Matches(string keyword, params ReadOnlySpan<string?> fields)
     {
         ArgumentNullException.ThrowIfNull(keyword);
+        // 逐个字段比较，命中一个就够
         foreach (var field in fields)
         {
+            // 两边都折叠过，按序数比较就是不分大小写
             if (field is not null && Fold(field).Contains(keyword, StringComparison.Ordinal))
             {
                 return true;

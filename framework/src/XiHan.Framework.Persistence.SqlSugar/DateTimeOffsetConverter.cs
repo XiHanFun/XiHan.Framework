@@ -43,6 +43,7 @@ internal class DateTimeOffsetConverter : ISugarDataConverter
     public T QueryConverter<T>(IDataRecord dataRecord, int dataRecordIndex)
     {
         ArgumentNullException.ThrowIfNull(dataRecord);
+        // 列是 NULL：可空属性得到空，不可空属性得到默认值
         if (dataRecord.IsDBNull(dataRecordIndex))
         {
             return default!;

@@ -17,6 +17,8 @@ public sealed record GrantTenantFilter
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="isAny">是否不按租户过滤</param>
+    /// <param name="tenantId">要匹配的租户；为 <see langword="null"/> 时表示平台授予，<paramref name="isAny"/> 为真时不看它</param>
     private GrantTenantFilter(bool isAny, string? tenantId)
     {
         IsAny = isAny;
@@ -52,6 +54,8 @@ public sealed record GrantTenantFilter
     /// <remarks>
     /// 租户 ID 是该租户的专属授予，<see cref="PermissionGrant.AnyTenant"/> 是每个租户的授予
     /// </remarks>
+    /// <param name="tenantId">租户 ID，或表示每个租户的 <c>PermissionGrant.AnyTenant</c></param>
+    /// <returns>只匹配这个范围的过滤</returns>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> 为空或空白</exception>
     public static GrantTenantFilter Of(string tenantId)
     {
@@ -62,5 +66,7 @@ public sealed record GrantTenantFilter
     /// <summary>
     /// 授予的租户是否满足过滤
     /// </summary>
+    /// <param name="tenantId">授予的租户；平台授予为 <see langword="null"/></param>
+    /// <returns>满足过滤为真</returns>
     public bool Matches(string? tenantId) => IsAny || string.Equals(TenantId, tenantId, StringComparison.Ordinal);
 }

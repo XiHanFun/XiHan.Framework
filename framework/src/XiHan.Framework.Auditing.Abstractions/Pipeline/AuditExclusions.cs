@@ -27,6 +27,7 @@ internal sealed class AuditExclusions
     /// <param name="entries">已校验的排除项</param>
     public AuditExclusions(IReadOnlyList<string> entries)
     {
+        // 按写法分成两类：以 * 结尾的是前缀，去掉 * 后存下；其余是精确的操作 ID
         foreach (var entry in entries)
         {
             if (entry.EndsWith('*'))
@@ -43,13 +44,17 @@ internal sealed class AuditExclusions
     /// <summary>
     /// 操作 ID 是否被排除
     /// </summary>
+    /// <param name="operationId">操作 ID</param>
+    /// <returns>等于某个排除 ID 或以某个排除前缀开头为真</returns>
     public bool Excludes(string operationId)
     {
+        // 先查精确匹配，命中就不用再逐个比前缀
         if (_ids.Contains(operationId))
         {
             return true;
         }
 
+        // 再逐个比前缀，碰到一个匹配的就算排除
         foreach (var prefix in _prefixes)
         {
             if (operationId.StartsWith(prefix, StringComparison.Ordinal))

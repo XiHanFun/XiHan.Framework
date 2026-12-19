@@ -54,8 +54,12 @@ internal sealed class WasmCallPump : IDisposable
     /// <summary>
     /// 外层调用：在当前线程上登记所有者，结束时泵完剩余的再入工作再注销
     /// </summary>
+    /// <typeparam name="T">调用的结果类型</typeparam>
+    /// <param name="call">进入模块的外层调用</param>
+    /// <returns>调用的结果</returns>
     public T Run<T>(Func<T> call)
     {
+        // 登记执行线程：从现在起别的线程上的再入都交给它
         Volatile.Write(ref _owner, Environment.CurrentManagedThreadId);
         try
         {
@@ -67,8 +71,10 @@ internal sealed class WasmCallPump : IDisposable
             while (true)
             {
                 Drain();
+                // 查队列与注销在同一把锁里，入队的一方也取这把锁：不会有工作入了队却没人运行
                 lock (_sync)
                 {
+                    // 队列空了才注销；泵完之后又有工作入队就接着泵
                     if (_work.IsEmpty)
                     {
                         _owner = 0;
@@ -85,15 +91,22 @@ internal sealed class WasmCallPump : IDisposable
     /// <remarks>
     /// 在执行线程上边等边泵再入工作；不在执行线程上时退化为普通等待。<paramref name="cancellationToken"/> 取消时不再等待、抛出 <see cref="OperationCanceledException"/>，任务本身照常继续（回调受外层调用的截止时间约束，<c>wasm.md</c> §4）
     /// </remarks>
+    /// <typeparam name="T">任务的结果类型</typeparam>
+    /// <param name="task">要等待的任务</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>任务的结果；任务抛出的异常原样抛出</returns>
     public T Wait<T>(Task<T> task, CancellationToken cancellationToken)
     {
+        // 不在执行线程上：没有再入工作要泵，直接阻塞等待
         if (Environment.CurrentManagedThreadId != Volatile.Read(ref _owner))
         {
             return task.WaitAsync(cancellationToken).GetAwaiter().GetResult();
         }
 
+        // 任务完成或等待被取消都释放一次信号，把下面的等待唤醒
         task.ContinueWith(static (_, state) => ((SemaphoreSlim)state!).Release(), _signal, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         using var cancelled = cancellationToken.Register(static state => ((SemaphoreSlim)state!).Release(), _signal);
+        // 每次醒来先运行排队的再入，再看任务完成没有
         while (!task.IsCompleted)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -110,8 +123,13 @@ internal sealed class WasmCallPump : IDisposable
     /// <remarks>
     /// 已在执行线程上就直接运行；否则交给执行线程并等待结果。外层调用已结束时返回假，调用方走普通路径
     /// </remarks>
+    /// <typeparam name="T">调用的结果类型</typeparam>
+    /// <param name="call">再次进入模块的调用</param>
+    /// <param name="result">调用的结果；没有运行时为缺省值</param>
+    /// <returns>已经运行为真</returns>
     public bool TryRunNested<T>(Func<T> call, [MaybeNullWhen(false)] out T result)
     {
+        // 就在执行线程上：直接运行，排队等自己会死锁
         if (Environment.CurrentManagedThreadId == Volatile.Read(ref _owner))
         {
             result = call();
@@ -119,8 +137,10 @@ internal sealed class WasmCallPump : IDisposable
         }
 
         using var pending = new Pending<T>(call);
+        // 判断所有者与入队在同一把锁里，入了队就一定有人运行
         lock (_sync)
         {
+            // 外层调用已经结束：没有执行线程可交
             if (_owner == 0)
             {
                 result = default;
@@ -130,6 +150,7 @@ internal sealed class WasmCallPump : IDisposable
             _work.Enqueue(pending.Run);
         }
 
+        // 唤醒执行线程来运行，在这里等它做完
         _signal.Release();
         result = pending.Wait();
         return true;
@@ -138,6 +159,7 @@ internal sealed class WasmCallPump : IDisposable
     /// <summary>
     /// 把当前异步流标记为本泵的回调流，释放时恢复原值
     /// </summary>
+    /// <returns>释放时恢复原标记的句柄</returns>
     public IDisposable EnterCallback()
     {
         var scope = new FlowScope(_flow.Value);
@@ -153,6 +175,7 @@ internal sealed class WasmCallPump : IDisposable
     /// </summary>
     private void Drain()
     {
+        // 运行期间新入队的也一并做完
         while (_work.TryDequeue(out var work))
         {
             work();
@@ -162,6 +185,7 @@ internal sealed class WasmCallPump : IDisposable
     /// <summary>
     /// 恢复回调流标记
     /// </summary>
+    /// <param name="previous">进入回调之前的标记</param>
     private sealed class FlowScope(WasmCallPump? previous) : IDisposable
     {
         /// <inheritdoc />
@@ -171,6 +195,8 @@ internal sealed class WasmCallPump : IDisposable
     /// <summary>
     /// 一项等待执行线程运行的再入工作及其结果
     /// </summary>
+    /// <typeparam name="T">调用的结果类型</typeparam>
+    /// <param name="call">要在执行线程上运行的调用</param>
     private sealed class Pending<T>(Func<T> call) : IDisposable
     {
         /// <summary>
@@ -199,10 +225,12 @@ internal sealed class WasmCallPump : IDisposable
             }
             catch (Exception exception)
             {
+                // 异常连同堆栈存下，由等待的一方抛出
                 _error = ExceptionDispatchInfo.Capture(exception);
             }
             finally
             {
+                // 成败都放行等待的一方
                 _done.Set();
             }
         }
@@ -213,6 +241,7 @@ internal sealed class WasmCallPump : IDisposable
         /// <remarks>
         /// 运行抛出的异常原样重抛
         /// </remarks>
+        /// <returns>运行的结果</returns>
         public T Wait()
         {
             _done.Wait();

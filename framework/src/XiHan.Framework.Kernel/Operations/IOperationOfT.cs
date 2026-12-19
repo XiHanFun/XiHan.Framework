@@ -19,5 +19,8 @@ public interface IOperation<TRequest, TResponse>
     /// <summary>
     /// 执行操作
     /// </summary>
+    /// <param name="request">请求对象，内置中间件启用时已通过校验</param>
+    /// <param name="context">调用上下文</param>
+    /// <returns>成功时为响应对象；可预期的失败返回错误，不抛异常</returns>
     ValueTask<Result<TResponse>> HandleAsync(TRequest request, InvocationContext context);
 }

@@ -31,5 +31,6 @@ internal sealed class UnsupportedSchemaReader : ISchemaReader
     /// <summary>
     /// 不支持
     /// </summary>
+    /// <returns>不支持读取库结构的错误</returns>
     private static Error NotSupported() => Error.Unavailable(PersistenceErrors.NotSupported, PersistenceMessages.SchemaNotSupported);
 }

@@ -27,6 +27,7 @@ internal sealed record ClientData(string Type, byte[] Challenge, string Origin, 
         {
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
+            // 三个字段都要是字符串，挑战还要解得出 base64url
             if (root.ValueKind != JsonValueKind.Object
                 || !TryString(root, "type", out var type)
                 || !TryString(root, "challenge", out var challenge)
@@ -53,6 +54,7 @@ internal sealed record ClientData(string Type, byte[] Challenge, string Origin, 
         }
         catch (JsonException)
         {
+            // 不是合法的 JSON
             return false;
         }
     }
@@ -60,9 +62,14 @@ internal sealed record ClientData(string Type, byte[] Challenge, string Origin, 
     /// <summary>
     /// 读一个字符串字段
     /// </summary>
+    /// <param name="root">客户端数据的根对象</param>
+    /// <param name="name">字段名</param>
+    /// <param name="value">字段的值；失败时为空串</param>
+    /// <returns>字段存在且是字符串为真</returns>
     private static bool TryString(JsonElement root, string name, out string value)
     {
         value = string.Empty;
+        // 没有这个字段，或它不是字符串
         if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.String)
         {
             return false;

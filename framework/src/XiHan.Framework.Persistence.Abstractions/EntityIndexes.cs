@@ -34,17 +34,22 @@ public static class EntityIndexes
     /// <remarks>
     /// 没有声明返回空列表。<paramref name="table"/> 是 Provider 映射出的表名，参与索引名
     /// </remarks>
+    /// <param name="entityType">实体类型；基类上的声明也算</param>
+    /// <param name="table">Provider 映射出的表名</param>
+    /// <returns>解析后的索引，按名字排序；没有声明时为空列表</returns>
     /// <exception cref="InvalidOperationException">声明不合法</exception>
     public static IReadOnlyList<EntityIndex> Resolve([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type entityType, string table)
     {
         ArgumentNullException.ThrowIfNull(entityType);
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
         var declared = entityType.GetCustomAttributes<EntityIndexAttribute>(inherit: true).ToList();
+        // 没有声明索引：什么都不用建
         if (declared.Count == 0)
         {
             return [];
         }
 
+        // 软删除与多租户决定下面唯一索引的规则，先查清楚
         var softDeletable = typeof(ISoftDeletable).IsAssignableFrom(entityType);
         var multiTenant = typeof(IMultiTenant).IsAssignableFrom(entityType);
         var resolved = new List<EntityIndex>(declared.Count);
@@ -53,8 +58,10 @@ public static class EntityIndexes
         var columnSets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var declaration in declared)
         {
+            // 逐条声明：先校验列，再定名字，然后检查唯一性规则与重复
             Validate(entityType, declaration.Properties);
             var name = declaration.Name is { } given ? ExplicitName(entityType, given) : NameOf(table, declaration.Properties, declaration.IsUnique);
+            // 超过标识符长度上限：直接报错，不截断；提示按名字是推出来的还是显式写的区分
             if (name.Length > MaxNameLength)
             {
                 throw new InvalidOperationException(declaration.Name is null
@@ -70,6 +77,7 @@ public static class EntityIndexes
                 throw new InvalidOperationException($"Entity '{entityType.FullName}' declares AcrossTenants on index '{name}'; it only applies to a unique index of a multi-tenant entity that does not include 'TenantId'.");
             }
 
+            // 唯一索引不含租户又没有显式声明跨租户：拒绝，避免撞键把别的租户有没有这个键透露出去
             if (tenantless && !declaration.AcrossTenants)
             {
                 throw new InvalidOperationException($"The unique index '{name}' of multi-tenant entity '{entityType.FullName}' does not include 'TenantId'; add it, or declare AcrossTenants = true to accept that a conflict tells the caller another tenant already has the key.");
@@ -103,6 +111,10 @@ public static class EntityIndexes
     /// <remarks>
     /// 前缀、表名（非法字符换成下划线）、各列缩写，以下划线连接；不检查长度
     /// </remarks>
+    /// <param name="table">Provider 映射出的表名</param>
+    /// <param name="properties">列对应的属性名，按索引的列序</param>
+    /// <param name="isUnique">是否唯一索引，决定前缀是 <c>UX_</c> 还是 <c>IX_</c></param>
+    /// <returns>推出的索引名</returns>
     internal static string NameOf(string table, IReadOnlyList<string> properties, bool isUnique)
     {
         var builder = new StringBuilder(isUnique ? "UX_" : "IX_");
@@ -111,6 +123,7 @@ public static class EntityIndexes
             builder.Append(char.IsAsciiLetterOrDigit(c) || c == '_' ? c : '_');
         }
 
+        // 各列依次追加缩写，列序不同名字也不同
         foreach (var property in properties)
         {
             builder.Append('_');
@@ -126,8 +139,12 @@ public static class EntityIndexes
     /// <remarks>
     /// 名字原样拼进建索引的语句（PostgreSQL、SQLite 加引号，MySQL、Oracle 不加），所以只收在各数据库上都不必转义的标识符：字母开头，只含 ASCII 字母、数字与下划线；不检查长度
     /// </remarks>
+    /// <param name="entityType">实体类型，只用于错误消息</param>
+    /// <param name="name">声明里写的索引名</param>
+    /// <returns>校验通过的索引名，原样返回</returns>
     internal static string ExplicitName(Type entityType, string name)
     {
+        // 空名、非字母开头或含别的字符：各数据库不能都原样接受，拒绝
         if (name.Length == 0 || !char.IsAsciiLetter(name[0]) || !name.All(static c => char.IsAsciiLetterOrDigit(c) || c == '_'))
         {
             throw new InvalidOperationException($"Entity '{entityType.FullName}' declares an index named '{name}'; an explicit name starts with a letter and contains only ASCII letters, digits and underscores.");
@@ -139,13 +156,17 @@ public static class EntityIndexes
     /// <summary>
     /// 校验一个声明的列
     /// </summary>
+    /// <param name="entityType">实体类型</param>
+    /// <param name="properties">声明里写的属性名</param>
     private static void Validate([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type entityType, IReadOnlyList<string> properties)
     {
+        // 一列都没写：不成其为索引
         if (properties.Count == 0)
         {
             throw new InvalidOperationException($"Entity '{entityType.FullName}' declares an index without properties.");
         }
 
+        // 逐列检查：不能是空白、不能重复、必须是实体上的公开实例属性
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in properties)
         {
@@ -169,6 +190,8 @@ public static class EntityIndexes
     /// <summary>
     /// 追加属性名的缩写：每个词的前两个字符
     /// </summary>
+    /// <param name="builder">输出</param>
+    /// <param name="property">属性名</param>
     private static void AppendAbbreviation(StringBuilder builder, string property)
     {
         // 当前词已经读过的字符数，到 2 之后的字符不再追加
@@ -176,17 +199,20 @@ public static class EntityIndexes
         for (var index = 0; index < property.Length; index++)
         {
             var c = property[index];
+            // 下划线分词：本身不写进名字，后面的字符算新词
             if (c == '_')
             {
                 taken = 0;
                 continue;
             }
 
+            // 大写开头的新词：重新从第一个字符数起
             if (index > 0 && StartsWord(property, index))
             {
                 taken = 0;
             }
 
+            // 每个词只留前两个字符，控制名字长度
             if (taken < 2)
             {
                 builder.Append(c);
@@ -202,8 +228,12 @@ public static class EntityIndexes
     /// <remarks>
     /// 大写字母跟在非大写字符之后（<c>tenantId</c> 的 <c>I</c>），或在连续大写里后跟小写（<c>HTTPServer</c> 的 <c>S</c>）
     /// </remarks>
+    /// <param name="property">属性名</param>
+    /// <param name="index">字符位置，从 1 起；首字符不经这里判断</param>
+    /// <returns>是新词的开头为真</returns>
     private static bool StartsWord(string property, int index)
     {
+        // 只有大写字母才可能开始新词
         if (!char.IsUpper(property[index]))
         {
             return false;

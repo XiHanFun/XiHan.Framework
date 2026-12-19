@@ -28,6 +28,7 @@ public abstract class RateLimitStoreConformance
     /// <remarks>
     /// 每个用例调用一次；用例的分区是随机的，不会与别的用例共用
     /// </remarks>
+    /// <returns>被测存储</returns>
     protected abstract IRateLimitStore CreateStore();
 
     /// <summary>
@@ -43,6 +44,7 @@ public abstract class RateLimitStoreConformance
         var partition = Partition();
         var limit = new RateLimit(5, TimeSpan.FromHours(1));
 
+        // 额度是 5 个：连续放行 5 次，剩余从 4 减到 0
         for (var expected = 4; expected >= 0; expected--)
         {
             var allowed = await store.AcquireAsync(partition, limit, 1, CancellationToken.None).ConfigureAwait(false);
@@ -51,6 +53,7 @@ public abstract class RateLimitStoreConformance
             Assert.Equal(TimeSpan.Zero, allowed.RetryAfter);
         }
 
+        // 额度取完之后被拒绝，并给出多久之后再试
         var denied = await store.AcquireAsync(partition, limit, 1, CancellationToken.None).ConfigureAwait(false);
         Assert.False(denied.IsAllowed);
         Assert.Equal(0, denied.Remaining);
@@ -105,6 +108,7 @@ public abstract class RateLimitStoreConformance
     [Fact]
     public async Task SeveralPermits_AreTakenTogether()
     {
+        // 额度是 4 个：先取 3 个剩 1 个，再取 2 个不够而且不扣减，最后取 1 个仍然成功
         var store = CreateStore();
         var partition = Partition();
         var limit = new RateLimit(4, TimeSpan.FromHours(1));
@@ -162,5 +166,6 @@ public abstract class RateLimitStoreConformance
     /// <summary>
     /// 本用例独占的随机分区
     /// </summary>
+    /// <returns>带随机后缀的分区键，各用例互不干扰</returns>
     protected static CacheKey Partition() => new($"conformance:ratelimit:{Guid.NewGuid():N}");
 }

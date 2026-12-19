@@ -12,6 +12,8 @@ namespace XiHan.Framework.Workflow.Conformance.Engine;
 /// <remarks>
 /// 报告之后原样转给 Provider 的锁，等待与超时语义不变
 /// </remarks>
+/// <param name="inner">Provider 的实例锁</param>
+/// <param name="probe">固定两个启动先后的探针</param>
 internal sealed class ObservedInstanceLock(IWorkflowInstanceLock inner, StartRaceProbe probe) : IWorkflowInstanceLock
 {
     /// <inheritdoc />

@@ -15,6 +15,7 @@ namespace XiHan.Framework.Persistence.InMemory;
 /// <remarks>
 /// 每种实体一张有界的表。单例。同时是健康项 <see cref="InMemoryPersistenceFeature.HealthName"/> 的贡献者：任一张表满即 Degraded
 /// </remarks>
+/// <param name="options">每种实体的容量上限</param>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class InMemoryStore(InMemoryPersistenceOptions options) : IHealthContributor
 {
@@ -42,6 +43,9 @@ public sealed class InMemoryStore(InMemoryPersistenceOptions options) : IHealthC
     /// <summary>
     /// 取实体的表
     /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <typeparam name="TKey">标识类型</typeparam>
+    /// <returns>该实体的表；第一次取用时建出，并分配一个递增的序号供多表加锁排序</returns>
     internal InMemoryTable<TEntity, TKey> Table<TEntity, TKey>()
         where TEntity : class, IEntity<TKey>
         where TKey : notnull, IEquatable<TKey>

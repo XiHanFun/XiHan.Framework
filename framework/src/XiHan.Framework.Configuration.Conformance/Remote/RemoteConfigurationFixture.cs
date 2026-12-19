@@ -23,5 +23,8 @@ public abstract class RemoteConfigurationFixture
     /// <remarks>
     /// 返回后客户端应能取到新版本
     /// </remarks>
+    /// <param name="namespaceName">命名空间</param>
+    /// <param name="values">发布的全部键值，原来有而这里没有的键随之消失</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public abstract Task PublishAsync(string namespaceName, IReadOnlyDictionary<string, string?> values, CancellationToken cancellationToken);
 }

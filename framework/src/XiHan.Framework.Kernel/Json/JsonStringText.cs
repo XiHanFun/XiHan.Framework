@@ -17,12 +17,16 @@ internal static class JsonStringText
     /// <summary>
     /// 写一个带引号的 JSON 字符串
     /// </summary>
+    /// <param name="builder">输出</param>
+    /// <param name="text">未转义的字符串</param>
     public static void Write(StringBuilder builder, string text)
     {
         builder.Append('"');
+        // 逐字符写出；成对的代理项一次写两个字符
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
+            // 有短写的控制字符用短写，引号与反斜杠必须转义
             switch (c)
             {
                 case '"':
@@ -55,6 +59,7 @@ internal static class JsonStringText
                     }
                     else if (c < ' ' || char.IsSurrogate(c))
                     {
+                        // 其余控制字符与不成对的代理项写成 \uXXXX，保证输出是合法的 JSON
                         builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
                     }
                     else

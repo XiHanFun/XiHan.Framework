@@ -105,17 +105,20 @@ public sealed class OutboxFeature : IHostedFeature, IDisposable
     /// <inheritdoc />
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // 先停健康探针再停投递循环；没有启动过或已经停止的跳过
         if (_health is not null)
         {
             await _health.StopAsync(cancellationToken).ConfigureAwait(false);
             _health = null;
         }
 
+        // 循环没有启动过或已经停止：不再停一次
         if (_loop is null)
         {
             return;
         }
 
+        // 在停止令牌内等正在投递的一轮退出，再释放循环
         await _loop.StopAsync(cancellationToken).ConfigureAwait(false);
         _loop.Dispose();
         _loop = null;

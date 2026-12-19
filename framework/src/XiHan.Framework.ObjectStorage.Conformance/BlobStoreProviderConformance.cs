@@ -32,16 +32,19 @@ public abstract class BlobStoreProviderConformance
     /// <summary>
     /// 创建被测 Provider
     /// </summary>
+    /// <returns>没有建过实例的 Provider</returns>
     protected abstract IBlobStoreProvider CreateProvider();
 
     /// <summary>
     /// 一组能建出可用实例的设置
     /// </summary>
+    /// <returns>设置的键值，与配置里写法相同</returns>
     protected abstract IReadOnlyDictionary<string, string> ValidSettings();
 
     /// <summary>
     /// 另一组能建出可用实例、且与 <see cref="ValidSettings"/> 不同的设置（替换用例用）
     /// </summary>
+    /// <returns>设置的键值，与配置里写法相同</returns>
     protected abstract IReadOnlyDictionary<string, string> OtherValidSettings();
 
     /// <summary>
@@ -53,10 +56,12 @@ public abstract class BlobStoreProviderConformance
     [Fact]
     public async Task Create_YieldsAWorkingStore_ThatProbesHealthy()
     {
+        // 直接找 Provider 建实例，不经过注册表
         var provider = CreateProvider();
         var store = (await provider.CreateAsync(new BlobStoreDefinition("conformance-create", provider.Name, ValidSettings()), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
         try
         {
+            // 建出的实例要真的能写能读，并且健康探测通过
             var key = new BlobKey("provider/" + Guid.NewGuid().ToString("N"));
             Assert.Null((await store.PutAsync(Container, key, Encoding.UTF8.GetBytes("named"), BlobPutOptions.Default, CancellationToken.None).ConfigureAwait(false)).Error);
             Assert.Equal("named", Encoding.UTF8.GetString((await store.ReadAllBytesAsync(Container, key, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()));
@@ -64,6 +69,7 @@ public abstract class BlobStoreProviderConformance
         }
         finally
         {
+            // 实例不归注册表管，由用例自己释放
             await DisposeAsync(store).ConfigureAwait(false);
         }
     }
@@ -146,8 +152,10 @@ public abstract class BlobStoreProviderConformance
     /// <summary>
     /// 释放直接从 Provider 建出的实例
     /// </summary>
+    /// <param name="store">要释放的实例</param>
     private static async ValueTask DisposeAsync(IBlobStore store)
     {
+        // 优先异步释放；两种释放接口都没实现的没有资源要放
         switch (store)
         {
             case IAsyncDisposable asyncDisposable:

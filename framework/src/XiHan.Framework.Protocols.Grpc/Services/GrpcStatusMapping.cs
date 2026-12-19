@@ -18,6 +18,8 @@ internal static class GrpcStatusMapping
     /// <remarks>
     /// VALIDATION → InvalidArgument，NOTFOUND → NotFound，CONFLICT → Aborted，DENIED → PermissionDenied（未认证、凭据无效与需要二次验证 → Unauthenticated），UNAVAILABLE → Unavailable，TIMEOUT → DeadlineExceeded，CANCELLED → Cancelled，其他 → Internal
     /// </remarks>
+    /// <param name="error">操作返回的错误</param>
+    /// <returns>对应的 gRPC 状态码</returns>
     public static StatusCode StatusCodeFor(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);

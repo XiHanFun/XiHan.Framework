@@ -68,6 +68,9 @@ public sealed class DatabaseJobStore : IJobStore
     /// <summary>
     /// 创建
     /// </summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="app">应用，每次读写经它的调用管道</param>
+    /// <param name="clock">时钟</param>
     public DatabaseJobStore(IServiceProvider services, App app, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -114,6 +117,7 @@ public sealed class DatabaseJobStore : IJobStore
     {
         ArgumentNullException.ThrowIfNull(names);
         var ids = names.Select(static name => name.Value).ToList();
+        // 没有要删的：不开事务
         if (ids.Count == 0)
         {
             return Result.Success();
@@ -130,6 +134,7 @@ public sealed class DatabaseJobStore : IJobStore
                     .OrderBy(static trigger => trigger.Id);
                 var owned = await RecordQueries.ListAllAsync(triggers, query, ctx.CancellationToken).ConfigureAwait(false);
                 var removed = await RecordQueries.RemoveManyAsync(triggers, owned, ctx.CancellationToken).ConfigureAwait(false);
+                // 触发器没删成：整个事务回滚，作业也不删
                 if (removed.IsFailure)
                 {
                     return removed.ToResult();
@@ -146,6 +151,7 @@ public sealed class DatabaseJobStore : IJobStore
     public async ValueTask<Result<IReadOnlyList<TriggerRecord>>> ListTriggersAsync(JobName? job, CancellationToken cancellationToken)
     {
         var query = EntityQuery.All<TriggerEntity>();
+        // 指定了作业才加条件，否则取全部
         if (job is { } name)
         {
             var value = name.Value;
@@ -176,6 +182,7 @@ public sealed class DatabaseJobStore : IJobStore
     {
         ArgumentNullException.ThrowIfNull(keys);
         var ids = keys.Select(static key => key.ToString()).ToList();
+        // 没有要删的：不开事务
         if (ids.Count == 0)
         {
             return Result.Success();
@@ -193,6 +200,7 @@ public sealed class DatabaseJobStore : IJobStore
     public async ValueTask<Result<IReadOnlyList<TriggerRecord>>> AcquireDueAsync(DateTimeOffset dueBefore, int limit, string nodeId, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
+        // 没有名额：不访问数据库
         if (limit <= 0)
         {
             return Result.Success<IReadOnlyList<TriggerRecord>>([]);
@@ -212,6 +220,7 @@ public sealed class DatabaseJobStore : IJobStore
             var candidates = await repository.ListAsync(query, ctx.CancellationToken).ConfigureAwait(false);
             var acquired = new List<TriggerRecord>(Math.Min(limit, candidates.Count));
             var offset = 0;
+            // 一批批更新候选，直到名额拿满或候选用完
             while (acquired.Count < limit && offset < candidates.Count)
             {
                 // 一批只取还缺的名额：带并发戳的批量更新就是逐条比较并交换——读到候选之后被别的节点先改了（抢走、暂停、删除）的得到冲突，跳过它们用下一批补齐，不回滚已拿到的
@@ -225,6 +234,7 @@ public sealed class DatabaseJobStore : IJobStore
                 }
 
                 var results = await repository.UpdateRangeAsync(chunk, ctx.CancellationToken).ConfigureAwait(false);
+                // 逐项看结果：更新成功的才算抢占到
                 for (var index = 0; index < results.Count; index++)
                 {
                     if (results[index].IsSuccess)
@@ -233,6 +243,7 @@ public sealed class DatabaseJobStore : IJobStore
                     }
                     else if (!RecordQueries.IsRace(results[index].Error!))
                     {
+                        // 不是竞争造成的失败：整次抢占失败，已改的一并回滚
                         return results[index].Error!;
                     }
                 }
@@ -251,9 +262,11 @@ public sealed class DatabaseJobStore : IJobStore
         {
             var jobs = StoreInvocation.Repository<JobEntity>(ctx);
             var runs = StoreInvocation.Repository<JobRunEntity>(ctx);
+            // 独占：先占住作业；已被别的运行占用或出错时，运行记录不写入
             if (exclusive)
             {
                 var occupied = await OccupyAsync(jobs, runs, run, ctx.CancellationToken).ConfigureAwait(false);
+                // 没占到：已被占用为假，出错为失败，都原样返回
                 if (!occupied.TryGetValue(out var started) || !started)
                 {
                     return occupied;
@@ -261,9 +274,11 @@ public sealed class DatabaseJobStore : IJobStore
             }
             else if (!(await jobs.FindAsync(run.Job.Value, ctx.CancellationToken).ConfigureAwait(false)).HasValue)
             {
+                // 不独占：只确认作业还在
                 return JobNotFound(run.Job);
             }
 
+            // 登记运行记录，与占用作业在同一事务里提交
             var written = await RecordQueries.UpsertAsync(runs, [row], RecordMapping.Copy, ctx.CancellationToken).ConfigureAwait(false);
             return written.IsSuccess ? Result.Success(true) : written.Error!;
         }, cancellationToken).ConfigureAwait(false));
@@ -276,7 +291,9 @@ public sealed class DatabaseJobStore : IJobStore
         var row = RecordMapping.ToEntity(run, _sequence.Next());
         return StoreInvocation.OrUnavailable(await _invocation.RunAsync(async ctx =>
         {
+            // 写回结果、释放占用、解除阻塞在同一事务里依次完成
             var written = await RecordQueries.UpsertAsync(StoreInvocation.Repository<JobRunEntity>(ctx), [row], RecordMapping.Copy, ctx.CancellationToken).ConfigureAwait(false);
+            // 结果没写成：占用不释放，整体回滚
             if (written.IsFailure)
             {
                 return written;
@@ -292,16 +309,19 @@ public sealed class DatabaseJobStore : IJobStore
     {
         ArgumentNullException.ThrowIfNull(trigger);
         var row = RecordMapping.ToEntity(trigger);
+        // 不论接下来是阻塞还是回到等待，都不再由哪个节点抢占着
         row.AcquiredBy = null;
         row.AcquiredAt = null;
         return StoreInvocation.OrUnavailable(await _invocation.RunAsync<bool>(async ctx =>
         {
             var held = await HoldIfOccupiedAsync(StoreInvocation.Repository<JobEntity>(ctx), StoreInvocation.Repository<JobRunEntity>(ctx), trigger.Job, ctx.CancellationToken).ConfigureAwait(false);
+            // 作业不存在或没能确认：触发器保持原样
             if (!held.TryGetValue(out var blocked))
             {
                 return held;
             }
 
+            // 占用还在就阻塞，已经释放就直接回到等待
             row.State = blocked ? BlockedTrigger : WaitingTrigger;
             var written = await RecordQueries.UpsertAsync(StoreInvocation.Repository<TriggerEntity>(ctx), [row], RecordMapping.Copy, ctx.CancellationToken).ConfigureAwait(false);
             return written.IsSuccess ? Result.Success(blocked) : written.Error!;
@@ -350,6 +370,7 @@ public sealed class DatabaseJobStore : IJobStore
     public async ValueTask<Result<IReadOnlyList<JobRunRecord>>> ListRunningRunsAsync(JobName? job, CancellationToken cancellationToken)
     {
         var query = EntityQuery.All<JobRunEntity>().Where(new Specification<JobRunEntity>(run => run.State == RunningRun));
+        // 指定了作业才加条件，否则取全部
         if (job is { } name)
         {
             var value = name.Value;
@@ -369,6 +390,7 @@ public sealed class DatabaseJobStore : IJobStore
     {
         ArgumentNullException.ThrowIfNull(jobs);
         var names = jobs.Select(static job => job.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        // 没有要查的作业：不访问数据库
         if (names.Count == 0)
         {
             return Result.Success<IReadOnlyList<JobRunRecord>>([]);
@@ -402,6 +424,7 @@ public sealed class DatabaseJobStore : IJobStore
     public async ValueTask<IReadOnlyList<Result>> RequestCancelAsync(IReadOnlyList<string> runIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(runIds);
+        // 没有要取消的：不访问数据库
         if (runIds.Count == 0)
         {
             return [];
@@ -411,6 +434,7 @@ public sealed class DatabaseJobStore : IJobStore
         {
             var repository = StoreInvocation.Repository<JobRunEntity>(ctx);
             var results = new List<Result>(runIds.Count);
+            // 逐条请求：某一条不在运行中只影响它自己的结果
             foreach (var id in runIds)
             {
                 results.Add(await RequestCancelOneAsync(repository, id, ctx.CancellationToken).ConfigureAwait(false));
@@ -418,6 +442,7 @@ public sealed class DatabaseJobStore : IJobStore
 
             return Result.Success<IReadOnlyList<Result>>(results);
         }, cancellationToken).ConfigureAwait(false);
+        // 管道执行成功：返回逐项结果
         if (outcome.TryGetValue(out var results))
         {
             return results;
@@ -465,12 +490,14 @@ public sealed class DatabaseJobStore : IJobStore
                 }
 
                 var removed = await RecordQueries.RemoveManyAsync(repository, page, ctx.CancellationToken).ConfigureAwait(false);
+                // 删除失败：整体失败，前面几页的删除一并回滚
                 if (!removed.TryGetValue(out var count))
                 {
                     return removed;
                 }
 
                 purged += count;
+                // 不足一页：已经是最后一批
                 if (page.Count < EntityQuery.DefaultMaxTake)
                 {
                     return purged;
@@ -505,6 +532,7 @@ public sealed class DatabaseJobStore : IJobStore
     {
         ArgumentNullException.ThrowIfNull(nodeIds);
         var dead = nodeIds.Distinct(StringComparer.Ordinal).ToList();
+        // 没有失联节点：不访问数据库
         if (dead.Count == 0)
         {
             return Result.Success<IReadOnlyList<JobRunRecord>>([]);
@@ -521,6 +549,7 @@ public sealed class DatabaseJobStore : IJobStore
                 return lost.Error!;
             }
 
+            // 释放丢失的运行占着的作业；从这里起任一步失败都整体回滚
             foreach (var run in lostRows)
             {
                 var released = await ReleaseJobAsync(jobs, run.Job, run.Id, ctx.CancellationToken).ConfigureAwait(false);
@@ -530,18 +559,21 @@ public sealed class DatabaseJobStore : IJobStore
                 }
             }
 
+            // 失联节点抢占着的触发器退回等待
             var reset = await ResetAcquiredAsync(triggers, dead, now, ctx.CancellationToken).ConfigureAwait(false);
             if (reset.IsFailure)
             {
                 return reset.Error!;
             }
 
+            // 占用已经不在的阻塞触发器也退回等待
             var unblocked = await UnblockOrphansAsync(jobs, triggers, ctx.CancellationToken).ConfigureAwait(false);
             if (unblocked.IsFailure)
             {
                 return unblocked.Error!;
             }
 
+            // 最后把失联节点除名
             var nodes = StoreInvocation.Repository<SchedulerNodeEntity>(ctx);
             var removed = await RecordQueries.RemoveManyAsync(nodes, await RecordQueries.FindManyAsync(nodes, dead, ctx.CancellationToken).ConfigureAwait(false), ctx.CancellationToken).ConfigureAwait(false);
             if (removed.IsFailure)
@@ -559,8 +591,14 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 作业不存在 → 作业未登记；作业上已有未结束的运行 → <see langword="false"/>；否则带并发戳把占用换成本次运行，撞上别的节点就重读再判，最多 <see cref="MaxAttempts"/> 次
     /// </remarks>
+    /// <param name="jobs">作业仓储</param>
+    /// <param name="runs">运行记录仓储</param>
+    /// <param name="run">要开始的运行</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>占到为真，已有未结束的运行为假；作业不存在或存储失败时为对应的错误</returns>
     private static async ValueTask<Result<bool>> OccupyAsync(IRepository<JobEntity, string> jobs, IRepository<JobRunEntity, string> runs, JobRunRecord run, CancellationToken cancellationToken)
     {
+        // 乐观并发：撞上别的节点改同一行就重读重试，次数有上限
         for (var attempt = 0; ; attempt++)
         {
             var outcome = await TryOccupyOnceAsync(jobs, runs, run, cancellationToken).ConfigureAwait(false);
@@ -578,19 +616,27 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 读作业行，占用指向的运行还在进行才算被占（结束了但没清掉的占用视为空闲），否则带并发戳写入本次运行
     /// </remarks>
+    /// <param name="jobs">作业仓储</param>
+    /// <param name="runs">运行记录仓储</param>
+    /// <param name="run">要开始的运行</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>占到为真，已有未结束的运行为假；作业不存在、撞上别的节点或存储失败时为对应的错误</returns>
     private static async ValueTask<Result<bool>> TryOccupyOnceAsync(IRepository<JobEntity, string> jobs, IRepository<JobRunEntity, string> runs, JobRunRecord run, CancellationToken cancellationToken)
     {
         var found = await jobs.FindAsync(run.Job.Value, cancellationToken).ConfigureAwait(false);
+        // 作业不存在：没有可占用的对象
         if (!found.TryGetValue(out var job))
         {
             return JobNotFound(run.Job);
         }
 
+        // 占用指向的运行还没结束：让给它
         if (job.ActiveRunId is { } active && await IsRunningAsync(runs, active, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
+        // 空闲：写入本次运行；别的节点抢先改过这一行时更新失败，由外层重试
         job.ActiveRunId = run.Id;
         var updated = await jobs.UpdateAsync(job, cancellationToken).ConfigureAwait(false);
         return updated.IsSuccess ? Result.Success(true) : updated.Error!;
@@ -599,6 +645,10 @@ public sealed class DatabaseJobStore : IJobStore
     /// <summary>
     /// 运行记录是否存在且在运行中
     /// </summary>
+    /// <param name="runs">运行记录仓储</param>
+    /// <param name="runId">运行 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>存在且在运行中为真</returns>
     private static async ValueTask<bool> IsRunningAsync(IRepository<JobRunEntity, string> runs, string runId, CancellationToken cancellationToken)
     {
         var found = await runs.FindAsync(runId, cancellationToken).ConfigureAwait(false);
@@ -611,11 +661,18 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 运行结束（<see cref="CompleteRunAsync"/>）同样带并发戳改写这一行之后才解除阻塞：两边谁后提交谁看到对方，阻塞不会写在解除之后。撞上别的节点就重读再判，最多 <see cref="MaxAttempts"/> 次。作业不存在 → 作业未登记
     /// </remarks>
+    /// <param name="jobs">作业仓储</param>
+    /// <param name="runs">运行记录仓储</param>
+    /// <param name="job">作业名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>仍被占用为真，已空闲为假；作业不存在或存储失败时为对应的错误</returns>
     private static async ValueTask<Result<bool>> HoldIfOccupiedAsync(IRepository<JobEntity, string> jobs, IRepository<JobRunEntity, string> runs, JobName job, CancellationToken cancellationToken)
     {
+        // 乐观并发：撞上别的节点改同一行就重读重试，次数有上限
         for (var attempt = 0; ; attempt++)
         {
             var outcome = await TryHoldOnceAsync(jobs, runs, job, cancellationToken).ConfigureAwait(false);
+            // 有了结论、不是竞争造成的失败，或次数用完就结束；否则重读作业行再判一次
             if (outcome.IsSuccess || !RecordQueries.IsRace(outcome.Error!) || attempt + 1 >= MaxAttempts)
             {
                 return outcome;
@@ -629,19 +686,27 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 占用指向的运行还在进行才算被占（与独占开始同一判定），被占时原样写回作业行换一个并发戳
     /// </remarks>
+    /// <param name="jobs">作业仓储</param>
+    /// <param name="runs">运行记录仓储</param>
+    /// <param name="job">作业名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>仍被占用为真，已空闲为假；作业不存在、撞上别的节点或存储失败时为对应的错误</returns>
     private static async ValueTask<Result<bool>> TryHoldOnceAsync(IRepository<JobEntity, string> jobs, IRepository<JobRunEntity, string> runs, JobName job, CancellationToken cancellationToken)
     {
         var found = await jobs.FindAsync(job.Value, cancellationToken).ConfigureAwait(false);
+        // 作业不存在：没有可确认的占用
         if (!found.TryGetValue(out var row))
         {
             return JobNotFound(job);
         }
 
+        // 没有占用，或占用的运行已经结束：触发器不必阻塞
         if (row.ActiveRunId is not { } active || !await IsRunningAsync(runs, active, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
+        // 内容不变，只为换掉并发戳：同时进行的释放会因此失败并重读，看得到这次阻塞
         var touched = await jobs.UpdateAsync(row, cancellationToken).ConfigureAwait(false);
         return touched.IsSuccess ? Result.Success(true) : touched.Error!;
     }
@@ -652,11 +717,18 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 撞上别的节点就重读再试，最多 <see cref="MaxAttempts"/> 次。作业不存在或占用已不是它都视为已释放
     /// </remarks>
+    /// <param name="jobs">作业仓储</param>
+    /// <param name="job">作业名</param>
+    /// <param name="runId">已结束的运行 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已释放或本来就没占着为成功；存储失败时为对应的错误</returns>
     private static async ValueTask<Result> ReleaseJobAsync(IRepository<JobEntity, string> jobs, string job, string runId, CancellationToken cancellationToken)
     {
+        // 乐观并发：撞上别的节点改同一行就重读重试，次数有上限
         for (var attempt = 0; ; attempt++)
         {
             var outcome = await TryReleaseOnceAsync(jobs, job, runId, cancellationToken).ConfigureAwait(false);
+            // 有了结论、不是竞争造成的失败，或次数用完就结束；否则重读作业行再试一次
             if (outcome.IsSuccess || !RecordQueries.IsRace(outcome.Error!) || attempt + 1 >= MaxAttempts)
             {
                 return outcome;
@@ -667,9 +739,15 @@ public sealed class DatabaseJobStore : IJobStore
     /// <summary>
     /// 一次释放尝试：占用仍指向该运行才带并发戳清掉
     /// </summary>
+    /// <param name="jobs">作业仓储</param>
+    /// <param name="job">作业名</param>
+    /// <param name="runId">已结束的运行 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已释放或本来就没占着为成功；撞上别的节点或存储失败时为对应的错误</returns>
     private static async ValueTask<Result> TryReleaseOnceAsync(IRepository<JobEntity, string> jobs, string job, string runId, CancellationToken cancellationToken)
     {
         var found = await jobs.FindAsync(job, cancellationToken).ConfigureAwait(false);
+        // 作业没了，或占用已经是别的运行：不能动它
         if (!found.TryGetValue(out var row) || !string.Equals(row.ActiveRunId, runId, StringComparison.Ordinal))
         {
             return Result.Success();
@@ -682,6 +760,10 @@ public sealed class DatabaseJobStore : IJobStore
     /// <summary>
     /// 该作业阻塞中的触发器改回等待
     /// </summary>
+    /// <param name="triggers">触发器仓储</param>
+    /// <param name="job">作业名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写回成功；存储失败时为对应的错误</returns>
     private static async ValueTask<Result> UnblockAsync(IRepository<TriggerEntity, string> triggers, string job, CancellationToken cancellationToken)
     {
         var query = EntityQuery.All<TriggerEntity>()
@@ -702,15 +784,22 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 返回改成功的行
     /// </remarks>
+    /// <param name="runs">运行记录仓储</param>
+    /// <param name="dead">失联节点的 ID</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>标记成功的行；存储失败时为对应的错误</returns>
     private static async ValueTask<Result<List<JobRunEntity>>> MarkLostAsync(IRepository<JobRunEntity, string> runs, List<string> dead, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var lost = new List<JobRunEntity>();
+        // 节点 ID 分批放进 IN 条件
         foreach (var batch in RecordQueries.Batches(dead))
         {
             var query = EntityQuery.All<JobRunEntity>()
                 .Where(new Specification<JobRunEntity>(run => run.State == RunningRun && batch.Contains(run.NodeId)))
                 .OrderBy(static run => run.Id);
             var rows = await RecordQueries.ListAllAsync(runs, query, cancellationToken).ConfigureAwait(false);
+            // 从运行中转为丢失，以现在作为结束时刻
             foreach (var row in rows)
             {
                 row.State = LostRun;
@@ -718,6 +807,7 @@ public sealed class DatabaseJobStore : IJobStore
             }
 
             var updated = await RecordQueries.UpdateManyAsync(runs, rows, cancellationToken).ConfigureAwait(false);
+            // 写入失败：整体失败，由调用方回滚
             if (!updated.TryGetValue(out var written))
             {
                 return updated.Error!;
@@ -732,6 +822,11 @@ public sealed class DatabaseJobStore : IJobStore
     /// <summary>
     /// 失联节点抢占的触发器改回等待：清掉抢占者与抢占时刻，没有下一次时刻的补为 <paramref name="now"/>
     /// </summary>
+    /// <param name="triggers">触发器仓储</param>
+    /// <param name="dead">失联节点的 ID</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写回成功；存储失败时为对应的错误</returns>
     private static async ValueTask<Result> ResetAcquiredAsync(IRepository<TriggerEntity, string> triggers, List<string> dead, DateTimeOffset now, CancellationToken cancellationToken)
     {
         foreach (var batch in RecordQueries.Batches(dead))
@@ -751,6 +846,7 @@ public sealed class DatabaseJobStore : IJobStore
             }
 
             var updated = await RecordQueries.UpdateManyAsync(triggers, rows, cancellationToken).ConfigureAwait(false);
+            // 写入失败：整体失败，由调用方回滚
             if (updated.IsFailure)
             {
                 return updated.ToResult();
@@ -766,6 +862,10 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 占用它们的运行已被记为 Lost 或早已结束
     /// </remarks>
+    /// <param name="jobs">作业仓储</param>
+    /// <param name="triggers">触发器仓储</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>写回成功；存储失败时为对应的错误</returns>
     private static async ValueTask<Result> UnblockOrphansAsync(IRepository<JobEntity, string> jobs, IRepository<TriggerEntity, string> triggers, CancellationToken cancellationToken)
     {
         var query = EntityQuery.All<TriggerEntity>()
@@ -774,8 +874,10 @@ public sealed class DatabaseJobStore : IJobStore
         var blocked = await RecordQueries.ListAllAsync(triggers, query, cancellationToken).ConfigureAwait(false);
         var free = new Dictionary<string, bool>(StringComparer.Ordinal);
         var waiting = new List<TriggerEntity>(blocked.Count);
+        // 逐条判断它等的作业是否已经空闲
         foreach (var trigger in blocked)
         {
+            // 同一作业只查一次，结果记下来给后面的触发器用
             if (!free.TryGetValue(trigger.Job, out var isFree))
             {
                 var job = await jobs.FindAsync(trigger.Job, cancellationToken).ConfigureAwait(false);
@@ -783,6 +885,7 @@ public sealed class DatabaseJobStore : IJobStore
                 free[trigger.Job] = isFree;
             }
 
+            // 作业空闲，不会再有运行结束来解除阻塞：在这里改回等待
             if (isFree)
             {
                 trigger.State = WaitingTrigger;
@@ -799,9 +902,14 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 不存在或不在运行中 → 运行不存在；运行记录没有并发戳，更新冲突只可能是行刚被删，同样按不在运行中报告
     /// </remarks>
+    /// <param name="repository">运行记录仓储</param>
+    /// <param name="id">运行 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已打上取消标记为成功；不在运行中或存储失败时为对应的错误</returns>
     private static async ValueTask<Result> RequestCancelOneAsync(IRepository<JobRunEntity, string> repository, string id, CancellationToken cancellationToken)
     {
         var found = await repository.FindAsync(id, cancellationToken).ConfigureAwait(false);
+        // 不存在或已结束：没有可取消的
         if (!found.TryGetValue(out var row) || row.State != RunningRun)
         {
             return RunNotFound(id);
@@ -823,9 +931,12 @@ public sealed class DatabaseJobStore : IJobStore
     /// <remarks>
     /// 作业、触发器名、节点等值，状态集合取 <c>IN</c>，计划时刻按范围比较，有无错误看错误码是否为空
     /// </remarks>
+    /// <param name="query">过滤条件</param>
+    /// <returns>只带过滤项的查询，排序与分页由调用方加</returns>
     private static EntityQuery<JobRunEntity> Filter(JobRunQuery query)
     {
         var filtered = EntityQuery.All<JobRunEntity>();
+        // 设置了的条件逐个叠加，彼此是「且」
         if (query.Job is { } job)
         {
             var name = job.Value;
@@ -835,6 +946,7 @@ public sealed class DatabaseJobStore : IJobStore
         if (query.States is { Count: > 0 } states)
         {
             var codes = states.Select(static state => (int)state).Distinct().ToList();
+            // 单个状态用等值，多个用 IN
             if (codes.Count == 1)
             {
                 var code = codes[0];
@@ -846,6 +958,7 @@ public sealed class DatabaseJobStore : IJobStore
             }
         }
 
+        // 计划时刻的范围：含起点、不含终点
         if (query.From is { } from)
         {
             filtered = filtered.Where(new Specification<JobRunEntity>(run => run.ScheduledAt >= from));
@@ -881,6 +994,7 @@ public sealed class DatabaseJobStore : IJobStore
             filtered = filtered.Where(new Specification<JobRunEntity>(run => run.NodeId == node));
         }
 
+        // 有没有错误看错误码这一列是否为空
         if (query.HasError is { } hasError)
         {
             filtered = hasError
@@ -894,12 +1008,16 @@ public sealed class DatabaseJobStore : IJobStore
     /// <summary>
     /// 作业未登记
     /// </summary>
+    /// <param name="name">作业名</param>
+    /// <returns>作业未登记的错误</returns>
     private static Error JobNotFound(JobName name)
         => Error.NotFound(SchedulingErrors.JobNotFound, SchedulingMessages.JobNotFound, MessageArguments.Of(("name", name.Value)));
 
     /// <summary>
     /// 运行不存在或已结束
     /// </summary>
+    /// <param name="id">运行 ID</param>
+    /// <returns>运行不存在的错误</returns>
     private static Error RunNotFound(string id)
         => Error.NotFound(SchedulingErrors.RunNotFound, SchedulingMessages.RunNotFound, MessageArguments.Of(("id", id)));
 }

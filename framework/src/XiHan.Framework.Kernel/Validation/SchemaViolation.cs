@@ -58,8 +58,11 @@ public sealed record SchemaViolation
     /// </remarks>
     public string Field => Path switch
     {
+        // 违规在根上：没有字段，键为空串
         "$" => string.Empty,
+        // 常见的属性路径：去掉开头的 $ 与点
         _ when Path.StartsWith("$.", StringComparison.Ordinal) => Path[2..],
+        // $ 后面直接是下标或带引号的属性名：只去掉 $
         _ when Path.StartsWith('$') => Path[1..],
         _ => Path,
     };

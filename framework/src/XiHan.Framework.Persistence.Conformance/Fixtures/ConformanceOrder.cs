@@ -58,6 +58,7 @@ public sealed class ConformanceOrder : IAggregateRoot<Guid>, IHasCreationTime, I
     /// <summary>
     /// 记录事件
     /// </summary>
+    /// <param name="domainEvent">要记录的领域事件，保存时派发</param>
     public void Raise(IDomainEvent domainEvent) => _events.Add(domainEvent);
 
     /// <inheritdoc />

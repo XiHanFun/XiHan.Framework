@@ -52,6 +52,12 @@ internal sealed class AuthenticatorData
     /// <summary>
     /// 构造
     /// </summary>
+    /// <param name="rpIdHash">RP ID 的 SHA-256</param>
+    /// <param name="flags">标志字节</param>
+    /// <param name="signCount">签名计数</param>
+    /// <param name="aaguid">认证器型号；没有凭据数据时全零</param>
+    /// <param name="credentialId">凭据 ID；没有凭据数据时为 <see langword="null"/></param>
+    /// <param name="credentialPublicKey">COSE 公钥的字节；没有凭据数据时为 <see langword="null"/></param>
     private AuthenticatorData(byte[] rpIdHash, byte flags, uint signCount, Guid aaguid, byte[]? credentialId, byte[]? credentialPublicKey)
     {
         RpIdHash = rpIdHash;
@@ -135,6 +141,7 @@ internal sealed class AuthenticatorData
     public static bool TryParse(ReadOnlyMemory<byte> data, out AuthenticatorData? result)
     {
         result = null;
+        // 不够放定长部分：RP ID 哈希 32 字节、标志 1 字节、计数 4 字节
         if (data.Length < FixedLength)
         {
             return false;
@@ -150,8 +157,10 @@ internal sealed class AuthenticatorData
         byte[]? publicKey = null;
         try
         {
+            // 标志说带有凭据数据：依次是 AAGUID、ID 长度、ID 与公钥，只有注册时才有
             if ((flags & AttestedCredentialFlag) != 0)
             {
+                // 不够放 AAGUID 的 16 字节与 ID 长度的 2 字节
                 if (rest.Length < 18)
                 {
                     return false;
@@ -159,6 +168,7 @@ internal sealed class AuthenticatorData
 
                 aaguid = new Guid(rest.Span[..16], bigEndian: true);
                 var idLength = BinaryPrimitives.ReadUInt16BigEndian(rest.Span[16..18]);
+                // 写明的 ID 长度超过了剩下的字节
                 if (rest.Length < 18 + idLength)
                 {
                     return false;
@@ -172,9 +182,11 @@ internal sealed class AuthenticatorData
                 rest = rest[(rest.Length - reader.BytesRemaining)..];
             }
 
+            // 标志说带有扩展数据：只确认是一个 CBOR 映射，内容不读
             if ((flags & ExtensionsFlag) != 0)
             {
                 var reader = new CborReader(rest, CborConformanceMode.Strict, allowMultipleRootLevelValues: true);
+                // 扩展数据不是映射
                 if (reader.PeekState() != CborReaderState.StartMap)
                 {
                     return false;
@@ -186,6 +198,7 @@ internal sealed class AuthenticatorData
         }
         catch (Exception exception) when (exception is CborContentException or InvalidOperationException)
         {
+            // 公钥或扩展数据不是合法的 CBOR
             return false;
         }
 

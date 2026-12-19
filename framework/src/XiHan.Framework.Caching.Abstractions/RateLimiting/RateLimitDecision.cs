@@ -57,10 +57,12 @@ public sealed record RateLimitDecision
     /// <see cref="KernelErrors.RateLimited"/> + <see cref="KernelMessages.RateLimited"/>，参数 <c>id</c> 与 <c>retryAfter</c>（<see cref="RetryAfter"/> 按秒向上取整，至少 1），与内核按操作的限流相同（RFC-0006「限流」第 5 条）
     /// </remarks>
     /// <param name="operationId">被限流的操作 ID</param>
+    /// <returns>限流错误，参数带操作 ID 与建议的重试秒数</returns>
     /// <exception cref="InvalidOperationException">判定是放行</exception>
     public Error ToError(string operationId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+        // 放行的判定没有错误可给：调用方没有先看是否放行
         if (IsAllowed)
         {
             throw new InvalidOperationException("An allowed rate limit decision has no error.");

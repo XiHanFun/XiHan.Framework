@@ -14,6 +14,11 @@ internal static class Packager
     /// <summary>
     /// 生成产物
     /// </summary>
+    /// <param name="manifest">已校验的应用清单</param>
+    /// <param name="manifestDirectory">清单所在目录</param>
+    /// <param name="outputDirectory">输出目录，只用来算相对路径</param>
+    /// <param name="kinds">要生成的种类，可以组合</param>
+    /// <returns>全部产物，还没有写盘</returns>
     public static IReadOnlyList<PackOutput> Generate(AppManifest manifest, string manifestDirectory, string outputDirectory, PackKinds kinds)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -27,6 +32,7 @@ internal static class Packager
             outputs.AddRange(DockerfileGenerator.Generate(manifest, Relative(contextDirectory, Path.Combine(manifestDirectory, manifest.Project))));
         }
 
+        // Kubernetes 部署清单
         if (kinds.HasFlag(PackKinds.Kustomize))
         {
             outputs.AddRange(KustomizeGenerator.Generate(manifest, manifestDirectory));
@@ -40,6 +46,7 @@ internal static class Packager
             outputs.Add(ComposeGenerator.Generate(manifest, context, dockerfile));
         }
 
+        // .NET Aspire 的登记代码
         if (kinds.HasFlag(PackKinds.Aspire))
         {
             outputs.Add(AspireGenerator.Generate(manifest));
@@ -51,10 +58,14 @@ internal static class Packager
     /// <summary>
     /// 写到输出目录，LF 换行、UTF-8 无 BOM
     /// </summary>
+    /// <param name="outputs">要写出的产物</param>
+    /// <param name="outputDirectory">输出目录，不存在时创建</param>
+    /// <param name="cancellationToken">取消令牌</param>
     public static async Task WriteAsync(IReadOnlyList<PackOutput> outputs, string outputDirectory, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(outputs);
         ArgumentNullException.ThrowIfNull(outputDirectory);
+        // 逐个写出，已有的同名文件直接覆盖
         foreach (var output in outputs)
         {
             var path = Path.Combine(outputDirectory, output.Path.Replace('/', Path.DirectorySeparatorChar));
@@ -69,6 +80,9 @@ internal static class Packager
     /// <remarks>
     /// 相同目录为 <c>.</c>
     /// </remarks>
+    /// <param name="from">起点目录</param>
+    /// <param name="to">目标路径</param>
+    /// <returns>以 <c>/</c> 分隔的相对路径</returns>
     private static string Relative(string from, string to)
     {
         var relative = Path.GetRelativePath(from, to).Replace('\\', '/');
