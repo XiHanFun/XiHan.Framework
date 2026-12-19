@@ -76,4 +76,26 @@ public sealed class NacosTransportTests
         Assert.Contains("403", reason, StringComparison.Ordinal);
         Assert.DoesNotContain("leaked", reason, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(NacosApiVersion.V1)]
+    [InlineData(NacosApiVersion.V3)]
+    public async Task BodyThatNeverArrives_TimesOut_AndTheNextAddressIsTried(NacosApiVersion api)
+    {
+        using var stalled = new NacosStubHandler { Api = api, StallFetchBody = true };
+        using var healthy = new NacosStubHandler { Api = api, Content = """{"Greeting":"hello"}""" };
+        using var http = new HttpClient(new NacosHostRouter(new Dictionary<string, NacosStubHandler> { ["a.test"] = stalled, ["b.test"] = healthy }));
+        var timeout = TimeSpan.FromMilliseconds(300);
+
+        // 只有一台，响应头到了、正文不来：按请求超时算不可达，修复前一直挂着
+        using var alone = new NacosConfigurationClient(new NacosOptions { ServerAddresses = ["https://a.test:8848"], RequestTimeout = timeout }, http, TimeProvider.System);
+        var failed = await alone.FetchAsync("orders", null, TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(ConfigurationErrors.RemoteUnavailable, failed.Error?.Code);
+        Assert.Contains("timed out", failed.Error!.Details!["reason"]!.ToString()!, StringComparison.Ordinal);
+
+        // 还有另一台：与连不上一样换下一个地址
+        using var pair = new NacosConfigurationClient(new NacosOptions { ServerAddresses = ["https://a.test:8848", "https://b.test:8848"], RequestTimeout = timeout }, http, TimeProvider.System);
+        var document = (await pair.FetchAsync("orders", null, TestContext.Current.CancellationToken)).ValueOrThrow().ValueOrThrow();
+        Assert.Equal("hello", document.Values["Greeting"]);
+    }
 }

@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Collections.Concurrent;
+using System.IO.Pipelines;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -84,6 +85,14 @@ internal sealed class NacosStubHandler : HttpMessageHandler
     public (HttpStatusCode Status, string Body)? FailFetch { get; set; }
 
     /// <summary>
+    /// 为真时取配置只答响应头，正文一直不来
+    /// </summary>
+    /// <remarks>
+    /// 读正文的一方只能等到自己超时或取消
+    /// </remarks>
+    public bool StallFetchBody { get; set; }
+
+    /// <summary>
     /// 为非空时登录以这个状态码与正文作答
     /// </summary>
     public (HttpStatusCode Status, string Body)? FailLogin { get; set; }
@@ -145,6 +154,12 @@ internal sealed class NacosStubHandler : HttpMessageHandler
             if (FailFetch is { } failure)
             {
                 return Text(failure.Status, failure.Body);
+            }
+
+            if (StallFetchBody)
+            {
+                // 没有人往管道里写：读它一直等到令牌取消
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Pipe().Reader.AsStream()) };
             }
 
             return Api == NacosApiVersion.V3 ? FetchV3() : FetchV1();

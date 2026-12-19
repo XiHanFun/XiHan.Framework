@@ -433,20 +433,21 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     /// 向一个地址发送一次请求，超时折算成状态码为空的 <see cref="HttpRequestException"/>
     /// </summary>
     /// <remarks>
-    /// 每次请求各自计超时；调用方的取消照常抛出 <see cref="OperationCanceledException"/>
+    /// 每次请求各自计超时，正文也在时限内收完；调用方的取消照常抛出 <see cref="OperationCanceledException"/>
     /// </remarks>
     /// <param name="address">服务地址，写进超时的说明</param>
     /// <param name="request">要发送的请求，由调用方释放</param>
     /// <param name="timeout">这次请求的时限</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>已收到响应头的应答，由调用方释放</returns>
+    /// <returns>连同正文都已收到的应答，由调用方释放</returns>
     private async Task<HttpResponseMessage> SendAsync(Uri address, HttpRequestMessage request, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var window = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         window.CancelAfter(timeout);
         try
         {
-            return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, window.Token).ConfigureAwait(false);
+            // 正文读完才返回：只等响应头的话，之后读正文就不在这个时限里，服务端中途不发会一直挂住轮询
+            return await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, window.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
