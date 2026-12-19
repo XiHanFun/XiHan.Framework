@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.AI.Abstractions.Tests.Fixtures;
@@ -88,6 +89,23 @@ public sealed class AIToolCatalogTests
 
         var manual = Assert.IsType<AIFunction>(catalog.Bind(caller).Single(static tool => tool.Name == "manual_add"), exactMatch: false);
         Assert.Equal(5, Assert.IsType<JsonElement>(await manual.InvokeAsync(new AIFunctionArguments { ["a"] = 2, ["b"] = 3 }, CancellationToken.None)).GetInt32());
+    }
+
+    [Fact]
+    public async Task ArgumentsThatJsonCannotHold_AreReportedToTheModel()
+    {
+        await using var host = await StartAsync();
+        await using var scope = host.Services.CreateAsyncScope();
+        var caller = App.CreateContext(scope.ServiceProvider, new InvocationContextOptions(), CancellationToken.None);
+        var tool = host.Services.GetRequiredService<IAIToolCatalog>().Bind(caller).Single(static tool => tool.Name == "echoes_create");
+
+        // JSON 里没有非数与无穷：修之前写入器抛 ArgumentException，整次工具调用失败
+        foreach (var value in new object[] { double.NaN, double.PositiveInfinity, float.NaN, float.NegativeInfinity, JsonValue.Create(double.NaN), default(JsonElement) })
+        {
+            var failed = Assert.IsType<JsonElement>(await ((AIFunction)tool).InvokeAsync(new AIFunctionArguments { ["text"] = "hi", ["repeat"] = value }, CancellationToken.None));
+            Assert.Equal(AIErrors.RequestInvalid, failed.GetProperty("error").GetString());
+            Assert.Contains("repeat", failed.GetProperty("message").GetString(), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

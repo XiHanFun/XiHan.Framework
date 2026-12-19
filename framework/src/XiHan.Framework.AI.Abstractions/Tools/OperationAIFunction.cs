@@ -183,64 +183,63 @@ public sealed class OperationAIFunction : AIFunction
     /// <returns>写入成功为真；没有该类型的序列化信息或序列化失败为假</returns>
     private bool WriteValue(Utf8JsonWriter writer, object? value)
     {
-        // 按值的实际类型选写法；常见的标量直接写，不需要类型信息
-        switch (value)
+        try
         {
-            case null:
-                writer.WriteNullValue();
-                break;
-            case JsonElement element:
-                element.WriteTo(writer);
-                break;
-            case JsonNode node:
-                node.WriteTo(writer);
-                break;
-            case string text:
-                writer.WriteStringValue(text);
-                break;
-            case bool flag:
-                writer.WriteBooleanValue(flag);
-                break;
-            case int number:
-                writer.WriteNumberValue(number);
-                break;
-            case long number:
-                writer.WriteNumberValue(number);
-                break;
-            case double number:
-                writer.WriteNumberValue(number);
-                break;
-            case float number:
-                writer.WriteNumberValue(number);
-                break;
-            case decimal number:
-                writer.WriteNumberValue(number);
-                break;
-            case DateTimeOffset moment:
-                writer.WriteStringValue(moment);
-                break;
-            case DateTime moment:
-                writer.WriteStringValue(moment);
-                break;
-            case Guid id:
-                writer.WriteStringValue(id);
-                break;
-            case Enum enumeration:
-                writer.WriteStringValue(enumeration.ToString());
-                break;
-            // 其余类型要在序列化选项里登记过类型信息才写得出
-            default:
-                try
-                {
+            // 按值的实际类型选写法；常见的标量直接写，不需要类型信息
+            switch (value)
+            {
+                case null:
+                    writer.WriteNullValue();
+                    break;
+                case JsonElement element:
+                    element.WriteTo(writer);
+                    break;
+                case JsonNode node:
+                    node.WriteTo(writer);
+                    break;
+                case string text:
+                    writer.WriteStringValue(text);
+                    break;
+                case bool flag:
+                    writer.WriteBooleanValue(flag);
+                    break;
+                case int number:
+                    writer.WriteNumberValue(number);
+                    break;
+                case long number:
+                    writer.WriteNumberValue(number);
+                    break;
+                case double number:
+                    writer.WriteNumberValue(number);
+                    break;
+                case float number:
+                    writer.WriteNumberValue(number);
+                    break;
+                case decimal number:
+                    writer.WriteNumberValue(number);
+                    break;
+                case DateTimeOffset moment:
+                    writer.WriteStringValue(moment);
+                    break;
+                case DateTime moment:
+                    writer.WriteStringValue(moment);
+                    break;
+                case Guid id:
+                    writer.WriteStringValue(id);
+                    break;
+                case Enum enumeration:
+                    writer.WriteStringValue(enumeration.ToString());
+                    break;
+                // 其余类型要在序列化选项里登记过类型信息才写得出
+                default:
                     JsonSerializer.Serialize(writer, value, JsonSerializerOptions.GetTypeInfo(value.GetType()));
-                }
-                catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
-                {
-                    // 没有登记类型信息：告诉调用处这个参数序列化不了
-                    return false;
-                }
-
-                break;
+                    break;
+            }
+        }
+        catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException or ArgumentException or JsonException)
+        {
+            // 没有登记类型信息、是非数或无穷、引用成环等：告诉调用处这个参数序列化不了
+            return false;
         }
 
         return true;
