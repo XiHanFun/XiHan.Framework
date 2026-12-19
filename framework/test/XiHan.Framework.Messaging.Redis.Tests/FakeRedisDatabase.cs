@@ -79,8 +79,11 @@ public class FakeRedisDatabase : DispatchProxy
     public Queue<Exception> ReadFailures { get; } = [];
 
     /// <summary>
-    /// 每条命令的失败原因；为 <see langword="null"/> 时照常处理
+    /// 每条命令的失败原因
     /// </summary>
+    /// <remarks>
+    /// 为 <see langword="null"/> 时照常处理
+    /// </remarks>
     public Exception? Failure { get; set; }
 
     /// <summary>
