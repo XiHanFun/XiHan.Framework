@@ -83,8 +83,11 @@ public class FakeS3Client : DispatchProxy
     public bool HonoursCompleteCondition { get; set; } = true;
 
     /// <summary>
-    /// 最近一次范围读取请求的范围；没有时为 <see langword="null"/>
+    /// 最近一次范围读取请求的范围
     /// </summary>
+    /// <remarks>
+    /// 没有时为 <see langword="null"/>
+    /// </remarks>
     public string? RequestedRange { get; private set; }
 
     /// <summary>

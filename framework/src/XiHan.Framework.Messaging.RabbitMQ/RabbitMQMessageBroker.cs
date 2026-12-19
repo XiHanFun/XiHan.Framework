@@ -1590,8 +1590,11 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
         public string Queue { get; } = queue;
 
         /// <summary>
-        /// 在给定的新通道上备好队列并开始消费，返回消费者标签；代理取消消费者时完成给的信号
+        /// 在给定的新通道上备好队列并开始消费
         /// </summary>
+        /// <remarks>
+        /// 返回消费者标签；代理取消消费者时完成给的信号
+        /// </remarks>
         public Func<IChannel, TaskCompletionSource<string>, CancellationToken, Task<string>> Subscribe { get; } = subscribe;
 
         /// <summary>

@@ -31,13 +31,19 @@ internal sealed class FaultyJobStore(IJobStore inner) : IJobStore
     public bool IsShared => Shared ?? inner.IsShared;
 
     /// <summary>
-    /// 是否声称由多个节点共享；为 <see langword="null"/> 时照内层的
+    /// 是否声称由多个节点共享
     /// </summary>
+    /// <remarks>
+    /// 为 <see langword="null"/> 时照内层的
+    /// </remarks>
     public bool? Shared { get; set; }
 
     /// <summary>
-    /// 写回运行结果之前调用；为 <see langword="null"/> 时直接写
+    /// 写回运行结果之前调用
     /// </summary>
+    /// <remarks>
+    /// 为 <see langword="null"/> 时直接写
+    /// </remarks>
     public Func<Task>? OnCompleting { get; set; }
 
     /// <summary>
