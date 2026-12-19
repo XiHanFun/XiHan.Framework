@@ -86,7 +86,7 @@
 - **修复** 文件系统分片上传：过期的上传目录被占用或没有权限、删不掉时记警告并跳过，不再让发起新上传或启动失败
 - **修复** 文件系统对象存储：上次崩溃留下的临时文件被占用或没有权限、删不掉时记警告并跳过，不再让启动失败；留下的文件不计入已用量
 - **修复** `xihan pack` 生成的 Aspire 文件：数据库资源不再与应用重名；以前有 `connection:relational` 绑定时 AppHost 一启动就抛异常（ADR-0397）
-- **修复** `xihan pack` 生成的 Aspire 文件：绑定名或应用名含连续的 `-`、以 `-` 结尾或过长时换成 Aspire 接受的资源名，不再让 AppHost 一启动就抛异常，见[Aspire](/deployment/pack#aspire)
+- **修复** `xihan pack` 生成的 Aspire 文件：绑定名或应用名含连续的 `-`、以 `-` 结尾或过长时换成 Aspire 接受的资源名，不再让 AppHost 一启动就抛异常，见[Aspire](/deployment/pack#aspire)（ADR-0397）
 
 ## v5.3.2（2026-12-19）
 
