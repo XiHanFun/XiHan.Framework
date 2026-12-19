@@ -72,8 +72,9 @@ internal sealed partial class OperationInvoker : IOperationInvoker
             return OperationResponse.Failure(Unknown(request.Id));
         }
 
-        // 描述与载荷在管道开始前进入上下文：Authorize 阶段按契约判定，Validate 阶段按 Schema 校验载荷并解码
-        context.SetOperation(descriptor);
+        // 描述与载荷在管道开始前进入上下文：Authorize 阶段按契约判定，Validate 阶段按 Schema 校验载荷并解码；
+        // 上下文用过的话先清掉前一个操作的请求，否则 Validate 当成已解码、执行的是前一个的请求
+        context.BeginOperation(descriptor);
         context.SetOperationPayload(request.Payload);
 
         // 处理器是这次调用的 HandleAsync：Observe 阶段的内置中间件据此在定结果之前编码响应（ADR-0341）
@@ -95,9 +96,26 @@ internal sealed partial class OperationInvoker : IOperationInvoker
             return OperationResponse.Failure(unknown);
         }
 
-        context.SetOperation(descriptor);
-        await DispatchAsync(context, descriptor, request.Payload).ConfigureAwait(false);
-        return ToResponse(context, descriptor, context.FindOutcome().ValueOr(Result.Success()));
+        // 这次调用自己的操作（宿主端点）：请求已由 Validate 阶段解码，响应留在上下文里给外层的中间件
+        if (context.IsOperationPending(descriptor))
+        {
+            await DispatchAsync(context, descriptor, request.Payload).ConfigureAwait(false);
+            return ToResponse(context, descriptor, context.FindOutcome().ValueOr(Result.Success()));
+        }
+
+        // 在别的操作或非操作调用里另外执行一个：换上它自己的载荷
+        var outer = context.CaptureOperation();
+        context.BeginOperation(descriptor);
+        context.SetOperationPayload(request.Payload);
+        try
+        {
+            await DispatchAsync(context, descriptor, request.Payload).ConfigureAwait(false);
+            return ToResponse(context, descriptor, context.FindOutcome().ValueOr(Result.Success()));
+        }
+        finally
+        {
+            EndNested(context, outer);
+        }
     }
 
     /// <inheritdoc />
@@ -111,8 +129,9 @@ internal sealed partial class OperationInvoker : IOperationInvoker
             return error;
         }
 
-        // 类型化调用没有载荷：请求对象先进上下文，Validate 阶段按序列化元数据编码一次再校验
-        context.SetOperation(descriptor);
+        // 类型化调用没有载荷：请求对象先进上下文，Validate 阶段按序列化元数据编码一次再校验；
+        // 上下文用过的话先清掉前一个操作的载荷，否则 Validate 校验的是它而不是这个对象
+        context.BeginOperation(descriptor);
         context.SetOperationRequest(request);
         var outcome = await _app.InvokeAsync(context, ctx => ExecuteTypedAsync(ctx, descriptor, request)).ConfigureAwait(false);
         return ToTypedResult<TResponse>(context, descriptor, outcome);
@@ -130,9 +149,46 @@ internal sealed partial class OperationInvoker : IOperationInvoker
             return error;
         }
 
-        context.SetOperation(descriptor);
-        await ExecuteTypedAsync(context, descriptor, request).ConfigureAwait(false);
-        return ToTypedResult<TResponse>(context, descriptor, context.FindOutcome().ValueOr(Result.Success()));
+        // 这次调用自己的操作：响应留在上下文里给外层的中间件
+        if (context.IsOperationPending(descriptor))
+        {
+            await ExecuteTypedAsync(context, descriptor, request).ConfigureAwait(false);
+            return ToTypedResult<TResponse>(context, descriptor, context.FindOutcome().ValueOr(Result.Success()));
+        }
+
+        // 在别的操作或非操作调用里另外执行一个：换上它自己的请求
+        var outer = context.CaptureOperation();
+        context.BeginOperation(descriptor);
+        context.SetOperationRequest(request);
+        try
+        {
+            await ExecuteTypedAsync(context, descriptor, request).ConfigureAwait(false);
+            return ToTypedResult<TResponse>(context, descriptor, context.FindOutcome().ValueOr(Result.Success()));
+        }
+        finally
+        {
+            EndNested(context, outer);
+        }
+    }
+
+    /// <summary>
+    /// 结束一次另外执行的操作
+    /// </summary>
+    /// <remarks>
+    /// 外层是操作时放回它的状态：外层的中间件在处理器之后还要用，如幂等记录的操作与响应、审计的动作、HTTP 的成功状态码。外层不是操作时留下这一个，审计照它记动作
+    /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="outer">外层操作的状态；外层不是操作时为 <see langword="null"/></param>
+    private static void EndNested(InvocationContext context, OperationState? outer)
+    {
+        // 外层是操作：放回它的描述、载荷、请求与响应
+        if (outer is { } state)
+        {
+            context.RestoreOperation(state);
+            return;
+        }
+
+        context.SetOperationProgress(OperationProgress.Detached);
     }
 
     /// <summary>
@@ -174,7 +230,18 @@ internal sealed partial class OperationInvoker : IOperationInvoker
     /// <param name="request">解码后的请求对象</param>
     private async ValueTask ExecuteTypedAsync(InvocationContext context, OperationDescriptor descriptor, object request)
     {
-        var result = await descriptor.ExecuteAsync(context, request).ConfigureAwait(false);
+        // 从这里起上下文里的请求已经用掉：处理器或外层的中间件再执行操作都是另外一个
+        context.SetOperationProgress(OperationProgress.Running);
+        Result<object> result;
+        try
+        {
+            result = await descriptor.ExecuteAsync(context, request).ConfigureAwait(false);
+        }
+        finally
+        {
+            context.SetOperationProgress(OperationProgress.Completed);
+        }
+
         // 操作成功：响应先过滤再记录；操作失败：把它的错误作为调用结果
         if (result.TryGetValue(out var response))
         {

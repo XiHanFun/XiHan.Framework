@@ -41,6 +41,11 @@ public static class OperationInvocationExtensions
     private static readonly ContextItemKey<object> _responseKey = new("xihan.operation.response");
 
     /// <summary>
+    /// 当前操作执行到了哪一步
+    /// </summary>
+    private static readonly ContextItemKey<OperationProgress> _progressKey = new("xihan.operation.progress");
+
+    /// <summary>
     /// 把本次调用要执行的操作放进上下文
     /// </summary>
     /// <remarks>
@@ -157,4 +162,84 @@ public static class OperationInvocationExtensions
     /// <param name="context">调用上下文</param>
     /// <returns>响应对象；没有执行成功时无值</returns>
     public static Maybe<object> FindOperationResponse(this InvocationContext context) => context.Find(_responseKey);
+
+    /// <summary>
+    /// 换上一个新的操作，前一个操作留下的载荷、请求与响应都清掉
+    /// </summary>
+    /// <remarks>
+    /// 几样要一起换：只换描述的话，后一个操作会执行前一个的请求，或按前一个的载荷校验
+    /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="descriptor">接着要执行的操作</param>
+    internal static void BeginOperation(this InvocationContext context, OperationDescriptor descriptor)
+    {
+        context.SetOperation(descriptor);
+        context.Items.Remove(_payloadKey);
+        context.Items.Remove(_payloadSourceKey);
+        context.Items.Remove(_requestKey);
+        context.Items.Remove(_responseKey);
+        context.Items.Remove(_progressKey);
+    }
+
+    /// <summary>
+    /// 记录当前操作执行到了哪一步
+    /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="progress">执行到了哪一步</param>
+    internal static void SetOperationProgress(this InvocationContext context, OperationProgress progress) => context.Set(_progressKey, progress);
+
+    /// <summary>
+    /// 上下文里是不是这次调用自己的、还没开始执行的这个操作
+    /// </summary>
+    /// <remarks>
+    /// 宿主端点走这条路：描述与载荷在管道开始前放好，请求由 Validate 阶段解码，端点再以 <c>ExecuteAsync</c> 执行它
+    /// </remarks>
+    /// <param name="context">调用上下文</param>
+    /// <param name="descriptor">要执行的操作</param>
+    /// <returns>是同一个操作且还没开始执行为真</returns>
+    internal static bool IsOperationPending(this InvocationContext context, OperationDescriptor descriptor)
+        => context.Find(_operationKey).TryGetValue(out var current) && ReferenceEquals(current, descriptor) && !context.Find(_progressKey).HasValue;
+
+    /// <summary>
+    /// 取下这次调用自己的操作的状态，留着执行完另一个操作之后放回
+    /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <returns>操作的状态；调用不是操作调用时为 <see langword="null"/></returns>
+    internal static OperationState? CaptureOperation(this InvocationContext context)
+    {
+        // 没有操作，或只有之前在其中执行过的一个：没有要恢复的
+        if (!context.Find(_operationKey).TryGetValue(out var descriptor)
+            || (context.Find(_progressKey).TryGetValue(out var progress) && ReferenceEquals(progress, OperationProgress.Detached)))
+        {
+            return null;
+        }
+
+        return new OperationState(descriptor, Item(_payloadKey), Item(_payloadSourceKey), Item(_requestKey), Item(_responseKey), Item(_progressKey));
+
+        object? Item(object key) => context.Items.TryGetValue(key, out var value) ? value : null;
+    }
+
+    /// <summary>
+    /// 放回 <see cref="CaptureOperation"/> 取下的状态
+    /// </summary>
+    /// <param name="context">调用上下文</param>
+    /// <param name="state">取下的状态</param>
+    internal static void RestoreOperation(this InvocationContext context, OperationState state)
+    {
+        context.BeginOperation(state.Descriptor);
+        Put(_payloadKey, state.Payload);
+        Put(_payloadSourceKey, state.PayloadSource);
+        Put(_requestKey, state.Request);
+        Put(_responseKey, state.Response);
+        Put(_progressKey, state.Progress);
+
+        void Put(object key, object? value)
+        {
+            // 取下时就没有的保持没有
+            if (value is not null)
+            {
+                context.Items[key] = value;
+            }
+        }
+    }
 }

@@ -2,6 +2,8 @@
 // See the LICENSE file in the project root for full license text.
 
 using XiHan.Framework.Kernel.Operations;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Primitives;
 
 namespace XiHan.Framework.Caching.InMemory.Tests.Fixtures;
@@ -19,16 +21,28 @@ internal sealed class TicketsOperation(TicketCounter counter) : IOperation<Ticke
     /// </summary>
     public const string Unencodable = "unencodable";
 
+    /// <summary>
+    /// 让操作在自己的调用里再执行 <see cref="TicketsFeature.Update"/> 的取号人
+    /// </summary>
+    public const string Nested = "nested";
+
     /// <inheritdoc />
-    public ValueTask<Result<TicketReply>> HandleAsync(TicketRequest request, InvocationContext context)
+    public async ValueTask<Result<TicketReply>> HandleAsync(TicketRequest request, InvocationContext context)
     {
         var number = counter.Next();
+        if (request.Name == Nested)
+        {
+            var payload = JsonSerializer.SerializeToUtf8Bytes(new TicketRequest("inner"), TicketsJsonContext.Default.TicketRequest);
+            var inner = await context.Services.GetRequiredService<IOperationInvoker>().ExecuteAsync(context, new OperationRequest(TicketsFeature.Update, payload));
+            return new TicketReply(number, JsonSerializer.Deserialize(inner.Payload.Span, TicketsJsonContext.Default.TicketReply)!.Name);
+        }
+
         return request.Name switch
         {
-            "fail" => ValueTask.FromResult<Result<TicketReply>>(Error.Conflict("TICKETS_CONFLICT_001", "tickets.ticket.rejected")),
+            "fail" => Error.Conflict("TICKETS_CONFLICT_001", "tickets.ticket.rejected"),
             // 请求本身合法、处理器成功，只有响应写不出：孤立的代理项编不成 UTF-8（RFC-0001「写出与转交」）
-            Unencodable => ValueTask.FromResult(Result.Success(new TicketReply(number, "\uD800"))),
-            _ => ValueTask.FromResult(Result.Success(new TicketReply(number, request.Name))),
+            Unencodable => Result.Success(new TicketReply(number, "\uD800")),
+            _ => Result.Success(new TicketReply(number, request.Name)),
         };
     }
 }

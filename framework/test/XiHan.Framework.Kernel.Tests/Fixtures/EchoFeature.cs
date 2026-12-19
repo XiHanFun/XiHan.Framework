@@ -21,7 +21,8 @@ namespace XiHan.Framework.Kernel.Tests.Fixtures;
 /// <param name="capture">是否在 Authorize 阶段挂捕获中间件；同一应用里只能有一个实例挂它</param>
 /// <param name="schema">登记时附带的请求 / 响应 Schema；为空时不校验 Schema</param>
 /// <param name="registerPermission">是否登记契约要求的权限码 <c>echoes.write</c>；为假时由别的特性登记，或用来验证未登记即装配失败</param>
-internal sealed class EchoFeature(string manifestId = "xihan.test.echo", string operationId = EchoOperation.Id, bool capture = true, OperationSchema? schema = null, bool registerPermission = true) : IFeature
+/// <param name="relay">是否另外登记在自己的调用里再执行回声的操作</param>
+internal sealed class EchoFeature(string manifestId = "xihan.test.echo", string operationId = EchoOperation.Id, bool capture = true, OperationSchema? schema = null, bool registerPermission = true, bool relay = false) : IFeature
 {
     /// <inheritdoc />
     public Manifest Manifest { get; } = new()
@@ -57,5 +58,10 @@ internal sealed class EchoFeature(string manifestId = "xihan.test.echo", string 
             EchoJsonContext.Default.EchoRequest,
             EchoJsonContext.Default.EchoResponse,
             schema);
+        // 在自己的调用里再执行回声的操作，只有嵌套的用例要
+        if (relay)
+        {
+            context.AddOperation<RelayOperation, EchoRequest, EchoResponse>(new(RelayOperation.Id), EchoJsonContext.Default.EchoRequest, EchoJsonContext.Default.EchoResponse);
+        }
     }
 }

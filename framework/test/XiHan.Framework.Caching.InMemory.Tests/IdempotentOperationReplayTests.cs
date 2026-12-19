@@ -49,6 +49,21 @@ public sealed class IdempotentOperationReplayTests
     }
 
     [Fact]
+    public async Task Replay_OfAnOperationThatExecutesAnotherOne_IsRecordedForTheOuterOperation()
+    {
+        await using var host = await StartAsync();
+
+        var first = await host.InvokeOperationRawAsync(Request(TicketsFeature.Create, TicketsOperation.Nested), Key("k-nested"));
+        var second = await host.InvokeOperationRawAsync(Request(TicketsFeature.Create, TicketsOperation.Nested), Key("k-nested"));
+
+        Assert.True(first.IsSuccess, first.Outcome.ToString());
+        Assert.Equal("inner", Decode(first.Payload)?.Name);
+        // 记下的要是外层的操作：记成里面执行的那个，重试就会以键被别的操作用过而失败
+        Assert.True(second.IsSuccess, second.Outcome.ToString());
+        Assert.Equal(first.Payload.ToArray(), second.Payload.ToArray());
+    }
+
+    [Fact]
     public async Task TypedReplay_ReturnsTheFirstResponse_WhicheverEntryMadeTheFirstCall()
     {
         await using var host = await StartAsync();
