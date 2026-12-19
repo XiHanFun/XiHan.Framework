@@ -19,7 +19,7 @@ internal sealed record ClientData(string Type, byte[] Challenge, string Origin, 
     /// </summary>
     /// <param name="json">客户端数据的原始字节</param>
     /// <param name="clientData">解出的数据</param>
-    /// <returns>不是 JSON 对象、缺 <c>type</c> / <c>challenge</c> / <c>origin</c>、字段类型不对时为假</returns>
+    /// <returns>不是 JSON 对象、缺 <c>type</c> / <c>challenge</c> / <c>origin</c>、字段类型不对、字段值有孤立的代理项转义时为假</returns>
     public static bool TryParse(byte[] json, out ClientData? clientData)
     {
         clientData = null;
@@ -52,9 +52,9 @@ internal sealed record ClientData(string Type, byte[] Challenge, string Origin, 
             clientData = new ClientData(type, challengeBytes, origin, crossOrigin);
             return true;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // 不是合法的 JSON
+            // 不是合法的 JSON，或字段值有孤立的代理项转义（取成字符串时才抛无效操作）：都按格式不对拒绝
             return false;
         }
     }

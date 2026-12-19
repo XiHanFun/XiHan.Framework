@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Buffers.Text;
+using System.Text;
 using System.Text.Json;
 using XiHan.Framework.Security.Abstractions;
 using XiHan.Framework.Testing;
@@ -116,6 +117,12 @@ public sealed class WebAuthnCeremonyTests
         AssertFailure(Ceremonies.VerifyRegistration(valid with { Type = "password" }, challenge), SecurityErrors.WebAuthnResponseMalformed, "id");
         AssertFailure(Ceremonies.VerifyRegistration(valid with { RawId = Base64Url.EncodeToString(new byte[16]) }, challenge), SecurityErrors.WebAuthnResponseMalformed, "id");
         AssertFailure(Ceremonies.VerifyRegistration(valid with { Response = valid.Response with { ClientDataJson = Base64Url.EncodeToString("[]"u8) } }, challenge), SecurityErrors.WebAuthnResponseMalformed, "client_data");
+        // 字段值里有孤立的代理项转义：语法上是 JSON，取成字符串时才失败，同样按格式不对拒绝
+        foreach (var json in new[] { """{"type":"\ud800","challenge":"AA","origin":"https://example.com"}""", """{"type":"webauthn.create","challenge":"AA","origin":"\ud800"}""" })
+        {
+            AssertFailure(Ceremonies.VerifyRegistration(valid with { Response = valid.Response with { ClientDataJson = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(json)) } }, challenge), SecurityErrors.WebAuthnResponseMalformed, "client_data");
+        }
+
         AssertFailure(Ceremonies.VerifyRegistration(valid with { Response = valid.Response with { AttestationObject = "%%%" } }, challenge), SecurityErrors.WebAuthnResponseMalformed, "attestation_object");
         Assert.Throws<ArgumentException>(() => Ceremonies.VerifyRegistration(valid, "%%%"));
     }
