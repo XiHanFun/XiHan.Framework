@@ -27,8 +27,11 @@ public class FakeRabbitChannel : DispatchProxy
     private AsyncEventHandler<ShutdownEventArgs>? _shutdown;
 
     /// <summary>
-    /// 关闭原因；为 <see langword="null"/> 时通道打开着
+    /// 关闭原因
     /// </summary>
+    /// <remarks>
+    /// 为 <see langword="null"/> 时通道打开着
+    /// </remarks>
     public ShutdownEventArgs? CloseReason { get; private set; }
 
     /// <summary>

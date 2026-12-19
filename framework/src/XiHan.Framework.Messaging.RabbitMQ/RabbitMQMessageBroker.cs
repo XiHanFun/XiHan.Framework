@@ -1576,8 +1576,11 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
         public Func<IChannel, CancellationToken, Task<string>> Subscribe { get; } = subscribe;
 
         /// <summary>
-        /// 当前的消费通道；通道被代理关闭、还没重新订阅上时为 <see langword="null"/>
+        /// 当前的消费通道
         /// </summary>
+        /// <remarks>
+        /// 通道被代理关闭、还没重新订阅上时为 <see langword="null"/>
+        /// </remarks>
         public OpenConsumer? Current
         {
             get => _current;
