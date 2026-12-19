@@ -30,6 +30,11 @@ internal static class AspireGenerator
     ];
 
     /// <summary>
+    /// Aspire 的资源名最多多少个字符
+    /// </summary>
+    private const int MaxResourceNameLength = 64;
+
+    /// <summary>
     /// 生成 <c>aspire/XiHanAppHost.g.cs</c>
     /// </summary>
     /// <param name="manifest">已校验的应用清单</param>
@@ -65,21 +70,30 @@ internal static class AspireGenerator
         builder.Append("    /// <summary>\n    /// 添加 ").Append(manifest.Name).Append(" 及其绑定的资源。\n    /// </summary>\n");
         builder.Append("    public static IResourceBuilder<ProjectResource> ").Append(method).Append("(this IDistributedApplicationBuilder builder)\n    {\n");
         var variables = Variables(manifest);
-        // AppHost 里的资源名不分大小写都不能重复，重名时一启动就抛异常：应用与各绑定的名字先占住
-        var names = new HashSet<string>(manifest.Bindings.Keys, StringComparer.OrdinalIgnoreCase) { manifest.Name };
+        // AppHost 里的资源名不分大小写都不能重复，重名或不合文法时一启动就抛异常：能原样用的绑定名先占住
+        var names = new HashSet<string>(manifest.Bindings.Where(static b => IsResourceName(b.Key, MaxServerNameLength(b.Value.Type))).Select(static b => b.Key), StringComparer.OrdinalIgnoreCase);
+        var application = manifest.Name;
+        // 应用名合文法就原样用，绑定与它同名时由绑定让开；不合的改写成没被占用的
+        if (!IsResourceName(application, MaxResourceNameLength))
+        {
+            application = ResourceName(names, application, MaxResourceNameLength);
+        }
+
+        names.Add(application);
         // 记下有 Aspire 集成的资源，后面给应用加引用；容器资源不能这样引用
         var references = new List<string>();
         // 每个绑定生成一个资源变量，按名字排序，重复生成的内容相同
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
             var variable = variables[binding];
-            // 资源名就是绑定名；绑定与应用同名时应用保留名字，绑定的资源另起一个
-            var resource = string.Equals(binding, manifest.Name, StringComparison.OrdinalIgnoreCase) ? Unique(names, binding, "-") : binding;
+            // 资源名就是绑定名；与应用同名或 Aspire 不接受的另起一个
+            var longest = MaxServerNameLength(settings.Type);
+            var resource = IsResourceName(binding, longest) && !string.Equals(binding, application, StringComparison.OrdinalIgnoreCase) ? binding : ResourceName(names, binding, longest);
             switch (settings.Type)
             {
                 case "connection:relational":
                     // 数据库是服务器之外的又一个资源，要有自己的名字；库名另外给出，仍是应用名
-                    var database = Unique(names, binding + "-database", "-");
+                    var database = ResourceName(names, binding + "-database", MaxResourceNameLength);
                     builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddPostgres(\"{resource}\").AddDatabase(\"{database}\", \"{manifest.Name}\");\n");
                     references.Add(variable);
                     break;
@@ -117,7 +131,7 @@ internal static class AspireGenerator
         }
 
         // 登记应用项目本身与它的端口
-        builder.Append(CultureInfo.InvariantCulture, $"        var app = builder.AddProject<{project}>(\"{manifest.Name}\")\n");
+        builder.Append(CultureInfo.InvariantCulture, $"        var app = builder.AddProject<{project}>(\"{application}\")\n");
         builder.Append(CultureInfo.InvariantCulture, $"            .WithHttpEndpoint(port: {manifest.Ports.Http}, name: \"http\")\n");
         if (manifest.Ports.Grpc is { } grpc)
         {
@@ -184,29 +198,70 @@ internal static class AspireGenerator
         // 按名字排序，重复生成的内容相同
         foreach (var binding in manifest.Bindings.Keys.OrderBy(static name => name, StringComparer.Ordinal))
         {
-            variables[binding] = Unique(taken, Identifier(binding, lowerFirst: true), string.Empty);
+            variables[binding] = Unique(taken, Identifier(binding, lowerFirst: true), string.Empty, int.MaxValue);
         }
 
         return variables;
     }
 
     /// <summary>
+    /// 一种绑定的服务器资源名最多多少个字符
+    /// </summary>
+    /// <remarks>
+    /// Aspire 给 PostgreSQL、Redis 与 RabbitMQ 另建一个名为 <c>&lt;资源名&gt;-password</c> 的参数，它的名字也受同样的上限约束，要留出后缀的位置
+    /// </remarks>
+    /// <param name="type">绑定类型</param>
+    /// <returns>资源名的最大字符数</returns>
+    private static int MaxServerNameLength(string type) => type is "connection:relational" or "cache:distributed" or "queue"
+        ? MaxResourceNameLength - "-password".Length
+        : MaxResourceNameLength;
+
+    /// <summary>
+    /// 清单里的名字能不能原样当 Aspire 的资源名
+    /// </summary>
+    /// <remarks>
+    /// 清单已校验过以小写字母开头、只有小写字母、数字与连字符；Aspire 另外不许连续的连字符、不许以它结尾，并限制长度
+    /// </remarks>
+    /// <param name="name">应用名或绑定名</param>
+    /// <param name="maxLength">最多多少个字符</param>
+    /// <returns>Aspire 接受为真</returns>
+    private static bool IsResourceName(string name, int maxLength)
+        => name.Length <= maxLength && !name.EndsWith('-') && !name.Contains("--", StringComparison.Ordinal);
+
+    /// <summary>
+    /// 改写成 Aspire 接受的、没被占用的资源名并占住它
+    /// </summary>
+    /// <param name="taken">已被占用的资源名，取到的也加进去</param>
+    /// <param name="name">想用的名字</param>
+    /// <param name="maxLength">最多多少个字符</param>
+    /// <returns>合文法、没有重复的资源名</returns>
+    private static string ResourceName(HashSet<string> taken, string name, int maxLength)
+        // 连续的连字符并成一个，结尾的去掉
+        => Unique(taken, string.Join('-', name.Split('-', StringSplitOptions.RemoveEmptyEntries)), "-", maxLength);
+
+    /// <summary>
     /// 取一个没被占用的名字并占住它
     /// </summary>
     /// <param name="taken">已被占用的名字，取到的也加进去</param>
-    /// <param name="name">想用的名字，没被占用就用它</param>
+    /// <param name="name">想用的名字，没被占用、不超长就用它</param>
     /// <param name="separator">名字与数字之间的分隔符</param>
+    /// <param name="maxLength">连同数字最多多少个字符，超出的从 <paramref name="name"/> 的末尾截掉</param>
     /// <returns>没有重复的名字</returns>
-    private static string Unique(HashSet<string> taken, string name, string separator)
+    private static string Unique(HashSet<string> taken, string name, string separator, int maxLength)
     {
-        var unique = name;
+        var tail = string.Empty;
         // 被占用就从 2 起往后找第一个空着的
-        for (var suffix = 2; !taken.Add(unique); suffix++)
+        for (var suffix = 2; ; suffix++)
         {
-            unique = name + separator + suffix.ToString(CultureInfo.InvariantCulture);
-        }
+            // 截短给数字留位置；截口正好落在连字符上时一并去掉，不让它落在结尾或与分隔符相连
+            var head = name.Length + tail.Length > maxLength ? name[..(maxLength - tail.Length)].TrimEnd('-') : name;
+            if (taken.Add(head + tail))
+            {
+                return head + tail;
+            }
 
-        return unique;
+            tail = separator + suffix.ToString(CultureInfo.InvariantCulture);
+        }
     }
 
     /// <summary>

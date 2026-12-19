@@ -243,12 +243,12 @@ public sealed partial class PackagerTests
         var (_, files) = Generate(fixture, PackKinds.Aspire);
         var aspire = files["aspire/XiHanAppHost.g.cs"];
 
-        // 变量名避开方法里已有的 app、builder 与 C# 关键字，互相之间也不重复；资源名仍是绑定名
+        // 变量名避开方法里已有的 app、builder 与 C# 关键字，互相之间也不重复；资源名仍是绑定名，Aspire 不认的 a--b 换一个
         Assert.Contains("var app2 = builder.AddRedis(\"app\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var app22 = builder.AddRedis(\"app-2\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var builder2 = builder.AddRabbitMQ(\"builder\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var event2 = builder.AddRabbitMQ(\"event\");", aspire, StringComparison.Ordinal);
-        Assert.Contains("var aB = builder.AddRabbitMQ(\"a--b\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var aB = builder.AddRabbitMQ(\"a-b-2\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var aB2 = builder.AddRabbitMQ(\"a-b\");", aspire, StringComparison.Ordinal);
         Assert.Contains(".WithEnvironment(\"XiHan__Bindings__app__value\", app2)\n            .WithReference(app2)", aspire, StringComparison.Ordinal);
         // 字符串字面量里的换行也要转义，否则生成的代码编译不过
@@ -275,20 +275,108 @@ public sealed partial class PackagerTests
             """);
         var aspire = Generate(fixture, PackKinds.Aspire).Files["aspire/XiHanAppHost.g.cs"];
 
-        // AppHost 里的资源名不分大小写都不能重复，应用保留清单里的名字，库名总是应用名
-        var names = ResourceName().Matches(aspire).Select(static match => match.Groups[1].Value).ToList();
-        Assert.Equal(6, names.Count);
-        Assert.Equal(names.Count, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        // 应用保留清单里的名字，库名总是应用名
+        Assert.Equal(6, AcceptedResourceNames(aspire).Count);
         Assert.Contains($"builder.AddProject<Projects.Orders>(\"{name}\")", aspire, StringComparison.Ordinal);
         Assert.Equal(2, aspire.Split($", \"{name}\");").Length - 1);
+    }
+
+    [Theory]
+    [InlineData("orders", "db--main", "cache-", "e---v--", new[] { "db-main", "db-main-database", "cache", "e-v", "orders" })]
+    [InlineData("orders", "a--b", "a-b", "a-b-", new[] { "a-b-2", "a-b-database", "a-b", "a-b-3", "orders" })]
+    [InlineData("orders", "db-", "db-database", "orders--", new[] { "db", "db-database-2", "db-database", "orders-2", "orders" })]
+    [InlineData("my--app", "db", "cache", "events", new[] { "db", "db-database", "cache", "events", "my-app" })]
+    [InlineData("my--app", "my--app", "my-app", "events", new[] { "my-app-3", "my-app-database", "my-app", "events", "my-app-2" })]
+    public void Aspire_NamesAspireRejects_AreRewritten_AndGiveWayToTheOthers(string name, string relational, string cache, string stream, string[] expected)
+    {
+        var aspire = AspireOf(name, relational, cache, stream);
+
+        // 依次是数据库服务器、数据库、缓存、消息流与应用；能原样用的名字都不变
+        Assert.Equal(expected.Order(StringComparer.Ordinal), AcceptedResourceNames(aspire).Order(StringComparer.Ordinal));
+        Assert.Contains($".AddPostgres(\"{expected[0]}\").AddDatabase(\"{expected[1]}\", \"{name}\");", aspire, StringComparison.Ordinal);
+        Assert.Contains($".AddRedis(\"{expected[2]}\");", aspire, StringComparison.Ordinal);
+        Assert.Contains($".AddKafka(\"{expected[3]}\");", aspire, StringComparison.Ordinal);
+        Assert.Contains($".AddProject<Projects.Orders>(\"{expected[4]}\")", aspire, StringComparison.Ordinal);
+        // 应用读的环境变量仍按绑定名，不跟着资源改名
+        Assert.All(new[] { relational, cache, stream }, binding => Assert.Contains($"\"XiHan__Bindings__{binding}__value\"", aspire, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(55, "")]
+    [InlineData(56, "")]
+    [InlineData(64, "")]
+    [InlineData(65, "")]
+    [InlineData(200, "")]
+    [InlineData(54, "-tail")]
+    [InlineData(63, "-tail")]
+    public void Aspire_LongBindingNames_AreCutToTheLengthAspireAccepts(int length, string tail)
+    {
+        // 三个名字只差最后一个字母：截短之后会重名
+        var bindings = "xyz".Select(last => new string('a', length - 1) + (tail.Length > 0 ? "a" + tail : string.Empty) + last).ToList();
+        var aspire = AspireOf("orders", bindings[0], bindings[1], bindings[2]);
+
+        Assert.Equal(5, AcceptedResourceNames(aspire).Count);
+        // 消息流没有另建口令参数，64 个字符以内的名字原样用；另两个要给口令参数的后缀留出位置
+        Assert.Equal(bindings[0].Length <= 55, aspire.Contains($".AddPostgres(\"{bindings[0]}\")", StringComparison.Ordinal));
+        Assert.Equal(bindings[1].Length <= 55, aspire.Contains($".AddRedis(\"{bindings[1]}\")", StringComparison.Ordinal));
+        Assert.Equal(bindings[2].Length <= 64, aspire.Contains($".AddKafka(\"{bindings[2]}\")", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// 为带一个关系库、一个缓存与一个消息流绑定的清单生成 Aspire 代码
+    /// </summary>
+    /// <param name="name">应用名</param>
+    /// <param name="relational">关系库的绑定名</param>
+    /// <param name="cache">缓存的绑定名</param>
+    /// <param name="stream">消息流的绑定名</param>
+    /// <returns>生成的 C# 代码</returns>
+    private static string AspireOf(string name, string relational, string cache, string stream)
+    {
+        using var fixture = new ManifestFixture($$"""
+            {
+              "name": "{{name}}",
+              "project": "Orders.csproj",
+              "bindings": {
+                "{{relational}}": { "type": "connection:relational" },
+                "{{cache}}": { "type": "cache:distributed" },
+                "{{stream}}": { "type": "stream" }
+              }
+            }
+            """);
+        return Generate(fixture, PackKinds.Aspire).Files["aspire/XiHanAppHost.g.cs"];
+    }
+
+    /// <summary>
+    /// 断言生成的代码里的资源名 Aspire 都接受，并取出它们
+    /// </summary>
+    /// <remarks>
+    /// 照 Aspire 的 <c>ModelName.ValidateName</c> 与 <c>AddResource</c>：字母开头，只有字母、数字与不连续、不在结尾的连字符，最长 64，不分大小写不重复
+    /// </remarks>
+    /// <param name="aspire">生成的 C# 代码</param>
+    /// <returns>全部资源名，按出现的次序</returns>
+    private static List<string> AcceptedResourceNames(string aspire)
+    {
+        var names = new List<string>();
+        foreach (Match call in ResourceCall().Matches(aspire))
+        {
+            var name = call.Groups["name"].Value;
+            Assert.Matches("^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$", name);
+            // 这三种服务器由 Aspire 另建名为 <资源名>-password 的参数，它的名字也要过同样的校验
+            var longest = call.Groups["kind"].Value is "Postgres" or "Redis" or "RabbitMQ" ? name + "-password" : name;
+            Assert.InRange(longest.Length, 1, 64);
+            names.Add(name);
+        }
+
+        Assert.Equal(names.Count, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        return names;
     }
 
     /// <summary>
     /// 生成的代码里添加资源的调用，第一个参数是资源名
     /// </summary>
     /// <returns>匹配调用的正则</returns>
-    [GeneratedRegex("\\.Add(?:Postgres|Database|Redis|Project<[^>]+>)\\(\"([^\"]+)\"")]
-    private static partial Regex ResourceName();
+    [GeneratedRegex("\\.Add(?<kind>Postgres|Database|Redis|RabbitMQ|Kafka|Container|Project)(?:<[^>]+>)?\\(\"(?<name>[^\"]+)\"")]
+    private static partial Regex ResourceCall();
 
     [Fact]
     public void Compose_ABindingNamedApp_DoesNotReplaceTheApplicationService()

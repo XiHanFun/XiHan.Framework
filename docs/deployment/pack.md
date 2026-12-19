@@ -249,6 +249,8 @@ HPA 按 CPU 利用率伸缩，利用率是相对 `resources.requests.cpu` 计算
 
 AppHost 里的资源名不能重复：绑定与应用同名，或 `<绑定名>-database` 已被占用时，这个资源名后面加 `-2`。
 
+Aspire 的资源名不许有连续的 `-`、不许以 `-` 结尾，最长 64 个字符，清单没有这些限制。这样的名字只在 AppHost 里换一个：连续的 `-` 并成一个，结尾的去掉，超长的截短（`connection:relational`、`cache:distributed`、`queue` 的绑定名超过 55 个字符就截，因为 Aspire 还要给它们建 `<资源名>-password` 参数），与别的名字重复时同样加 `-2`。例如绑定 `db--main` 的资源叫 `db-main`。注入应用的 `XiHan__Bindings__<绑定名>__…` 仍按清单里的绑定名。
+
 文件头注释列出 AppHost 需要的 Aspire 集成包（`Aspire.Hosting.PostgreSQL`、`Aspire.Hosting.Redis`、`Aspire.Hosting.RabbitMQ`、`Aspire.Hosting.Kafka` 中用到的那些）。探针、停机宽限与配置挂载不进 Aspire 产物。
 
 ### 资源绑定
