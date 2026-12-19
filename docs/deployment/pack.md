@@ -167,7 +167,7 @@ ENTRYPOINT ["dotnet", "KubernetesApp.dll"]
 | --- | --- | --- |
 | `deployment.yaml` | 总是 | 见下表 |
 | `service.yaml` | 总是 | `ClusterIP`，端口 `http`（及 `grpc`）指向容器同名端口 |
-| `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键 |
+| `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键，键就是文件名（见下文） |
 | `hpa.yaml` | 写了 `scaling` | `autoscaling/v2`，按 CPU 平均利用率 `cpuPercent` 在 `min`–`max` 之间伸缩 |
 | `pdb.yaml` | 副本数大于 1（有 `scaling` 时看 `min`） | PodDisruptionBudget，`minAvailable: 1` |
 | `rbac.yaml` | 写了 `leader` | ServiceAccount `<name>`；Role `<name>-leader`：`coordination.k8s.io` 的 `leases`，对 `leader.lease` 这个名字 `get`、`update`、`patch`，另加不限名字的 `create`；RoleBinding |
@@ -192,6 +192,8 @@ Deployment 里各字段的落点：
 Kubernetes 的名字不许以 `-` 结尾，卷名最长 63 个字符，Secret 名最长 253 个，清单没有这些限制。卷名 `binding-<绑定名>` 或缺省的 Secret 名 `<name>-<绑定名>` 不合要求时换一个：去掉结尾的 `-`，超长的截短，与别的名字重复时加 `-2`。例如应用 `orders` 的绑定 `db-`，Secret 叫 `orders-db`，仍挂到 `/bindings/db-`。`bindings.example.yaml` 里是同样的名字，照它创建即可。
 
 标签值最长 63 个字符，只许字母、数字与 `-`、`_`、`.`，首尾要是字母或数字。`image.tag` 不合要求时（长分支名加完整提交号、带 `@sha256:` 摘要等），只改写标签 `app.kubernetes.io/version`：不许的字符换成 `-`，超长的从末尾截短，首尾的符号去掉。拉取镜像仍用完整的 `image.tag`，选择器不用这个标签。
+
+ConfigMap 的键只许字母、数字与 `-`、`_`、`.`，最长 253 个字符。`config.files` 里有文件名不合要求（带空格、中文等）时，它的键把不许的字符换成 `-`，重复时加 `-2`；Deployment 用 `items` 把每个键映射回原来的文件名，容器里的文件名与覆盖次序不变。例如 `app settings.json` 的键是 `app-settings.json`，挂载出来仍是 `app settings.json`。用 overlay 往这个 ConfigMap 加键时，要同样加进 `items` 才会挂载。
 
 安全基线固定写入：Pod `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`；容器 `allowPrivilegeEscalation: false`、`readOnlyRootFilesystem: true`、丢弃全部能力；只有 emptyDir 挂的 `/tmp` 可写。探针、停机、热更新与 Lease 在集群里的行为见 [Kubernetes](/deployment/kubernetes)。
 

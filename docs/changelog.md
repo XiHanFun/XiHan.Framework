@@ -90,6 +90,7 @@
 - **修复** `xihan pack` 生成的 Aspire 文件：绑定名或应用名含连续的 `-`、以 `-` 结尾或过长时换成 Aspire 接受的资源名，不再让 AppHost 一启动就抛异常，见[Aspire](/deployment/pack#aspire)（ADR-0397）
 - **修复** `xihan pack` 生成的 Kustomize 文件：绑定名以 `-` 结尾或过长时，卷名与缺省的 Secret 名换成 Kubernetes 接受的，不再让 `kubectl apply` 被拒绝，见[Kustomize](/deployment/pack#kustomize)
 - **修复** `xihan pack` 生成的 Kustomize 文件：`image.tag` 超过 63 个字符或以符号结尾时，标签 `app.kubernetes.io/version` 换成 Kubernetes 接受的值，不再让 Deployment 被拒绝；拉取的镜像不变
+- **修复** `xihan pack` 生成的 Kustomize 文件：`config.files` 的文件名带空格、中文等时，ConfigMap 的键换成 Kubernetes 接受的，不再被拒绝；容器里仍是原来的文件名
 
 ## v5.3.2（2026-12-19）
 

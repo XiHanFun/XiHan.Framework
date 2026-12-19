@@ -269,6 +269,63 @@ public sealed partial class PackagerTests
         Assert.Contains("newTag: " + YamlText.Scalar(tag) + "\n", files["kustomize/kustomization.yaml"], StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("app settings.json", "b.json", "app-settings.json", "b.json")]
+    [InlineData("配置.json", "设置.json", "-.json-2", "-.json")]
+    [InlineData("app settings.json", "app-settings.json", "app-settings.json-2", "app-settings.json")]
+    [InlineData("a  (1).json", "a@b.json", "a-1-.json", "a-b.json")]
+    public void Kustomize_ConfigFilesKubernetesRejectsAsKeys_GetTheirOwnKey_AndKeepTheirFileName(string first, string second, string firstKey, string secondKey)
+    {
+        using var fixture = new ManifestFixture($$"""{ "name": "orders", "project": "Orders.csproj", "config": { "files": ["{{first}}", "{{second}}"] } }""");
+        File.WriteAllText(Path.Combine(fixture.Directory, first), "{ \"Order\": 1 }");
+        File.WriteAllText(Path.Combine(fixture.Directory, second), "{ \"Order\": 2 }");
+        var (_, files) = Generate(fixture, PackKinds.Kustomize);
+
+        // 内容跟着键走，挂载出来仍是原来的文件名：宿主按文件名排先后，改了名覆盖次序就变了
+        Assert.Equal([(firstKey, "{ \"Order\": 1 }"), (secondKey, "{ \"Order\": 2 }")], ConfigMapEntry().Matches(files["kustomize/configmap.yaml"]).Select(static match => (match.Groups["key"].Value, match.Groups["content"].Value)));
+        Assert.Equal([(firstKey, first), (secondKey, second)], ConfigItem().Matches(files["kustomize/deployment.yaml"]).Select(static match => (match.Groups["key"].Value, match.Groups["path"].Value)));
+        Assert.All(ConfigMapEntry().Matches(files["kustomize/configmap.yaml"]), static match => Assert.Matches("^[-._a-zA-Z0-9]{1,253}$", match.Groups["key"].Value));
+    }
+
+    [Theory]
+    [InlineData(253, false)]
+    [InlineData(254, true)]
+    public void Kustomize_LongConfigFileNames_AreCutToTheLengthKubernetesAccepts(int length, bool rewritten)
+    {
+        var name = new string('a', length - ".json".Length) + ".json";
+        using var fixture = new ManifestFixture($$"""{ "name": "orders", "project": "Orders.csproj", "config": { "files": ["{{name}}"] } }""");
+        var (_, files) = Generate(fixture, PackKinds.Kustomize);
+
+        var key = Assert.Single(ConfigMapEntry().Matches(files["kustomize/configmap.yaml"])).Groups["key"].Value;
+        Assert.Equal(name[..253], key);
+        Assert.Equal(rewritten, files["kustomize/deployment.yaml"].Contains("items:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Kustomize_AConfigFileListedTwice_IsOneKey()
+    {
+        using var fixture = new ManifestFixture("""{ "name": "orders", "project": "Orders.csproj", "config": { "files": ["a.json", "a.json", "b.json"] } }""");
+        var (_, files) = Generate(fixture, PackKinds.Kustomize);
+
+        Assert.Equal(["a.json", "b.json"], ConfigMapEntry().Matches(files["kustomize/configmap.yaml"]).Select(static match => match.Groups["key"].Value));
+        // 文件名都能当键时整个 ConfigMap 挂上去，不逐个列
+        Assert.DoesNotContain("items:", files["kustomize/deployment.yaml"], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// ConfigMap 里的一个键与它的单行内容
+    /// </summary>
+    /// <returns>匹配 <c>data</c> 一项的正则</returns>
+    [GeneratedRegex("\\n  \"?(?<key>[^\"\\n:]+)\"?: \\|\\n    (?<content>[^\\n]*)")]
+    private static partial Regex ConfigMapEntry();
+
+    /// <summary>
+    /// 配置卷里的一项：键与挂载出来的文件名
+    /// </summary>
+    /// <returns>匹配 <c>items</c> 一项的正则</returns>
+    [GeneratedRegex("- key: \"?(?<key>[^\"\\n]+)\"?\\n +path: \"?(?<path>[^\"\\n]+)")]
+    private static partial Regex ConfigItem();
+
     /// <summary>
     /// 版本标签的值
     /// </summary>

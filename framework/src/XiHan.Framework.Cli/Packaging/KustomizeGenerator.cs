@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace XiHan.Framework.Cli.Packaging;
 
@@ -11,7 +12,7 @@ namespace XiHan.Framework.Cli.Packaging;
 /// <remarks>
 /// Deployment、Service、ConfigMap、HPA、PDB、Lease 的 RBAC、Secret 示例与 kustomization
 /// </remarks>
-internal static class KustomizeGenerator
+internal static partial class KustomizeGenerator
 {
     /// <summary>
     /// 产物目录
@@ -38,6 +39,11 @@ internal static class KustomizeGenerator
     /// Kubernetes 按 DNS 子域名核对，比卷名宽
     /// </remarks>
     private const int MaxSecretNameLength = 253;
+
+    /// <summary>
+    /// ConfigMap 的键最多多少个字符
+    /// </summary>
+    private const int MaxConfigKeyLength = 253;
 
     /// <summary>
     /// 标签值最多多少个字符
@@ -150,6 +156,35 @@ internal static class KustomizeGenerator
 
         return names;
     }
+
+    /// <summary>
+    /// 各配置文件在 ConfigMap 里的键
+    /// </summary>
+    /// <remarks>
+    /// 键只许字母、数字与 <c>-</c> <c>_</c> <c>.</c>，文件名还可以有空格、中文等。ConfigMap 与 Deployment 各取一次，同一份清单每次得到的相同
+    /// </remarks>
+    /// <param name="manifest">应用清单</param>
+    /// <returns>文件名与键，按清单里的次序，同一个文件只算一次；能当键的就是文件名，其余把不许的字符换成 <c>-</c> 并截短，重名时加数字</returns>
+    private static List<(string File, string Key)> ConfigKeys(AppManifest manifest)
+    {
+        var files = manifest.Config.Files.Distinct(StringComparer.Ordinal).ToList();
+        var keys = files.ToDictionary(static file => file, StringComparer.Ordinal);
+        // 能原样当键的先占住，由改写的让开；要改写的原名留在里面也无妨，改写结果不会与它们相同
+        var taken = new HashSet<string>(files, StringComparer.Ordinal);
+        foreach (var file in files.Where(static file => file.Length > MaxConfigKeyLength || NotInConfigKey().IsMatch(file)).Order(StringComparer.Ordinal))
+        {
+            keys[file] = UniqueName.Take(taken, NotInConfigKey().Replace(file, "-"), "-", MaxConfigKeyLength);
+        }
+
+        return [.. files.Select(file => (file, keys[file]))];
+    }
+
+    /// <summary>
+    /// ConfigMap 的键里不许有的一段字符
+    /// </summary>
+    /// <returns>源生成的正则</returns>
+    [GeneratedRegex("[^-._a-zA-Z0-9]+")]
+    private static partial Regex NotInConfigKey();
 
     /// <summary>
     /// 公共标签
@@ -314,6 +349,16 @@ internal static class KustomizeGenerator
             yaml.Line(8, "- name: config")
                 .Line(10, "configMap:")
                 .Pair(12, "name", manifest.Name + "-config");
+            var keys = ConfigKeys(manifest);
+            // 有键名改写过：逐个映射回原来的文件名，宿主按文件名排先后；写了 items 就只挂列出的，所以要列全
+            if (keys.Any(static entry => entry.File != entry.Key))
+            {
+                yaml.Line(12, "items:");
+                foreach (var (file, key) in keys)
+                {
+                    yaml.Line(14, "- key: " + YamlText.Scalar(key)).Pair(16, "path", file);
+                }
+            }
         }
 
         return yaml.ToString();
@@ -429,10 +474,10 @@ internal static class KustomizeGenerator
             .Pair(2, "name", manifest.Name + "-config")
             .Line(0, "data:");
         // 每个配置文件成为一个键；文件还不存在时写一个空对象占位
-        foreach (var file in manifest.Config.Files)
+        foreach (var (file, key) in ConfigKeys(manifest))
         {
             var path = Path.Combine(manifestDirectory, file);
-            yaml.Block(2, YamlText.Scalar(file), File.Exists(path) ? File.ReadAllText(path) : "{}\n");
+            yaml.Block(2, YamlText.Scalar(key), File.Exists(path) ? File.ReadAllText(path) : "{}\n");
         }
 
         return yaml.ToString();
