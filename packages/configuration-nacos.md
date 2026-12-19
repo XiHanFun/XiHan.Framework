@@ -268,7 +268,7 @@ app.MapGet("/config/orders", async (IRemoteConfigurationClient client, Cancellat
   - v3：取配置 `/v3/client/cs/config`（查询参数 `dataId`、`groupName`，`Tenant` 非空时 `namespaceId`）、登录 `/v3/auth/user/login`。应答的 `code` 为 20004 是不存在（部分 3.x 版本答 HTTP 200，也认 404）；别的 `code`、非 2xx 或不是 JSON 的应答是不可达，原因只带状态码或 `code`。
   - v3 没有长轮询，配置改了以后最晚一个 `PollInterval`（缺省 30 秒）被看到；要更快就把 `PollInterval` 调小，每次轮询是一次取配置请求。
   - 地址经网关只放行部分路径（例如只转发 `/nacos/v3/client/**`）时探测会失败，写死 `ApiVersion`。
-- 登录：配置了 `UserName` 与 `Password` 时先按地址顺序调用该地址接口版本的登录接口（缺省即 `/nacos/v1/auth/login` 或 `/nacos/v3/auth/user/login`）取 `accessToken`，任何失败都换下一个地址；在到期前一分钟续期，响应没有 `tokenTtl` 时按 18000 秒计，应答不是 JSON 或没有令牌按失败处理。令牌经请求头 `Authorization: Bearer <令牌>` 发送，不进查询串（查询串会进访问日志）；请求失败时原因只带动作与状态码，不带响应正文。
+- 登录：配置了 `UserName` 与 `Password` 时先按地址顺序调用该地址接口版本的登录接口（缺省即 `/nacos/v1/auth/login` 或 `/nacos/v3/auth/user/login`）取 `accessToken`，任何失败都换下一个地址；在到期前一分钟续期，响应没有 `tokenTtl` 时按 18000 秒计，应答不是 JSON 或没有令牌按失败处理。取配置或监听答 401、403 时丢掉这个令牌、重新登录再取一次，服务端重启或换了密钥让令牌提前失效时不用等到期；换了新令牌仍被拒绝就是没有权限，按不可达返回。令牌经请求头 `Authorization: Bearer <令牌>` 发送，不进查询串（查询串会进访问日志）；请求失败时原因只带动作与状态码，不带响应正文。
 - 明文凭据：配置了用户名或密码而某个地址是非本机的 `http` 时，创建客户端即抛出 `ArgumentException`，`AllowInsecureHttp = true` 才放行；回环地址不受限。
 - 多地址：取配置时按 `ServerAddresses` 的顺序尝试，连接失败、超时或探测不出版本换下一个，全部如此返回不可达；服务端作答了（非 2xx、不认得的应答）不换地址。一次取值在同一个地址上完成（v1 的监听与随后的取配置），连不上时整次换到下一个地址。首次加载时各地址的尝试共用 `RemoteConfigurationOptions.LoadTimeout`：前面的地址挂住不应答时，每个要等满 `RequestTimeout` 才换下一个。缺省两者都是 10 秒，第一个地址挂住就到不了第二个，首次加载以 `CONFIGURATION_UNAVAILABLE_001`（`load timeout`）失败。要靠后面的地址兜底，把 `LoadTimeout` 设得长于前面地址的 `RequestTimeout` 之和（`ApiVersion = Auto` 时正常地址还要多一次探测）。
 - 编码：服务端交来的配置内容与接口应答按宽松的 UTF-8 解码，非法的字节换成 U+FFFD，不报错。命名空间（即 Data ID）有孤立的代理项时 `RemoteConfigurationOptions` 构造即抛出。

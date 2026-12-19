@@ -2332,7 +2332,7 @@ public sealed class LocalMirror : IDisposable
 - **连接**：`IConnectionMultiplexer` 在第一次解析时建立，由 `StartAsync` 触发并核对，装配阶段不触网。连不上（连接或超时异常，或连接字符串关了 `abortConnect` 而连接未就绪）时启动失败，错误码 `CACHING_UNAVAILABLE_001`，不降级运行。停止时关闭连接。
 - **运行中的故障**：每个操作遇到连接或超时异常都抛出携带 `CACHING_UNAVAILABLE_001` 的 `FrameworkException`，不当成未命中，也不退回数据源。
 - **键管理**：`ICacheStoreInspector` 用单个端点的 `SCAN` 分页，续页标记是游标，`CacheKeyQuery.PageSize` 只是提示值，同一个键可能出现在两页；前缀里的 glob 字符被转义，只按前缀匹配。查看把 `PTTL`、`STRLEN`、`GETRANGE` 放进一个批次，不延长滑动过期；按前缀删除逐页 `SCAN` 后当场 `DEL`。
-- **变更通知**：每次写入与删除（真的删到了才算，按前缀删除总是算）后，先同步通知本实例的订阅者，再发后不等地向 `<KeyPrefix>__changes` 发布。消息带来源标识，发出者收到自己的消息时跳过；第一次有人订阅时才订阅频道，释放存储即退订。发布失败不让写入失败，断线期间的通知会丢失。
+- **变更通知**：每次写入与删除（真的删到了才算；按前缀删除总是算，中途失败或取消时删过键也算）后，先同步通知本实例的订阅者，再发后不等地向 `<KeyPrefix>__changes` 发布。消息带来源标识，发出者收到自己的消息时跳过；第一次有人订阅时才订阅频道，释放存储即退订。发布失败不让写入失败，断线期间的通知会丢失。
 - **限流**：键是 `<KeyPrefix>ratelimit:<规则名>:<散列>`（应用自己求的分区照原样），值与字节存储同一种编码（头部 `0` 加十进制的理论到达时刻），存活时间到额度补满为止，键管理能列出、查看、删除它们，删除即让这个分区重新从满额开始。时间取服务端的 `TIME`，各实例的时钟偏差不影响判定；脚本先读 `TIME` 再写，要求 Redis 按效果复制脚本（Redis 5 起的缺省，Redis 7 起总是）。
 - **Redis Cluster**：本包没有针对集群做处理。集群要求一条命令里的多个键落在同一个槽位，`MGET` 与批量删除遇到跨槽位的键会被服务端拒绝；`SCAN` 也只遍历一个节点。
 - **测试**：一致性套件需要真实 Redis，设置环境变量 `XIHAN_TEST_REDIS`（如 `localhost:6379`）后运行，未设置时跳过。
@@ -3484,7 +3484,7 @@ app.MapGet("/config/orders", async (IRemoteConfigurationClient client, Cancellat
   - v3：取配置 `/v3/client/cs/config`（查询参数 `dataId`、`groupName`，`Tenant` 非空时 `namespaceId`）、登录 `/v3/auth/user/login`。应答的 `code` 为 20004 是不存在（部分 3.x 版本答 HTTP 200，也认 404）；别的 `code`、非 2xx 或不是 JSON 的应答是不可达，原因只带状态码或 `code`。
   - v3 没有长轮询，配置改了以后最晚一个 `PollInterval`（缺省 30 秒）被看到；要更快就把 `PollInterval` 调小，每次轮询是一次取配置请求。
   - 地址经网关只放行部分路径（例如只转发 `/nacos/v3/client/**`）时探测会失败，写死 `ApiVersion`。
-- 登录：配置了 `UserName` 与 `Password` 时先按地址顺序调用该地址接口版本的登录接口（缺省即 `/nacos/v1/auth/login` 或 `/nacos/v3/auth/user/login`）取 `accessToken`，任何失败都换下一个地址；在到期前一分钟续期，响应没有 `tokenTtl` 时按 18000 秒计，应答不是 JSON 或没有令牌按失败处理。令牌经请求头 `Authorization: Bearer <令牌>` 发送，不进查询串（查询串会进访问日志）；请求失败时原因只带动作与状态码，不带响应正文。
+- 登录：配置了 `UserName` 与 `Password` 时先按地址顺序调用该地址接口版本的登录接口（缺省即 `/nacos/v1/auth/login` 或 `/nacos/v3/auth/user/login`）取 `accessToken`，任何失败都换下一个地址；在到期前一分钟续期，响应没有 `tokenTtl` 时按 18000 秒计，应答不是 JSON 或没有令牌按失败处理。取配置或监听答 401、403 时丢掉这个令牌、重新登录再取一次，服务端重启或换了密钥让令牌提前失效时不用等到期；换了新令牌仍被拒绝就是没有权限，按不可达返回。令牌经请求头 `Authorization: Bearer <令牌>` 发送，不进查询串（查询串会进访问日志）；请求失败时原因只带动作与状态码，不带响应正文。
 - 明文凭据：配置了用户名或密码而某个地址是非本机的 `http` 时，创建客户端即抛出 `ArgumentException`，`AllowInsecureHttp = true` 才放行；回环地址不受限。
 - 多地址：取配置时按 `ServerAddresses` 的顺序尝试，连接失败、超时或探测不出版本换下一个，全部如此返回不可达；服务端作答了（非 2xx、不认得的应答）不换地址。一次取值在同一个地址上完成（v1 的监听与随后的取配置），连不上时整次换到下一个地址。首次加载时各地址的尝试共用 `RemoteConfigurationOptions.LoadTimeout`：前面的地址挂住不应答时，每个要等满 `RequestTimeout` 才换下一个。缺省两者都是 10 秒，第一个地址挂住就到不了第二个，首次加载以 `CONFIGURATION_UNAVAILABLE_001`（`load timeout`）失败。要靠后面的地址兜底，把 `LoadTimeout` 设得长于前面地址的 `RequestTimeout` 之和（`ApiVersion = Auto` 时正常地址还要多一次探测）。
 - 编码：服务端交来的配置内容与接口应答按宽松的 UTF-8 解码，非法的字节换成 U+FFFD，不报错。命名空间（即 Data ID）有孤立的代理项时 `RemoteConfigurationOptions` 构造即抛出。
@@ -3897,7 +3897,7 @@ public sealed class InMemoryJobSchedulerConformanceTests : JobSchedulerConforman
 :::
 
 ::: details WorkflowEngineConformance 的用例覆盖
-顺序流与事件、决策与默认出边、并行与汇合、用户任务 Any / All / Sequential、转办与加签、延时与超时、信号、子流程与 ForEach、重试与继续、挂起 / 恢复 / 取消 / 终止与补偿、定义生命周期与结果处理器、死循环保护、分区隔离（平台与租户对等：任务、信号、定义的名字空间与实例的控制和查询）。
+顺序流与事件、决策与默认出边、并行与汇合、用户任务 Any / All / Sequential、转办与加签、延时与超时、信号、子流程与 ForEach、等不到父实例锁的子流程回调由轮询送达、重试与继续、挂起 / 恢复 / 取消 / 终止与补偿、定义生命周期与结果处理器、死循环保护、分区隔离（平台与租户对等：任务、信号、定义的名字空间与实例的控制和查询）。
 
 并发的拒绝重复启动只建一个实例（套件给实例存储与锁套装饰器，Provider 要以具体类型登记它们、再以 `TryAdd` 把接口转给具体类型）、业务回滚丢弃引擎写入、办理任务随业务提交或回滚、实例锁持有到调用结束、只读调用在执行活动之前拒绝写入、轮询覆盖平台与每个启用的租户。
 
@@ -5432,8 +5432,8 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 | --- | --- |
 | `HostApplicationBuilderExtensions.AddXiHan` | 在 `IHostApplicationBuilder` 上装配应用；宿主包另有面向 `WebApplicationBuilder` 与 `HostApplicationBuilder` 的同名重载 |
 | `AppBuilder` | `UseFeature<T>()`、`UseFeature(instance)`、`UseProvider(capabilityId, manifestId)`、`UseOptions`、`UseNodeRoles`、`UseServiceBindingRoot`、`ConfigurePipeline`（归属缺省 `app`，按类型登记的中间件在构建时补登记为单例）、`Pipeline`、`Services`、`Configuration`；只能构建一次 |
-| `App` | 运行中的应用：`State`、`Graph`、`Features`（休眠的特性 `IsDormant` 为真）、`Contributions`、`Bindings`、`Options`、`NodeRoles`、`Health()`、`InvokeAsync(context, handler)`、静态的 `CreateContext`、`DescribeGraph()`、`DescribePipeline()`、`StartAsync` / `StopAsync`（由宿主服务调用） |
-| `IFeature` / `IHostedFeature` | 特性：`Manifest` + `Configure`；托管特性另有 `StartAsync` / `StopAsync` |
+| `App` | 运行中的应用：`State`、`Graph`、`Features`（休眠的特性 `IsDormant` 为真）、`Contributions`、`Bindings`、`Options`、`NodeRoles`、`Health()`、`InvokeAsync(context, handler)`、静态的 `CreateContext`、`DescribeGraph()`、`DescribePipeline()`、`StartAsync` / `StopAsync`（由宿主服务调用）、`DisposeAsync`（由容器调用，连同特性一起释放） |
+| `IFeature` / `IHostedFeature` | 特性：`Manifest` + `Configure`；托管特性另有 `StartAsync` / `StopAsync`；实现了 `IAsyncDisposable` / `IDisposable` 的由内核[释放](/startup/lifecycle#释放特性) |
 | `IShadowAwareFeature` | 能力全部被顶替时内核改调 `ConfigureShadowed`，只登记与能力选择无关的服务（如命名存储实例的 Provider）；不注册契约、不贡献中间件、不启动 |
 | `FeatureContext` | `Configure` 的入口：`Manifest`、`Node`、`Services`、`Configuration`、`NodeRoles`、`Pipeline`、`Operations`、`Permissions`、`AddMiddleware`、`AddOperation`、`AddPermission`（归属为本特性的清单 ID）、`AddStartupCheck`（容器建好之后、任何特性启动之前执行，抛出即终止启动，不归失败策略管）、`GetBinding` / `FindBinding`、`Bindings`、`ServiceBindingRoot`，见[特性与清单](/startup/features#featurecontext) |
 | `KernelOptions` / `FailurePolicy` | 内核选项（`FromConfiguration` 读 `XiHan:Kernel`）与失败策略 |
@@ -5492,7 +5492,7 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 - **管道**：中间件的登记方法、阶段内的排序规则与应用构建之后的成组改动见[执行管道](/startup/pipeline#排序规则)。
 - **截止时间**：`DeadlineMiddleware` 只看令牌归因：截止令牌已触发一律报 `KERNEL_TIMEOUT_001`，调用方同时取消也一样，下游抛出的取消与写下的 `KERNEL_CANCELLED_001` 结果同一规则；截止令牌还没触发时调用方的取消报取消。
 - **区域**：`App.InvokeAsync` 把 Baggage 的 `xihan.locale` 经 `IMessageResolver.Negotiate` 协商后安装 `MessageScope`，`key.L()` 在调用链里得到调用方语言，与 Problem Details 等按上下文解析的文案同一区域。
-- **弹性**：判定顺序熔断 → 限流 → 并发。熔断连续 `FailureThreshold` 次失败打开 `BreakDuration`，到期半开只放一次试探；只有 KIND 为 UNAVAILABLE / TIMEOUT / UNEXPECTED 的结果与未处理异常算失败，下游写下的限流结果 `KERNEL_UNAVAILABLE_002` 既不算失败也不算成功。限流是固定窗口，并发有排队上限；拒绝时 `details` 带 `id`，限流与熔断带 `retryAfter` 秒。限制实例按操作 ID 各一份，没有操作描述的调用与没有任何限制的操作直接透传，排队受调用的取消令牌约束。
+- **弹性**：判定顺序熔断 → 限流 → 并发。熔断连续 `FailureThreshold` 次失败打开 `BreakDuration`，到期半开只放一次试探；只有 KIND 为 UNAVAILABLE / TIMEOUT / UNEXPECTED 的结果、未处理异常与超时算失败，下游写下的限流结果 `KERNEL_UNAVAILABLE_002` 与调用方的取消既不算失败也不算成功。限流是固定窗口，并发有排队上限；拒绝时 `details` 带 `id`，限流与熔断带 `retryAfter` 秒。限制实例按操作 ID 各一份，没有操作描述的调用与没有任何限制的操作直接透传，排队受调用的取消令牌约束。
 - **校验**：`JsonSchemaValidator` 支持 draft 2020-12 的生成器子集（类型、必填、未声明属性、数组、枚举与常量、`$ref`、组合、数值范围、长度与模式、元素数），违规最多 `MaxViolations`（32）条、深度上限 `MaxDepth`（64）；`SchemaViolation` 带 `kernel.validation.*` 消息键与参数，`Field` 是去掉根 `$` 的点分字段键，`required` 违规挂在缺失属性自己的路径上。实现 `IValidatableObject` 的请求在解码后自校验。DataAnnotations 由 `Kernel.Generators` 折进 Schema，不在运行期反射。
 - **健康探针**：`PeriodicHealthContributor` 后台按间隔重探、缓存最近结果；探针抛出或超时记为 Degraded，错误 `KERNEL_UNAVAILABLE_005`；`ContributorStatus` 带名字、状态、错误、说明、检查时刻、耗时与标量数据。
 - **绑定**：`BindingResolver.Resolve(configuration, serviceBindingRoot)` 先读 Service Binding 目录，再读 `XiHan:Bindings`。目录里一个文件最多 `MaxFileBytes`（524288）字节、一个绑定合计最多 `MaxBindingBytes`（1048576）字节、最多 `MaxBindingFiles`（128）个文件，根目录下最多 `MaxBindings`（128）个绑定，超过即 `KERNEL_HOSTING_005`。根目录下以 `.` 开头的子目录不是绑定，目录项可以是符号链接。`BindingValue.ToString()` 遮蔽主值，属性只列名字。清单声明的必需绑定没有内容、或来源的类型与清单不同时，装配即抛 `KERNEL_HOSTING_001`，消息 `Feature '<清单 ID>' is not configured: <reason>.`。
@@ -7001,6 +7001,7 @@ builder.AddXiHan(xihan => xihan
 
 - 发布方只声明交换机，不声明队列。消息持久化投递，`content_type` 为 `application/cloudevents+json`，`message_id` 为事件 ID，消息体是 CloudEvents 结构化 JSON。
 - 发布共用一条发布通道，用信号量串行化。通道开启发布确认，消息以 `mandatory` 发出：代理确认后发布才返回成功，代理拒绝（nack）返回 `MESSAGING_UNAVAILABLE_001`。
+- 发布通道被代理单独关闭时（消息超过代理的大小上限、声明的队列与已有的参数不一致等），引起关闭的那次发布抛 `MESSAGING_UNAVAILABLE_001`，下一次发布换一个新通道，不影响之后的消息。整条连接断开由客户端自动恢复。
 - 批量发布在这条通道上连续写出整批（一次持锁），再一次等待全部确认，结果逐项对应。
 - 没有订阅者：消息因路由键上没有队列绑定被退回时丢弃，发布照常成功（批量逐项成功），记一条 Debug 日志；发件箱不为它重试，也不记进死信。
 - 发布成功表示代理已确认收下（持久队列上的持久消息已落盘），或者没有任何订阅者、消息已丢弃。
@@ -7009,6 +7010,7 @@ builder.AddXiHan(xihan => xihan
 
 - 队列只由订阅方声明：订阅方启动时声明持久队列并绑定到交换机，已有的同名队列照常可用、积压照常消费。订阅方第一次启动之后，它离线期间的消息留在队列里；第一次启动之前发布的消息没有队列可进。
 - 每个订阅（主题加方式）一个通道与一个消费者，预取 `PrefetchCount`（缺省 16），手动确认，单线程派发。
+- 消费通道被代理单独关闭时（最常见的是处理时间超过代理的 `consumer_timeout`，缺省 30 分钟），没确认的消息由代理重投；队列被删掉时代理取消消费者，队列里的消息随它丢失。两种情况下本实例隔 5 秒重新声明队列并订阅，不成功就接着试，每次记 Warning；期间健康项 Degraded。
 - 处理失败：尝试号小于 `MaxAttempts` 时经默认交换机重新发布到所消费队列的队尾（不经主题的交换机，免得同一路由键上的其他队列再收一遍），否则发布到死信队列。重新发布同样等确认：确认了才确认原消息；未被确认、被退回（队列已不存在）或发布失败时把原消息 nack 并重新入队，由 RabbitMQ 再投递。
 - 无法解码的消息不重试，竞争订阅原样进死信队列（同样等确认）。
 - 广播订阅：重试定向发回本实例的广播队列，到上限或无法解码时确认掉并记 Warning，不进死信。实例与代理断开时队列随连接删除（客户端自动恢复连接时重新声明），断开期间的消息收不到；实例下线不留下队列。
@@ -7059,7 +7061,7 @@ builder.AddXiHan(xihan => xihan
 
 | 健康项 | 状态 |
 | --- | --- |
-| `messaging.rabbitmq.connection` | 启动后按 `HealthProbeIntervalSeconds` 在后台检查连接与发布通道是否打开并缓存结果；断开时 Degraded（`MESSAGING_UNAVAILABLE_001`，`reason` 是代理给出的关闭原因），应用仍在服务 |
+| `messaging.rabbitmq.connection` | 启动后按 `HealthProbeIntervalSeconds` 在后台检查连接、发布通道与各消费通道是否打开并缓存结果；断开时 Degraded（`MESSAGING_UNAVAILABLE_001`，`reason` 是代理给出的关闭原因，或此刻没人消费的队列名），应用仍在服务。发布通道关闭后要到下一次发布才重建，在那之前一直 Degraded |
 
 ## 使用示例
 
@@ -7106,7 +7108,7 @@ context.Services.AddMessageHandler<PaymentCapturedHandler>("payments");
 - **先于订阅方留存消息**：由运维预先声明持久队列 `<QueuePrefix><topic>`，并以同名路由键绑定到交换机。
 - **前缀一致**：发布方与订阅方的 `QueuePrefix`、`Exchange` 要一致，否则消息到不了订阅方的队列。同一个 RabbitMQ 给几个应用用时，用不同的 `QueuePrefix` 或 `Exchange` 隔开。
 - **没有消费者的队列**：框架不删除队列。确认某个主题已经没有消费者后由运维删除：`rabbitmqctl list_queues name messages consumers` 找出 `consumers` 为 0 的队列，再 `rabbitmqctl delete_queue <队列>`（或在管理界面删除）。
-- **交换机被外部删除**：发布通道以通道错误关闭，健康项转为 Degraded，要重启实例重新声明。
+- **交换机被外部删除**：发布每次都以通道错误失败，健康项转为 Degraded，要重启实例重新声明。框架不自动补建：各队列的绑定随交换机一起没了，补建后发布会成功，消息却没有人收到。
 - **监控**：看各主题队列的深度与消费者数、死信队列的深度（有内容即告警）、延迟投递的档位队列与路由队列的深度。
 
 ## 大型项目建议
@@ -8181,7 +8183,7 @@ public sealed class AzureBlobStoreProviderConformanceTests : BlobStoreProviderCo
 
 - **布局**：每个容器一个子目录，内容、元数据与分片暂存分开放。键的各段经编码后作为路径，大小写不敏感的文件系统上键仍区分大小写；容器目录按需创建。
 - **原子写入**：写入先落同目录的临时文件（名字含 `~xihan-tmp-`，键的编码不会产出 `~`，键里写什么都不会被当作临时文件），复制完成后把元数据也写成临时文件，再依次原子替换内容与元数据。读取方要么看到旧对象，要么看到完整的新对象。
-- **配额在进程内计量**：启动时扫描目录得到已用量，并清理上次崩溃残留的临时文件，之后每次写入与删除更新。
+- **配额在进程内计量**：启动时扫描目录得到已用量，并清理上次崩溃残留的临时文件，之后每次写入与删除更新。清不掉的残留（被占用、没有权限）记一条警告后跳过，不影响启动，它占着磁盘但不计入已用量。
 - **预签名不是文件系统的能力**：需要限时地址时装 `Hosting.AspNetCore` 的 `HostedBlobUrlFeature` 并 `MapXiHanBlobs()`，由宿主代收发，见[分片、预签名与命名实例](/object-storage/advanced#预签名地址)。
 
 ### 与 S3 怎么选
@@ -8297,7 +8299,7 @@ Console.WriteLine($"{put.ValueOrThrow().ETag}, used {store.UsedBytes} bytes");
 - 每次上传一个目录 `uploads/<上传标识>/`，`manifest.json` 记完成后对象的键与写入选项，分片文件名带编号与内容的 SHA-256（`00001.<etag>.part`），同一编号重传先落新文件再删旧的，ETag 与内容永远对得上。
 - 完成时按清单拼接成同目录临时文件再原子替换，计入配额后删掉上传目录。
 - 暂存的分片边写边预留、计入总配额；未完成的上传最多 `MaxMultipartUploads` 个，达到上限时发起新上传返回 `OBJECTSTORAGE_UNAVAILABLE_002`，完成、放弃或过期后让出名额。
-- 发起时刻早于 `MultipartExpiryHours` 的上传即过期：再传分片与完成都返回 `OBJECTSTORAGE_NOTFOUND_002`，碰到即清掉，暂存的分片立即释放。启动扫描时清掉全部过期上传；运行期间发起新上传时，到了清理周期（`MultipartExpiry` 与 1 小时中较短的）也清理一次。
+- 发起时刻早于 `MultipartExpiryHours` 的上传即过期：再传分片与完成都返回 `OBJECTSTORAGE_NOTFOUND_002`，碰到即清掉，暂存的分片立即释放。启动扫描时清掉全部过期上传；运行期间发起新上传时，到了清理周期（`MultipartExpiry` 与 1 小时中较短的）也清理一次。清不掉的目录（被占用、没有权限）记一条警告后跳过，留给以后的清理，不影响启动与发起。
 - 上传标识只认本实现发出的 32 位小写十六进制。
 
 ### 健康与命名实例
@@ -8334,7 +8336,7 @@ Console.WriteLine($"{put.ValueOrThrow().ETag}, used {store.UsedBytes} bytes");
 
 ### 磁盘上看到 `~xihan-tmp-` 文件
 
-是正在写入的临时文件，或上次进程崩溃留下的。列举时跳过它们，下次启动扫描时清掉，不需要手工处理。
+是正在写入的临时文件，或上次进程崩溃留下的。列举时跳过它们，下次启动扫描时清掉，不需要手工处理。日志里有警告说某个临时文件删不掉的，是它被别的程序占用或没有权限：写入照样返回它本来的结果，解除之后重启会再清，也可以在停机后手工删除。
 
 ### 能把文件直接拷进 data 目录吗
 
@@ -9752,6 +9754,7 @@ dotnet add package Microsoft.EntityFrameworkCore.Sqlite
 - 延迟开启事务：只读过数据的调用不开事务。第一次 `EnsureTransactionAsync`（仓储每次写入前、提交时保存残余变更前都经它）开事务后 `HasTransaction` 为真，提交、回滚成功后立即释放事务对象、复位为假。事务用数据库的缺省隔离级别。
 - 游离实例更新：先比对并发戳，不符返回 `PERSISTENCE_CONFLICT_001`；通过后把游离实例的值复制到跟踪实例上，再把创建时间、租户与删除标记恢复为原值（`OriginalValues`，即存储里的值）。保存成功后把修改时间、并发戳、创建时间与租户同步回游离实例。
 - 读出后直接改了跟踪实例再更新：同样恢复这几个字段，写入路径也按原值判定可见性，所以读出后改了租户的实例照常更新，不会被当成不存在，也改不了租户。
+- 保存时撞上并发冲突（读出之后别的事务改了或删了这一行）：返回 `PERSISTENCE_CONFLICT_001`，批量时这次保存的项统一报告，没写进去的实体移出跟踪。工作单元仍可用：重读拿到对方写入的行，别的写入照常；处理器忽略这次失败返回成功时，提交的是其余写入。数据库是 MySQL 的可重复读这类快照隔离时，事务里读过之后再重读仍是旧值。
 - 提交时还有残余变更（绕过仓储直接改了跟踪实体）会先保存再提交，其中的创建时间与租户同样恢复为原值；并发令牌不匹配返回 `PERSISTENCE_CONFLICT_001` 并回滚。
 - 并发新增同一标识：检查之后别的事务提交了同一标识，插入撞上主键约束。`SaveChanges` 在已有事务里会自动建保存点，失败时已回到保存点，事务仍可用。仓储把这次新增的实体移出跟踪，在同一事务里核对这些标识：确已存在就返回 `PERSISTENCE_CONFLICT_002`，批量时这次写入的项统一报告；否则异常原样抛出。之后工作单元只能回滚，处理器忽略失败返回成功时，提交回滚并返回同一错误。数据库是 MySQL 的可重复读这类快照隔离时，同一事务看不到对方刚提交的行，异常照常抛出。
 - 只读工作单元拒绝写入（`PERSISTENCE_UNEXPECTED_001`，仓储写入的通用规则见 [Persistence.Abstractions](./persistence-abstractions)）：直接用 `DbContext` 写入之前先调 `EnsureTransactionAsync`，它在只读工作单元里抛出携带这个码的 `FrameworkException`（Transaction 阶段转为同码结果）；绕过仓储改了跟踪实体而未保存的，提交时以它回滚——只读操作里不要把读出的实体当草稿改。
@@ -10516,7 +10519,8 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 
 > 图：SqlSugar 工作单元在第一次写入时才开事务，之后首次碰到的连接再补开；提交逐连接进行，是顺序提交而不是两阶段提交
 
-- 行锁：更新与删除的读取带 `TranLock`（`FOR UPDATE` / `UPDLOCK`），读取与写入之间别人改不了这一行；SQLite 不支持行锁，由它的数据库级写锁保证；分表实体不加行锁（分表查询是多表 `UNION ALL`），靠并发戳，分表字段写入后不要再改。
+- 行锁：更新与删除的读取带 `TranLock`（`FOR UPDATE` / `UPDLOCK`），读取与写入之间别人改不了这一行；SQLite 不支持行锁，由它的数据库级写锁保证。
+- 分表实体：跨分表的查询是多表 `UNION ALL`，加不了行锁，所以先跨分表找到行，再按它的分表字段到所在的那张表上加行锁重读，比对与写回以重读的行为准；每次更新与删除因此多一次按主键的单表查询。分表字段写入后不要再改：指到别的表时更新返回 `PERSISTENCE_CONFLICT_001`，批量时只影响那一项。
 - 游离实例更新：并发戳与当前行不同返回 `PERSISTENCE_CONFLICT_001`；通过后把调用方的实例整行写入，创建时间、租户与删除标记取当前行的值，调用方实例上的这几个值不生效，写入后调用方实例拿到它们。按主键更新影响 0 行（行在加锁前已被删除）也返回 `PERSISTENCE_CONFLICT_001`。
 - 并发新增同一标识：检查之后别的事务提交了同一标识，插入撞上主键约束。PostgreSQL 系语句失败后整个事务进入中止状态，所以仓储另开一个不在事务里的连接核对这些标识：确已存在就返回 `PERSISTENCE_CONFLICT_002`，批量时这次写入的项统一报告；否则异常原样抛出。之后工作单元只能回滚：处理器忽略失败返回成功时，提交回滚并返回同一错误，不会对一个已中止的事务执行 `COMMIT`。
 - 唯一键重复：新增、更新、软删除的写入失败又不是标识重复时，同样另开连接核对实体的唯一索引（这次写入里两项同键，或已提交的另一行同键；软删除实体的部分唯一索引只比较未删除的行；实体自己的唯一 `[SugarIndex]` 也核对，分表实体不核对），撞上返回 `PERSISTENCE_CONFLICT_003`（参数 `index` 是索引名），这次写入的项统一报告，工作单元随后只能回滚；核对不到的（与本工作单元先前未提交的行冲突、大小写不敏感排序规则下只差大小写、键含空值）异常原样抛出。
@@ -10748,7 +10752,7 @@ await app.RunAsync();
 5. 在一个新的可收集加载上下文里加载程序集，按 `entry` 类型名实例化，要求它实现 `IPlugin` 且自带清单的 ID 与文件一致。
 6. 调用 `IPlugin.Configure(PluginContext)`，构建插件专属的 `ServiceProvider`，再调用 `StartAsync`。成功后状态为 `Ready`。
 
-前四步在加载任何插件代码之前完成。失败以 `Result` 返回，不抛出到宿主；加载失败时已建的容器被释放、加载上下文被卸载；取消异常原样传播。
+前四步在加载任何插件代码之前完成。失败以 `Result` 返回，不抛出到宿主；加载失败或被取消时，已建的容器被释放、加载上下文被卸载。`LoadAsync` 的调用方取消时抛出取消异常；插件在 `StartAsync` 里自己抛出的 `OperationCanceledException`（例如它的请求超时）按加载失败返回。
 
 ### 绑定根目录
 
@@ -10757,8 +10761,8 @@ await app.RunAsync();
 ### 卸载与并发
 
 - 加载、卸载与释放由一个互斥量串行化，同一清单 ID 不会被并发加载两次。
-- `UnloadAsync(清单 ID)` 先把它从已加载的表里摘下再停止；停止成功为 `Stopped`，抛出异常为 `Failed`，两种情况都释放容器并卸载加载上下文。加载上下文能否真正被回收取决于宿主是否还持有插件类型的引用。
-- `DisposeAsync` 停止并卸载全部插件。
+- `UnloadAsync(清单 ID)` 先把它从已加载的表里摘下再停止；停止成功为 `Stopped`，停止或释放容器时抛出异常为 `Failed` 并记一条带异常的 Error 日志，两种情况都释放容器并卸载加载上下文。加载上下文能否真正被回收取决于宿主是否还持有插件类型的引用。
+- `DisposeAsync` 停止并卸载全部插件；一个插件停止或释放出错只记日志，其余的照常停止与释放。
 - 权限只在加载时核对，运行期不做强制；插件可用 `PluginContext.Permissions.IsGranted(...)` 自查。
 - 本宿主不做健康上报（没有实现 `IHealthContributor`），插件故障要由应用自己观察 `Plugins` 的状态。
 
@@ -11042,9 +11046,11 @@ static IEnumerable<string> UnapprovedTopics(IPluginHost plugins, IReadOnlySet<st
 
 清单声明的权限与清单要读的配置节、绑定都要在 `Grants:<清单 ID>` 里授予：例如清单 `contributes.config.section` 是 `XiHan:Echo` 时要授予 `config:XiHan:Echo`。缺任何一项都以 `PLUGINS_DENIED_001` 拒绝加载，不启动进程。
 
-### Unix 上启动插件失败，说工作目录不安全
+### 插件停在 `Failed`，原因是 `the work directory cannot be prepared`
 
-缺省的工作目录根（临时目录下的 `xihan-plugins-<用户名>`）必须是本用户私有的真实目录。被别的用户先建了、权限不是 0700 或是链接时会拒绝；删掉它让宿主重建，或用 `WorkDirectory` 指到一个私有目录。
+工作目录建不出来：`WorkDirectory` 没有写权限，或插件子目录的位置上是一个文件。没有配置 `WorkDirectory` 时，Unix 上还要求缺省的根（临时目录下的 `xihan-plugins-<用户名>`）是本用户私有的真实目录，被别的用户先建了、权限不是 0700 或是链接时会拒绝；删掉它让宿主重建，或用 `WorkDirectory` 指到一个私有目录。
+
+具体原因与路径在日志的异常里。只有这个插件失败，宿主与别的插件照常运行；改正之后，下一次退避重启会把它带起来。
 
 ### 运行期加载的插件收不到消息
 
@@ -13703,7 +13709,8 @@ public sealed class MySchedulerConformanceTests : JobSchedulerConformance
 | 独占开始 `TryBeginRunAsync(exclusive: true)` | 作业的 `ActiveRunId` 指向一条仍在运行的记录即拒绝；否则带并发戳换成本次运行，撞上别的节点就重读再判，最多三次 |
 | 完成 `CompleteRunAsync` | 写回运行记录、清掉指向它的占用、把该作业阻塞中的触发器改回等待 |
 | 阻塞 `BlockTriggerAsync` | 同一个事务里重判占用：仍被占就带并发戳改写一次作业行、把触发器存为 `Blocked`，占用已释放就存为 `Waiting`；与完成互斥，阻塞不会写在解除之后 |
-| 失联恢复 `RecoverNodesAsync` | 由领导者执行：失联节点运行中的记录标为 `Lost`，清掉占用，它抢占的触发器退回等待，删除节点行 |
+| 请求取消 `RequestCancelAsync` | 对运行中的记录带并发戳打上标记；撞上节点写回结果就重读，已结束的按运行不存在报告，不会改回运行中 |
+| 失联恢复 `RecoverNodesAsync` | 由领导者执行：失联节点运行中的记录带并发戳标为 `Lost`，恰好已经结束的保留结果、不再恢复；清掉占用，它抢占的触发器退回等待，删除节点行 |
 | 领导租约 | 行不存在就插入；存在且过期就带并发戳接管；存在未过期即 `SCHEDULING_CONFLICT_002`。续约比对本次获取的随机令牌，令牌不符（已释放、已被接管）即失去租约 |
 
 整个过程的时序见[集群与管理](/scheduling/cluster#抢占与领导权)。
@@ -13822,7 +13829,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 | `Leadership.DatabaseLeaderElection` | `ILeaderElection` 实现（单例），持有者是节点 ID |
 | `Entities.JobEntity` | 作业行：主键是作业名，`Data` 是 JSON 文本，`ActiveRunId` 的占用靠并发戳；重试策略与执行时限是五个可空列（次数、等待与上限按毫秒、退避方式整数值） |
 | `Entities.TriggerEntity` | 触发器行：主键 `作业名/触发器名`，`Schedule` 是 `JobSchedule.ToString()` 的文本，枚举存整数值，另有可空的 `Attempt`（空按 1）与 `RetryOf` |
-| `Entities.JobRunEntity` | 运行记录行：`Sequence` 是首次写入分配的写入序号，作同一时刻排序的次关键字（UUID v7 只到毫秒单调） |
+| `Entities.JobRunEntity` | 运行记录行：`Sequence` 是首次写入分配的写入序号，作同一时刻排序的次关键字（UUID v7 只到毫秒单调）；`ConcurrencyStamp` 是可空的并发戳，空是加这一列之前写入的行 |
 | `Entities.SchedulerNodeEntity` | 节点心跳行 |
 | `Entities.SchedulerLeaseEntity` | 租约行：主键是资源名，`Holder`、`Token`、`ExpiresAt`、并发戳 |
 
@@ -16009,7 +16016,7 @@ var warning = Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning && e.
 | --- | --- |
 | `SpanCapture` | `SpanCapture(IEnumerable<string> sourceNames)`、`SpanCapture(IEnumerable<string> sourceNames, int capacity)`：只听给定源名的 `ActivityListener`，创建时登记、释放时移除；`Started`、`Stopped`：开始与结束的 Span 的快照；`SamplingRequests`：采样器被询问的创建；`Spans(traceId)`、`Spans(traceId, name)`：一条链路上结束的 Span；`Sampler`（`init`）：换采样器，缺省同 OpenTelemetry 的 ParentBased(AlwaysOn)；`Capacity`（缺省 `DefaultCapacity`，10000） |
 | `SpanSamplingRequest` | `Source`、`Name`、`Kind`、`TraceId`、`Tags`（创建时给出的标签） |
-| `MetricCapture` | `MetricCapture(IEnumerable<string> meterNames)`、`MetricCapture(IEnumerable<string> meterNames, int capacity)`：只打开给定 Meter 名的仪表的 `MeterListener`，创建时启动、释放时停止；`Entries`：测量值的快照；`RestrictToCurrentFlow()`：之后只收当前异步流及由它派生的流里记下的；`Capacity`（缺省 `DefaultCapacity`，10000） |
+| `MetricCapture` | `MetricCapture(IEnumerable<string> meterNames)`、`MetricCapture(IEnumerable<string> meterNames, int capacity)`：只打开给定 Meter 名的仪表的 `MeterListener`，创建时启动、释放时停止；`Entries`：测量值的快照；`RestrictToCurrentFlow()`：丢掉此前收到的，之后只收当前异步流及由它派生的流里记下的；`Capacity`（缺省 `DefaultCapacity`，10000） |
 | `MetricCaptureEntry` | `Meter`、`Instrument`、`Value`（换成 `double`）、`Tags`（重复的标签键取最后一个） |
 
 下面核对一次调用在 Observe 阶段开了 `xihan.invoke`、标了 `xihan.outcome`、记了一次 `xihan.invocations`（源名与 Meter 名都是 `FrameworkDiagnostics.SourceName`）：
@@ -16052,7 +16059,7 @@ public sealed class InvocationTelemetryTests
 }
 ```
 
-- 监听器是进程级的：同一进程里并行的测试经过同一个源或 Meter 时，它们的 Span 与测量值也收在这里。Span 用 `Spans(traceId)` 只取本用例的链路；指标在 `RestrictToCurrentFlow()` 之后只收当前异步流里记下的，另起的后台线程、不带执行上下文的回调记下的这时收不到。
+- 监听器是进程级的：同一进程里并行的测试经过同一个源或 Meter 时，它们的 Span 与测量值也收在这里。Span 用 `Spans(traceId)` 只取本用例的链路；指标用 `RestrictToCurrentFlow()` 限定：它丢掉此前收到的（含本用例自己记下的），之后只收当前异步流里记下的，所以在跑被测代码之前调用；另起的后台线程、不带执行上下文的回调记下的这时收不到。
 - 源的采样结果取全部监听器里最宽的那个：靠采样结果断言的用例与别的挂监听器的用例放进同一个不并行的集合（上例的 `[Collection("telemetry")]`）。
 - 每样最多留 `Capacity` 条（Span 的开始、结束与采样询问各算各的），满了丢掉最早的。释放之后停止收集，已经收到的仍可读取（与释放后照样收的 `LogCapture` 不同）。
 
@@ -16313,7 +16320,7 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 - 事务：在调用里加入调用方的事务，业务回滚时引擎写入一起回滚；只读调用里写入在执行活动之前返回 `PERSISTENCE_UNEXPECTED_001`；在调用之外自己开调用，应用不在服务状态时 `WORKFLOW_UNAVAILABLE_001`。事件经作用域的 `IMessagePublisher` 在事务里发出，装配了发件箱才随事务提交；没有装配消息能力时不发布，发布失败只记日志。
 - 一个波次最多执行 `MaxNodeExecutionsPerBurst` 个节点；子流程最深 `MaxSubWorkflowDepth` 层；表达式缓存满了整体清空。活动的取消令牌是调用的令牌，取消即回滚。
 - 启动带关联 ID 且 `ReusePolicy` 不是 `AllowDuplicate` 时，查重与写入在同一把锁里（锁键由分区、定义名与关联 ID 推出），并发启动同一关联 ID 也只建一个实例。
-- 内置活动的类型、属性与出边见[内置活动](/workflow/activities#内置活动)；书签种类：用户任务、定时、信号、子流程、重试、节点超时、外部任务、提醒、实例级超时、定义级定时。不提供 `Script` 活动与 BPMN XML 导入。
+- 内置活动的类型、属性与出边见[内置活动](/workflow/activities#内置活动)；书签种类：用户任务、定时、信号、子流程、重试、节点超时、外部任务、提醒、实例级超时、定义级定时、等补送的子流程回调。不提供 `Script` 活动与 BPMN XML 导入。
 - 表达式（RFC-0021「表达式」）：最长 4000，嵌套最多 64 层，`+` 拼出的字符串与模板渲染出的文本都不超过 4194304，一次求值的工作量不超过 16777216；未知的根变量是表达式错误（`WORKFLOW_VALIDATION_003`），null 结果是成功的无值；数字是十进制定点数，`upper` / `lower` 取 Unicode 简单大小写映射。细节见[表达式](/workflow/activities#表达式)。
 - `Http` 活动的地址由流程定义给出，不可信：缺省的 `WorkflowHttpClient` 过出站地址策略，只能连公网地址，重定向的目标同样检查；超时按引擎的 `TimeProvider` 计时、按令牌归因，见 [Http 活动](/workflow/activities#http-活动)。
 - 故障：实例与节点实例的 `WorkflowFault` 存错误码、消息键、参数与内层原因，不存渲染好的文案；展示用 `Localize()`，返回给调用方用 `ToError()`，见[故障原因的展示](/workflow/activities#故障原因的展示)。

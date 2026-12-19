@@ -125,6 +125,7 @@ Application state is 'Ready'.
 5. 全部特性处理完，记一条 `Application state is '<状态>'.`。
 6. 停止在宿主的 `StoppedAsync` 阶段，按逆拓扑顺序进行：依赖者先停，被依赖者后停，停止期间依赖仍可用。只停止处于 `Started`、`Ready`、`Degraded` 的特性：进入 `Draining`，调用 `StopAsync`，完成后进入 `Stopped`。
 7. 停止超时记为 `KERNEL_HOSTING_003`，抛出异常记为 `KERNEL_HOSTING_002`，特性进入 `Failed`；两者都不中断其余特性的停止。
+8. 宿主释放容器时，内核按装配的相反顺序释放实现了 `IAsyncDisposable` 或 `IDisposable` 的特性，见[释放特性](#释放特性)。
 
 `App.StartAsync` 是幂等的：只启动处于 `Configured` 的特性，已就绪、已失败、已停止的跳过；启动核对通过一次后不再执行。
 
@@ -149,8 +150,18 @@ Application state is 'Ready'.
 | `StopAsync(CancellationToken cancellationToken)` | 停止时按逆拓扑顺序调用一次 | 令牌在宿主的停止期限或 `StopTimeoutSeconds` 先到者触发 |
 
 - 在本节点上休眠的特性（见[按节点角色启动](#按节点角色启动)）两个方法都不调用，状态照常走到 `Ready` 或 `Degraded`。
-- `StartAsync` 失败的特性停止时不再调用 `StopAsync`：启动到一半已经占用的资源，要在 `StartAsync` 的失败路径里自己释放。
+- `StartAsync` 失败的特性停止时不再调用 `StopAsync`：启动到一半已经占用的资源，在 `StartAsync` 的失败路径里自己释放，或者交给下面的释放。
 - 根容器里解析不了 Scoped 服务，需要时用 `IServiceScopeFactory` 自建作用域，见[依赖注入](/startup/dependency-injection#在作用域之外用服务)。
+
+### 释放特性
+
+应用启动失败时，没启动成功的特性不会走到 `StopAsync`。特性在 `Configure` 里就占住资源的（例如插件宿主要在装配时启动插件进程），实现 `IAsyncDisposable` 或 `IDisposable`，由内核释放：
+
+- 装配失败（某个特性的 `Configure` 抛出、权限码没登记等）时，已经开始配置的特性当场释放，异常照常抛出。
+- 装配成功之后，特性随 `App` 释放，不论有没有启动过、启动是否成功。正常停止时排在 `StopAsync` 之后。
+- 每个特性只释放一次，依赖者在前；两个接口都实现时只调用 `DisposeAsync`。一个特性释放出错不影响其余的，记一条 `Releasing feature '<清单 ID>' failed.`（Error）。
+
+`StopAsync` 里已经释放过的资源会再走到这里，释放要写成可以重复执行的。用 `UseFeature(instance)` 加入的实例同样归内核释放，不要再自己释放。
 
 ### 特性里的后台循环
 

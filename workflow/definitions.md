@@ -286,14 +286,14 @@ public sealed class LeavePreview(IWorkflowSimulator simulator)
 }
 ```
 
-规则与执行相同：用户任务按节点属性解析指派人（`ExcludeStarter`、空指派策略照用），取 `Outcomes` 里假定的结果（缺省 `approved`，须在节点允许的范围里）写进变量 `outcome`；判断、并行与汇合按引擎的规则选边与计数。有外部作用的活动（`Http`、外部任务、子流程、延时、等待信号等）不执行，只按出边走过，这一步的 `Simulated` 为 `false`。每个节点只走一次。
+规则与执行相同：用户任务按节点属性解析指派人（`ExcludeStarter`、空指派策略照用），取 `Outcomes` 里假定的结果（缺省 `approved`，须在节点允许的范围里）写进变量 `outcome`；判断、并行与汇合按引擎的规则选边与计数。有外部作用的活动（`Http`、外部任务、子流程、延时、等待信号等）不执行，只按出边走过，这一步的 `Simulated` 为 `false`。每个节点只走一次：几条并行路径不经汇合节点直接汇到同一个节点时，推演里它只出现一次，执行时则每到达一次执行一次，只想执行一次要加汇合节点。
 
 | `End` | 含义 |
 | --- | --- |
 | `Completed` | 走到结束节点（`Outcome` 是它的结果），或所有路径都走完 |
 | `Terminated` | 走到终止节点 |
 | `Faulted` | 走到故障节点，或某一步出错：解析不出指派人、条件求值失败、没有可走的出边；错误在那一步的 `Fault` 上，`StoppedAtNodeId` 是出错的节点 |
-| `Looped` | 按假定的结果会再次到达走过的节点（如驳回回到上一步），`StoppedAtNodeId` 是那个节点 |
+| `Looped` | 没有路径走到上面几种节点，而按假定的结果会绕回自己上游的节点（如驳回回到上一步），`StoppedAtNodeId` 是那个节点 |
 | `Stalled` | 汇合没有等齐，`StoppedAtNodeId` 是那个汇合 |
 
 定义不合法返回 `WORKFLOW_VALIDATION_001`；缺必填变量、变量超限、假定的结果不在允许范围返回 `WORKFLOW_VALIDATION_002`。
@@ -317,7 +317,7 @@ public sealed class LeavePreview(IWorkflowSimulator simulator)
 | `QueryAsync(WorkflowDefinitionQuery)` | — | 定义列表：摘要的一页与总数（`WorkflowDefinitionPage`） |
 | `ActivityTypes()` | — | 已登记活动的描述符（类型、显示名、分类、输入属性），供设计器列出可用节点；显示名、分类显示名、说明与输入说明按调用方的区域渲染 |
 
-状态不允许时返回 `WORKFLOW_CONFLICT_002`。按标识的操作都是批量、逐项结果，单条写法是 `WorkflowDefinitionCatalogExtensions` 里的扩展方法（快速开始里的 `PublishAsync(draft.Id, …)` 就是）。
+状态不允许时返回 `WORKFLOW_CONFLICT_002`。按标识的操作都是批量、逐项结果，单条写法是 `WorkflowDefinitionCatalogExtensions` 里的扩展方法（快速开始里的 `PublishAsync(draft.Id, …)` 就是）。发布、停用与归档时，同一批里重复的 ID 按次序逐项处理，后一次看到前一次改过的状态：`PublishAsync([a, a])` 的第二项已经不是草稿，返回 `WORKFLOW_CONFLICT_002`。
 
 已发布的版本不能改。要改流程，以最新版本为底复制出草稿，改完再发布：
 

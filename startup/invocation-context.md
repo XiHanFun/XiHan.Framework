@@ -267,7 +267,7 @@ public sealed class WhoAmIProbe(IServiceScopeFactory scopes)
 - `CreateContext(services, options, cancellationToken)` 带上 `InvocationContextOptions`：`TraceId`、`SpanId`、`TraceFlags`、`Deadline`、`Baggage`，都可省略，`InvocationContextOptions.None` 是全空的一份。只在给了 `TraceId` 时才用 `SpanId` 与 `TraceFlags`；只给 `TraceId` 不给标志时按上游已采样处理。不给 `TraceId` 时并入当前的 W3C Activity，也没有时生成新的 trace-id 与 parent-id、标志为空。
 - 令牌总在最后，不设默认值。
 
-`App.InvokeAsync(context, handler)` 只在应用处于服务状态（`Ready` 或 `Degraded`）时接受调用，否则抛 `FrameworkException`（`KERNEL_HOSTING_004`）。它在进入管道前设置 `IInvocationAccessor.Current`，按 Baggage 里的区域安装消息作用域，返回上下文里的结果。`IOperationInvoker` 另有 `ExecuteAsync`，供已经在管道里的代码在当前调用内执行另一个操作，不再经过中间件。
+`App.InvokeAsync(context, handler)` 只在应用处于服务状态（`Ready` 或 `Degraded`）时接受调用，否则抛 `FrameworkException`（`KERNEL_HOSTING_004`）。它在进入管道前设置 `IInvocationAccessor.Current`，按 Baggage 里的区域安装消息作用域，返回上下文里的结果。`IOperationInvoker` 另有 `ExecuteAsync`，供已经在管道里的代码在当前调用内执行另一个操作，不再经过中间件。执行期间上下文里是这个操作的描述、载荷、请求与响应，执行完放回外层操作的；它失败时整次调用的结果也是失败。
 
 ::: warning 嵌套调用必须新建作用域
 在一次调用里经管道再发起调用时，一定先 `CreateAsyncScope()`，再用新作用域建上下文。用外层的上下文、它派生的上下文，或以外层 `context.Services` 新建的上下文再进管道，工作单元已经开始过，内层调用以 `PERSISTENCE_VALIDATION_002` 结束、处理器不执行。新作用域里的内层调用有自己的工作单元，成功即自行提交，不随外层回滚，见[工作单元与事务](/persistence/unit-of-work)。

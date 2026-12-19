@@ -63,6 +63,7 @@ builder.AddXiHan(xihan => xihan
 
 - 发布方只声明交换机，不声明队列。消息持久化投递，`content_type` 为 `application/cloudevents+json`，`message_id` 为事件 ID，消息体是 CloudEvents 结构化 JSON。
 - 发布共用一条发布通道，用信号量串行化。通道开启发布确认，消息以 `mandatory` 发出：代理确认后发布才返回成功，代理拒绝（nack）返回 `MESSAGING_UNAVAILABLE_001`。
+- 发布通道被代理单独关闭时（消息超过代理的大小上限、声明的队列与已有的参数不一致等），引起关闭的那次发布抛 `MESSAGING_UNAVAILABLE_001`，下一次发布换一个新通道，不影响之后的消息。整条连接断开由客户端自动恢复。
 - 批量发布在这条通道上连续写出整批（一次持锁），再一次等待全部确认，结果逐项对应。
 - 没有订阅者：消息因路由键上没有队列绑定被退回时丢弃，发布照常成功（批量逐项成功），记一条 Debug 日志；发件箱不为它重试，也不记进死信。
 - 发布成功表示代理已确认收下（持久队列上的持久消息已落盘），或者没有任何订阅者、消息已丢弃。
@@ -71,6 +72,7 @@ builder.AddXiHan(xihan => xihan
 
 - 队列只由订阅方声明：订阅方启动时声明持久队列并绑定到交换机，已有的同名队列照常可用、积压照常消费。订阅方第一次启动之后，它离线期间的消息留在队列里；第一次启动之前发布的消息没有队列可进。
 - 每个订阅（主题加方式）一个通道与一个消费者，预取 `PrefetchCount`（缺省 16），手动确认，单线程派发。
+- 消费通道被代理单独关闭时（最常见的是处理时间超过代理的 `consumer_timeout`，缺省 30 分钟），没确认的消息由代理重投；队列被删掉时代理取消消费者，队列里的消息随它丢失。两种情况下本实例隔 5 秒重新声明队列并订阅，不成功就接着试，每次记 Warning；期间健康项 Degraded。
 - 处理失败：尝试号小于 `MaxAttempts` 时经默认交换机重新发布到所消费队列的队尾（不经主题的交换机，免得同一路由键上的其他队列再收一遍），否则发布到死信队列。重新发布同样等确认：确认了才确认原消息；未被确认、被退回（队列已不存在）或发布失败时把原消息 nack 并重新入队，由 RabbitMQ 再投递。
 - 无法解码的消息不重试，竞争订阅原样进死信队列（同样等确认）。
 - 广播订阅：重试定向发回本实例的广播队列，到上限或无法解码时确认掉并记 Warning，不进死信。实例与代理断开时队列随连接删除（客户端自动恢复连接时重新声明），断开期间的消息收不到；实例下线不留下队列。
@@ -121,7 +123,7 @@ builder.AddXiHan(xihan => xihan
 
 | 健康项 | 状态 |
 | --- | --- |
-| `messaging.rabbitmq.connection` | 启动后按 `HealthProbeIntervalSeconds` 在后台检查连接与发布通道是否打开并缓存结果；断开时 Degraded（`MESSAGING_UNAVAILABLE_001`，`reason` 是代理给出的关闭原因），应用仍在服务 |
+| `messaging.rabbitmq.connection` | 启动后按 `HealthProbeIntervalSeconds` 在后台检查连接、发布通道与各消费通道是否打开并缓存结果；断开时 Degraded（`MESSAGING_UNAVAILABLE_001`，`reason` 是代理给出的关闭原因，或此刻没人消费的队列名），应用仍在服务。发布通道关闭后要到下一次发布才重建，在那之前一直 Degraded |
 
 ## 使用示例
 
@@ -168,7 +170,7 @@ context.Services.AddMessageHandler<PaymentCapturedHandler>("payments");
 - **先于订阅方留存消息**：由运维预先声明持久队列 `<QueuePrefix><topic>`，并以同名路由键绑定到交换机。
 - **前缀一致**：发布方与订阅方的 `QueuePrefix`、`Exchange` 要一致，否则消息到不了订阅方的队列。同一个 RabbitMQ 给几个应用用时，用不同的 `QueuePrefix` 或 `Exchange` 隔开。
 - **没有消费者的队列**：框架不删除队列。确认某个主题已经没有消费者后由运维删除：`rabbitmqctl list_queues name messages consumers` 找出 `consumers` 为 0 的队列，再 `rabbitmqctl delete_queue <队列>`（或在管理界面删除）。
-- **交换机被外部删除**：发布通道以通道错误关闭，健康项转为 Degraded，要重启实例重新声明。
+- **交换机被外部删除**：发布每次都以通道错误失败，健康项转为 Degraded，要重启实例重新声明。框架不自动补建：各队列的绑定随交换机一起没了，补建后发布会成功，消息却没有人收到。
 - **监控**：看各主题队列的深度与消费者数、死信队列的深度（有内容即告警）、延迟投递的档位队列与路由队列的深度。
 
 ## 大型项目建议

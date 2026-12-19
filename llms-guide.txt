@@ -98,7 +98,8 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过，所以�
 细则在仓库的 `plans/architecture/03-代码规范.md`，这里列最常碰到的：
 
 - 一个类型一个文件，泛型类型文件名加 `OfT`；目录即子命名空间。
-- 方法内部的关键逻辑（锁与临界区、状态转移、回退链、容量与并发判定、安全判定顺序）写中文 `//` 注释说明为什么；注释句末不加句号。
+- 方法不论公开还是私有，参数与返回值的说明写全。
+- 方法体写中文 `//` 注释，让初学者只读注释就能明白整个流程：每个阶段、每个判断点、每次状态流转各一句，锁与回退说明为什么；不复述代码，注释句末不加句号。
 - 面向人的文案不写在代码里：代码只引用消息键常量（`<领域>Messages`），每种语言一个文件 `Localization/<区域>.json`，新增键必须同时补十个文件。
 - 其余运行时文本用英文：`FrameworkException` 与 `ArgumentException` 的消息（配置与编程错误）、日志模板、分析器诊断、测试断言；句子以句号结尾，标识符用单引号。
 - 可恢复的失败返回 `Result` 与 `Error`，不抛异常；异步 API 接受并传递 `CancellationToken`，不阻塞异步调用，不吞异常。
@@ -585,6 +586,7 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 | 12 月 4 日 | 5.1.0 | 钉在规范 `v1.1.0` 上；Nacos 3.x 支持与一批修复 |
 | 12 月 10 日 | 5.2.0 | 钉在规范 `v1.2.0` 上；工作流用户任务的减签、撤销、退回发起人与推演 |
 | 12 月 14 日 | 5.3.0 | 钉在规范 `v1.3.0` 上；操作可以用 `HttpRoute` 声明自己的 HTTP 路由 |
+| 12 月 19 日 | 5.4.0 | 钉在规范 `v1.4.0` 上；内核释放它装配过的特性，以及一大批修复 |
 
 ## 现在
 
@@ -8396,7 +8398,7 @@ xihan.shop.orders 1.0.0
 | `Pipeline`、`Permissions`、`Operations`、`Bindings` | 底层的管道构建器、权限表、操作登记表与绑定表 |
 | `ServiceBindingRoot` | 应用经 `UseServiceBindingRoot` 指定的 Service Binding 根目录，没有指定时为 `null`（取环境变量 `SERVICE_BINDING_ROOT`）；装配之后还要按同一套来源解析绑定的特性用它，如插件宿主 |
 
-`Configure` 只做登记：不连接外部资源、不启动后台任务、不从容器解析服务（此时容器还没建好）。这些放进 `IHostedFeature.StartAsync` 或启动核对。
+`Configure` 只做登记：不连接外部资源、不启动后台任务、不从容器解析服务（此时容器还没建好）。这些放进 `IHostedFeature.StartAsync` 或启动核对。确实要在装配时就占住资源的，实现 `IAsyncDisposable`，启动失败时由内核[释放](/startup/lifecycle#释放特性)。
 
 ### 一个真实能力包还登记什么
 
@@ -8763,7 +8765,7 @@ public sealed class WhoAmIProbe(IServiceScopeFactory scopes)
 - `CreateContext(services, options, cancellationToken)` 带上 `InvocationContextOptions`：`TraceId`、`SpanId`、`TraceFlags`、`Deadline`、`Baggage`，都可省略，`InvocationContextOptions.None` 是全空的一份。只在给了 `TraceId` 时才用 `SpanId` 与 `TraceFlags`；只给 `TraceId` 不给标志时按上游已采样处理。不给 `TraceId` 时并入当前的 W3C Activity，也没有时生成新的 trace-id 与 parent-id、标志为空。
 - 令牌总在最后，不设默认值。
 
-`App.InvokeAsync(context, handler)` 只在应用处于服务状态（`Ready` 或 `Degraded`）时接受调用，否则抛 `FrameworkException`（`KERNEL_HOSTING_004`）。它在进入管道前设置 `IInvocationAccessor.Current`，按 Baggage 里的区域安装消息作用域，返回上下文里的结果。`IOperationInvoker` 另有 `ExecuteAsync`，供已经在管道里的代码在当前调用内执行另一个操作，不再经过中间件。
+`App.InvokeAsync(context, handler)` 只在应用处于服务状态（`Ready` 或 `Degraded`）时接受调用，否则抛 `FrameworkException`（`KERNEL_HOSTING_004`）。它在进入管道前设置 `IInvocationAccessor.Current`，按 Baggage 里的区域安装消息作用域，返回上下文里的结果。`IOperationInvoker` 另有 `ExecuteAsync`，供已经在管道里的代码在当前调用内执行另一个操作，不再经过中间件。执行期间上下文里是这个操作的描述、载荷、请求与响应，执行完放回外层操作的；它失败时整次调用的结果也是失败。
 
 ::: warning 嵌套调用必须新建作用域
 在一次调用里经管道再发起调用时，一定先 `CreateAsyncScope()`，再用新作用域建上下文。用外层的上下文、它派生的上下文，或以外层 `context.Services` 新建的上下文再进管道，工作单元已经开始过，内层调用以 `PERSISTENCE_VALIDATION_002` 结束、处理器不执行。新作用域里的内层调用有自己的工作单元，成功即自行提交，不随外层回滚，见[工作单元与事务](/persistence/unit-of-work)。
@@ -9106,6 +9108,7 @@ Application state is 'Ready'.
 5. 全部特性处理完，记一条 `Application state is '<状态>'.`。
 6. 停止在宿主的 `StoppedAsync` 阶段，按逆拓扑顺序进行：依赖者先停，被依赖者后停，停止期间依赖仍可用。只停止处于 `Started`、`Ready`、`Degraded` 的特性：进入 `Draining`，调用 `StopAsync`，完成后进入 `Stopped`。
 7. 停止超时记为 `KERNEL_HOSTING_003`，抛出异常记为 `KERNEL_HOSTING_002`，特性进入 `Failed`；两者都不中断其余特性的停止。
+8. 宿主释放容器时，内核按装配的相反顺序释放实现了 `IAsyncDisposable` 或 `IDisposable` 的特性，见[释放特性](#释放特性)。
 
 `App.StartAsync` 是幂等的：只启动处于 `Configured` 的特性，已就绪、已失败、已停止的跳过；启动核对通过一次后不再执行。
 
@@ -9130,8 +9133,18 @@ Application state is 'Ready'.
 | `StopAsync(CancellationToken cancellationToken)` | 停止时按逆拓扑顺序调用一次 | 令牌在宿主的停止期限或 `StopTimeoutSeconds` 先到者触发 |
 
 - 在本节点上休眠的特性（见[按节点角色启动](#按节点角色启动)）两个方法都不调用，状态照常走到 `Ready` 或 `Degraded`。
-- `StartAsync` 失败的特性停止时不再调用 `StopAsync`：启动到一半已经占用的资源，要在 `StartAsync` 的失败路径里自己释放。
+- `StartAsync` 失败的特性停止时不再调用 `StopAsync`：启动到一半已经占用的资源，在 `StartAsync` 的失败路径里自己释放，或者交给下面的释放。
 - 根容器里解析不了 Scoped 服务，需要时用 `IServiceScopeFactory` 自建作用域，见[依赖注入](/startup/dependency-injection#在作用域之外用服务)。
+
+### 释放特性
+
+应用启动失败时，没启动成功的特性不会走到 `StopAsync`。特性在 `Configure` 里就占住资源的（例如插件宿主要在装配时启动插件进程），实现 `IAsyncDisposable` 或 `IDisposable`，由内核释放：
+
+- 装配失败（某个特性的 `Configure` 抛出、权限码没登记等）时，已经开始配置的特性当场释放，异常照常抛出。
+- 装配成功之后，特性随 `App` 释放，不论有没有启动过、启动是否成功。正常停止时排在 `StopAsync` 之后。
+- 每个特性只释放一次，依赖者在前；两个接口都实现时只调用 `DisposeAsync`。一个特性释放出错不影响其余的，记一条 `Releasing feature '<清单 ID>' failed.`（Error）。
+
+`StopAsync` 里已经释放过的资源会再走到这里，释放要写成可以重复执行的。用 `UseFeature(instance)` 加入的实例同样归内核释放，不要再自己释放。
 
 ### 特性里的后台循环
 
@@ -11359,7 +11372,7 @@ builder.AddXiHan(xihan => xihan
 | --- | --- | --- | --- |
 | `Directories:<序号>` | 文本 | — | 启动时装载的插件目录，每个含 xihan.manifest.json；相对当前目录，空白项忽略 |
 | `Grants:<清单 ID>:<序号>` | 文本 | — | 按清单 ID 授予插件的权限；未配置的插件为空授予 |
-| `WorkDirectory` | 文本 | — | 插件工作目录的根，每个插件一个子目录；不写时取临时目录下的 xihan-plugins |
+| `WorkDirectory` | 文本 | — | 插件工作目录的根，每个插件一个子目录；不写时取临时目录下的 `xihan-plugins-<用户名>` |
 | `HandshakeTimeoutSeconds` | 秒 > 0 | `10` | 读到握手行并完成 Handshake 的时限（秒） |
 | `StartTimeoutSeconds` | 秒 > 0 | `30` | Configure 与 Start 各自的时限（秒） |
 | `StopGraceSeconds` | 秒 > 0 | — | 停止宽限（秒）；不写时取内核的 XiHan:Kernel:StopTimeoutSeconds |
@@ -11377,7 +11390,7 @@ builder.AddXiHan(xihan => xihan
 | `Directories:<序号>` | 文本 | — | 启动时装载的插件目录，含清单与模块文件；相对当前目录，空白项忽略 |
 | `Grants:<清单 ID>:<序号>` | 文本 | — | 按清单 ID 授予的 capability: 权限；未配置的插件为空授予 |
 | `Mounts:<清单 ID>:<客体路径>` | 文本 | — | 清单 ID 下客体路径映射到的宿主目录；fs.read:/fs.write: 权限只在映射了才算授予 |
-| `WorkDirectory` | 文本 | — | 插件工作目录的根，存放 WASI 输出；不写时取临时目录下的 xihan-plugins-wasm |
+| `WorkDirectory` | 文本 | — | 插件工作目录的根，每个插件一个子目录；不写时取临时目录下的 `xihan-plugins-wasm-<用户名>` |
 | `MemoryLimitBytes` | 整数 ≥ 1 | `67108864` | 线性内存上限（字节），默认 64 MiB |
 | `MaxTableElements` | 整数 ≥ 1 | `100000` | 每个表的元素数上限，table.grow 超过即失败 |
 | `StackLimitBytes` | 整数 ≥ 1 | `1048576` | Wasm 栈上限（字节），默认 1 MiB |
@@ -11669,7 +11682,7 @@ builder.Configuration.AddXiHanSecrets(
 - 逐项失败（不存在、无权限等）每项回调一次 `OnError`。
 - 整体失败（超过 `LoadTimeout`、密钥库抛出异常、返回的条数与请求不一致）回调一次 `CONFIGURATION_UNAVAILABLE_002`。
 
-首次读取有失败时，`Optional` 为 `false` 随后抛出 `FrameworkException`（逐项失败列出失败的配置键，密钥库抛出的异常是它的内部异常）；为 `true` 时跳过失败的项，整体失败时该源为空。`RefreshInterval` 非空时周期性重读：逐项失败的项保留旧值，整体失败保留全部旧值并回调；值确有变化时才触发重载令牌。
+首次读取有失败时，`Optional` 为 `false` 随后抛出 `FrameworkException`（逐项失败列出失败的配置键，密钥库抛出的异常是它的内部异常）；为 `true` 时跳过失败的项，整体失败时该源为空。应用调用 `IConfigurationRoot.Reload()` 重新加载时按同样的规则处理，已经读到过的项失败时保留旧值。`RefreshInterval` 非空时周期性重读：逐项失败的项保留旧值，整体失败保留全部旧值并回调；值确有变化时才触发重载令牌。
 
 ### 密钥配置源的选项
 
@@ -17443,7 +17456,7 @@ var query = EntityQuery.All<LoginLog>().Within(october, october.AddMonths(1).Add
 var logs = await loginLogs.ListAsync(query, cancellationToken);
 ```
 
-写入按 `[SplitField]` 的值落表，缺少的分表在写入前建出，不用提前建。PostgreSQL、SQL Server、MySQL、Oracle 上用独立连接建表并立即提交，写入的事务回滚后空表会留下；其他数据库由 SqlSugar 在写入的事务里建。分表查询是多表 `UNION ALL`，不能加行锁，分表实体的更新与删除靠并发戳防并发。分表实体不用 `[EntityIndex]`，直接用 `[SugarIndex]` 与 `{split_table}` 占位符。
+写入按 `[SplitField]` 的值落表，缺少的分表在写入前建出，不用提前建。PostgreSQL、SQL Server、MySQL、Oracle 上用独立连接建表并立即提交，写入的事务回滚后空表会留下；其他数据库由 SqlSugar 在写入的事务里建。分表实体的更新与删除先跨分表找到行，再到它所在的表上加行锁重读，防并发的效果与不分表的实体相同；分表字段改到别的周期时更新返回并发冲突。分表实体不用 `[EntityIndex]`，直接用 `[SugarIndex]` 与 `{split_table}` 占位符。
 
 ::: warning 连接池要大于并发的写事务数
 SqlSugar 每次插入分表都另开一个连接核对表，写事务自己还占着一个。并发的写事务数到连接池上限时会互等到连接超时，按峰值调大连接池（连接串的 `Maximum Pool Size`，缺省 100），数据库的最大连接数要大于所有实例的连接池之和。
@@ -21820,7 +21833,7 @@ public sealed class Rebuilder(IDistributedLock locks, TimeProvider clock, ILogge
 
 - 拼出的存储键不满足 `CacheKey` 文法（含空白、孤立的代理项，UTF-8 编码后超过 512 字节）时，调用以 `CACHING_VALIDATION_001` 结束（消息键 `caching.idempotency.invalid_key`），不执行处理器。
 - 首次调用用 `TryAddAsync` 写入「处理中」标记，存活 `InProgressTimeToLive`（默认 60 秒），然后执行后续阶段。
-- 执行完用调用结果替换标记，保留 `TimeToLive`（默认 24 小时）。成功与失败的结果都记录；操作调用另记操作 ID，成功时连同响应一起记。
+- 执行完用调用结果替换标记，保留 `TimeToLive`（默认 24 小时）。成功与失败的结果都记录；操作调用另记操作 ID，成功时连同响应一起记。写回不受调用取消的影响：副作用已经发生，调用方这时断开，重试仍会拿到回放。
 - 处理器抛出异常时按值比较删掉自己的标记（不受调用取消的影响），异常照常抛出，允许重试。
 - 重复调用遇到「处理中」返回 `CACHING_CONFLICT_002`；标记恰好在两次存储操作之间过期时同样返回它，让调用方稍后重试。遇到已完成的记录直接回放，不再执行处理器。
 
@@ -23560,7 +23573,7 @@ Kafka 缺省开启 `auto.create.topics.enable`，主题由 broker 建出来。�
 | 健康项 | 来源 | Degraded 的条件 |
 | --- | --- | --- |
 | `messaging.inmemory.capacity` | `Messaging.InMemory` | 任一主题的队列排满（`MESSAGING_UNAVAILABLE_002`），同步计算 |
-| `messaging.rabbitmq.connection` | `Messaging.RabbitMQ` | 后台按 `HealthProbeIntervalSeconds` 检查连接与发布通道，断开时 Degraded（`MESSAGING_UNAVAILABLE_001`，`reason` 是代理给出的关闭原因） |
+| `messaging.rabbitmq.connection` | `Messaging.RabbitMQ` | 后台按 `HealthProbeIntervalSeconds` 检查连接、发布通道与各消费通道，断开时 Degraded（`MESSAGING_UNAVAILABLE_001`，`reason` 是代理给出的关闭原因，或此刻没人消费的队列名） |
 | `messaging.kafka.connection` | `Messaging.Kafka` | 后台按 `HealthProbeIntervalSeconds` 描述集群，不可达或超时时 Degraded（`KERNEL_UNAVAILABLE_005`） |
 | `messaging.redis.connection` | `Messaging.Redis` | 后台按 `HealthProbeIntervalSeconds` 发 `PING`，连不上或超时时 Degraded（`KERNEL_UNAVAILABLE_005`） |
 
@@ -25951,6 +25964,8 @@ public async ValueTask<IReadOnlyList<JobRunView>> FailuresAsync(JobName job, Can
 - `RequestsRecovery = true` 的作业，以一次性触发器（`recovery-` 前缀，`JobTrigger.Recovery`）重新入队一次。
 - 删除节点记录。
 
+作业结束时存储恰好不可用，结果写不回去：节点在之后的每个周期补写，写回之前这次运行仍显示为运行中，独占的作业也等它。停止时再补写一次，仍写不回就按节点失联处理。
+
 `NodeTimeoutSeconds` 要明显大于轮询周期与一次存储往返之和：设得太短，正常但卡顿（长时间 GC、数据库慢）的节点会被误判失联，它手上的作业被别人重跑。不共享的内存存储没有节点表，也就没有失联恢复。
 
 ### 领导选举
@@ -26424,7 +26439,7 @@ var schedule = JobSchedule.FromCron("0 */15 9-17 * * MON-FRI", "Asia/Shanghai") 
 
 `AllowConcurrent = false`（缺省）的作业在整个集群同一时刻最多一次运行。按计划的触发遇到上一次没结束时，触发器转为 `Blocked`，到期时刻不变；上一次结束时存储把它改回 `Waiting`，届时按 misfire 策略处理。间隔计划的触发器在运行标为完成之后才回到等待，不会被自己的上一次阻塞。手动 `TriggerAsync` 遇到同样情况直接返回 `SCHEDULING_CONFLICT_001`。
 
-`RunOnEveryInstance = true` 的作业是本地作业，适合每个实例都要做的事（如刷新本地缓存）：每个实例按自己的时钟推算并运行，不经存储抢占，运行同样写入历史。本地作业的「不允许并发」只在本实例内判定，跳过的那次从现在推算下一次。本地触发器集合每 10 个轮询周期从存储刷新一次，本实例改动后立即刷新。
+`RunOnEveryInstance = true` 的作业是本地作业，适合每个实例都要做的事（如刷新本地缓存）：每个实例按自己的时钟推算并运行，不经存储抢占，运行同样写入历史。本地作业的「不允许并发」只在本实例内判定：触发器遇到自己的上一次没结束时跳过这次，从现在推算下一次；被同一作业的另一个触发器、手动触发或重试挡住时到期时刻不变，等它结束后按 misfire 策略处理。本地触发器集合每 10 个轮询周期从存储刷新一次，本实例改动后立即刷新。
 
 `RequestsRecovery = true` 的作业，运行所在节点失联时（心跳超过 `NodeTimeoutSeconds`，缺省 90 秒），领导者把那次运行记为 `Lost`，再以一次性触发器（`recovery-` 前缀，`JobTrigger.Recovery`）重新入队一次。失联恢复只在共享存储（`Scheduling.Database`）下发生，过程见[集群与管理](/scheduling/cluster#节点失联)。
 
@@ -26701,6 +26716,8 @@ var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("demo.sms"))
 
 `Http` 经单例 `WorkflowHttpClient` 发请求，超时缺省 `XiHan:Workflow:HttpTimeoutSeconds`（30 秒），定义里的 `TimeoutSeconds` 不能超过 `XiHan:Workflow:MaxHttpTimeoutSeconds`（300 秒）。需要代理或认证处理器时，在装配前注册自己的实例 `new WorkflowHttpClient(httpClient)` 替换它（`HttpClient.Timeout` 设成无限，超时由活动给出）。
 
+`Headers` 里 `Content-` 开头的头随正文发出；内容类型以 `ContentType` 属性为准，没写才看 `Headers` 里的 `Content-Type`。`Content-Length` 由客户端按正文计算，没有 `Body` 时这类头不发送。
+
 地址由流程定义给出，不可信：缺省的客户端过[出站地址策略](/security/outbound)，只能连公网地址，重定向的目标同样检查。目标被拒绝时节点故障 `WORKFLOW_UNEXPECTED_001`，消息键 `workflow.http.address_denied`，参数 `host` 是请求里的主机名。流程要调内网服务时，把服务写进 `XiHan:Security:Outbound:AllowedHosts`。注册自己的 `WorkflowHttpClient` 之后，由它决定能连哪里。
 
 对端同样不可信：正文边读边计数，只保留前 4 MiB，再多就停止读取，结果的 `truncated` 为 `true`，`body` 是前 4 MiB 的文本。`TimeoutSeconds` 不是正的秒数或超过上限时，发布定义即校验失败；已发布的定义执行到这里时节点故障、不发请求。活动等响应期间占着事务与实例锁，上限按业务能接受的最长占用来定。请求体照 System.Text.Json 的缺省写出，应答正文按宽松的 UTF-8 解码（孤立的代理项与非法的字节换成 U+FFFD，不报错）。
@@ -26719,6 +26736,8 @@ var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("demo.sms"))
 #### 子流程
 
 子流程的子实例在父实例的分区里，继承关联 ID 与发起人，深度加一，超过 `MaxSubWorkflowDepth`（缺省 16）时返回 `WORKFLOW_VALIDATION_002`；子实例结束时以 `childInstanceId`、`childStatus`、`childVariables`、`childFault`（子实例 `Fault` 的 JSON，没有故障为空）回调父实例。子实例没有正常完成而父节点因此失败时，父节点的故障按子实例的状态各一个消息键：故障 `workflow.child.faulted`、取消 `workflow.child.canceled`、终止 `workflow.child.terminated`，其他状态是通用的 `workflow.child.failed`（参数都是 `id`、`status`，`status` 是枚举名），子实例的故障是它的内层原因。取消或终止父实例时，级联处理它的全部子实例。
+
+子实例结束时父实例正被别的操作占着锁（例如另一个分支在调很慢的外部服务），回调会等几次锁；仍等不到就存成父实例上的 `ChildCallback` 书签，锁放开后由轮询送达，最多晚一个轮询周期。子实例自己照常结束，不受影响。
 
 ### 表达式
 
@@ -27320,14 +27339,14 @@ public sealed class LeavePreview(IWorkflowSimulator simulator)
 }
 ```
 
-规则与执行相同：用户任务按节点属性解析指派人（`ExcludeStarter`、空指派策略照用），取 `Outcomes` 里假定的结果（缺省 `approved`，须在节点允许的范围里）写进变量 `outcome`；判断、并行与汇合按引擎的规则选边与计数。有外部作用的活动（`Http`、外部任务、子流程、延时、等待信号等）不执行，只按出边走过，这一步的 `Simulated` 为 `false`。每个节点只走一次。
+规则与执行相同：用户任务按节点属性解析指派人（`ExcludeStarter`、空指派策略照用），取 `Outcomes` 里假定的结果（缺省 `approved`，须在节点允许的范围里）写进变量 `outcome`；判断、并行与汇合按引擎的规则选边与计数。有外部作用的活动（`Http`、外部任务、子流程、延时、等待信号等）不执行，只按出边走过，这一步的 `Simulated` 为 `false`。每个节点只走一次：几条并行路径不经汇合节点直接汇到同一个节点时，推演里它只出现一次，执行时则每到达一次执行一次，只想执行一次要加汇合节点。
 
 | `End` | 含义 |
 | --- | --- |
 | `Completed` | 走到结束节点（`Outcome` 是它的结果），或所有路径都走完 |
 | `Terminated` | 走到终止节点 |
 | `Faulted` | 走到故障节点，或某一步出错：解析不出指派人、条件求值失败、没有可走的出边；错误在那一步的 `Fault` 上，`StoppedAtNodeId` 是出错的节点 |
-| `Looped` | 按假定的结果会再次到达走过的节点（如驳回回到上一步），`StoppedAtNodeId` 是那个节点 |
+| `Looped` | 没有路径走到上面几种节点，而按假定的结果会绕回自己上游的节点（如驳回回到上一步），`StoppedAtNodeId` 是那个节点 |
 | `Stalled` | 汇合没有等齐，`StoppedAtNodeId` 是那个汇合 |
 
 定义不合法返回 `WORKFLOW_VALIDATION_001`；缺必填变量、变量超限、假定的结果不在允许范围返回 `WORKFLOW_VALIDATION_002`。
@@ -27351,7 +27370,7 @@ public sealed class LeavePreview(IWorkflowSimulator simulator)
 | `QueryAsync(WorkflowDefinitionQuery)` | — | 定义列表：摘要的一页与总数（`WorkflowDefinitionPage`） |
 | `ActivityTypes()` | — | 已登记活动的描述符（类型、显示名、分类、输入属性），供设计器列出可用节点；显示名、分类显示名、说明与输入说明按调用方的区域渲染 |
 
-状态不允许时返回 `WORKFLOW_CONFLICT_002`。按标识的操作都是批量、逐项结果，单条写法是 `WorkflowDefinitionCatalogExtensions` 里的扩展方法（快速开始里的 `PublishAsync(draft.Id, …)` 就是）。
+状态不允许时返回 `WORKFLOW_CONFLICT_002`。按标识的操作都是批量、逐项结果，单条写法是 `WorkflowDefinitionCatalogExtensions` 里的扩展方法（快速开始里的 `PublishAsync(draft.Id, …)` 就是）。发布、停用与归档时，同一批里重复的 ID 按次序逐项处理，后一次看到前一次改过的状态：`PublishAsync([a, a])` 的第二项已经不是草稿，返回 `WORKFLOW_CONFLICT_002`。
 
 已发布的版本不能改。要改流程，以最新版本为底复制出草稿，改完再发布：
 
@@ -27814,6 +27833,7 @@ public sealed class DepartmentManagerProvider(IOrgChart org) : IAssigneeProvider
 | `Reminder` | 用户任务提醒 | 引擎直接处理 |
 | `InstanceTimeout` | 定义 `Timeout` | 引擎直接处理 |
 | `DefinitionTimer` | `Start.Cron` | 引擎直接处理，`InstanceId` 是定义 ID |
+| `ChildCallback` | 子实例结束时等不到父实例的锁 | 引擎直接处理，下一次轮询送达，见[子流程](/workflow/activities#子流程) |
 
 `ResumeAsync(bookmarkId, inputs, expectedKey)` 消费一个书签并恢复节点；实例不在运行中，或 `expectedKey` 与书签的 `Key` 不同时返回 `WORKFLOW_CONFLICT_003`，轮询器遇到这类书签把到期时间后推 `NotResumableBackoff`（缺省 5 分钟）。用户任务与外部任务的书签只能经任务服务与外部任务服务消费（它们校验指派人与持锁的工作者、发布完成事件），`ResumeAsync` 对这两种也返回 `WORKFLOW_CONFLICT_003`。`ResumeAsync` 不校验调用者身份，`inputs` 原样交给活动，是给受信代码的入口，不要把它直接做成面向最终用户的接口。
 
@@ -27941,8 +27961,8 @@ var progress = (await engine.ListInstancesAsync(new WorkflowInstanceQuery
 
 | 方法 | 允许的状态 | 作用 |
 | --- | --- | --- |
-| `SuspendAsync(ids, reason)` | `Running` | 挂起，到期书签暂不推进 |
-| `ResumeInstancesAsync(ids)` | `Suspended` | 恢复；不重新驱动书签，到期书签由轮询接续 |
+| `SuspendAsync(ids, reason)` | `Running` | 挂起，到期书签暂不推进；期间子流程结束的回调先记下 |
+| `ResumeInstancesAsync(ids)` | `Suspended` | 恢复；补送挂起期间记下的子流程回调，到期书签由轮询接续 |
 | `CancelAsync(ids, reason)` | `Running`、`Suspended`、`Faulted` | 取消：清掉未结束节点与全部书签，`EnableCompensation` 时补偿，级联到未结束的子流程 |
 | `TerminateAsync(ids, reason)` | `Running`、`Suspended`、`Faulted` | 终止：同取消，但不补偿 |
 | `RetryAsync(ids)` | `Faulted` 且有故障节点 | 清故障，从故障节点再执行一次（`Attempt + 1`） |
@@ -30127,7 +30147,7 @@ public async Task Invocation_RecordsSpanAndMetrics()
 }
 ```
 
-`RestrictToCurrentFlow()` 只收当前异步流里记录的测量，并行运行的其他测试不会混进来。更多用法见[单元与集成测试](/testing/basics)。
+`RestrictToCurrentFlow()` 丢掉此前收到的，之后只收当前异步流里记录的测量，并行运行的其他测试不会混进来。更多用法见[单元与集成测试](/testing/basics)。
 
 ## 常见问题
 
@@ -30300,7 +30320,8 @@ done
 熔断只统计下游的基础设施故障：
 
 - 结果的错误种类是 `UNAVAILABLE`、`TIMEOUT` 或 `UNEXPECTED` 时算一次失败。
-- 下游抛出任何异常都算一次失败，包括取消抛出的 `OperationCanceledException`。
+- 下游抛出异常算一次失败，取消除外，见下一条。
+- 取消按是谁触发的来算：截止时间到了算一次失败，调用方同时取消也一样；只有调用方取消（客户端断开）时既不算失败也不算成功。下游抛出 `OperationCanceledException` 与写下 `KERNEL_CANCELLED_001` 结果（插件运行时的写法）同一规则。两者都没触发而下游自己抛出取消，如驱动的超时，算一次失败。
 - 校验不通过、找不到、无权限、冲突这类调用方错误算成功：下游如实回答了，它是健康的。
 - 下游写下的限流结果 `KERNEL_UNAVAILABLE_002`（[分区限流](/caching/rate-limiting)就排在本中间件之后）既不算失败也不算成功：调用方用超了额度，与下游是否健康无关。
 
@@ -30312,7 +30333,7 @@ done
 
 - **Closed**：放行，统计连续失败；达到 `FailureThreshold` 即转 Open。
 - **Open**：拒绝，`retryAfter` 是剩余的打开时间；打开期间仍在执行的调用结束时不改变状态。
-- **HalfOpen**：`BreakSeconds` 到期后的第一个调用作为试探放行，其余调用照样拒绝（`retryAfter` 取 `BreakSeconds`）。试探成功转 Closed，失败转回 Open 重新计时。试探被后面的限流或并发挡下、排队时被取消，或下游返回分区限流的 `KERNEL_UNAVAILABLE_002` 时，让出试探名额，由下一个调用接着试探。
+- **HalfOpen**：`BreakSeconds` 到期后的第一个调用作为试探放行，其余调用照样拒绝（`retryAfter` 取 `BreakSeconds`）。试探成功转 Closed，失败转回 Open 重新计时。试探被后面的限流或并发挡下、排队时或执行途中被调用方取消，或下游返回分区限流的 `KERNEL_UNAVAILABLE_002` 时，让出试探名额，由下一个调用接着试探。
 
 熔断器在每个实例、每个操作上各一台，状态不跨实例共享，也不持久化，重启后都从 Closed 开始。
 
@@ -31578,7 +31599,7 @@ xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
 | 重启上限 | 10 分钟窗口内 5 次；用完后插件停在 `Failed`，后台不再重试，调用也不再拉起进程，直到卸载再加载 | `RestartLimit`、`RestartWindowSeconds` |
 | 停止宽限 | 取 `XiHan:Kernel:StopTimeoutSeconds`（缺省 30 秒） | `StopGraceSeconds` |
 
-停止时宿主发 `Stop`（带宽限秒数与原因 `shutdown` / `unload` / `restart`），在宽限内等进程退出；超时先发终止信号（关闭 stdin，Unix 上同时发 SIGTERM），5 秒内仍未退出才终止整个进程树，两种结局都记为 `Failed`（`PLUGINS_TIMEOUT_001`）。宿主停止时按与登记相反的顺序停止插件。重启后是新进程、新会话令牌、重新握手，声明必须与首次一致，否则 `PLUGINS_VALIDATION_004`。插件失败只让应用进入 `Degraded`，宿主不退出。
+停止时宿主发 `Stop`（带宽限秒数与原因 `shutdown` / `unload` / `restart`），在宽限内等进程退出；超时先发终止信号（关闭 stdin，Unix 上同时发 SIGTERM），5 秒内仍未退出才终止整个进程树，两种结局都记为 `Failed`（`PLUGINS_TIMEOUT_001`）。宿主停止时按与登记相反的顺序停止插件；应用启动失败时，已经启动的插件同样先停掉，再报告失败。重启后是新进程、新会话令牌、重新握手，声明必须与首次一致，否则 `PLUGINS_VALIDATION_004`。插件失败只让应用进入 `Degraded`，宿主不退出。
 
 ### 插件一侧的规则
 
@@ -31784,7 +31805,7 @@ builder.AddXiHan(xihan => xihan
 
 三者的信任边界不同，选型主要看这一点：
 
-- **进程内**插件与宿主同进程，框架与 `Microsoft.Extensions.*`、`System.*` 程序集共享，私有依赖按插件自己的 `.deps.json` 隔离解析。它能访问进程里的一切，宿主只在加载前核对权限，所以只用于受信任的 .NET 扩展；加载要用反射，Native AOT 应用不能使用。进程内宿主只给插件独立的服务容器和宿主配置的只读视图，`PluginContext.Pipeline` 恒为 `null`，插件不能向宿主登记操作或中间件。
+- **进程内**插件与宿主同进程，框架与 `Microsoft.Extensions.*`、`System.*` 程序集共享（宿主没有的才用插件自带的），私有依赖按插件自己的 `.deps.json` 隔离解析。它能访问进程里的一切，宿主只在加载前核对权限，所以只用于受信任的 .NET 扩展；加载要用反射，Native AOT 应用不能使用。进程内宿主只给插件独立的服务容器和宿主配置的只读视图，`PluginContext.Pipeline` 恒为 `null`，插件不能向宿主登记操作或中间件。
 - **进程外**插件是独立进程，崩溃与依赖冲突都不会波及宿主，任意语言只要有 protobuf、gRPC 与 JSON 就能实现；宿主不做操作系统级沙箱，插件能做的事等同于运行它的系统账户（[进程外插件](/plugins/out-of-process)）。
 - **Wasm** 插件在沙箱里运行：线性内存、表与栈有上限，按截止时间强制停下，没有网络，文件系统只有宿主映射的目录。它适合运行不可信代码，也是唯一能在管道阶段插入中间件的插件（[Wasm 插件](/plugins/wasm)）。
 
@@ -34981,7 +35002,7 @@ kubectl apply -k deploy/kustomize
 | `profile` | `minimal` / `standard` / `full` | 否 | `standard` | 只写进标签 `xihan.profile`，不决定装配哪些包，装配仍在 `Program.cs` 里 |
 | `build.context` | 路径 | 否 | `.` | Docker 构建上下文，相对清单所在目录，必须存在；要包含项目引用的全部源码 |
 | `image.repository` | 字符串 | 否 | `name` | 镜像仓库，可带注册表前缀；不能是空白 |
-| `image.tag` | 字符串 | 否 | `latest` | 镜像标签，也写进标签 `app.kubernetes.io/version`；不能是空白 |
+| `image.tag` | 字符串 | 否 | `latest` | 镜像标签，也写进标签 `app.kubernetes.io/version`（[不合标签值要求时改写](#kustomize)）；不能是空白 |
 | `image.aot` | 布尔 | 否 | `false` | 以 Native AOT 发布，见 [Native AOT 发布](#native-aot-发布) |
 | `ports.http` | 整数 | 否 | `8080` | 1–65535 |
 | `ports.grpc` | 整数 | 否 | — | 1–65535，不等于 `ports.http`；有值时多一个 HTTP/2 明文端点 |
@@ -35049,7 +35070,7 @@ ENTRYPOINT ["dotnet", "KubernetesApp.dll"]
 | --- | --- | --- |
 | `deployment.yaml` | 总是 | 见下表 |
 | `service.yaml` | 总是 | `ClusterIP`，端口 `http`（及 `grpc`）指向容器同名端口 |
-| `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键 |
+| `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键，键就是文件名（见下文） |
 | `hpa.yaml` | 写了 `scaling` | `autoscaling/v2`，按 CPU 平均利用率 `cpuPercent` 在 `min`–`max` 之间伸缩 |
 | `pdb.yaml` | 副本数大于 1（有 `scaling` 时看 `min`） | PodDisruptionBudget，`minAvailable: 1` |
 | `rbac.yaml` | 写了 `leader` | ServiceAccount `<name>`；Role `<name>-leader`：`coordination.k8s.io` 的 `leases`，对 `leader.lease` 这个名字 `get`、`update`、`patch`，另加不限名字的 `create`；RoleBinding |
@@ -35070,6 +35091,12 @@ Deployment 里各字段的落点：
 | `leader.lease` | `serviceAccountName`；环境变量 `XiHan__Scheduling__Kubernetes__Lease`、`XIHAN_POD_NAME`（`metadata.name`）、`POD_NAMESPACE`（`metadata.namespace`） |
 | `resources` | 容器 `resources` |
 | `environment` | 追加在上述环境变量之后，按键名排序 |
+
+Kubernetes 的名字不许以 `-` 结尾，卷名最长 63 个字符，Secret 名最长 253 个，清单没有这些限制。卷名 `binding-<绑定名>` 或缺省的 Secret 名 `<name>-<绑定名>` 不合要求时换一个：去掉结尾的 `-`，超长的截短，与别的名字重复时加 `-2`。例如应用 `orders` 的绑定 `db-`，Secret 叫 `orders-db`，仍挂到 `/bindings/db-`。`bindings.example.yaml` 里是同样的名字，照它创建即可。
+
+标签值最长 63 个字符，只许字母、数字与 `-`、`_`、`.`，首尾要是字母或数字。`image.tag` 不合要求时（长分支名加完整提交号、带 `@sha256:` 摘要等），只改写标签 `app.kubernetes.io/version`：不许的字符换成 `-`，超长的从末尾截短，首尾的符号去掉。拉取镜像仍用完整的 `image.tag`，选择器不用这个标签。
+
+ConfigMap 的键只许字母、数字与 `-`、`_`、`.`，最长 253 个字符。`config.files` 里有文件名不合要求（带空格、中文等）时，它的键把不许的字符换成 `-`，重复时加 `-2`；Deployment 用 `items` 把每个键映射回原来的文件名，容器里的文件名与覆盖次序不变。例如 `app settings.json` 的键是 `app-settings.json`，挂载出来仍是 `app settings.json`。用 overlay 往这个 ConfigMap 加键时，要同样加进 `items` 才会挂载。
 
 安全基线固定写入：Pod `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`；容器 `allowPrivilegeEscalation: false`、`readOnlyRootFilesystem: true`、丢弃全部能力；只有 emptyDir 挂的 `/tmp` 可写。探针、停机、热更新与 Lease 在集群里的行为见 [Kubernetes](/deployment/kubernetes)。
 
@@ -35122,12 +35149,16 @@ HPA 按 CPU 利用率伸缩，利用率是相对 `resources.requests.cpu` 计算
 
 | 绑定类型 | Aspire 资源 | 注入的主值 |
 | --- | --- | --- |
-| `connection:relational` | `AddPostgres("<绑定名>").AddDatabase("<name>")`，并 `WithReference` | 资源的连接串 |
+| `connection:relational` | `AddPostgres("<绑定名>").AddDatabase("<绑定名>-database", "<name>")`，并 `WithReference` | 资源的连接串 |
 | `cache:distributed` | `AddRedis("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `queue` | `AddRabbitMQ("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `stream` | `AddKafka("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `blob` | `AddContainer` 起 RustFS，`WithHttpEndpoint(9000, name: "api")`，凭据同 Compose | `GetEndpoint("api")` |
 | `configuration:remote` | `AddContainer` 起 Nacos，鉴权同 Compose，`WithHttpEndpoint(8848, name: "http")` | `GetEndpoint("http")` |
+
+AppHost 里的资源名不能重复：绑定与应用同名，或 `<绑定名>-database` 已被占用时，这个资源名后面加 `-2`。
+
+Aspire 的资源名不许有连续的 `-`、不许以 `-` 结尾，最长 64 个字符，清单没有这些限制。这样的名字只在 AppHost 里换一个：连续的 `-` 并成一个，结尾的去掉，超长的截短（`connection:relational`、`cache:distributed`、`queue` 的绑定名超过 55 个字符就截，因为 Aspire 还要给它们建 `<资源名>-password` 参数），与别的名字重复时同样加 `-2`。例如绑定 `db--main` 的资源叫 `db-main`。注入应用的 `XiHan__Bindings__<绑定名>__…` 仍按清单里的绑定名。
 
 文件头注释列出 AppHost 需要的 Aspire 集成包（`Aspire.Hosting.PostgreSQL`、`Aspire.Hosting.Redis`、`Aspire.Hosting.RabbitMQ`、`Aspire.Hosting.Kafka` 中用到的那些）。探针、停机宽限与配置挂载不进 Aspire 产物。
 
@@ -35293,7 +35324,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.override.yaml up
 
 ### 应用在 Compose 里读得到连接串，在集群里读不到
 
-检查三件事：绑定名是否与 Provider 读取的名字一致（`db`、`cache`、`queue`、`objectstorage`、`stream`、`nacos`）；Secret 是否已创建且名字与 `bindings.<绑定名>.secret`（缺省 `<name>-<绑定名>`）一致、带 `type` 与 `uri` 两个键；Pod 里是否有 `SERVICE_BINDING_ROOT=/bindings` 与对应的挂载。
+检查三件事：绑定名是否与 Provider 读取的名字一致（`db`、`cache`、`queue`、`objectstorage`、`stream`、`nacos`）；Secret 是否已创建且名字与 `bindings.<绑定名>.secret`（缺省 `<name>-<绑定名>`，以 `deployment.yaml` 里的 `secretName` 为准）一致、带 `type` 与 `uri` 两个键；Pod 里是否有 `SERVICE_BINDING_ROOT=/bindings` 与对应的挂载。
 
 ### pack 报 CLI_VALIDATION_007
 

@@ -250,7 +250,7 @@ xihan.shop.orders 1.0.0
 | `Pipeline`、`Permissions`、`Operations`、`Bindings` | 底层的管道构建器、权限表、操作登记表与绑定表 |
 | `ServiceBindingRoot` | 应用经 `UseServiceBindingRoot` 指定的 Service Binding 根目录，没有指定时为 `null`（取环境变量 `SERVICE_BINDING_ROOT`）；装配之后还要按同一套来源解析绑定的特性用它，如插件宿主 |
 
-`Configure` 只做登记：不连接外部资源、不启动后台任务、不从容器解析服务（此时容器还没建好）。这些放进 `IHostedFeature.StartAsync` 或启动核对。
+`Configure` 只做登记：不连接外部资源、不启动后台任务、不从容器解析服务（此时容器还没建好）。这些放进 `IHostedFeature.StartAsync` 或启动核对。确实要在装配时就占住资源的，实现 `IAsyncDisposable`，启动失败时由内核[释放](/startup/lifecycle#释放特性)。
 
 ### 一个真实能力包还登记什么
 

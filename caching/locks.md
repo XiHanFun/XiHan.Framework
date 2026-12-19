@@ -184,7 +184,7 @@ public sealed class Rebuilder(IDistributedLock locks, TimeProvider clock, ILogge
 
 - 拼出的存储键不满足 `CacheKey` 文法（含空白、孤立的代理项，UTF-8 编码后超过 512 字节）时，调用以 `CACHING_VALIDATION_001` 结束（消息键 `caching.idempotency.invalid_key`），不执行处理器。
 - 首次调用用 `TryAddAsync` 写入「处理中」标记，存活 `InProgressTimeToLive`（默认 60 秒），然后执行后续阶段。
-- 执行完用调用结果替换标记，保留 `TimeToLive`（默认 24 小时）。成功与失败的结果都记录；操作调用另记操作 ID，成功时连同响应一起记。
+- 执行完用调用结果替换标记，保留 `TimeToLive`（默认 24 小时）。成功与失败的结果都记录；操作调用另记操作 ID，成功时连同响应一起记。写回不受调用取消的影响：副作用已经发生，调用方这时断开，重试仍会拿到回放。
 - 处理器抛出异常时按值比较删掉自己的标记（不受调用取消的影响），异常照常抛出，允许重试。
 - 重复调用遇到「处理中」返回 `CACHING_CONFLICT_002`；标记恰好在两次存储操作之间过期时同样返回它，让调用方稍后重试。遇到已完成的记录直接回放，不再执行处理器。
 

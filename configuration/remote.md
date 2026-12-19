@@ -212,7 +212,7 @@ builder.Configuration.AddXiHanSecrets(
 - 逐项失败（不存在、无权限等）每项回调一次 `OnError`。
 - 整体失败（超过 `LoadTimeout`、密钥库抛出异常、返回的条数与请求不一致）回调一次 `CONFIGURATION_UNAVAILABLE_002`。
 
-首次读取有失败时，`Optional` 为 `false` 随后抛出 `FrameworkException`（逐项失败列出失败的配置键，密钥库抛出的异常是它的内部异常）；为 `true` 时跳过失败的项，整体失败时该源为空。`RefreshInterval` 非空时周期性重读：逐项失败的项保留旧值，整体失败保留全部旧值并回调；值确有变化时才触发重载令牌。
+首次读取有失败时，`Optional` 为 `false` 随后抛出 `FrameworkException`（逐项失败列出失败的配置键，密钥库抛出的异常是它的内部异常）；为 `true` 时跳过失败的项，整体失败时该源为空。应用调用 `IConfigurationRoot.Reload()` 重新加载时按同样的规则处理，已经读到过的项失败时保留旧值。`RefreshInterval` 非空时周期性重读：逐项失败的项保留旧值，整体失败保留全部旧值并回调；值确有变化时才触发重载令牌。
 
 ### 密钥配置源的选项
 

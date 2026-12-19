@@ -443,7 +443,7 @@ public async Task Invocation_RecordsSpanAndMetrics()
 }
 ```
 
-`RestrictToCurrentFlow()` 只收当前异步流里记录的测量，并行运行的其他测试不会混进来。更多用法见[单元与集成测试](/testing/basics)。
+`RestrictToCurrentFlow()` 丢掉此前收到的，之后只收当前异步流里记录的测量，并行运行的其他测试不会混进来。更多用法见[单元与集成测试](/testing/basics)。
 
 ## 常见问题
 

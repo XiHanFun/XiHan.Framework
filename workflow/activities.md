@@ -122,6 +122,8 @@ var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("demo.sms"))
 
 `Http` 经单例 `WorkflowHttpClient` 发请求，超时缺省 `XiHan:Workflow:HttpTimeoutSeconds`（30 秒），定义里的 `TimeoutSeconds` 不能超过 `XiHan:Workflow:MaxHttpTimeoutSeconds`（300 秒）。需要代理或认证处理器时，在装配前注册自己的实例 `new WorkflowHttpClient(httpClient)` 替换它（`HttpClient.Timeout` 设成无限，超时由活动给出）。
 
+`Headers` 里 `Content-` 开头的头随正文发出；内容类型以 `ContentType` 属性为准，没写才看 `Headers` 里的 `Content-Type`。`Content-Length` 由客户端按正文计算，没有 `Body` 时这类头不发送。
+
 地址由流程定义给出，不可信：缺省的客户端过[出站地址策略](/security/outbound)，只能连公网地址，重定向的目标同样检查。目标被拒绝时节点故障 `WORKFLOW_UNEXPECTED_001`，消息键 `workflow.http.address_denied`，参数 `host` 是请求里的主机名。流程要调内网服务时，把服务写进 `XiHan:Security:Outbound:AllowedHosts`。注册自己的 `WorkflowHttpClient` 之后，由它决定能连哪里。
 
 对端同样不可信：正文边读边计数，只保留前 4 MiB，再多就停止读取，结果的 `truncated` 为 `true`，`body` 是前 4 MiB 的文本。`TimeoutSeconds` 不是正的秒数或超过上限时，发布定义即校验失败；已发布的定义执行到这里时节点故障、不发请求。活动等响应期间占着事务与实例锁，上限按业务能接受的最长占用来定。请求体照 System.Text.Json 的缺省写出，应答正文按宽松的 UTF-8 解码（孤立的代理项与非法的字节换成 U+FFFD，不报错）。
@@ -140,6 +142,8 @@ var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("demo.sms"))
 #### 子流程
 
 子流程的子实例在父实例的分区里，继承关联 ID 与发起人，深度加一，超过 `MaxSubWorkflowDepth`（缺省 16）时返回 `WORKFLOW_VALIDATION_002`；子实例结束时以 `childInstanceId`、`childStatus`、`childVariables`、`childFault`（子实例 `Fault` 的 JSON，没有故障为空）回调父实例。子实例没有正常完成而父节点因此失败时，父节点的故障按子实例的状态各一个消息键：故障 `workflow.child.faulted`、取消 `workflow.child.canceled`、终止 `workflow.child.terminated`，其他状态是通用的 `workflow.child.failed`（参数都是 `id`、`status`，`status` 是枚举名），子实例的故障是它的内层原因。取消或终止父实例时，级联处理它的全部子实例。
+
+子实例结束时父实例正被别的操作占着锁（例如另一个分支在调很慢的外部服务），回调会等几次锁；仍等不到就存成父实例上的 `ChildCallback` 书签，锁放开后由轮询送达，最多晚一个轮询周期。子实例自己照常结束，不受影响。
 
 ### 表达式
 

@@ -297,6 +297,7 @@ public sealed class DepartmentManagerProvider(IOrgChart org) : IAssigneeProvider
 | `Reminder` | 用户任务提醒 | 引擎直接处理 |
 | `InstanceTimeout` | 定义 `Timeout` | 引擎直接处理 |
 | `DefinitionTimer` | `Start.Cron` | 引擎直接处理，`InstanceId` 是定义 ID |
+| `ChildCallback` | 子实例结束时等不到父实例的锁 | 引擎直接处理，下一次轮询送达，见[子流程](/workflow/activities#子流程) |
 
 `ResumeAsync(bookmarkId, inputs, expectedKey)` 消费一个书签并恢复节点；实例不在运行中，或 `expectedKey` 与书签的 `Key` 不同时返回 `WORKFLOW_CONFLICT_003`，轮询器遇到这类书签把到期时间后推 `NotResumableBackoff`（缺省 5 分钟）。用户任务与外部任务的书签只能经任务服务与外部任务服务消费（它们校验指派人与持锁的工作者、发布完成事件），`ResumeAsync` 对这两种也返回 `WORKFLOW_CONFLICT_003`。`ResumeAsync` 不校验调用者身份，`inputs` 原样交给活动，是给受信代码的入口，不要把它直接做成面向最终用户的接口。
 
@@ -424,8 +425,8 @@ var progress = (await engine.ListInstancesAsync(new WorkflowInstanceQuery
 
 | 方法 | 允许的状态 | 作用 |
 | --- | --- | --- |
-| `SuspendAsync(ids, reason)` | `Running` | 挂起，到期书签暂不推进 |
-| `ResumeInstancesAsync(ids)` | `Suspended` | 恢复；不重新驱动书签，到期书签由轮询接续 |
+| `SuspendAsync(ids, reason)` | `Running` | 挂起，到期书签暂不推进；期间子流程结束的回调先记下 |
+| `ResumeInstancesAsync(ids)` | `Suspended` | 恢复；补送挂起期间记下的子流程回调，到期书签由轮询接续 |
 | `CancelAsync(ids, reason)` | `Running`、`Suspended`、`Faulted` | 取消：清掉未结束节点与全部书签，`EnableCompensation` 时补偿，级联到未结束的子流程 |
 | `TerminateAsync(ids, reason)` | `Running`、`Suspended`、`Faulted` | 终止：同取消，但不补偿 |
 | `RetryAsync(ids)` | `Faulted` 且有故障节点 | 清故障，从故障节点再执行一次（`Attempt + 1`） |

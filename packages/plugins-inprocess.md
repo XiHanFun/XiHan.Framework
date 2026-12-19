@@ -170,7 +170,7 @@ await app.RunAsync();
 5. 在一个新的可收集加载上下文里加载程序集，按 `entry` 类型名实例化，要求它实现 `IPlugin` 且自带清单的 ID 与文件一致。
 6. 调用 `IPlugin.Configure(PluginContext)`，构建插件专属的 `ServiceProvider`，再调用 `StartAsync`。成功后状态为 `Ready`。
 
-前四步在加载任何插件代码之前完成。失败以 `Result` 返回，不抛出到宿主；加载失败时已建的容器被释放、加载上下文被卸载；取消异常原样传播。
+前四步在加载任何插件代码之前完成。失败以 `Result` 返回，不抛出到宿主；加载失败或被取消时，已建的容器被释放、加载上下文被卸载。`LoadAsync` 的调用方取消时抛出取消异常；插件在 `StartAsync` 里自己抛出的 `OperationCanceledException`（例如它的请求超时）按加载失败返回。
 
 ### 绑定根目录
 
@@ -179,8 +179,8 @@ await app.RunAsync();
 ### 卸载与并发
 
 - 加载、卸载与释放由一个互斥量串行化，同一清单 ID 不会被并发加载两次。
-- `UnloadAsync(清单 ID)` 先把它从已加载的表里摘下再停止；停止成功为 `Stopped`，抛出异常为 `Failed`，两种情况都释放容器并卸载加载上下文。加载上下文能否真正被回收取决于宿主是否还持有插件类型的引用。
-- `DisposeAsync` 停止并卸载全部插件。
+- `UnloadAsync(清单 ID)` 先把它从已加载的表里摘下再停止；停止成功为 `Stopped`，停止或释放容器时抛出异常为 `Failed` 并记一条带异常的 Error 日志，两种情况都释放容器并卸载加载上下文。加载上下文能否真正被回收取决于宿主是否还持有插件类型的引用。
+- `DisposeAsync` 停止并卸载全部插件；一个插件停止或释放出错只记日志，其余的照常停止与释放。
 - 权限只在加载时核对，运行期不做强制；插件可用 `PluginContext.Permissions.IsGranted(...)` 自查。
 - 本宿主不做健康上报（没有实现 `IHealthContributor`），插件故障要由应用自己观察 `Plugins` 的状态。
 

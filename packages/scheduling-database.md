@@ -34,7 +34,8 @@
 | 独占开始 `TryBeginRunAsync(exclusive: true)` | 作业的 `ActiveRunId` 指向一条仍在运行的记录即拒绝；否则带并发戳换成本次运行，撞上别的节点就重读再判，最多三次 |
 | 完成 `CompleteRunAsync` | 写回运行记录、清掉指向它的占用、把该作业阻塞中的触发器改回等待 |
 | 阻塞 `BlockTriggerAsync` | 同一个事务里重判占用：仍被占就带并发戳改写一次作业行、把触发器存为 `Blocked`，占用已释放就存为 `Waiting`；与完成互斥，阻塞不会写在解除之后 |
-| 失联恢复 `RecoverNodesAsync` | 由领导者执行：失联节点运行中的记录标为 `Lost`，清掉占用，它抢占的触发器退回等待，删除节点行 |
+| 请求取消 `RequestCancelAsync` | 对运行中的记录带并发戳打上标记；撞上节点写回结果就重读，已结束的按运行不存在报告，不会改回运行中 |
+| 失联恢复 `RecoverNodesAsync` | 由领导者执行：失联节点运行中的记录带并发戳标为 `Lost`，恰好已经结束的保留结果、不再恢复；清掉占用，它抢占的触发器退回等待，删除节点行 |
 | 领导租约 | 行不存在就插入；存在且过期就带并发戳接管；存在未过期即 `SCHEDULING_CONFLICT_002`。续约比对本次获取的随机令牌，令牌不符（已释放、已被接管）即失去租约 |
 
 整个过程的时序见[集群与管理](/scheduling/cluster#抢占与领导权)。
@@ -153,7 +154,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 | `Leadership.DatabaseLeaderElection` | `ILeaderElection` 实现（单例），持有者是节点 ID |
 | `Entities.JobEntity` | 作业行：主键是作业名，`Data` 是 JSON 文本，`ActiveRunId` 的占用靠并发戳；重试策略与执行时限是五个可空列（次数、等待与上限按毫秒、退避方式整数值） |
 | `Entities.TriggerEntity` | 触发器行：主键 `作业名/触发器名`，`Schedule` 是 `JobSchedule.ToString()` 的文本，枚举存整数值，另有可空的 `Attempt`（空按 1）与 `RetryOf` |
-| `Entities.JobRunEntity` | 运行记录行：`Sequence` 是首次写入分配的写入序号，作同一时刻排序的次关键字（UUID v7 只到毫秒单调） |
+| `Entities.JobRunEntity` | 运行记录行：`Sequence` 是首次写入分配的写入序号，作同一时刻排序的次关键字（UUID v7 只到毫秒单调）；`ConcurrencyStamp` 是可空的并发戳，空是加这一列之前写入的行 |
 | `Entities.SchedulerNodeEntity` | 节点心跳行 |
 | `Entities.SchedulerLeaseEntity` | 租约行：主键是资源名，`Holder`、`Token`、`ExpiresAt`、并发戳 |
 

@@ -136,8 +136,8 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 | --- | --- |
 | `HostApplicationBuilderExtensions.AddXiHan` | 在 `IHostApplicationBuilder` 上装配应用；宿主包另有面向 `WebApplicationBuilder` 与 `HostApplicationBuilder` 的同名重载 |
 | `AppBuilder` | `UseFeature<T>()`、`UseFeature(instance)`、`UseProvider(capabilityId, manifestId)`、`UseOptions`、`UseNodeRoles`、`UseServiceBindingRoot`、`ConfigurePipeline`（归属缺省 `app`，按类型登记的中间件在构建时补登记为单例）、`Pipeline`、`Services`、`Configuration`；只能构建一次 |
-| `App` | 运行中的应用：`State`、`Graph`、`Features`（休眠的特性 `IsDormant` 为真）、`Contributions`、`Bindings`、`Options`、`NodeRoles`、`Health()`、`InvokeAsync(context, handler)`、静态的 `CreateContext`、`DescribeGraph()`、`DescribePipeline()`、`StartAsync` / `StopAsync`（由宿主服务调用） |
-| `IFeature` / `IHostedFeature` | 特性：`Manifest` + `Configure`；托管特性另有 `StartAsync` / `StopAsync` |
+| `App` | 运行中的应用：`State`、`Graph`、`Features`（休眠的特性 `IsDormant` 为真）、`Contributions`、`Bindings`、`Options`、`NodeRoles`、`Health()`、`InvokeAsync(context, handler)`、静态的 `CreateContext`、`DescribeGraph()`、`DescribePipeline()`、`StartAsync` / `StopAsync`（由宿主服务调用）、`DisposeAsync`（由容器调用，连同特性一起释放） |
+| `IFeature` / `IHostedFeature` | 特性：`Manifest` + `Configure`；托管特性另有 `StartAsync` / `StopAsync`；实现了 `IAsyncDisposable` / `IDisposable` 的由内核[释放](/startup/lifecycle#释放特性) |
 | `IShadowAwareFeature` | 能力全部被顶替时内核改调 `ConfigureShadowed`，只登记与能力选择无关的服务（如命名存储实例的 Provider）；不注册契约、不贡献中间件、不启动 |
 | `FeatureContext` | `Configure` 的入口：`Manifest`、`Node`、`Services`、`Configuration`、`NodeRoles`、`Pipeline`、`Operations`、`Permissions`、`AddMiddleware`、`AddOperation`、`AddPermission`（归属为本特性的清单 ID）、`AddStartupCheck`（容器建好之后、任何特性启动之前执行，抛出即终止启动，不归失败策略管）、`GetBinding` / `FindBinding`、`Bindings`、`ServiceBindingRoot`，见[特性与清单](/startup/features#featurecontext) |
 | `KernelOptions` / `FailurePolicy` | 内核选项（`FromConfiguration` 读 `XiHan:Kernel`）与失败策略 |
@@ -196,7 +196,7 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 - **管道**：中间件的登记方法、阶段内的排序规则与应用构建之后的成组改动见[执行管道](/startup/pipeline#排序规则)。
 - **截止时间**：`DeadlineMiddleware` 只看令牌归因：截止令牌已触发一律报 `KERNEL_TIMEOUT_001`，调用方同时取消也一样，下游抛出的取消与写下的 `KERNEL_CANCELLED_001` 结果同一规则；截止令牌还没触发时调用方的取消报取消。
 - **区域**：`App.InvokeAsync` 把 Baggage 的 `xihan.locale` 经 `IMessageResolver.Negotiate` 协商后安装 `MessageScope`，`key.L()` 在调用链里得到调用方语言，与 Problem Details 等按上下文解析的文案同一区域。
-- **弹性**：判定顺序熔断 → 限流 → 并发。熔断连续 `FailureThreshold` 次失败打开 `BreakDuration`，到期半开只放一次试探；只有 KIND 为 UNAVAILABLE / TIMEOUT / UNEXPECTED 的结果与未处理异常算失败，下游写下的限流结果 `KERNEL_UNAVAILABLE_002` 既不算失败也不算成功。限流是固定窗口，并发有排队上限；拒绝时 `details` 带 `id`，限流与熔断带 `retryAfter` 秒。限制实例按操作 ID 各一份，没有操作描述的调用与没有任何限制的操作直接透传，排队受调用的取消令牌约束。
+- **弹性**：判定顺序熔断 → 限流 → 并发。熔断连续 `FailureThreshold` 次失败打开 `BreakDuration`，到期半开只放一次试探；只有 KIND 为 UNAVAILABLE / TIMEOUT / UNEXPECTED 的结果、未处理异常与超时算失败，下游写下的限流结果 `KERNEL_UNAVAILABLE_002` 与调用方的取消既不算失败也不算成功。限流是固定窗口，并发有排队上限；拒绝时 `details` 带 `id`，限流与熔断带 `retryAfter` 秒。限制实例按操作 ID 各一份，没有操作描述的调用与没有任何限制的操作直接透传，排队受调用的取消令牌约束。
 - **校验**：`JsonSchemaValidator` 支持 draft 2020-12 的生成器子集（类型、必填、未声明属性、数组、枚举与常量、`$ref`、组合、数值范围、长度与模式、元素数），违规最多 `MaxViolations`（32）条、深度上限 `MaxDepth`（64）；`SchemaViolation` 带 `kernel.validation.*` 消息键与参数，`Field` 是去掉根 `$` 的点分字段键，`required` 违规挂在缺失属性自己的路径上。实现 `IValidatableObject` 的请求在解码后自校验。DataAnnotations 由 `Kernel.Generators` 折进 Schema，不在运行期反射。
 - **健康探针**：`PeriodicHealthContributor` 后台按间隔重探、缓存最近结果；探针抛出或超时记为 Degraded，错误 `KERNEL_UNAVAILABLE_005`；`ContributorStatus` 带名字、状态、错误、说明、检查时刻、耗时与标量数据。
 - **绑定**：`BindingResolver.Resolve(configuration, serviceBindingRoot)` 先读 Service Binding 目录，再读 `XiHan:Bindings`。目录里一个文件最多 `MaxFileBytes`（524288）字节、一个绑定合计最多 `MaxBindingBytes`（1048576）字节、最多 `MaxBindingFiles`（128）个文件，根目录下最多 `MaxBindings`（128）个绑定，超过即 `KERNEL_HOSTING_005`。根目录下以 `.` 开头的子目录不是绑定，目录项可以是符号链接。`BindingValue.ToString()` 遮蔽主值，属性只列名字。清单声明的必需绑定没有内容、或来源的类型与清单不同时，装配即抛 `KERNEL_HOSTING_001`，消息 `Feature '<清单 ID>' is not configured: <reason>.`。

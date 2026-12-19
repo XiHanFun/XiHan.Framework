@@ -300,7 +300,7 @@ var warning = Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning && e.
 | --- | --- |
 | `SpanCapture` | `SpanCapture(IEnumerable<string> sourceNames)`、`SpanCapture(IEnumerable<string> sourceNames, int capacity)`：只听给定源名的 `ActivityListener`，创建时登记、释放时移除；`Started`、`Stopped`：开始与结束的 Span 的快照；`SamplingRequests`：采样器被询问的创建；`Spans(traceId)`、`Spans(traceId, name)`：一条链路上结束的 Span；`Sampler`（`init`）：换采样器，缺省同 OpenTelemetry 的 ParentBased(AlwaysOn)；`Capacity`（缺省 `DefaultCapacity`，10000） |
 | `SpanSamplingRequest` | `Source`、`Name`、`Kind`、`TraceId`、`Tags`（创建时给出的标签） |
-| `MetricCapture` | `MetricCapture(IEnumerable<string> meterNames)`、`MetricCapture(IEnumerable<string> meterNames, int capacity)`：只打开给定 Meter 名的仪表的 `MeterListener`，创建时启动、释放时停止；`Entries`：测量值的快照；`RestrictToCurrentFlow()`：之后只收当前异步流及由它派生的流里记下的；`Capacity`（缺省 `DefaultCapacity`，10000） |
+| `MetricCapture` | `MetricCapture(IEnumerable<string> meterNames)`、`MetricCapture(IEnumerable<string> meterNames, int capacity)`：只打开给定 Meter 名的仪表的 `MeterListener`，创建时启动、释放时停止；`Entries`：测量值的快照；`RestrictToCurrentFlow()`：丢掉此前收到的，之后只收当前异步流及由它派生的流里记下的；`Capacity`（缺省 `DefaultCapacity`，10000） |
 | `MetricCaptureEntry` | `Meter`、`Instrument`、`Value`（换成 `double`）、`Tags`（重复的标签键取最后一个） |
 
 下面核对一次调用在 Observe 阶段开了 `xihan.invoke`、标了 `xihan.outcome`、记了一次 `xihan.invocations`（源名与 Meter 名都是 `FrameworkDiagnostics.SourceName`）：
@@ -343,7 +343,7 @@ public sealed class InvocationTelemetryTests
 }
 ```
 
-- 监听器是进程级的：同一进程里并行的测试经过同一个源或 Meter 时，它们的 Span 与测量值也收在这里。Span 用 `Spans(traceId)` 只取本用例的链路；指标在 `RestrictToCurrentFlow()` 之后只收当前异步流里记下的，另起的后台线程、不带执行上下文的回调记下的这时收不到。
+- 监听器是进程级的：同一进程里并行的测试经过同一个源或 Meter 时，它们的 Span 与测量值也收在这里。Span 用 `Spans(traceId)` 只取本用例的链路；指标用 `RestrictToCurrentFlow()` 限定：它丢掉此前收到的（含本用例自己记下的），之后只收当前异步流里记下的，所以在跑被测代码之前调用；另起的后台线程、不带执行上下文的回调记下的这时收不到。
 - 源的采样结果取全部监听器里最宽的那个：靠采样结果断言的用例与别的挂监听器的用例放进同一个不并行的集合（上例的 `[Collection("telemetry")]`）。
 - 每样最多留 `Capacity` 条（Span 的开始、结束与采样询问各算各的），满了丢掉最早的。释放之后停止收集，已经收到的仍可读取（与释放后照样收的 `LogCapture` 不同）。
 

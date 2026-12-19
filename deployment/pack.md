@@ -101,7 +101,7 @@ kubectl apply -k deploy/kustomize
 | `profile` | `minimal` / `standard` / `full` | 否 | `standard` | 只写进标签 `xihan.profile`，不决定装配哪些包，装配仍在 `Program.cs` 里 |
 | `build.context` | 路径 | 否 | `.` | Docker 构建上下文，相对清单所在目录，必须存在；要包含项目引用的全部源码 |
 | `image.repository` | 字符串 | 否 | `name` | 镜像仓库，可带注册表前缀；不能是空白 |
-| `image.tag` | 字符串 | 否 | `latest` | 镜像标签，也写进标签 `app.kubernetes.io/version`；不能是空白 |
+| `image.tag` | 字符串 | 否 | `latest` | 镜像标签，也写进标签 `app.kubernetes.io/version`（[不合标签值要求时改写](#kustomize)）；不能是空白 |
 | `image.aot` | 布尔 | 否 | `false` | 以 Native AOT 发布，见 [Native AOT 发布](#native-aot-发布) |
 | `ports.http` | 整数 | 否 | `8080` | 1–65535 |
 | `ports.grpc` | 整数 | 否 | — | 1–65535，不等于 `ports.http`；有值时多一个 HTTP/2 明文端点 |
@@ -169,7 +169,7 @@ ENTRYPOINT ["dotnet", "KubernetesApp.dll"]
 | --- | --- | --- |
 | `deployment.yaml` | 总是 | 见下表 |
 | `service.yaml` | 总是 | `ClusterIP`，端口 `http`（及 `grpc`）指向容器同名端口 |
-| `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键 |
+| `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键，键就是文件名（见下文） |
 | `hpa.yaml` | 写了 `scaling` | `autoscaling/v2`，按 CPU 平均利用率 `cpuPercent` 在 `min`–`max` 之间伸缩 |
 | `pdb.yaml` | 副本数大于 1（有 `scaling` 时看 `min`） | PodDisruptionBudget，`minAvailable: 1` |
 | `rbac.yaml` | 写了 `leader` | ServiceAccount `<name>`；Role `<name>-leader`：`coordination.k8s.io` 的 `leases`，对 `leader.lease` 这个名字 `get`、`update`、`patch`，另加不限名字的 `create`；RoleBinding |
@@ -190,6 +190,12 @@ Deployment 里各字段的落点：
 | `leader.lease` | `serviceAccountName`；环境变量 `XiHan__Scheduling__Kubernetes__Lease`、`XIHAN_POD_NAME`（`metadata.name`）、`POD_NAMESPACE`（`metadata.namespace`） |
 | `resources` | 容器 `resources` |
 | `environment` | 追加在上述环境变量之后，按键名排序 |
+
+Kubernetes 的名字不许以 `-` 结尾，卷名最长 63 个字符，Secret 名最长 253 个，清单没有这些限制。卷名 `binding-<绑定名>` 或缺省的 Secret 名 `<name>-<绑定名>` 不合要求时换一个：去掉结尾的 `-`，超长的截短，与别的名字重复时加 `-2`。例如应用 `orders` 的绑定 `db-`，Secret 叫 `orders-db`，仍挂到 `/bindings/db-`。`bindings.example.yaml` 里是同样的名字，照它创建即可。
+
+标签值最长 63 个字符，只许字母、数字与 `-`、`_`、`.`，首尾要是字母或数字。`image.tag` 不合要求时（长分支名加完整提交号、带 `@sha256:` 摘要等），只改写标签 `app.kubernetes.io/version`：不许的字符换成 `-`，超长的从末尾截短，首尾的符号去掉。拉取镜像仍用完整的 `image.tag`，选择器不用这个标签。
+
+ConfigMap 的键只许字母、数字与 `-`、`_`、`.`，最长 253 个字符。`config.files` 里有文件名不合要求（带空格、中文等）时，它的键把不许的字符换成 `-`，重复时加 `-2`；Deployment 用 `items` 把每个键映射回原来的文件名，容器里的文件名与覆盖次序不变。例如 `app settings.json` 的键是 `app-settings.json`，挂载出来仍是 `app settings.json`。用 overlay 往这个 ConfigMap 加键时，要同样加进 `items` 才会挂载。
 
 安全基线固定写入：Pod `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`；容器 `allowPrivilegeEscalation: false`、`readOnlyRootFilesystem: true`、丢弃全部能力；只有 emptyDir 挂的 `/tmp` 可写。探针、停机、热更新与 Lease 在集群里的行为见 [Kubernetes](/deployment/kubernetes)。
 
@@ -242,12 +248,16 @@ HPA 按 CPU 利用率伸缩，利用率是相对 `resources.requests.cpu` 计算
 
 | 绑定类型 | Aspire 资源 | 注入的主值 |
 | --- | --- | --- |
-| `connection:relational` | `AddPostgres("<绑定名>").AddDatabase("<name>")`，并 `WithReference` | 资源的连接串 |
+| `connection:relational` | `AddPostgres("<绑定名>").AddDatabase("<绑定名>-database", "<name>")`，并 `WithReference` | 资源的连接串 |
 | `cache:distributed` | `AddRedis("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `queue` | `AddRabbitMQ("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `stream` | `AddKafka("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `blob` | `AddContainer` 起 RustFS，`WithHttpEndpoint(9000, name: "api")`，凭据同 Compose | `GetEndpoint("api")` |
 | `configuration:remote` | `AddContainer` 起 Nacos，鉴权同 Compose，`WithHttpEndpoint(8848, name: "http")` | `GetEndpoint("http")` |
+
+AppHost 里的资源名不能重复：绑定与应用同名，或 `<绑定名>-database` 已被占用时，这个资源名后面加 `-2`。
+
+Aspire 的资源名不许有连续的 `-`、不许以 `-` 结尾，最长 64 个字符，清单没有这些限制。这样的名字只在 AppHost 里换一个：连续的 `-` 并成一个，结尾的去掉，超长的截短（`connection:relational`、`cache:distributed`、`queue` 的绑定名超过 55 个字符就截，因为 Aspire 还要给它们建 `<资源名>-password` 参数），与别的名字重复时同样加 `-2`。例如绑定 `db--main` 的资源叫 `db-main`。注入应用的 `XiHan__Bindings__<绑定名>__…` 仍按清单里的绑定名。
 
 文件头注释列出 AppHost 需要的 Aspire 集成包（`Aspire.Hosting.PostgreSQL`、`Aspire.Hosting.Redis`、`Aspire.Hosting.RabbitMQ`、`Aspire.Hosting.Kafka` 中用到的那些）。探针、停机宽限与配置挂载不进 Aspire 产物。
 
@@ -413,7 +423,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.override.yaml up
 
 ### 应用在 Compose 里读得到连接串，在集群里读不到
 
-检查三件事：绑定名是否与 Provider 读取的名字一致（`db`、`cache`、`queue`、`objectstorage`、`stream`、`nacos`）；Secret 是否已创建且名字与 `bindings.<绑定名>.secret`（缺省 `<name>-<绑定名>`）一致、带 `type` 与 `uri` 两个键；Pod 里是否有 `SERVICE_BINDING_ROOT=/bindings` 与对应的挂载。
+检查三件事：绑定名是否与 Provider 读取的名字一致（`db`、`cache`、`queue`、`objectstorage`、`stream`、`nacos`）；Secret 是否已创建且名字与 `bindings.<绑定名>.secret`（缺省 `<name>-<绑定名>`，以 `deployment.yaml` 里的 `secretName` 为准）一致、带 `type` 与 `uri` 两个键；Pod 里是否有 `SERVICE_BINDING_ROOT=/bindings` 与对应的挂载。
 
 ### pack 报 CLI_VALIDATION_007
 
