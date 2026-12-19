@@ -84,7 +84,7 @@
 - **修复** AI 工具：参数是非数、无穷或写不成 JSON 的值时把错误交给模型，不再抛异常
 - **修复** Redis 缓存、限流与消息：主从切换后连着只读副本时报存储或代理不可用，不再漏出客户端的 `RedisCommandException`
 - **修复** 文件系统分片上传：过期的上传目录被占用或没有权限、删不掉时记警告并跳过，不再让发起新上传或启动失败
-- **修复** `xihan pack` 生成的 Aspire 文件：数据库资源不再与应用重名；以前有 `connection:relational` 绑定时 AppHost 一启动就抛异常
+- **修复** `xihan pack` 生成的 Aspire 文件：数据库资源不再与应用重名；以前有 `connection:relational` 绑定时 AppHost 一启动就抛异常（ADR-0397）
 
 ## v5.3.2（2026-12-19）
 
