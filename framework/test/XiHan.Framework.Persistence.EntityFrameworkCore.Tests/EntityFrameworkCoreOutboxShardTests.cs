@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,14 @@ namespace XiHan.Framework.Persistence.EntityFrameworkCore.Tests;
 /// </remarks>
 public sealed class EntityFrameworkCoreOutboxShardTests : IDisposable
 {
+    /// <summary>
+    /// 装配了发件箱特性的宿主里投递循环的轮询间隔
+    /// </summary>
+    /// <remarks>
+    /// 长到用例期间等不到第二轮；宿主里没有别的组件用这个时长的定时器，<see cref="TimerSignalingClock"/> 按它认出第一轮结束
+    /// </remarks>
+    private static readonly TimeSpan _pollInterval = TimeSpan.FromHours(1);
+
     /// <summary>
     /// 应用默认库
     /// </summary>
@@ -273,8 +282,10 @@ public sealed class EntityFrameworkCoreOutboxShardTests : IDisposable
     /// 启动装配了发件箱特性的宿主
     /// </summary>
     /// <remarks>
-    /// 队列能力由一个只记录的代理提供。投递循环的轮询间隔配成一小时：启动时那一轮跑完之后不再投递，用例写入的行保持原样
+    /// 队列能力由一个只记录的代理提供。投递循环启动后的第一轮在后台跑，这里等它结束才返回；轮询间隔配成一小时，此后不再投递，用例写入的行保持原样
     /// </remarks>
+    /// <param name="extra">附加的配置键值，如另一个带分片的租户</param>
+    /// <returns>第一轮投递已经结束的宿主，由用例释放</returns>
     private async Task<TestHost> StartWithOutboxAsync(params KeyValuePair<string, string?>[] extra)
     {
         await using (var shardContext = CreateContext(_shard.ConnectionString))
@@ -286,7 +297,8 @@ public sealed class EntityFrameworkCoreOutboxShardTests : IDisposable
         {
             OnConfigure = static context => context.Services.AddSingleton<IMessageBroker>(new RecordingOutboxBroker()),
         };
-        return await TestHost.StartAsync(
+        var clock = new TimerSignalingClock(_pollInterval);
+        var host = await TestHost.StartAsync(
             b => b.UseFeature<InMemoryMultiTenancyFeature>()
                 .UseFeature(new EntityFrameworkCorePersistenceFeature<OutboxDbContext>(static (binding, options) => options.UseSqlite(binding.ValueOrThrow().Value)))
                 .UseFeature(broker)
@@ -296,9 +308,14 @@ public sealed class EntityFrameworkCoreOutboxShardTests : IDisposable
                 new("XiHan:MultiTenancy:Tenants:acme:Properties:" + TenantShardKeys.ConnectionString, _shard.ConnectionString),
                 new("XiHan:MultiTenancy:Tenants:globex:Properties:" + TenantShardKeys.ConnectionString, _shard.ConnectionString),
                 new("XiHan:MultiTenancy:Tenants:beta:DisplayName", "Beta"),
-                new($"{OutboxOptions.ConfigurationSection}:PollIntervalSeconds", "3600"),
+                new($"{OutboxOptions.ConfigurationSection}:PollIntervalSeconds", _pollInterval.TotalSeconds.ToString(CultureInfo.InvariantCulture)),
                 .. extra,
-            ]);
+            ],
+            services => services.AddSingleton<TimeProvider>(clock));
+
+        // 第一轮结束才挂等下一轮的定时器：不等它的话，机器忙时第一轮会把用例刚写入的行投走
+        await clock.TimerCreatedAsync(TestContext.Current.CancellationToken);
+        return host;
     }
 
     /// <summary>
