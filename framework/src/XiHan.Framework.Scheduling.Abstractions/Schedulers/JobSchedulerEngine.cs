@@ -1154,15 +1154,25 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
                 continue;
             }
 
-            // 不允许并发且本节点上一次未结束：跳过本次，下一次按现在推算
-            if (!state.Job.AllowConcurrent && state.Running > 0)
+            // 不允许并发且本节点正在运行这个作业：这个周期不起
+            if (!state.Job.AllowConcurrent)
             {
+                bool busy;
                 lock (_lock)
                 {
-                    state.NextFireAt = NextFire(state.Trigger.Schedule, now, state.FireCount);
+                    busy = IsRunningHere(state.Job.Name);
+                    // 挡住它的是自己的上一次：跳过本次，下一次按现在推算；
+                    // 是别的触发器、手动触发或重试：到期时刻不变，等它结束再运行，只运行一次的计划才不会就此错过
+                    if (state.Running > 0)
+                    {
+                        state.NextFireAt = NextFire(state.Trigger.Schedule, now, state.FireCount);
+                    }
                 }
 
-                continue;
+                if (busy)
+                {
+                    continue;
+                }
             }
 
             // 按 misfire 策略算出本次的计划时刻，以及下一次从哪个时刻推算
@@ -1215,6 +1225,16 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             });
         }
     }
+
+    /// <summary>
+    /// 本节点是否正在运行这个作业，不论由谁触发
+    /// </summary>
+    /// <remarks>
+    /// 调用方已持有 <see cref="_lock"/>
+    /// </remarks>
+    /// <param name="name">作业名</param>
+    /// <returns>有没结束的运行为真</returns>
+    private bool IsRunningHere(JobName name) => _running.Values.Any(running => running.Record.Job == name);
 
     /// <summary>
     /// 抢占到期的触发器并运行
@@ -1949,7 +1969,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             bool busy;
             lock (_lock)
             {
-                busy = !job.AllowConcurrent && _running.Values.Any(running => running.Record.Job == job.Name);
+                busy = !job.AllowConcurrent && IsRunningHere(job.Name);
             }
 
             // 作业暂停，或不允许并发而本实例正在运行它：放回，等下个周期

@@ -315,7 +315,7 @@ var schedule = JobSchedule.FromCron("0 */15 9-17 * * MON-FRI", "Asia/Shanghai") 
 
 `AllowConcurrent = false`（缺省）的作业在整个集群同一时刻最多一次运行。按计划的触发遇到上一次没结束时，触发器转为 `Blocked`，到期时刻不变；上一次结束时存储把它改回 `Waiting`，届时按 misfire 策略处理。间隔计划的触发器在运行标为完成之后才回到等待，不会被自己的上一次阻塞。手动 `TriggerAsync` 遇到同样情况直接返回 `SCHEDULING_CONFLICT_001`。
 
-`RunOnEveryInstance = true` 的作业是本地作业，适合每个实例都要做的事（如刷新本地缓存）：每个实例按自己的时钟推算并运行，不经存储抢占，运行同样写入历史。本地作业的「不允许并发」只在本实例内判定，跳过的那次从现在推算下一次。本地触发器集合每 10 个轮询周期从存储刷新一次，本实例改动后立即刷新。
+`RunOnEveryInstance = true` 的作业是本地作业，适合每个实例都要做的事（如刷新本地缓存）：每个实例按自己的时钟推算并运行，不经存储抢占，运行同样写入历史。本地作业的「不允许并发」只在本实例内判定：触发器遇到自己的上一次没结束时跳过这次，从现在推算下一次；被同一作业的另一个触发器、手动触发或重试挡住时到期时刻不变，等它结束后按 misfire 策略处理。本地触发器集合每 10 个轮询周期从存储刷新一次，本实例改动后立即刷新。
 
 `RequestsRecovery = true` 的作业，运行所在节点失联时（心跳超过 `NodeTimeoutSeconds`，缺省 90 秒），领导者把那次运行记为 `Lost`，再以一次性触发器（`recovery-` 前缀，`JobTrigger.Recovery`）重新入队一次。失联恢复只在共享存储（`Scheduling.Database`）下发生，过程见[集群与管理](/scheduling/cluster#节点失联)。
 
