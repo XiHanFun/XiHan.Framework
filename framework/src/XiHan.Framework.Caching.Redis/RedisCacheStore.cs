@@ -513,6 +513,11 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     }
 
     /// <summary>
+    /// Redis 能表示的最短过期时间
+    /// </summary>
+    private static readonly TimeSpan _minExpiry = TimeSpan.FromMilliseconds(1);
+
+    /// <summary>
     /// SCAN 一页时的批大小提示
     /// </summary>
     private const int ScanBatchSize = 1000;
@@ -702,9 +707,16 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     /// <summary>
     /// 条目的初始 TTL：依次取绝对存活、滑动窗口、默认存活中第一个有值的
     /// </summary>
+    /// <remarks>
+    /// Redis 的最小过期是 1 毫秒：更短的按 1 毫秒写，否则会变成 0 而被拒绝
+    /// </remarks>
     /// <param name="options">条目的过期选项</param>
     /// <returns>写入时设置的 TTL</returns>
-    private TimeSpan Expiry(CacheEntryOptions options) => options.TimeToLive ?? options.SlidingExpiration ?? _options.DefaultTimeToLive;
+    private TimeSpan Expiry(CacheEntryOptions options)
+    {
+        var expiry = options.TimeToLive ?? options.SlidingExpiration ?? _options.DefaultTimeToLive;
+        return expiry < _minExpiry ? _minExpiry : expiry;
+    }
 
     /// <summary>
     /// 把连接或超时异常包装成携带 <see cref="CachingErrors.StoreUnavailable"/> 的框架异常

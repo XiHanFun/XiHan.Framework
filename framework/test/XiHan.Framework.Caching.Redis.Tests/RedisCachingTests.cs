@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using XiHan.Framework.Caching.Abstractions.Caches;
 using XiHan.Framework.Caching.Abstractions.Idempotency;
 using XiHan.Framework.Caching.Abstractions.Locking;
+using XiHan.Framework.Caching.Abstractions.Stores;
 using XiHan.Framework.Caching.InMemory;
 using XiHan.Framework.Kernel.Pipeline;
 using XiHan.Framework.Primitives;
@@ -43,6 +44,35 @@ public sealed class RedisCachingTests
         Assert.Equal(TimeSpan.FromSeconds(90), window);
         Assert.Throws<InvalidOperationException>(static () => RedisValueCodec.Decode([]));
         Assert.Throws<InvalidOperationException>(static () => RedisValueCodec.Decode([9, 1, 2]));
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(TimeSpan.TicksPerMillisecond, 1)]
+    [InlineData((TimeSpan.TicksPerMillisecond * 3) - 1, 2)]
+    [InlineData(long.MaxValue, long.MaxValue / TimeSpan.TicksPerMillisecond)]
+    public void ValueCodec_KeepsAWindowOfAtLeastOneMillisecond(long ticks, long milliseconds)
+    {
+        // 窗口按毫秒存：不足 1 毫秒时不能存成 0，那样第一次读取就会把键删掉
+        var (_, window) = RedisValueCodec.Decode(RedisValueCodec.Encode("v"u8.ToArray(), TimeSpan.FromTicks(ticks)));
+
+        Assert.Equal(milliseconds, window!.Value.TotalMilliseconds);
+    }
+
+    [Fact]
+    public async Task LifetimesUnderAMillisecond_AreWrittenAsOneMillisecond()
+    {
+        // Redis 的最小过期是 1 毫秒：原样交给客户端会变成 0，写入被 Redis 拒绝
+        var (connection, fake) = FakeScanConnection.Create();
+        var store = new RedisCacheStore(connection, new RedisCachingOptions { Configuration = "fake" });
+
+        await store.SetAsync(new CacheKey("absolute"), "v"u8.ToArray(), CacheEntryOptions.Expires(TimeSpan.FromMicroseconds(10)), CancellationToken.None);
+        await store.SetAsync(new CacheKey("sliding"), "v"u8.ToArray(), CacheEntryOptions.Sliding(TimeSpan.FromMicroseconds(10)), CancellationToken.None);
+        await store.SetAsync(new CacheKey("longer"), "v"u8.ToArray(), CacheEntryOptions.Expires(TimeSpan.FromSeconds(1.5)), CancellationToken.None);
+        // 最大值由客户端当作不过期
+        await store.SetAsync(new CacheKey("forever"), "v"u8.ToArray(), CacheEntryOptions.Expires(TimeSpan.MaxValue), CancellationToken.None);
+
+        Assert.Equal(["PX 1", "PX 1", "PX 1500", ""], fake.Expiries);
     }
 
     [Fact]

@@ -43,10 +43,10 @@ internal static class RedisValueCodec
             return absolute;
         }
 
-        // 滑动：1 字节标记、8 字节小端的窗口毫秒数，再加载荷
+        // 滑动：1 字节标记、8 字节小端的窗口毫秒数，再加载荷；不足 1 毫秒按 1 毫秒存，存成 0 会让第一次读取就把键删掉
         var encoded = new byte[1 + sizeof(long) + payload.Length];
         encoded[0] = Sliding;
-        BinaryPrimitives.WriteInt64LittleEndian(encoded.AsSpan(1), (long)sliding.Value.TotalMilliseconds);
+        BinaryPrimitives.WriteInt64LittleEndian(encoded.AsSpan(1), Math.Max(1, (long)sliding.Value.TotalMilliseconds));
         payload.Span.CopyTo(encoded.AsSpan(1 + sizeof(long)));
         return encoded;
     }

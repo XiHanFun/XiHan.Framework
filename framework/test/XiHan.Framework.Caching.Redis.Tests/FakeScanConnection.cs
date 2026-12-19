@@ -30,6 +30,16 @@ public class FakeScanConnection : DispatchProxy
     public List<string> Published { get; } = [];
 
     /// <summary>
+    /// 写入键时给的过期参数，按写入次序
+    /// </summary>
+    public List<string?> Expiries { get; } = [];
+
+    /// <summary>
+    /// 排在前面的几次频道订阅各自抛出的异常，抛完才订阅成功
+    /// </summary>
+    public Queue<Exception> SubscribeFailures { get; } = [];
+
+    /// <summary>
     /// 创建一个替身连接
     /// </summary>
     /// <returns>交给存储的连接，与用来设定页面、查看结果的替身</returns>
@@ -58,7 +68,10 @@ public class FakeScanConnection : DispatchProxy
                 Published.Add(((RedisValue)args![1]!).ToString());
                 return 0L;
             case nameof(ISubscriber.Subscribe):
-                return null;
+                return SubscribeFailures.TryDequeue(out var failure) ? throw failure : null;
+            case nameof(IDatabase.StringSetAsync):
+                Expiries.Add(args![2]?.ToString());
+                return Task.FromResult(true);
             default:
                 throw new NotSupportedException($"The fake connection does not implement '{targetMethod.Name}'.");
         }
