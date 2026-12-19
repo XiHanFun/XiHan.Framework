@@ -1036,7 +1036,7 @@ builder.AddXiHan(xihan => xihan
 | --- | --- | --- | --- |
 | `Directories:<序号>` | 文本 | — | 启动时装载的插件目录，每个含 xihan.manifest.json；相对当前目录，空白项忽略 |
 | `Grants:<清单 ID>:<序号>` | 文本 | — | 按清单 ID 授予插件的权限；未配置的插件为空授予 |
-| `WorkDirectory` | 文本 | — | 插件工作目录的根，每个插件一个子目录；不写时取临时目录下的 xihan-plugins |
+| `WorkDirectory` | 文本 | — | 插件工作目录的根，每个插件一个子目录；不写时取临时目录下的 `xihan-plugins-<用户名>` |
 | `HandshakeTimeoutSeconds` | 秒 > 0 | `10` | 读到握手行并完成 Handshake 的时限（秒） |
 | `StartTimeoutSeconds` | 秒 > 0 | `30` | Configure 与 Start 各自的时限（秒） |
 | `StopGraceSeconds` | 秒 > 0 | — | 停止宽限（秒）；不写时取内核的 XiHan:Kernel:StopTimeoutSeconds |
@@ -1054,7 +1054,7 @@ builder.AddXiHan(xihan => xihan
 | `Directories:<序号>` | 文本 | — | 启动时装载的插件目录，含清单与模块文件；相对当前目录，空白项忽略 |
 | `Grants:<清单 ID>:<序号>` | 文本 | — | 按清单 ID 授予的 capability: 权限；未配置的插件为空授予 |
 | `Mounts:<清单 ID>:<客体路径>` | 文本 | — | 清单 ID 下客体路径映射到的宿主目录；fs.read:/fs.write: 权限只在映射了才算授予 |
-| `WorkDirectory` | 文本 | — | 插件工作目录的根，存放 WASI 输出；不写时取临时目录下的 xihan-plugins-wasm |
+| `WorkDirectory` | 文本 | — | 插件工作目录的根，每个插件一个子目录；不写时取临时目录下的 `xihan-plugins-wasm-<用户名>` |
 | `MemoryLimitBytes` | 整数 ≥ 1 | `67108864` | 线性内存上限（字节），默认 64 MiB |
 | `MaxTableElements` | 整数 ≥ 1 | `100000` | 每个表的元素数上限，table.grow 超过即失败 |
 | `StackLimitBytes` | 整数 ≥ 1 | `1048576` | Wasm 栈上限（字节），默认 1 MiB |

@@ -121,7 +121,7 @@ public sealed record OutOfProcessPluginOptions
     /// 插件工作目录的根（每个插件一个子目录）
     /// </summary>
     /// <remarks>
-    /// 为空时取临时目录下的 <c>xihan-plugins</c>
+    /// 为空时取临时目录下按用户分开的 <c>xihan-plugins-&lt;用户名&gt;</c>，Unix 上它必须是私有目录（ADR-0207）
     /// </remarks>
     public string? WorkDirectory { get; init; }
 
