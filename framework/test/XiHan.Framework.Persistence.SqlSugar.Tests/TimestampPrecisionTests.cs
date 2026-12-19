@@ -18,16 +18,8 @@ public sealed class TimestampPrecisionTests
     [Fact]
     public void Sqlite_RoundTripsMicroseconds()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"xihan-timestamp-{Guid.NewGuid():N}.db");
-        try
-        {
-            RoundTrip(DbType.Sqlite, $"Data Source={path}");
-        }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            File.Delete(path);
-        }
+        using var database = new SqliteDatabase();
+        RoundTrip(DbType.Sqlite, database.ConnectionString);
     }
 
     [Fact]

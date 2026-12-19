@@ -81,9 +81,23 @@ internal sealed class SqliteDatabase : IDisposable
         // 先回收并等终结器跑完，库才真正关掉
         GC.Collect();
         GC.WaitForPendingFinalizers();
-        // SQLite 连接会被池化并持有文件句柄，再清空本库的连接池，Windows 上才能删除文件
-        ClearPool(ConnectionString);
-        File.Delete(Path);
+        // 宿主停止时只取消连通性探测、不等它结束（SqlSugarRoundTrip），它可能还开着本库的连接，文件仍被占用时等它关掉再删
+        for (var attempt = 0; ; attempt++)
+        {
+            // SQLite 连接会被池化并持有文件句柄，先清空本库的连接池，Windows 上才能删除文件
+            ClearPool(ConnectionString);
+            try
+            {
+                File.Delete(Path);
+                break;
+            }
+            catch (IOException) when (attempt < 50)
+            {
+                // 最多等 5 秒，之后还占着就是真的没关，异常原样抛出
+                Thread.Sleep(100);
+            }
+        }
+
         File.Delete(Path + "-journal");
         File.Delete(Path + "-wal");
         File.Delete(Path + "-shm");

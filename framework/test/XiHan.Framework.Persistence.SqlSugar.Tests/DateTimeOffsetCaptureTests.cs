@@ -18,26 +18,18 @@ public sealed class DateTimeOffsetCaptureTests
     [Fact]
     public void Comparison_WithANestedCapturedInstant_FindsTheRows()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"xihan-capture-{Guid.NewGuid():N}.db");
-        try
+        using var database = new SqliteDatabase();
+        var client = new SqlSugarClient(SqlSugarConventions.Apply(new ConnectionConfig { DbType = DbType.Sqlite, ConnectionString = database.ConnectionString, IsAutoCloseConnection = true }));
+        SqlSugarConventions.InitTables(client, typeof(TimestampRecord));
+        var (early, late) = (Guid.NewGuid(), Guid.NewGuid());
+        client.Insertable(new List<TimestampRecord>
         {
-            var client = new SqlSugarClient(SqlSugarConventions.Apply(new ConnectionConfig { DbType = DbType.Sqlite, ConnectionString = $"Data Source={path}", IsAutoCloseConnection = true }));
-            SqlSugarConventions.InitTables(client, typeof(TimestampRecord));
-            var (early, late) = (Guid.NewGuid(), Guid.NewGuid());
-            client.Insertable(new List<TimestampRecord>
-            {
-                new() { Id = early, At = _moment.AddDays(-1), Due = _moment.AddDays(-1), Local = _moment.UtcDateTime },
-                new() { Id = late, At = _moment.AddDays(1), Due = _moment.AddDays(1), Local = _moment.UtcDateTime },
-            }).ExecuteCommand();
+            new() { Id = early, At = _moment.AddDays(-1), Due = _moment.AddDays(-1), Local = _moment.UtcDateTime },
+            new() { Id = late, At = _moment.AddDays(1), Due = _moment.AddDays(1), Local = _moment.UtcDateTime },
+        }).ExecuteCommand();
 
-            Assert.Equal([early], Before(client, _moment.ToOffset(TimeSpan.FromHours(8)), [early, late]));
-            Assert.Equal([late], DueAfter(client, _moment, [early, late]));
-        }
-        finally
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            File.Delete(path);
-        }
+        Assert.Equal([early], Before(client, _moment.ToOffset(TimeSpan.FromHours(8)), [early, late]));
+        Assert.Equal([late], DueAfter(client, _moment, [early, late]));
     }
 
     /// <summary>
