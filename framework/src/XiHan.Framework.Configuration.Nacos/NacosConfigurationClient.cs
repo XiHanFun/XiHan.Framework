@@ -244,10 +244,10 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     }
 
     /// <summary>
-    /// 按地址顺序取内容：探测或选定接口版本，再按该版本取
+    /// 取内容，令牌被服务端拒绝时重新登录再取一次
     /// </summary>
     /// <remarks>
-    /// 连接失败、超时与探测不出版本换下一个地址，全部如此抛出最后一个异常；服务端答了非 2xx 或不认得的应答不换地址，直接失败
+    /// 服务端重启、换了密钥或改了口令都会让先前发出的令牌提前失效，本地记的到期时刻看不出来。Nacos 对失效的令牌与没有权限都可能答 403，分不清，所以每次取值只重登一次：换了新令牌仍被拒绝就是没有权限，按不可达失败
     /// </remarks>
     /// <param name="dataId">配置的 <c>dataId</c></param>
     /// <param name="knownVersion">已知的版本；<see langword="null"/> 表示还没有，直接取内容</param>
@@ -255,8 +255,35 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     /// <returns>未变化、不存在，或内容与版本</returns>
     private async Task<Fetched> FetchContentAsync(string dataId, string? knownVersion, CancellationToken cancellationToken)
     {
-        // 先保证令牌有效，再按次序逐个试地址，有一个作答就用它的结果
-        await EnsureTokenAsync(cancellationToken).ConfigureAwait(false);
+        var token = await EnsureTokenAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await FetchContentAsync(dataId, knownVersion, token, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception) when (token is not null && exception.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            // 只丢掉被拒绝的这一个：并发的调用可能已经换上新的，那就直接用新的
+            Interlocked.CompareExchange(ref _token, null, token);
+        }
+
+        token = await EnsureTokenAsync(cancellationToken).ConfigureAwait(false);
+        return await FetchContentAsync(dataId, knownVersion, token, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 按地址顺序取内容：探测或选定接口版本，再按该版本取
+    /// </summary>
+    /// <remarks>
+    /// 连接失败、超时与探测不出版本换下一个地址，全部如此抛出最后一个异常；服务端答了非 2xx 或不认得的应答不换地址，直接失败
+    /// </remarks>
+    /// <param name="dataId">配置的 <c>dataId</c></param>
+    /// <param name="knownVersion">已知的版本；<see langword="null"/> 表示还没有，直接取内容</param>
+    /// <param name="token">请求带的令牌；<see langword="null"/> 表示按匿名访问</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>未变化、不存在，或内容与版本</returns>
+    private async Task<Fetched> FetchContentAsync(string dataId, string? knownVersion, string? token, CancellationToken cancellationToken)
+    {
+        // 按次序逐个试地址，有一个作答就用它的结果
         HttpRequestException? last = null;
         for (var index = 0; index < _addresses.Length; index++)
         {
@@ -267,16 +294,16 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
                 if (api == NacosApiVersion.V3)
                 {
                     // 3.x 没有 HTTP 的监听接口：取一次，由调用方拿版本与已知版本比较
-                    return await GetV3Async(address, dataId, cancellationToken).ConfigureAwait(false);
+                    return await GetV3Async(address, dataId, token, cancellationToken).ConfigureAwait(false);
                 }
 
                 // 已知版本：先长轮询，窗口到期当作未变化
-                if (knownVersion is not null && !await ListenV1Async(address, dataId, knownVersion, cancellationToken).ConfigureAwait(false))
+                if (knownVersion is not null && !await ListenV1Async(address, dataId, knownVersion, token, cancellationToken).ConfigureAwait(false))
                 {
                     return Fetched.NotChanged;
                 }
 
-                return await GetV1Async(address, dataId, cancellationToken).ConfigureAwait(false);
+                return await GetV1Async(address, dataId, token, cancellationToken).ConfigureAwait(false);
             }
             catch (HttpRequestException exception) when (exception.StatusCode is null)
             {
@@ -296,13 +323,14 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     /// </remarks>
     /// <param name="address">服务地址</param>
     /// <param name="dataId">配置的 <c>dataId</c></param>
+    /// <param name="token">请求带的令牌；<see langword="null"/> 表示按匿名访问</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>不存在，或内容与版本</returns>
-    private async Task<Fetched> GetV1Async(Uri address, string dataId, CancellationToken cancellationToken)
+    private async Task<Fetched> GetV1Async(Uri address, string dataId, string? token, CancellationToken cancellationToken)
     {
         var builder = Endpoint(address, V1ConfigsPath);
         builder.Query = $"dataId={Uri.EscapeDataString(dataId)}&group={Uri.EscapeDataString(_options.Group)}" + (_options.Tenant.Length == 0 ? string.Empty : $"&tenant={Uri.EscapeDataString(_options.Tenant)}");
-        using var request = Authorized(new HttpRequestMessage(HttpMethod.Get, builder.Uri));
+        using var request = Authorized(new HttpRequestMessage(HttpMethod.Get, builder.Uri), token);
         using var response = await SendAsync(address, request, _options.RequestTimeout, cancellationToken).ConfigureAwait(false);
         // 这个地址作答了，只是没有这份配置
         if (response.StatusCode == HttpStatusCode.NotFound)
@@ -322,9 +350,10 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     /// <param name="address">服务地址</param>
     /// <param name="dataId">配置的 <c>dataId</c></param>
     /// <param name="knownVersion">已知的版本，即内容的 MD5</param>
+    /// <param name="token">请求带的令牌；<see langword="null"/> 表示按匿名访问</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>有变化为真；窗口到期仍没有变化为假</returns>
-    private async Task<bool> ListenV1Async(Uri address, string dataId, string knownVersion, CancellationToken cancellationToken)
+    private async Task<bool> ListenV1Async(Uri address, string dataId, string knownVersion, string? token, CancellationToken cancellationToken)
     {
         // 监听条目的固定写法：字段以 0x02 分隔、以 0x01 结尾；有租户时末尾多一段
         var listening = _options.Tenant.Length == 0
@@ -333,7 +362,7 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
         using var request = Authorized(new HttpRequestMessage(HttpMethod.Post, Endpoint(address, V1ListenerPath).Uri)
         {
             Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("Listening-Configs", listening)]),
-        });
+        }, token);
         request.Headers.TryAddWithoutValidation("Long-Pulling-Timeout", ((long)_options.LongPollTimeout.TotalMilliseconds).ToString(CultureInfo.InvariantCulture));
         using var response = await SendAsync(address, request, _options.LongPollTimeout + _options.RequestTimeout, cancellationToken).ConfigureAwait(false);
         EnsureSuccess(response, "listen");
@@ -350,13 +379,14 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     /// </remarks>
     /// <param name="address">服务地址</param>
     /// <param name="dataId">配置的 <c>dataId</c></param>
+    /// <param name="token">请求带的令牌；<see langword="null"/> 表示按匿名访问</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>不存在，或内容与版本</returns>
-    private async Task<Fetched> GetV3Async(Uri address, string dataId, CancellationToken cancellationToken)
+    private async Task<Fetched> GetV3Async(Uri address, string dataId, string? token, CancellationToken cancellationToken)
     {
         var builder = Endpoint(address, V3ConfigPath);
         builder.Query = $"dataId={Uri.EscapeDataString(dataId)}&groupName={Uri.EscapeDataString(_options.Group)}" + (_options.Tenant.Length == 0 ? string.Empty : $"&namespaceId={Uri.EscapeDataString(_options.Tenant)}");
-        using var request = Authorized(new HttpRequestMessage(HttpMethod.Get, builder.Uri));
+        using var request = Authorized(new HttpRequestMessage(HttpMethod.Get, builder.Uri), token);
         using var response = await SendAsync(address, request, _options.RequestTimeout, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         using var json = TryParseJson(body);
@@ -463,11 +493,12 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     /// 令牌走请求头而不是查询串：查询串会进 Nacos、网关与代理的访问日志。Nacos 1.x、2.x 与 3.x 的缺省鉴权插件都认 Bearer 头（ADR-0220）
     /// </remarks>
     /// <param name="request">要带上令牌的请求</param>
+    /// <param name="token">令牌；<see langword="null"/> 表示没有配置凭据</param>
     /// <returns>传入的 <paramref name="request"/></returns>
-    private HttpRequestMessage Authorized(HttpRequestMessage request)
+    private static HttpRequestMessage Authorized(HttpRequestMessage request, string? token)
     {
-        // 没有登录过（没配置凭据）就不带，按匿名访问
-        if (_token is { } token)
+        // 没有令牌就不带，按匿名访问
+        if (token is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
@@ -482,18 +513,19 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
     /// 按地址顺序登录，登录接口随该地址的接口版本；任何失败都换下一个地址
     /// </remarks>
     /// <param name="cancellationToken">取消令牌</param>
-    private async Task EnsureTokenAsync(CancellationToken cancellationToken)
+    /// <returns>可用的令牌；<see langword="null"/> 表示没有配齐凭据，按匿名访问</returns>
+    private async Task<string?> EnsureTokenAsync(CancellationToken cancellationToken)
     {
         // 用户名与密码没有配齐：按匿名访问，不登录
         if (_options.UserName is null || _options.Password is null)
         {
-            return;
+            return null;
         }
 
         // 令牌还有效，离到期还有余量：直接用，不进锁
-        if (_token is not null && _clock.GetUtcNow() < _tokenExpiresAt - _tokenRenewMargin)
+        if (_token is { } current && _clock.GetUtcNow() < _tokenExpiresAt - _tokenRenewMargin)
         {
-            return;
+            return current;
         }
 
         // 令牌没有或快到期：同一时刻只让一个调用去登录，其余的等它
@@ -501,9 +533,9 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
         try
         {
             // 双检：等锁期间别的调用可能已经续好了
-            if (_token is not null && _clock.GetUtcNow() < _tokenExpiresAt - _tokenRenewMargin)
+            if (_token is { } renewed && _clock.GetUtcNow() < _tokenExpiresAt - _tokenRenewMargin)
             {
-                return;
+                return renewed;
             }
 
             HttpRequestException? last = null;
@@ -537,7 +569,7 @@ public sealed class NacosConfigurationClient : IRemoteConfigurationClient, IDisp
                     var ttl = json!.RootElement.TryGetProperty("tokenTtl", out var ttlElement) && ttlElement.TryGetInt64(out var seconds) ? seconds : 18_000;
                     _token = token;
                     _tokenExpiresAt = _clock.GetUtcNow().AddSeconds(ttl);
-                    return;
+                    return token;
                 }
                 catch (HttpRequestException exception)
                 {

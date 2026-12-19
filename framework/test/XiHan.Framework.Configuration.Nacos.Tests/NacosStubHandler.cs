@@ -103,6 +103,19 @@ internal sealed class NacosStubHandler : HttpMessageHandler
     public (HttpStatusCode Status, string Body)? FailProbe { get; set; }
 
     /// <summary>
+    /// 登录发出的令牌
+    /// </summary>
+    /// <remarks>
+    /// <see cref="RequiresToken"/> 时也是唯一认的令牌：改掉它就是服务端作废了先前发出的
+    /// </remarks>
+    public string Token { get; set; } = "stub-token";
+
+    /// <summary>
+    /// 为非空时，没有带现行令牌的取配置与监听以这个状态码作答
+    /// </summary>
+    public HttpStatusCode? RequiresToken { get; set; }
+
+    /// <summary>
     /// 是否已释放
     /// </summary>
     public bool Disposed { get; private set; }
@@ -111,6 +124,11 @@ internal sealed class NacosStubHandler : HttpMessageHandler
     /// 取配置的次数
     /// </summary>
     public int Fetches => Requests.Count(r => r.Method == HttpMethod.Get && r.Path == ConfigPath);
+
+    /// <summary>
+    /// 登录的次数
+    /// </summary>
+    public int Logins => Requests.Count(r => r.Method == HttpMethod.Post && r.Path == LoginPath);
 
     /// <summary>
     /// 探测版本的次数
@@ -136,7 +154,7 @@ internal sealed class NacosStubHandler : HttpMessageHandler
         {
             return FailLogin is { } failedLogin
                 ? Text(failedLogin.Status, failedLogin.Body)
-                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"accessToken":"stub-token","tokenTtl":18000}""", Encoding.UTF8, "application/json") };
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"accessToken":"{{Token}}","tokenTtl":18000}""", Encoding.UTF8, "application/json") };
         }
 
         if (request.Method == HttpMethod.Get && path == ContextPath + "/v3/admin/core/state/liveness")
@@ -148,6 +166,11 @@ internal sealed class NacosStubHandler : HttpMessageHandler
         }
 
         Credentials.Enqueue((request.Headers.Authorization?.ToString(), request.RequestUri.Query));
+        if (RequiresToken is { } denied && request.Headers.Authorization?.Parameter != Token)
+        {
+            return Text(denied, "token invalid!");
+        }
+
         if (request.Method == HttpMethod.Get && path == ConfigPath)
         {
             FetchQueries.Enqueue(request.RequestUri.Query);

@@ -36,6 +36,49 @@ public sealed class NacosTransportTests
     }
 
     [Theory]
+    [InlineData(NacosApiVersion.V1, HttpStatusCode.Forbidden, true)]
+    [InlineData(NacosApiVersion.V1, HttpStatusCode.Unauthorized, false)]
+    [InlineData(NacosApiVersion.V3, HttpStatusCode.Forbidden, true)]
+    [InlineData(NacosApiVersion.V3, HttpStatusCode.Unauthorized, false)]
+    public async Task ATokenTheServerRevoked_IsReplacedWithinTheSameFetch(NacosApiVersion api, HttpStatusCode denied, bool listening)
+    {
+        using var handler = new NacosStubHandler { Api = api, RequiresToken = denied, Content = """{"Greeting":"hello"}""", ContentMd5 = "c2d231ffe3913f930fc713f76c0bfbf1", SendContentMd5Header = true };
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var client = new NacosConfigurationClient(new NacosOptions { ServerAddresses = ["https://nacos.test:8848"], UserName = "nacos", Password = "secret" }, http, TimeProvider.System);
+        var version = (await client.FetchAsync("orders", null, CancellationToken.None)).ValueOrThrow().ValueOrThrow().Version;
+
+        // 服务端重启或换了密钥：先前的令牌离到期还早，但已经不认了
+        handler.Token = "second-token";
+        var fetched = (await client.FetchAsync("orders", listening ? version : null, CancellationToken.None)).ValueOrThrow();
+
+        Assert.Equal(!listening, fetched.HasValue);
+        Assert.Equal(2, handler.Logins);
+        Assert.Equal(["Bearer stub-token", "Bearer stub-token", "Bearer second-token"], handler.Credentials.Select(static sent => sent.Authorization));
+
+        // 换来的令牌接着用，不再登录
+        Assert.True((await client.FetchAsync("orders", null, CancellationToken.None)).ValueOrThrow().HasValue);
+        Assert.Equal(2, handler.Logins);
+    }
+
+    [Theory]
+    [InlineData(true, 2, 2)]
+    [InlineData(false, 0, 1)]
+    public async Task ARequestThatStaysDenied_LogsInAgainOnce_ThenFails(bool credentials, int logins, int fetches)
+    {
+        using var handler = new NacosStubHandler { FailFetch = (HttpStatusCode.Forbidden, "authorization failed!") };
+        using var http = new HttpClient(handler, disposeHandler: false);
+        using var client = new NacosConfigurationClient(new NacosOptions { ServerAddresses = ["https://nacos.test:8848"], UserName = credentials ? "nacos" : null, Password = credentials ? "secret" : null }, http, TimeProvider.System);
+
+        var result = await client.FetchAsync("orders", null, CancellationToken.None);
+
+        // 令牌是新的仍被拒绝：是没有权限，不再反复登录；没有凭据的根本不登录
+        Assert.Equal(ConfigurationErrors.RemoteUnavailable, result.Error?.Code);
+        Assert.Contains("403", result.Error?.Details?["reason"]?.ToString(), StringComparison.Ordinal);
+        Assert.Equal(logins, handler.Logins);
+        Assert.Equal(fetches, handler.Fetches);
+    }
+
+    [Theory]
     [InlineData("http://nacos.test:8848", false, true)]
     [InlineData("http://nacos.test:8848", true, false)]
     [InlineData("https://nacos.test:8848", false, false)]
