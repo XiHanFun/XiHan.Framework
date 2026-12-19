@@ -15,6 +15,21 @@ namespace XiHan.Framework.Cli.Packaging;
 internal static class AspireGenerator
 {
     /// <summary>
+    /// 不能当变量名的名字：生成的方法里已有的与 C# 关键字
+    /// </summary>
+    private static readonly string[] _reservedNames =
+    [
+        "app", "builder",
+        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class", "const", "continue",
+        "decimal", "default", "delegate", "do", "double", "else", "enum", "event", "explicit", "extern", "false", "finally",
+        "fixed", "float", "for", "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock", "long",
+        "namespace", "new", "null", "object", "operator", "out", "override", "params", "private", "protected", "public",
+        "readonly", "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc", "static", "string", "struct", "switch",
+        "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using", "virtual", "void",
+        "volatile", "while",
+    ];
+
+    /// <summary>
     /// 生成 <c>aspire/XiHanAppHost.g.cs</c>
     /// </summary>
     /// <param name="manifest">已校验的应用清单</param>
@@ -49,12 +64,13 @@ internal static class AspireGenerator
         builder.Append("public static class XiHanAppHost\n{\n");
         builder.Append("    /// <summary>\n    /// 添加 ").Append(manifest.Name).Append(" 及其绑定的资源。\n    /// </summary>\n");
         builder.Append("    public static IResourceBuilder<ProjectResource> ").Append(method).Append("(this IDistributedApplicationBuilder builder)\n    {\n");
+        var variables = Variables(manifest);
         // 记下有 Aspire 集成的资源，后面给应用加引用；容器资源不能这样引用
         var references = new List<string>();
         // 每个绑定生成一个资源变量，按名字排序，重复生成的内容相同
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
-            var variable = Identifier(binding, lowerFirst: true);
+            var variable = variables[binding];
             switch (settings.Type)
             {
                 case "connection:relational":
@@ -115,7 +131,7 @@ internal static class AspireGenerator
         // 把每个绑定的类型与地址注入应用的环境变量，键与容器部署时相同
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
-            var variable = Identifier(binding, lowerFirst: true);
+            var variable = variables[binding];
             builder.Append(CultureInfo.InvariantCulture, $"            .WithEnvironment(\"XiHan__Bindings__{binding}__type\", \"{settings.Type}\")\n");
             // 容器资源没有连接串，注入它的端点 URL；有集成的资源直接注入连接串
             builder.Append(settings.Type switch
@@ -137,14 +153,72 @@ internal static class AspireGenerator
             }
         }
 
-        // 清单里的环境变量原样注入，反斜杠与引号转义后放进字符串字面量
+        // 清单里的环境变量原样注入，转义后放进字符串字面量
         foreach (var (key, value) in manifest.Environment.OrderBy(static e => e.Key, StringComparer.Ordinal))
         {
-            builder.Append(CultureInfo.InvariantCulture, $"            .WithEnvironment(\"{key}\", \"{value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\")\n");
+            builder.Append(CultureInfo.InvariantCulture, $"            .WithEnvironment(\"{key}\", \"{Escape(value)}\")\n");
         }
 
         builder.Append("            ;\n        return app;\n    }\n}\n");
         return new PackOutput("aspire/XiHanAppHost.g.cs", builder.ToString());
+    }
+
+    /// <summary>
+    /// 每个绑定在生成的方法里用哪个变量名
+    /// </summary>
+    /// <remarks>
+    /// 避开方法里已有的 <c>app</c>、<c>builder</c> 与 C# 关键字；不同的绑定名也可能变成同一个标识符（<c>a-b</c> 与 <c>a--b</c>）。撞上的加数字
+    /// </remarks>
+    /// <param name="manifest">已校验的应用清单</param>
+    /// <returns>绑定名到变量名的映射</returns>
+    private static Dictionary<string, string> Variables(AppManifest manifest)
+    {
+        var taken = new HashSet<string>(_reservedNames, StringComparer.Ordinal);
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal);
+        // 按名字排序，重复生成的内容相同
+        foreach (var binding in manifest.Bindings.Keys.OrderBy(static name => name, StringComparer.Ordinal))
+        {
+            var name = Identifier(binding, lowerFirst: true);
+            var variable = name;
+            // 被占用就从 2 起往后找第一个空着的
+            for (var suffix = 2; !taken.Add(variable); suffix++)
+            {
+                variable = name + suffix.ToString(CultureInfo.InvariantCulture);
+            }
+
+            variables[binding] = variable;
+        }
+
+        return variables;
+    }
+
+    /// <summary>
+    /// 转义成 C# 普通字符串字面量的内容
+    /// </summary>
+    /// <param name="text">原文</param>
+    /// <returns>可以放进一对双引号里的文本</returns>
+    private static string Escape(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (var character in text)
+        {
+            // 控制字符与 Unicode 的行、段分隔符会在字面量里断行，写成 \u 转义
+            if (char.IsControl(character) || character is '\u2028' or '\u2029')
+            {
+                builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)character:X4}");
+                continue;
+            }
+
+            // 反斜杠与引号前面补一个反斜杠
+            if (character is '\\' or '"')
+            {
+                builder.Append('\\');
+            }
+
+            builder.Append(character);
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>

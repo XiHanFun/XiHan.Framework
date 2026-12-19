@@ -216,6 +216,57 @@ public sealed class PackagerTests
     }
 
     /// <summary>
+    /// 绑定名与生成的代码或服务撞名的清单
+    /// </summary>
+    private const string ClashingNamesManifest = """
+        {
+          "name": "orders",
+          "project": "Orders.csproj",
+          "bindings": {
+            "app": { "type": "cache:distributed" },
+            "app-2": { "type": "cache:distributed" },
+            "builder": { "type": "queue" },
+            "event": { "type": "queue" },
+            "a-b": { "type": "queue" },
+            "a--b": { "type": "queue" }
+          },
+          "environment": { "TEXT": "a\"b\\c\nd" }
+        }
+        """;
+
+    [Fact]
+    public void Aspire_BindingNamesThatClashWithTheGeneratedCode_GetTheirOwnVariables()
+    {
+        using var fixture = new ManifestFixture(ClashingNamesManifest);
+        var (_, files) = Generate(fixture, PackKinds.Aspire);
+        var aspire = files["aspire/XiHanAppHost.g.cs"];
+
+        // 变量名避开方法里已有的 app、builder 与 C# 关键字，互相之间也不重复；资源名仍是绑定名
+        Assert.Contains("var app2 = builder.AddRedis(\"app\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var app22 = builder.AddRedis(\"app-2\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var builder2 = builder.AddRabbitMQ(\"builder\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var event2 = builder.AddRabbitMQ(\"event\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var aB = builder.AddRabbitMQ(\"a--b\");", aspire, StringComparison.Ordinal);
+        Assert.Contains("var aB2 = builder.AddRabbitMQ(\"a-b\");", aspire, StringComparison.Ordinal);
+        Assert.Contains(".WithEnvironment(\"XiHan__Bindings__app__value\", app2)\n            .WithReference(app2)", aspire, StringComparison.Ordinal);
+        // 字符串字面量里的换行也要转义，否则生成的代码编译不过
+        Assert.Contains(".WithEnvironment(\"TEXT\", \"a\\\"b\\\\c\\u000Ad\")", aspire, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Compose_ABindingNamedApp_DoesNotReplaceTheApplicationService()
+    {
+        using var fixture = new ManifestFixture(ClashingNamesManifest);
+        var (_, files) = Generate(fixture, PackKinds.Compose);
+        var compose = files["compose.yaml"];
+
+        // 依赖的主机名就是绑定名，让名的是应用自己的服务
+        Assert.Contains("services:\n  app-host:\n    build:", compose, StringComparison.Ordinal);
+        Assert.Contains("\n  app:\n    image: redis:8-alpine", compose, StringComparison.Ordinal);
+        Assert.Contains("XiHan__Bindings__app__value: app:6379", compose, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// 用到 Kafka 与 Nacos 两种绑定的清单
     /// </summary>
     private const string StreamAndRemoteConfigurationManifest = """

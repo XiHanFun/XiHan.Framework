@@ -23,12 +23,19 @@ internal static class ComposeGenerator
     public static PackOutput Generate(AppManifest manifest, string buildContext, string dockerfile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
+        // 依赖服务以绑定名为主机名，改不得：有绑定也叫 app 时由应用自己的服务让名
+        var service = "app";
+        while (manifest.Bindings.ContainsKey(service))
+        {
+            service += "-host";
+        }
+
         // 先写应用服务：构建方式、端口、停止宽限与健康检查
         var yaml = new YamlText()
             .Line(0, "# 由 xihan pack 生成：本地联调用，绑定的依赖以容器提供。")
             .Pair(0, "name", manifest.Name)
             .Line(0, "services:")
-            .Line(2, "app:")
+            .Line(2, service + ":")
             .Line(4, "build:")
             .Pair(6, "context", buildContext)
             .Pair(6, "dockerfile", dockerfile)
