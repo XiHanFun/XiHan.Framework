@@ -106,6 +106,27 @@ public sealed class DatabaseSchedulingTests
     }
 
     [Fact]
+    public async Task DurationsBelowAMillisecond_ReadBackAsOneMillisecond()
+    {
+        await using var database = new SqliteDatabase();
+        await using var host = await database.StartHostAsync();
+        var store = host.Services.GetRequiredService<IJobStore>();
+        var job = new JobRecord
+        {
+            Name = new JobName("tiny"),
+            JobTypeName = "tiny",
+            Retry = JobRetryPolicy.Exponential(1, TimeSpan.FromMicroseconds(300), TimeSpan.FromMicroseconds(600)),
+            Timeout = TimeSpan.FromMicroseconds(900),
+        };
+        Assert.True((await store.SaveJobsAsync([job], CancellationToken.None)).IsSuccess);
+
+        var stored = (await store.FindJobAsync(job.Name, CancellationToken.None)).ValueOrThrow().ValueOrThrow();
+
+        var millisecond = TimeSpan.FromMilliseconds(1);
+        Assert.Equal((millisecond, millisecond, millisecond), (stored.Retry?.Delay, stored.Retry?.MaxDelay, stored.Timeout));
+    }
+
+    [Fact]
     public async Task TwoNodes_ShareOneDatabase_AndNeverOverlapAnExclusiveJob()
     {
         await using var database = new SqliteDatabase();

@@ -288,10 +288,10 @@ internal static class RecordMapping
         row.UpdatedAt = record.UpdatedAt;
         row.CodeFingerprint = record.CodeFingerprint;
         row.RetryMaxRetries = record.Retry?.MaxRetries;
-        row.RetryDelayMilliseconds = record.Retry is { } retry ? (long)retry.Delay.TotalMilliseconds : null;
+        row.RetryDelayMilliseconds = record.Retry is { } retry ? ToMilliseconds(retry.Delay) : null;
         row.RetryBackoff = record.Retry is null ? null : (int)record.Retry.Backoff;
-        row.RetryMaxDelayMilliseconds = record.Retry?.MaxDelay is { } maxDelay ? (long)maxDelay.TotalMilliseconds : null;
-        row.TimeoutMilliseconds = record.Timeout is { } timeout ? (long)timeout.TotalMilliseconds : null;
+        row.RetryMaxDelayMilliseconds = record.Retry?.MaxDelay is { } maxDelay ? ToMilliseconds(maxDelay) : null;
+        row.TimeoutMilliseconds = record.Timeout is { } timeout ? ToMilliseconds(timeout) : null;
     }
 
     /// <summary>
@@ -346,6 +346,16 @@ internal static class RecordMapping
         row.CancelRequested = record.CancelRequested;
         row.Data = record.Data.ToJsonString();
     }
+
+    /// <summary>
+    /// 正的时长 → 整毫秒
+    /// </summary>
+    /// <remarks>
+    /// 不足 1 毫秒的存成 1：存成 0 读回来就不是合法的等待或时限了
+    /// </remarks>
+    /// <param name="value">时长，必须为正</param>
+    /// <returns>毫秒数，至少为 1</returns>
+    private static long ToMilliseconds(TimeSpan value) => Math.Max(1, (long)value.TotalMilliseconds);
 
     /// <summary>
     /// 行上的重试策略
