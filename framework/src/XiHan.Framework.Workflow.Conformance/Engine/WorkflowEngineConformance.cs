@@ -23,6 +23,7 @@ using XiHan.Framework.Workflow.Abstractions.Events;
 using XiHan.Framework.Workflow.Abstractions.ExternalTasks;
 using XiHan.Framework.Workflow.Abstractions.Instances;
 using XiHan.Framework.Workflow.Abstractions.Serialization;
+using XiHan.Framework.Workflow.Abstractions.Storage;
 using XiHan.Framework.Workflow.Abstractions.Tasks;
 using Xunit;
 
@@ -2165,6 +2166,53 @@ public abstract class WorkflowEngineConformance
         var published = await host.InScopeAsync(sp => sp.GetRequiredService<IWorkflowDefinitionCatalog>().PublishAsync([draft.Id], CancellationToken.None)).ConfigureAwait(false);
         var definition = Assert.Single(published).ValueOrThrow();
         Assert.Equal((WorkflowDefinitionStatus.Published, JoinsCallerTransaction ? draft.DisplayName : "edited again"), (definition.Status, definition.DisplayName));
+    }
+
+    /// <summary>
+    /// 用例 44：等不到父实例锁的子流程回调由轮询送达
+    /// </summary>
+    /// <remarks>
+    /// 父实例的锁一直被别人占着时子流程结束：子流程照常完成，回调随它的终态存成父实例上的 <see cref="BookmarkKinds.ChildCallback"/> 书签；锁放开后的下一次轮询送达，子流程的变量照样取回，书签不留下（ADR-0395）
+    /// </remarks>
+    [Fact]
+    public async Task SubWorkflow_EndingWhileTheParentStaysLocked_ReachesTheParentThroughThePoller()
+    {
+        var log = new ConformanceLog();
+        await using var host = await StartAsync(services => Register(services, log)).ConfigureAwait(false);
+        await host.PublishAsync(WorkflowDefinitionBuilder.Create(new WorkflowName("conf-callback-child"))
+            .AddStart()
+            .AddNode("wait", new ActivityType(ActivityTypes.WaitSignal), configure: static node => node.WithProperty(WaitSignalActivity.SignalNameProperty, "conf-callback-go").WithProperty(WaitSignalActivity.AcceptAnyCorrelationProperty, true))
+            .AddEnd()
+            .AddTransition("start", "wait").AddTransition("wait", "end")
+            .Build()).ConfigureAwait(false);
+        await host.PublishAsync(WorkflowDefinitionBuilder.Create(new WorkflowName("conf-callback-parent"))
+            .AddStart()
+            .AddNode("sub", new ActivityType(ActivityTypes.SubWorkflow), configure: static node => node
+                .WithProperty(SubWorkflowActivity.DefinitionNameProperty, "conf-callback-child")
+                .WithProperty(SubWorkflowActivity.ResultVariableProperty, "child"))
+            .AddEnd()
+            .AddTransition("start", "sub").AddTransition("sub", "end")
+            .Build()).ConfigureAwait(false);
+        var parent = (await host.StartAsync(new WorkflowName("conf-callback-parent")).ConfigureAwait(false)).ValueOrThrow();
+        var child = Assert.Single(await host.ListInstancesAsync(new WorkflowInstanceQuery { ParentInstanceId = parent.Id }).ConfigureAwait(false));
+
+        // 别处占着父实例的锁，子流程在这期间结束：子流程自己照常完成
+        var held = (await host.Services.GetRequiredService<IWorkflowInstanceLock>().AcquireAsync(parent.Id, CancellationToken.None).ConfigureAwait(false)).ValueOrThrow();
+        await using (held.ConfigureAwait(false))
+        {
+            Assert.Equal(1, (await host.SignalAsync("conf-callback-go", new JsonObject { ["amount"] = 7 }).ConfigureAwait(false)).ValueOrThrow());
+        }
+
+        Assert.Equal(WorkflowInstanceStatus.Completed, (await host.InstanceAsync(child.Id).ConfigureAwait(false)).Status);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await host.InstanceAsync(parent.Id).ConfigureAwait(false)).Status);
+        Assert.Single(await host.BookmarksAsync(parent.Id).ConfigureAwait(false), static bookmark => bookmark.Kind == BookmarkKinds.ChildCallback);
+
+        // 锁已放开：下一次轮询送达，父流程走完
+        Assert.Equal(1, await host.PollAsync().ConfigureAwait(false));
+        var done = await host.InstanceAsync(parent.Id).ConfigureAwait(false);
+        Assert.Equal(WorkflowInstanceStatus.Completed, done.Status);
+        Assert.Equal(7, done.Variables["child"]!["amount"]!.GetValue<int>());
+        Assert.Empty(await host.BookmarksAsync(parent.Id).ConfigureAwait(false));
     }
 
     /// <summary>

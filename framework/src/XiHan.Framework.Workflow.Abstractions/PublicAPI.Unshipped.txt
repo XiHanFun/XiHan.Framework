@@ -1,1 +1,2 @@
 #nullable enable
+const XiHan.Framework.Workflow.Abstractions.Instances.BookmarkKinds.ChildCallback = "ChildCallback" -> string!

@@ -44,7 +44,7 @@ public sealed class WorkflowBookmark
     public required string Kind { get; set; }
 
     /// <summary>
-    /// 键：用户任务是指派人，信号是信号名，子流程是父节点实例 ID
+    /// 键：用户任务是指派人，信号是信号名，子流程与等补送的子流程回调是父节点实例 ID
     /// </summary>
     public string? Key { get; set; }
 
@@ -54,7 +54,7 @@ public sealed class WorkflowBookmark
     public JsonObject Payload { get; set; } = [];
 
     /// <summary>
-    /// 到期时间（定时、重试、超时书签）
+    /// 到期时间（定时、重试、超时、等补送的子流程回调）
     /// </summary>
     public DateTimeOffset? DueAt { get; set; }
 

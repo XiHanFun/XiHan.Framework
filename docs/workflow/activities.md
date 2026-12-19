@@ -139,6 +139,8 @@ var definition = WorkflowDefinitionBuilder.Create(new WorkflowName("demo.sms"))
 
 子流程的子实例在父实例的分区里，继承关联 ID 与发起人，深度加一，超过 `MaxSubWorkflowDepth`（缺省 16）时返回 `WORKFLOW_VALIDATION_002`；子实例结束时以 `childInstanceId`、`childStatus`、`childVariables`、`childFault`（子实例 `Fault` 的 JSON，没有故障为空）回调父实例。子实例没有正常完成而父节点因此失败时，父节点的故障按子实例的状态各一个消息键：故障 `workflow.child.faulted`、取消 `workflow.child.canceled`、终止 `workflow.child.terminated`，其他状态是通用的 `workflow.child.failed`（参数都是 `id`、`status`，`status` 是枚举名），子实例的故障是它的内层原因。取消或终止父实例时，级联处理它的全部子实例。
 
+子实例结束时父实例正被别的操作占着锁（例如另一个分支在调很慢的外部服务），回调会等几次锁；仍等不到就存成父实例上的 `ChildCallback` 书签，锁放开后由轮询送达，最多晚一个轮询周期。子实例自己照常结束，不受影响。
+
 ### 表达式
 
 条件、模板、输出映射、表达式指派都用同一个无依赖的小语言（`IWorkflowExpressionEvaluator`）。它没有赋值、循环与副作用：同一段文本、同一组变量与同一个时刻，在任何实现上求出同一个结果或同一个错误。逐条的规定（词法、文法、每个运算符与函数、模板与错误）写在规范 RFC-0021「表达式」，一致性向量是 `workflow/` 下的 `expression-*.json`；这里讲要点。

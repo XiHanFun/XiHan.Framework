@@ -171,7 +171,7 @@ public sealed class GreetingFlow(IWorkflowDefinitionCatalog catalog, IWorkflowEn
 - 事务：在调用里加入调用方的事务，业务回滚时引擎写入一起回滚；只读调用里写入在执行活动之前返回 `PERSISTENCE_UNEXPECTED_001`；在调用之外自己开调用，应用不在服务状态时 `WORKFLOW_UNAVAILABLE_001`。事件经作用域的 `IMessagePublisher` 在事务里发出，装配了发件箱才随事务提交；没有装配消息能力时不发布，发布失败只记日志。
 - 一个波次最多执行 `MaxNodeExecutionsPerBurst` 个节点；子流程最深 `MaxSubWorkflowDepth` 层；表达式缓存满了整体清空。活动的取消令牌是调用的令牌，取消即回滚。
 - 启动带关联 ID 且 `ReusePolicy` 不是 `AllowDuplicate` 时，查重与写入在同一把锁里（锁键由分区、定义名与关联 ID 推出），并发启动同一关联 ID 也只建一个实例。
-- 内置活动的类型、属性与出边见[内置活动](/workflow/activities#内置活动)；书签种类：用户任务、定时、信号、子流程、重试、节点超时、外部任务、提醒、实例级超时、定义级定时。不提供 `Script` 活动与 BPMN XML 导入。
+- 内置活动的类型、属性与出边见[内置活动](/workflow/activities#内置活动)；书签种类：用户任务、定时、信号、子流程、重试、节点超时、外部任务、提醒、实例级超时、定义级定时、等补送的子流程回调。不提供 `Script` 活动与 BPMN XML 导入。
 - 表达式（RFC-0021「表达式」）：最长 4000，嵌套最多 64 层，`+` 拼出的字符串与模板渲染出的文本都不超过 4194304，一次求值的工作量不超过 16777216；未知的根变量是表达式错误（`WORKFLOW_VALIDATION_003`），null 结果是成功的无值；数字是十进制定点数，`upper` / `lower` 取 Unicode 简单大小写映射。细节见[表达式](/workflow/activities#表达式)。
 - `Http` 活动的地址由流程定义给出，不可信：缺省的 `WorkflowHttpClient` 过出站地址策略，只能连公网地址，重定向的目标同样检查；超时按引擎的 `TimeProvider` 计时、按令牌归因，见 [Http 活动](/workflow/activities#http-活动)。
 - 故障：实例与节点实例的 `WorkflowFault` 存错误码、消息键、参数与内层原因，不存渲染好的文案；展示用 `Localize()`，返回给调用方用 `ToError()`，见[故障原因的展示](/workflow/activities#故障原因的展示)。

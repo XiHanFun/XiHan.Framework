@@ -1,1 +1,2 @@
 #nullable enable
+XiHan.Framework.Workflow.Conformance.Engine.WorkflowEngineConformance.SubWorkflow_EndingWhileTheParentStaysLocked_ReachesTheParentThroughThePoller() -> System.Threading.Tasks.Task!

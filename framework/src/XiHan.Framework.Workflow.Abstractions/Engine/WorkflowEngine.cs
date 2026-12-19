@@ -293,6 +293,12 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
                 return await TimeOutInstanceAsync(session, bookmark).ConfigureAwait(false);
             }
 
+            // 当时没送到的子流程回调：按当场回调的规则收下，挂起与已结束的实例由那边分清
+            if (string.Equals(bookmark.Kind, BookmarkKinds.ChildCallback, StringComparison.Ordinal))
+            {
+                return await DeliverChildCallbackAsync(session, bookmark).ConfigureAwait(false);
+            }
+
             // 实例已挂起或已结束：书签留着，不消费
             if (session.Instance.Status != WorkflowInstanceStatus.Running)
             {
@@ -1654,7 +1660,7 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
     /// 把子实例的结局回调给父实例
     /// </summary>
     /// <remarks>
-    /// 等锁超时重试几次
+    /// 等锁超时重试几次，仍等不到就存成父实例上的书签，由轮询送达（ADR-0395）
     /// </remarks>
     /// <param name="parentInstanceId">父实例 ID</param>
     /// <param name="parentNodeInstanceId">启动子流程的节点实例 ID，是子流程书签的键</param>
@@ -1691,8 +1697,80 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
             await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), _clock, cancellationToken).ConfigureAwait(false);
         }
 
-        // 几次都没等到锁：这次通知不再送，留下日志供排查
-        LogParentNotifyFailed(_logger, parentInstanceId, WorkflowErrors.LockTimeout);
+        // 几次都没等到锁：子实例只通知这一次，存下来由轮询补送
+        await SaveChildCallbackAsync(parentInstanceId, parentNodeInstanceId, inputs, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 把没能当场送达的子流程回调存成父实例上的书签
+    /// </summary>
+    /// <remarks>
+    /// 不取父实例的锁：新书签是单独的一条，不改别人正在改的状态；写入在子实例的事务里，与它的终态一起提交
+    /// </remarks>
+    /// <param name="parentInstanceId">父实例 ID</param>
+    /// <param name="parentNodeInstanceId">启动子流程的节点实例 ID</param>
+    /// <param name="inputs">回调父节点的输入：子实例的 ID、状态、变量与故障</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    private async ValueTask SaveChildCallbackAsync(string parentInstanceId, string parentNodeInstanceId, JsonObject inputs, CancellationToken cancellationToken)
+    {
+        var found = await _instances.FindNodeInstanceAsync(Tenant, parentNodeInstanceId, cancellationToken).ConfigureAwait(false);
+        // 读存储失败：连父节点都看不到，书签也写不成，留下日志供排查
+        if (!found.TryGetValue(out var maybe))
+        {
+            LogParentNotifyFailed(_logger, parentInstanceId, found.Error!.Code);
+            return;
+        }
+
+        // 等锁期间父节点可能已经结束：没有人等，不留书签
+        if (!maybe.TryGetValue(out var parentNode) || parentNode.EndedAt is not null)
+        {
+            return;
+        }
+
+        // 与实例级超时一样不归某个节点实例：节点实例 ID 填父实例 ID，要恢复的节点实例记在键里
+        // 没升级的节点不认得这个种类，因对不上节点实例而原样留着，不会拿空输入去恢复父节点
+        var now = _clock.GetUtcNow();
+        var saved = await _bookmarks.SaveAsync(Tenant, [new WorkflowBookmark
+        {
+            Id = WorkflowIdentifiers.NewId(),
+            InstanceId = parentInstanceId,
+            NodeId = parentNode.NodeId,
+            NodeInstanceId = parentInstanceId,
+            Kind = BookmarkKinds.ChildCallback,
+            Key = parentNodeInstanceId,
+            Payload = WorkflowJson.CloneObject(inputs),
+            DueAt = now,
+            CreatedAt = now,
+            TenantId = Tenant,
+        }], cancellationToken).ConfigureAwait(false);
+        // 存不下来：这次回调就丢了，留下日志供排查
+        if (saved.IsFailure)
+        {
+            LogParentNotifyFailed(_logger, parentInstanceId, saved.Error!.Code);
+            return;
+        }
+
+        LogChildCallbackSaved(_logger, parentInstanceId);
+    }
+
+    /// <summary>
+    /// 送达存下来的子流程回调（在父实例锁内）
+    /// </summary>
+    /// <param name="session">父实例的会话</param>
+    /// <param name="bookmark">存下回调的书签</param>
+    /// <returns>总是成功；没有人等它时只消费书签</returns>
+    private async ValueTask<Result> DeliverChildCallbackAsync(WorkflowSession session, WorkflowBookmark bookmark)
+    {
+        // 先消费再收下：收下时波次可能让实例结束，那时书签已不在
+        session.RemoveBookmark(bookmark.Id);
+        // 键是父节点实例 ID，存的时候总带着；没有键就不知道是谁在等，只消费书签
+        if (bookmark.Key is { } parentNodeInstanceId)
+        {
+            // 失败只有父节点不再等待、父实例已结束或故障这几种：与当场回调一样丢掉，书签照样消费
+            await ChildEndedCoreAsync(session, parentNodeInstanceId, bookmark.Payload).ConfigureAwait(false);
+        }
+
+        return Result.Success();
     }
 
     /// <summary>
@@ -2795,6 +2873,14 @@ internal sealed partial class WorkflowEngine : IWorkflowEngine
     /// <param name="errorCode">错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Notifying parent instance '{ParentInstanceId}' failed with '{ErrorCode}'.")]
     private static partial void LogParentNotifyFailed(ILogger logger, string parentInstanceId, string errorCode);
+
+    /// <summary>
+    /// 父实例的锁几次都等不到，子流程回调存成了书签
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="parentInstanceId">父实例 ID</param>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Parent instance '{ParentInstanceId}' stayed locked; its child workflow callback was saved and will be delivered by the bookmark poller.")]
+    private static partial void LogChildCallbackSaved(ILogger logger, string parentInstanceId);
 
     /// <summary>
     /// 补偿失败

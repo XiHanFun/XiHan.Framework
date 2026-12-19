@@ -170,9 +170,14 @@ internal sealed class WorkflowSession
     public bool HasBookmarks => _bookmarks.Count > 0;
 
     /// <summary>
-    /// 是否还有节点在等待的书签（实例级超时书签不算：它不代表有节点在等）
+    /// 是否还有节点在等待的书签
     /// </summary>
-    public bool HasActivityBookmarks => _bookmarks.Values.Any(static bookmark => !string.Equals(bookmark.Kind, BookmarkKinds.InstanceTimeout, StringComparison.Ordinal));
+    /// <remarks>
+    /// 实例级超时与等补送的子流程回调不算：它们不代表有节点在等
+    /// </remarks>
+    public bool HasActivityBookmarks => _bookmarks.Values.Any(static bookmark =>
+        !string.Equals(bookmark.Kind, BookmarkKinds.InstanceTimeout, StringComparison.Ordinal)
+        && !string.Equals(bookmark.Kind, BookmarkKinds.ChildCallback, StringComparison.Ordinal));
 
     /// <summary>
     /// 按 ID 取节点实例

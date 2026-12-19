@@ -66,4 +66,12 @@ public static class BookmarkKinds
     /// 定义级定时启动：<c>InstanceId</c> = 定义 ID，到期启动一个实例并推算下一次
     /// </summary>
     public const string DefinitionTimer = "DefinitionTimer";
+
+    /// <summary>
+    /// 等补送的子流程回调：<c>Key</c> = 父节点实例 ID
+    /// </summary>
+    /// <remarks>
+    /// 子实例结束时几次都等不到父实例的锁就存成它，<c>Payload</c> 是回调输入，由轮询送达；由引擎处理，不经活动。<c>NodeInstanceId</c> = 父实例 ID，它不代表有节点在等待
+    /// </remarks>
+    public const string ChildCallback = "ChildCallback";
 }

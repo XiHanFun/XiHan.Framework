@@ -15,7 +15,7 @@ using XiHan.Framework.Workflow.Abstractions.Storage;
 namespace XiHan.Framework.Workflow.InMemory.Tests;
 
 /// <summary>
-/// 子流程结束时对父实例的回调：父实例挂起、几个子流程同时结束都不丢
+/// 子流程结束时对父实例的回调：父实例挂起、锁一直被占、几个子流程同时结束都不丢
 /// </summary>
 public sealed class ChildCallbackTests
 {
@@ -136,15 +136,173 @@ public sealed class ChildCallbackTests
         Assert.Equal([10, 11], ((JsonArray)done.Variables["results"]!).Select(static item => item!["amount"]!.GetValue<int>()));
     }
 
+    [Fact]
+    public async Task ForEach_ChildrenEndingWhileTheParentIsLocked_AreAllDeliveredByThePoller()
+    {
+        await using var host = await StartHostAsync(lockTimeoutSeconds: "0.1");
+        await PublishAsync(host, ForEachParent("fan-out"));
+        var parent = await StartAsync(host, "fan-out", new JsonObject { ["items"] = new JsonArray(0, 1, 2) });
+        var children = await ChildrenAsync(host, parent.Id);
+
+        // 两个在锁被占着时结束，一个在放锁之后、轮询之前照常回调
+        await WhileLockedAsync(host, parent.Id, () => Task.WhenAll(SignalChildAsync(host, children[0], 10), SignalChildAsync(host, children[1], 11)));
+        await SignalChildAsync(host, children[2], 12);
+        Assert.Equal(WorkflowInstanceStatus.Running, (await InstanceAsync(host, parent.Id)).Status);
+
+        // 送达一个不能把另一个的也清掉，各计一次
+        Assert.Equal(2, await PollAsync(host));
+        var done = await InstanceAsync(host, parent.Id);
+        Assert.Equal(WorkflowInstanceStatus.Completed, done.Status);
+        Assert.Equal([10, 11, 12], ((JsonArray)done.Variables["results"]!).Select(static item => item!["amount"]!.GetValue<int>()).Order());
+        Assert.Empty(await BookmarksAsync(host, parent.Id));
+    }
+
+    [Fact]
+    public async Task SavedCallback_PolledWhileTheParentIsLockedAgain_StaysForTheNextPoll()
+    {
+        await using var host = await StartHostAsync(lockTimeoutSeconds: "0.1");
+        await PublishAsync(host, SubWorkflowParent("single"));
+        var parent = await StartAsync(host, "single", []);
+        var child = await SingleChildAsync(host, parent.Id);
+
+        await WhileLockedAsync(host, parent.Id, async () =>
+        {
+            await SignalChildAsync(host, child, 7);
+            // 锁还被占着：这次送不到，留到下一次
+            Assert.Equal(0, await PollAsync(host));
+        });
+
+        Assert.Equal(1, await PollAsync(host));
+        Assert.Equal(WorkflowInstanceStatus.Completed, (await InstanceAsync(host, parent.Id)).Status);
+    }
+
+    [Fact]
+    public async Task SavedCallback_PolledWhileTheParentIsSuspended_ContinuesTheParentOnResume()
+    {
+        await using var host = await StartHostAsync(lockTimeoutSeconds: "0.1");
+        await PublishAsync(host, SubWorkflowParent("single"));
+        var parent = await StartAsync(host, "single", []);
+        var child = await SingleChildAsync(host, parent.Id);
+        await WhileLockedAsync(host, parent.Id, () => SignalChildAsync(host, child, 7));
+        await EngineAsync(host, engine => engine.SuspendAsync(parent.Id, "hold", CancellationToken.None));
+
+        // 挂起期间轮询到：与当场回调一样先记下，不推进父实例
+        await PollAsync(host);
+        Assert.Equal(WorkflowInstanceStatus.Suspended, (await InstanceAsync(host, parent.Id)).Status);
+        Assert.DoesNotContain(await BookmarksAsync(host, parent.Id), static bookmark => bookmark.Kind == BookmarkKinds.ChildCallback);
+
+        var resumed = await EngineAsync(host, engine => engine.ResumeInstanceAsync(parent.Id, CancellationToken.None));
+        Assert.Equal(WorkflowInstanceStatus.Completed, resumed.Status);
+        Assert.Equal(7, resumed.Variables["result"]!["amount"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task SavedCallback_IsDroppedWithTheParent_WhenTheParentIsCancelled()
+    {
+        await using var host = await StartHostAsync(lockTimeoutSeconds: "0.1");
+        await PublishAsync(host, SubWorkflowParent("single"));
+        var parent = await StartAsync(host, "single", []);
+        var child = await SingleChildAsync(host, parent.Id);
+        await WhileLockedAsync(host, parent.Id, () => SignalChildAsync(host, child, 7));
+
+        await EngineAsync(host, engine => engine.CancelAsync(parent.Id, "stop", CancellationToken.None));
+
+        Assert.Empty(await BookmarksAsync(host, parent.Id));
+        Assert.Equal(0, await PollAsync(host));
+        Assert.Equal(WorkflowInstanceStatus.Canceled, (await InstanceAsync(host, parent.Id)).Status);
+    }
+
+    [Fact]
+    public async Task SavedCallback_ThatNobodyWaitsFor_NeitherBlocksCompletionNorStaysBehind()
+    {
+        await using var host = await StartHostAsync();
+        // 存下回调与父节点结束几乎同时发生时，书签会落在已不等它的实例上：直接写两条来模拟
+        var running = await StartAsync(host, Child, []);
+        var ended = await StartAsync(host, Child, []);
+        await SignalChildAsync(host, ended.Id, 1);
+        await SaveCallbackAsync(host, running, TimeSpan.FromHours(1));
+        await SaveCallbackAsync(host, ended, TimeSpan.Zero);
+
+        // 它不代表有节点在等：最后一个节点走完时实例照常完成，书签随之清掉
+        await EngineAsync(host, async engine =>
+        {
+            Assert.Equal(1, (await engine.SignalAsync(Signal, null, null, CancellationToken.None)).ValueOrThrow());
+            return (await engine.FindInstanceAsync(running.Id, CancellationToken.None)).ValueOrThrow().ValueOrThrow();
+        });
+        Assert.Equal(WorkflowInstanceStatus.Completed, (await InstanceAsync(host, running.Id)).Status);
+        Assert.Empty(await BookmarksAsync(host, running.Id));
+
+        // 实例已结束：轮询到时只消费书签
+        await PollAsync(host);
+        Assert.Empty(await BookmarksAsync(host, ended.Id));
+        Assert.Equal(WorkflowInstanceStatus.Completed, (await InstanceAsync(host, ended.Id)).Status);
+    }
+
+    /// <summary>
+    /// 占着实例锁的同时执行一个操作，做完再放开
+    /// </summary>
+    /// <param name="host">测试宿主</param>
+    /// <param name="instanceId">要占住的实例 ID</param>
+    /// <param name="action">占锁期间执行的操作</param>
+    private static async Task WhileLockedAsync(TestHost host, string instanceId, Func<Task> action)
+    {
+        var held = (await host.Services.GetRequiredService<IWorkflowInstanceLock>().AcquireAsync(instanceId, CancellationToken.None)).ValueOrThrow();
+        await using (held)
+        {
+            await action();
+        }
+    }
+
+    /// <summary>
+    /// 轮询一次到期书签
+    /// </summary>
+    /// <param name="host">测试宿主</param>
+    /// <returns>成功恢复的书签数</returns>
+    private static async Task<int> PollAsync(TestHost host) => await host.Services.GetRequiredService<DueBookmarkPoller>().PollOnceAsync(100, CancellationToken.None);
+
+    /// <summary>
+    /// 读实例的等待点
+    /// </summary>
+    /// <param name="host">测试宿主</param>
+    /// <param name="instanceId">实例 ID</param>
+    private static async Task<IReadOnlyList<WorkflowBookmarkSummary>> BookmarksAsync(TestHost host, string instanceId)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<IWorkflowEngine>().BookmarksAsync(instanceId, CancellationToken.None)).ValueOrThrow();
+    }
+
+    /// <summary>
+    /// 往实例上直接写一条等补送的子流程回调
+    /// </summary>
+    /// <param name="host">测试宿主</param>
+    /// <param name="instance">书签所属的实例</param>
+    /// <param name="delay">多久之后到期</param>
+    private static async Task SaveCallbackAsync(TestHost host, WorkflowInstance instance, TimeSpan delay)
+    {
+        var bookmark = new WorkflowBookmark
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            InstanceId = instance.Id,
+            NodeId = "wait",
+            NodeInstanceId = instance.Id,
+            Kind = BookmarkKinds.ChildCallback,
+            Key = "no-longer-waiting",
+            DueAt = DateTimeOffset.UtcNow + delay,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        (await host.Services.GetRequiredService<InMemoryWorkflowBookmarkStore>().SaveAsync(null, [bookmark], CancellationToken.None)).ThrowIfFailure();
+    }
+
     /// <summary>
     /// 起一个内存工作流宿主，并发布等信号的子流程
     /// </summary>
     /// <param name="onBookmarksSaving">存书签前调用；为 <see langword="null"/> 时用原样的存储</param>
-    private static async Task<TestHost> StartHostAsync(Func<IReadOnlyList<WorkflowBookmark>, ValueTask>? onBookmarksSaving = null)
+    /// <param name="lockTimeoutSeconds">等实例锁的上限；要等锁超时的用例给小值</param>
+    private static async Task<TestHost> StartHostAsync(Func<IReadOnlyList<WorkflowBookmark>, ValueTask>? onBookmarksSaving = null, string lockTimeoutSeconds = "10")
     {
         var host = await TestHost.StartAsync(
             static b => b.UseFeature<InMemoryWorkflowFeature>(),
-            [new($"{InMemoryWorkflowOptions.ConfigurationSection}:PollIntervalSeconds", "3600")],
+            [new($"{InMemoryWorkflowOptions.ConfigurationSection}:PollIntervalSeconds", "3600"), new($"{WorkflowOptions.ConfigurationSection}:LockTimeoutSeconds", lockTimeoutSeconds)],
             services =>
             {
                 // 换上带钩子的书签存储，其余照旧
