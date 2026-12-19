@@ -58,6 +58,24 @@ public sealed class RemoteConfigurationSourceTests
     }
 
     [Fact]
+    public void ChildKeys_MixingNumbersAndText_AreOrderedLikeTheBuiltInProviders()
+    {
+        // 数组绑定按子键的次序取元素：次序不能随文档里键的先后变，也要与内置 Provider 的一致
+        string[] keys = ["9", "10", "1a", "2", "b", "0x", "A", "-1"];
+        for (var shift = 0; shift < keys.Length; shift++)
+        {
+            var values = keys.Skip(shift).Concat(keys.Take(shift)).ToDictionary(static key => "Items:" + key, static key => (string?)key);
+            var builtIn = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+            var remote = new InMemoryRemoteConfiguration();
+            remote.Publish("orders", values);
+            var root = new ConfigurationBuilder().AddXiHanRemoteConfiguration(remote, new RemoteConfigurationOptions("orders") { PollInterval = null }).Build();
+            using var disposable = root as IDisposable;
+
+            Assert.Equal(builtIn.GetSection("Items").GetChildren().Select(static c => c.Key), root.GetSection("Items").GetChildren().Select(static c => c.Key));
+        }
+    }
+
+    [Fact]
     public async Task Load_FailureSemantics_RequiredThrows_OptionalIsEmpty_PollFailuresKeepLastGood()
     {
         var remote = new InMemoryRemoteConfiguration();
