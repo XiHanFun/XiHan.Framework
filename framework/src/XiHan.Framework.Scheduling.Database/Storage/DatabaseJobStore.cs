@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using XiHan.Framework.Domain.Specifications;
 using XiHan.Framework.Kernel.Hosting;
+using XiHan.Framework.Persistence.Abstractions;
 using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Persistence.Abstractions.Repositories;
 using XiHan.Framework.Primitives;
@@ -782,7 +783,7 @@ public sealed class DatabaseJobStore : IJobStore
     /// 失联节点上运行中的记录改为 Lost、结束时刻为 <paramref name="now"/>
     /// </summary>
     /// <remarks>
-    /// 返回改成功的行
+    /// 返回改成功的行。撞上别的写入者的重新查询，最多 <see cref="MaxAttempts"/> 轮：已经结束的不再算失联，只是被请求了取消的照样标记，漏掉的话节点除名后没有人再收它
     /// </remarks>
     /// <param name="runs">运行记录仓储</param>
     /// <param name="dead">失联节点的 ID</param>
@@ -798,22 +799,36 @@ public sealed class DatabaseJobStore : IJobStore
             var query = EntityQuery.All<JobRunEntity>()
                 .Where(new Specification<JobRunEntity>(run => run.State == RunningRun && batch.Contains(run.NodeId)))
                 .OrderBy(static run => run.Id);
-            var rows = await RecordQueries.ListAllAsync(runs, query, cancellationToken).ConfigureAwait(false);
-            // 从运行中转为丢失，以现在作为结束时刻
-            foreach (var row in rows)
+            for (var attempt = 0; ; attempt++)
             {
-                row.State = LostRun;
-                row.CompletedAt = now;
-            }
+                var rows = await RecordQueries.ListAllAsync(runs, query, cancellationToken).ConfigureAwait(false);
+                // 从运行中转为丢失，以现在作为结束时刻
+                foreach (var row in rows)
+                {
+                    row.State = LostRun;
+                    row.CompletedAt = now;
+                }
 
-            var updated = await RecordQueries.UpdateManyAsync(runs, rows, cancellationToken).ConfigureAwait(false);
-            // 写入失败：整体失败，由调用方回滚
-            if (!updated.TryGetValue(out var written))
-            {
-                return updated.Error!;
-            }
+                var updated = await RecordQueries.UpdateManyAsync(runs, rows, cancellationToken).ConfigureAwait(false);
+                // 写入失败：整体失败，由调用方回滚
+                if (!updated.TryGetValue(out var written))
+                {
+                    return updated.Error!;
+                }
 
-            lost.AddRange(written);
+                lost.AddRange(written);
+                // 全部标记成功：这一批完成
+                if (written.Count == rows.Count)
+                {
+                    break;
+                }
+
+                // 连续几轮都撞上别的写入者：整体失败并回滚，节点不除名，下次维护再恢复
+                if (attempt + 1 >= MaxAttempts)
+                {
+                    return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.ConcurrencyConflict, MessageArguments.Of(("entity", nameof(JobRunEntity)), ("reason", "the run records keep changing")));
+                }
+            }
         }
 
         return lost;
@@ -900,13 +915,33 @@ public sealed class DatabaseJobStore : IJobStore
     /// 请求取消一条运行
     /// </summary>
     /// <remarks>
-    /// 不存在或不在运行中 → 运行不存在；运行记录没有并发戳，更新冲突只可能是行刚被删，同样按不在运行中报告
+    /// 不存在或不在运行中 → 运行不存在。带并发戳写入，撞上别的写入者就重读再判，最多 <see cref="MaxAttempts"/> 次：所在节点恰好写回了结果时不能把运行中写回去
     /// </remarks>
     /// <param name="repository">运行记录仓储</param>
     /// <param name="id">运行 ID</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>已打上取消标记为成功；不在运行中或存储失败时为对应的错误</returns>
     private static async ValueTask<Result> RequestCancelOneAsync(IRepository<JobRunEntity, string> repository, string id, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var outcome = await TryRequestCancelOnceAsync(repository, id, cancellationToken).ConfigureAwait(false);
+            // 有了结论、不是竞争造成的失败，或次数用完就结束；否则重读，看它是结束了还是仍在运行中
+            if (outcome.IsSuccess || !RecordQueries.IsRace(outcome.Error!) || attempt + 1 >= MaxAttempts)
+            {
+                return StoreInvocation.OrUnavailable(outcome);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 一次取消尝试：仍在运行中才带并发戳打上标记
+    /// </summary>
+    /// <param name="repository">运行记录仓储</param>
+    /// <param name="id">运行 ID</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已打上取消标记为成功；不在运行中、撞上别的写入者或存储失败时为对应的错误</returns>
+    private static async ValueTask<Result> TryRequestCancelOnceAsync(IRepository<JobRunEntity, string> repository, string id, CancellationToken cancellationToken)
     {
         var found = await repository.FindAsync(id, cancellationToken).ConfigureAwait(false);
         // 不存在或已结束：没有可取消的
@@ -916,13 +951,7 @@ public sealed class DatabaseJobStore : IJobStore
         }
 
         row.CancelRequested = true;
-        var updated = await repository.UpdateAsync(row, cancellationToken).ConfigureAwait(false);
-        if (updated.IsSuccess)
-        {
-            return updated;
-        }
-
-        return RecordQueries.IsRace(updated.Error!) ? RunNotFound(id) : StoreInvocation.Unavailable(updated.Error!);
+        return await repository.UpdateAsync(row, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

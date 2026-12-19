@@ -211,12 +211,12 @@ internal static class RecordMapping
     /// 把新运行行的内容复制到已有行上
     /// </summary>
     /// <param name="source">新内容</param>
-    /// <param name="target">已取回的行，标识与写入序号不动</param>
+    /// <param name="target">已取回的行，标识、写入序号与并发戳不动</param>
     public static void Copy(JobRunEntity source, JobRunEntity target)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
-        // 除标识与写入序号外整体替换
+        // 除标识、写入序号与并发戳外整体替换
         target.Job = source.Job;
         target.TriggerName = source.TriggerName;
         target.Trigger = source.Trigger;

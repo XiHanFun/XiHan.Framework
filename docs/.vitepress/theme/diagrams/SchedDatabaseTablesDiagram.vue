@@ -20,7 +20,7 @@ const tables = [
     name: "JobRunEntity",
     key: "Id = 运行 ID",
     cols: "Job · State · ScheduledAt · CompletedAt · NodeId · ErrorCode · Sequence",
-    cas: "历史查询、取消请求、按保留期清理",
+    cas: "并发戳：写回结果、取消请求、标记丢失",
     brand: false,
   },
   {

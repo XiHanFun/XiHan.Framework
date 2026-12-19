@@ -2,9 +2,12 @@
 // See the LICENSE file in the project root for full license text.
 
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using SqlSugar;
 using XiHan.Framework.Kernel.Hosting;
+using XiHan.Framework.Persistence.EntityFrameworkCore;
 using XiHan.Framework.Persistence.SqlSugar;
 using XiHan.Framework.Scheduling.Abstractions.Schedulers;
 using XiHan.Framework.Testing;
@@ -85,6 +88,36 @@ internal sealed class SqliteDatabase : IAsyncDisposable
                 collection.AddScoped<ISqlSugarClient>(_ => CreateClient());
                 services?.Invoke(collection);
             });
+        _hosts.Add(host);
+        return host;
+    }
+
+    /// <summary>
+    /// 启动持久化用 EF Core 的宿主
+    /// </summary>
+    /// <remarks>
+    /// 同一个文件只能用一种持久化：两者的时间列存法不同
+    /// </remarks>
+    /// <param name="interceptor">挂到上下文上的拦截器；为 <see langword="null"/> 时不挂</param>
+    /// <returns>已启动的宿主，随本对象一起释放</returns>
+    public async Task<TestHost> StartEntityFrameworkCoreHostAsync(IInterceptor? interceptor = null)
+    {
+        EnsureWriteAheadLog();
+        var host = await TestHost.StartAsync(
+            builder => builder
+                .UseFeature(new EntityFrameworkCorePersistenceFeature<SchedulingDbContext>((_, options) =>
+                {
+                    options.UseSqlite(ConnectionString);
+                    if (interceptor is not null)
+                    {
+                        options.AddInterceptors(interceptor);
+                    }
+                }))
+                .UseFeature<DatabaseSchedulingFeature>(),
+            [
+                new("XiHan:Persistence:EntityFrameworkCore:EnsureCreated", "true"),
+                new($"{SchedulerOptions.ConfigurationSection}:PollIntervalSeconds", "3600"),
+            ]);
         _hosts.Add(host);
         return host;
     }

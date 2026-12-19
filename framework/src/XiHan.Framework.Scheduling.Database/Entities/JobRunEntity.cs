@@ -12,14 +12,14 @@ namespace XiHan.Framework.Scheduling.Database.Entities;
 /// 运行记录行
 /// </summary>
 /// <remarks>
-/// <c>Id</c> 是运行 ID，状态与触发来源存枚举的整数值，数据是 JSON 文本；同刻排序以写入序号 <see cref="Sequence"/> 为次关键字。没有并发戳：运行记录只由它所在的节点写回，取消请求只改一个标记，后写覆盖先写即可。索引：<c>(State, NodeId)</c> 供每个节点轮询取消请求、领导者标记失联节点的运行与列出运行中的记录；<c>(Job, CompletedAt)</c> 供每个作业最近一次结束的运行（状态查询逐个作业取一条）；<c>(CompletedAt)</c> 供保留期清理；<c>(ScheduledAt)</c> 供运行记录查询按计划时刻倒序分页与时间范围过滤
+/// <c>Id</c> 是运行 ID，状态与触发来源存枚举的整数值，数据是 JSON 文本；同刻排序以写入序号 <see cref="Sequence"/> 为次关键字。一条运行中的记录有三方会改：所在节点写回结果、任一节点请求取消、领导者标记丢失，都带并发戳写入，撞上了就按新状态重新判断（ADR-0392）。索引：<c>(State, NodeId)</c> 供每个节点轮询取消请求、领导者标记失联节点的运行与列出运行中的记录；<c>(Job, CompletedAt)</c> 供每个作业最近一次结束的运行（状态查询逐个作业取一条）；<c>(CompletedAt)</c> 供保留期清理；<c>(ScheduledAt)</c> 供运行记录查询按计划时刻倒序分页与时间范围过滤
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 [EntityIndex(nameof(State), nameof(NodeId))]
 [EntityIndex(nameof(Job), nameof(CompletedAt))]
 [EntityIndex(nameof(CompletedAt))]
 [EntityIndex(nameof(ScheduledAt))]
-public sealed class JobRunEntity : IEntity<string>
+public sealed class JobRunEntity : IEntity<string>, IHasConcurrencyStamp
 {
     /// <inheritdoc />
     [StringLength(128)]
@@ -121,4 +121,23 @@ public sealed class JobRunEntity : IEntity<string>
     /// 同刻排序的次关键字，首次写入时由存储分配，整体替换保留。UUID v7 只到毫秒单调，运行 ID 不能当写入顺序用
     /// </remarks>
     public long Sequence { get; set; }
+
+    /// <summary>
+    /// 并发戳
+    /// </summary>
+    /// <remarks>
+    /// 空是加这一列之前写入的行，下一次更新时补上。列可空，升级时不必回填，还没升级的节点也照常写入
+    /// </remarks>
+    [StringLength(32)]
+    public string? ConcurrencyStamp { get; set; }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// 契约的并发戳不可空（ADR-0145），没有戳的旧行读成空文本，与自己比对相等
+    /// </remarks>
+    string IHasConcurrencyStamp.ConcurrencyStamp
+    {
+        get => ConcurrencyStamp ?? string.Empty;
+        set => ConcurrencyStamp = value;
+    }
 }
