@@ -148,7 +148,7 @@ public sealed class RedisCachingFeature : IHostedFeature
     /// 按选项建立连接
     /// </summary>
     /// <remarks>
-    /// 连接或超时失败包装成携带 <see cref="CachingErrors.StoreUnavailable"/> 的框架异常
+    /// 连不上或超时时包装成携带 <see cref="CachingErrors.StoreUnavailable"/> 的框架异常
     /// </remarks>
     /// <param name="options">Redis 选项，从中取连接与凭据</param>
     /// <returns>已建立的连接，归调用方释放</returns>
@@ -158,7 +158,7 @@ public sealed class RedisCachingFeature : IHostedFeature
         {
             return ConnectionMultiplexer.Connect(ConnectionOptions(options));
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 连不上或超时：换成带框架错误码的异常，原异常留作内部异常
             throw new FrameworkException(CachingErrors.StoreUnavailable, $"Failed to connect to Redis: {exception.Message}", exception);

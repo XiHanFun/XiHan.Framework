@@ -40,6 +40,11 @@ public class FakeScanConnection : DispatchProxy
     public Queue<Exception> SubscribeFailures { get; } = [];
 
     /// <summary>
+    /// 排在前面的几次发布各自抛出的异常，抛完才发布成功
+    /// </summary>
+    public Queue<Exception> PublishFailures { get; } = [];
+
+    /// <summary>
     /// 创建一个替身连接
     /// </summary>
     /// <returns>交给存储的连接，与用来设定页面、查看结果的替身</returns>
@@ -64,6 +69,8 @@ public class FakeScanConnection : DispatchProxy
                 var keys = (RedisKey[])args![0]!;
                 Deleted.AddRange(keys.Select(static key => (string)key!));
                 return Task.FromResult((long)keys.Length);
+            case nameof(ISubscriber.Publish) when PublishFailures.TryDequeue(out var refused):
+                throw refused;
             case nameof(ISubscriber.Publish):
                 Published.Add(((RedisValue)args![1]!).ToString());
                 return 0L;

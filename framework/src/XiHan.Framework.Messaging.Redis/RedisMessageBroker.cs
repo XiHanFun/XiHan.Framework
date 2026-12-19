@@ -278,7 +278,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
             {
                 connection = await _connect(cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is RedisException or TimeoutException)
+            catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
             {
                 // 连不上：转成代理不可用的框架异常抛出
                 throw Unavailable("Failed to connect to Redis", exception);
@@ -304,7 +304,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
 
     /// <inheritdoc />
     /// <remarks>
-    /// 等到 Redis 应答才返回成功；没有订阅者（流不存在）时丢弃并成功；连接或超时异常抛出携带 <see cref="MessagingErrors.BrokerUnavailable"/> 的 <see cref="FrameworkException"/>
+    /// 等到 Redis 应答才返回成功；没有订阅者（流不存在）时丢弃并成功；连接断开、命令发不出去或出错、超时都抛出携带 <see cref="MessagingErrors.BrokerUnavailable"/> 的 <see cref="FrameworkException"/>
     /// </remarks>
     public async ValueTask<Result> PublishAsync(string topic, MessageEnvelope envelope, CancellationToken cancellationToken)
     {
@@ -315,7 +315,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
 
     /// <inheritdoc />
     /// <remarks>
-    /// 多条时在一个 <c>MULTI</c> / <c>EXEC</c> 事务里连续 <c>XADD</c>：一次往返，主题内保持入参顺序，整批写入或整批不写入。逐项结果都是成功（写入，或没有订阅者而丢弃）；连接或超时异常让整批抛出
+    /// 多条时在一个 <c>MULTI</c> / <c>EXEC</c> 事务里连续 <c>XADD</c>：一次往返，主题内保持入参顺序，整批写入或整批不写入。逐项结果都是成功（写入，或没有订阅者而丢弃）；Redis 这一侧的失败让整批抛出
     /// </remarks>
     public async ValueTask<IReadOnlyList<Result>> PublishManyAsync(string topic, IReadOnlyList<MessageEnvelope> envelopes, CancellationToken cancellationToken)
     {
@@ -357,9 +357,9 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
                 ids = await Task.WhenAll(pending).WaitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
-            // 连接断开或超时：说不清写没写进去，整批抛出由调用方重发
+            // 连接断开、命令出错或超时：说不清写没写进去，整批抛出由调用方重发
             throw Unavailable($"Failed to publish to stream '{key}'", exception);
         }
 
@@ -384,7 +384,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
 
     /// <inheritdoc />
     /// <remarks>
-    /// 一段脚本放进主题的延迟集合，Redis 应答了才是成功：流不存在（没有订阅者）时与发布一样丢弃并成功；集合的条数加上这一批超过 <see cref="RedisMessagingOptions.MaxScheduledMessages"/> 时整批返回 <see cref="MessagingErrors.ScheduleFull"/>。连接或超时异常整批抛出携带 <see cref="MessagingErrors.BrokerUnavailable"/> 的 <see cref="FrameworkException"/>
+    /// 一段脚本放进主题的延迟集合，Redis 应答了才是成功：流不存在（没有订阅者）时与发布一样丢弃并成功；集合的条数加上这一批超过 <see cref="RedisMessagingOptions.MaxScheduledMessages"/> 时整批返回 <see cref="MessagingErrors.ScheduleFull"/>。Redis 这一侧的失败让整批抛出携带 <see cref="MessagingErrors.BrokerUnavailable"/> 的 <see cref="FrameworkException"/>
     /// </remarks>
     public async ValueTask<IReadOnlyList<Result>> ScheduleManyAsync(string topic, IReadOnlyList<ScheduledMessage> messages, CancellationToken cancellationToken)
     {
@@ -417,9 +417,9 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         {
             scheduled = (long)await _connection!.GetDatabase().ScriptEvaluateAsync(RedisStreamScripts.Schedule, [KeyOf(_options, topic), DelayedKeyOf(_options, topic)], arguments).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
-            // 连接断开或超时：整批抛出，由调用方重试
+            // 连接断开、命令出错或超时：整批抛出，由调用方重试
             throw Unavailable($"Failed to schedule messages for topic '{topic}'", exception);
         }
 
@@ -472,7 +472,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
             // 各订阅的建组相互独立，并发发出，一次往返
             await Task.WhenAll(consumers.Select(static consumer => consumer.EnsureGroupAsync())).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 有一个组建不成即启动失败，不带着缺失的订阅运行
             throw Unavailable("Failed to create the consumer groups for the subscriptions", exception);
@@ -504,7 +504,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
             {
                 await Task.WhenAll(_consumers.Select(static c => c.Consumer.ReleaseAsync())).WaitAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is RedisException or TimeoutException)
+            catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
             {
                 // 清理失败只记日志：遗留的由别的实例维护时删除
                 LogReleaseFailed(_logger, exception);
@@ -545,7 +545,7 @@ public sealed partial class RedisMessageBroker : IMessageBroker, IDelayedMessage
         {
             info = (string?)await connection.GetDatabase().ScriptEvaluateAsync(RedisStreamScripts.MemoryInfo).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 读不到淘汰策略不影响使用：只记 Debug
             LogPolicyUnknown(_logger, exception);

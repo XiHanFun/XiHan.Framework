@@ -14,7 +14,7 @@ namespace XiHan.Framework.Caching.Redis;
 /// 基于 StackExchange.Redis 的字节存储
 /// </summary>
 /// <remarks>
-/// 连接与超时失败抛出携带 <see cref="CachingErrors.StoreUnavailable"/> 的 <see cref="FrameworkException"/>。批量读取用 <c>MGET</c>，批量写入与删除把全部命令放进一个批次、一次往返
+/// 连接断开、命令发不出去或出错、超时都抛出携带 <see cref="CachingErrors.StoreUnavailable"/> 的 <see cref="FrameworkException"/>。批量读取用 <c>MGET</c>，批量写入与删除把全部命令放进一个批次、一次往返
 /// 键管理按单个端点的 <c>SCAN</c> 分页；写入与删除后通知本实例的订阅者，并以发后不等的方式向频道 <c>&lt;KeyPrefix&gt;__changes</c> 发布给其他实例（ADR-0055）
 /// </remarks>
 /// <param name="connection">由能力包管理生命周期的 Redis 连接，本存储不关闭它</param>
@@ -107,7 +107,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
 
             return Maybe.Some(payload);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 连接断开、命令出错或超时：一律按存储不可用抛出，由调用方决定怎么办
             throw Unavailable(exception);
@@ -161,7 +161,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
 
             return results;
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 连接断开、命令出错或超时：按存储不可用抛出
             throw Unavailable(exception);
@@ -177,7 +177,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         {
             await _connection.GetDatabase().StringSetAsync(Key(key), RedisValueCodec.Encode(value, options.SlidingExpiration), expiry: Expiry(options)).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 没有确认写成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
@@ -217,7 +217,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             batch.Execute();
             await Task.WhenAll(writes).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 有一项没有确认写成功，整批就按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
@@ -236,7 +236,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         {
             added = await _connection.GetDatabase().StringSetAsync(Key(key), RedisValueCodec.Encode(value, options.SlidingExpiration), expiry: Expiry(options), when: When.NotExists).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 没有确认写成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
@@ -259,7 +259,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         {
             removed = await _connection.GetDatabase().KeyDeleteAsync(Key(key)).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 没有确认删除成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
@@ -298,7 +298,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             batch.Execute();
             removed = await Task.WhenAll(deletes).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 有一项没有确认删除成功，整批就按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
@@ -324,7 +324,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             var result = await _connection.GetDatabase().ScriptEvaluateAsync(CompareAndDeleteScript, [Key(key)], [expectedValue.ToArray()]).ConfigureAwait(false);
             removed = (long)result == 1;
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 没有确认删除成功：按存储不可用抛出，也不发变更通知
             throw Unavailable(exception);
@@ -350,7 +350,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             var result = await _connection.GetDatabase().ScriptEvaluateAsync(CompareAndExpireScript, [Key(key)], [expectedValue.ToArray(), milliseconds]).ConfigureAwait(false);
             return (long)result == 1;
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 没有确认续上：按存储不可用抛出，调用方不能当作仍然持有
             throw Unavailable(exception);
@@ -383,7 +383,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             var page = keys.Select(StripPrefix).Where(static key => CacheKey.IsValid(key)).Select(static key => new CacheKey(key!)).ToList();
             return new CacheKeyPage { Items = page, ContinuationToken = next == "0" ? null : next };
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 连接断开、命令出错或超时：按存储不可用抛出
             throw Unavailable(exception);
@@ -410,7 +410,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
             var (headerLength, sliding) = RedisValueCodec.Header((byte[])(await head.ConfigureAwait(false))!);
             return Maybe.Some(new CacheEntryInfo(key, await length.ConfigureAwait(false) - headerLength, await ttl.ConfigureAwait(false), sliding));
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 连接断开、命令出错或超时：按存储不可用抛出
             throw Unavailable(exception);
@@ -450,7 +450,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
 
             notify = true;
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 中途失败：前面几页的键已经删掉，剩下的没有删
             throw Unavailable(exception);
@@ -601,7 +601,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
         {
             _connection.GetSubscriber().Publish(Channel, Encode(change), CommandFlags.FireAndForget);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 通知是尽力而为的（规范：可能丢失），写入本身已经成功，不因此报错
         }
@@ -721,7 +721,7 @@ public sealed class RedisCacheStore(IConnectionMultiplexer connection, RedisCach
     }
 
     /// <summary>
-    /// 把连接或超时异常包装成携带 <see cref="CachingErrors.StoreUnavailable"/> 的框架异常
+    /// 把 Redis 这一侧的失败包装成携带 <see cref="CachingErrors.StoreUnavailable"/> 的框架异常
     /// </summary>
     /// <param name="exception">异常</param>
     /// <returns>带着原异常、由调用方抛出的异常</returns>

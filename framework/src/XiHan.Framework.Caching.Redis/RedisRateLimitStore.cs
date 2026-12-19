@@ -13,7 +13,7 @@ namespace XiHan.Framework.Caching.Redis;
 /// 基于 Redis 的限流存储
 /// </summary>
 /// <remarks>
-/// 一次 Lua 脚本原子完成 GCRA 的判定与写回，多实例共用一份额度（RFC-0006「限流」）。时间取 Redis 服务端的 <c>TIME</c>，各实例的时钟偏差不影响判定。键是 <see cref="RedisCachingOptions.KeyPrefix"/> 加分区，值与 <see cref="RedisCacheStore"/> 的编码相同（头部 0 加十进制的理论到达时刻），存活时间到额度补满为止，键管理能列出、查看与删除它。连接与超时失败抛出携带 <see cref="CachingErrors.StoreUnavailable"/> 的 <see cref="FrameworkException"/>
+/// 一次 Lua 脚本原子完成 GCRA 的判定与写回，多实例共用一份额度（RFC-0006「限流」）。时间取 Redis 服务端的 <c>TIME</c>，各实例的时钟偏差不影响判定。键是 <see cref="RedisCachingOptions.KeyPrefix"/> 加分区，值与 <see cref="RedisCacheStore"/> 的编码相同（头部 0 加十进制的理论到达时刻），存活时间到额度补满为止，键管理能列出、查看与删除它。连接断开、命令发不出去或出错、超时都抛出携带 <see cref="CachingErrors.StoreUnavailable"/> 的 <see cref="FrameworkException"/>
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public sealed class RedisRateLimitStore : IRateLimitStore
@@ -104,7 +104,7 @@ public sealed class RedisRateLimitStore : IRateLimitStore
         {
             result = await _connection.GetDatabase().ScriptEvaluateAsync(AcquireScript, [(RedisKey)(_options.KeyPrefix + partition.Value)], arguments).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or TimeoutException)
+        catch (Exception exception) when (RedisFailures.IsUnavailable(exception))
         {
             // 连接断开、命令出错或超时：按存储不可用抛出，由调用方决定放行还是拒绝
             throw new FrameworkException(CachingErrors.StoreUnavailable, $"The Redis operation failed: {exception.Message}", exception);
