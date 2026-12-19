@@ -13,10 +13,10 @@ using XiHan.Framework.Testing;
 namespace XiHan.Framework.Plugins.OutOfProcess.Tests;
 
 /// <summary>
-/// 插件 stdout / stderr 的单行长度上限（ADR-0185）
+/// 插件 stdout / stderr 的单行长度上限（ADR-0185）与读不出的日志行
 /// </summary>
 /// <remarks>
-/// 插件不可信：宿主逐行读它的输出，一行不带换行符写上几十 MB，宿主就得把它整行装进内存。用脚本作插件（Windows 上 <c>.cmd</c> 经 <c>type</c> 原样输出文件，Unix 上 <c>/bin/sh</c> 经 <c>cat</c>），输出预先写好的内容
+/// 插件不可信：宿主逐行读它的输出，一行不带换行符写上几十 MB，宿主就得把它整行装进内存；一行写坏了也不能让后面的输出都读不到。用脚本作插件（Windows 上 <c>.cmd</c> 经 <c>type</c> 原样输出文件，Unix 上 <c>/bin/sh</c> 经 <c>cat</c>），输出预先写好的内容
 /// </remarks>
 public sealed class PluginOutputLimitTests : IAsyncDisposable
 {
@@ -75,26 +75,47 @@ public sealed class PluginOutputLimitTests : IAsyncDisposable
     [Fact]
     public async Task OverlongOutputLine_IsLoggedTruncated_AndTheNextLineStillArrives()
     {
-        var logs = new LogCapture();
+        using var logs = new LogCapture();
+        await RunUntilAfterAsync(new string('y', Huge), logs);
+
+        var flooded = Assert.Single(logs.Entries, static e => e.Message.Contains("yyyy", StringComparison.Ordinal));
+        Assert.InRange(flooded.Message.Length, PluginProcess.MaxOutputLineChars, PluginProcess.MaxOutputLineChars + 1024);
+        Assert.Contains(logs.Entries, static e => e.Level == LogLevel.Warning && e.Message.Contains(PluginProcess.MaxOutputLineChars.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OutputLineWithALoneSurrogateEscape_IsLoggedAsText_AndTheNextLineStillArrives()
+    {
+        // 语法正确的 JSON，但 \ud800 没有配对的低位代理项，取文本时抛 InvalidOperationException；修之前输出泵当成管道关闭而结束
+        const string broken = """{"level":"error","message":"\ud800"}""";
+        using var logs = new LogCapture();
+        await RunUntilAfterAsync(broken, logs);
+
+        var entry = Assert.Single(logs.Entries, static e => e.Message.Contains("ud800", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Contains(broken, entry.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 启动一个握手后先输出 <paramref name="line"/>、再输出 <c>after</c> 的脚本插件，等到 <c>after</c> 进了日志
+    /// </summary>
+    private async Task RunUntilAfterAsync(string line, LogCapture logs)
+    {
         using var factory = LoggerFactory.Create(builder => builder.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
         var endpoint = OperatingSystem.IsWindows()
             ? new PluginEndpoint(PluginEndpoint.NamedPipe, @"\\.\pipe\xihan-flood-plugin")
             : new PluginEndpoint(PluginEndpoint.Unix, Path.Combine(_directory.FullName, "plugin.sock"));
-        var output = endpoint.ToHandshakeLine() + "\n" + new string('y', Huge) + "\nafter\n";
+        var output = endpoint.ToHandshakeLine() + "\n" + line + "\nafter\n";
 
         var launched = (await PluginProcess.LaunchAsync(Launch(output), new FakeTimeProvider(), factory.CreateLogger("plugin"), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60))).ValueOrThrow();
         await using (launched)
         {
             for (var attempt = 0; !logs.Entries.Any(static e => e.Message.Contains("after", StringComparison.Ordinal)); attempt++)
             {
-                Assert.True(attempt < 600, "The line after the overlong one never arrived.");
+                Assert.True(attempt < 600, "The line after the first one never arrived.");
                 await Task.Delay(50);
             }
         }
-
-        var flooded = Assert.Single(logs.Entries, static e => e.Message.Contains("yyyy", StringComparison.Ordinal));
-        Assert.InRange(flooded.Message.Length, PluginProcess.MaxOutputLineChars, PluginProcess.MaxOutputLineChars + 1024);
-        Assert.Contains(logs.Entries, static e => e.Level == LogLevel.Warning && e.Message.Contains(PluginProcess.MaxOutputLineChars.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
     }
 
     /// <summary>

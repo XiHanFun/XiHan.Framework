@@ -481,9 +481,9 @@ internal sealed partial class PluginProcess : IAsyncDisposable
                 : line;
             return (level, message);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // 看着像 JSON 却解析不了：整行当作普通文本
+            // 看着像 JSON 却解析不了，或文本里有孤立代理项的转义（取文本时抛后者）：整行当作普通文本
             return (LogLevel.Information, line);
         }
     }
