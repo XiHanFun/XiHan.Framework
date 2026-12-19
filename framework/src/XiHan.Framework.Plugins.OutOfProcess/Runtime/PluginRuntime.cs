@@ -556,7 +556,18 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         var token = _host.Sessions.Issue(this);
         var instance = $"{Manifest.Id}#{Interlocked.Increment(ref _instance).ToString(CultureInfo.InvariantCulture)}";
         var launch = new PluginLaunch(Manifest.Id, Executable, Directory, token, _host.HostEndpoints, instance, _host.Primitives, _host.DefaultLocale, _host.Options.HandshakeTimeout);
-        var launched = await PluginProcess.LaunchAsync(launch, _host.Clock, Logger, cancellationToken).ConfigureAwait(false);
+        Result<PluginProcess> launched;
+        try
+        {
+            launched = await PluginProcess.LaunchAsync(launch, _host.Clock, Logger, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 等握手行时被取消或读取出错：进程已经终止，令牌没有别人会作废，不作废就一直留在登记表里
+            _host.Sessions.Revoke(token);
+            throw;
+        }
+
         // 进程没起来或没写出合法的握手行：作废令牌，记为 Failed
         if (!launched.TryGetValue(out var process))
         {

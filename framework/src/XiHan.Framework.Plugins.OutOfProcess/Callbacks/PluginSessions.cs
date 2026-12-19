@@ -23,6 +23,14 @@ internal sealed class PluginSessions
     private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// 登记着的会话数
+    /// </summary>
+    /// <remarks>
+    /// 每个启动中或运行中的插件进程恰好一个
+    /// </remarks>
+    public int Count => _sessions.Count;
+
+    /// <summary>
     /// 签发并登记一个新令牌（32 字节随机数，base64url）
     /// </summary>
     /// <param name="runtime">令牌代表的插件运行时</param>

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using XiHan.Framework.Kernel.Plugins;
 using XiHan.Framework.Plugins.OutOfProcess.Callbacks;
 using XiHan.Framework.Plugins.OutOfProcess.Runtime;
+using XiHan.Framework.Plugins.Protocol.Handshake;
 using XiHan.Framework.Testing;
 
 namespace XiHan.Framework.Plugins.OutOfProcess.Tests;
@@ -100,6 +101,28 @@ public sealed class PluginSessionsTests
         Assert.Same(first, again);
     }
 
+    [Fact]
+    public async Task ALaunchThatIsCancelled_OrFails_LeavesNoToken()
+    {
+        var sessions = new PluginSessions();
+        // 只读 stdin、不写握手行的系统程序：启动一直停在等握手行，直到被取消
+        var silent = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "sort.exe") : "/bin/cat";
+        using var runtime = Runtime("xihan.test.silent", sessions, silent);
+        using var cancellation = new CancellationTokenSource();
+
+        var discovering = runtime.DiscoverAsync(cancellation.Token);
+        Assert.Equal(1, sessions.Count);
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => discovering.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal(0, sessions.Count);
+
+        // 进程根本起不来时同样不留
+        using var missing = Runtime("xihan.test.missing", sessions, Path.Combine(Path.GetTempPath(), "xihan-missing-" + Guid.NewGuid().ToString("N")));
+        Assert.True((await missing.DiscoverAsync(CancellationToken.None)).IsFailure);
+        Assert.Equal(0, sessions.Count);
+    }
+
     /// <summary>
     /// 把字母的大小写对调：令牌按序数比较，换了大小写的就是另一个令牌
     /// </summary>
@@ -113,13 +136,18 @@ public sealed class PluginSessionsTests
         });
 
     /// <summary>
-    /// 一个不启动进程、清单不声明任何权限的运行时
+    /// 一个清单不声明任何权限的运行时
     /// </summary>
-    private static PluginRuntime Runtime(string id, PluginSessions sessions)
+    /// <param name="id">清单 ID</param>
+    /// <param name="sessions">会话登记表</param>
+    /// <param name="executable">要启动的可执行文件；不启动进程的用例不用给</param>
+    /// <returns>运行时，由用例释放</returns>
+    private static PluginRuntime Runtime(string id, PluginSessions sessions, string executable = "")
     {
         var configuration = new ConfigurationBuilder().Build();
         var options = OutOfProcessPluginOptions.FromConfiguration(configuration);
-        var context = new PluginHostContext([], 1, "en-US", "tests", Path.GetTempPath(), options, configuration, null, TimeProvider.System, sessions, TimeSpan.FromSeconds(5));
-        return new PluginRuntime(TestManifests.Create(id), Path.GetTempPath(), string.Empty, new PluginPermissions([]), context, NullLogger.Instance);
+        var endpoint = new PluginEndpoint(PluginEndpoint.Tcp, "127.0.0.1:1");
+        var context = new PluginHostContext([endpoint], 1, "en-US", "tests", Path.GetTempPath(), options, configuration, null, TimeProvider.System, sessions, TimeSpan.FromSeconds(5));
+        return new PluginRuntime(TestManifests.Create(id), Path.GetTempPath(), executable, new PluginPermissions([]), context, NullLogger.Instance);
     }
 }
