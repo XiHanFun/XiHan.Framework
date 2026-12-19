@@ -9,11 +9,12 @@ using XiHan.Framework.Kernel.Capabilities;
 using XiHan.Framework.Kernel.Plugins;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Primitives.Manifests;
+using XiHan.Framework.Testing;
 
 namespace XiHan.Framework.Plugins.InProcess.Tests;
 
 /// <summary>
-/// 加载失败或被取消时，插件的资源照样放掉
+/// 加载被取消、停止或释放出错时，插件的资源照样放掉
 /// </summary>
 /// <remarks>
 /// 以 <see cref="ScriptedPlugin"/> 记下每个插件走过的步骤：容器释放与加载上下文卸载都看得到
@@ -86,6 +87,39 @@ public sealed class InProcessPluginReleaseTests : IDisposable
 
         Assert.Equal("The plugin failed during 'start'.", loaded.Error?.Details?["reason"]);
         Assert.Equal(["xihan.tests.a starting", "xihan.tests.a disposed", "xihan.tests.a unloaded"], _steps);
+    }
+
+    [Theory]
+    [InlineData("stop", "cancel")]
+    [InlineData("stop", "throw")]
+    [InlineData("dispose", "cancel")]
+    [InlineData("dispose", "throw")]
+    public async Task Dispose_WhenOnePluginFails_StillStopsAndReleasesTheOthers(string step, string failure)
+    {
+        var logs = new LogCapture();
+        await using (var host = CreateHost(logs, ($"xihan.tests.a:{step}", failure)))
+        {
+            (await host.LoadAsync(Source("xihan.tests.a"), CancellationToken.None)).ValueOrThrow();
+            (await host.LoadAsync(Source("xihan.tests.b"), CancellationToken.None)).ValueOrThrow();
+            _steps.Clear();
+        }
+
+        Assert.Equal(["xihan.tests.a stopping", "xihan.tests.a disposed", "xihan.tests.a unloaded", "xihan.tests.b stopping", "xihan.tests.b disposed", "xihan.tests.b unloaded"], _steps);
+        // 失败不再抛给释放宿主的一方，所以要留在日志里
+        Assert.Equal("Plugin xihan.tests.a failed.", Assert.Single(logs.Entries, static entry => entry.Level == LogLevel.Error).Message);
+    }
+
+    [Fact]
+    public async Task Unload_CanceledByTheCaller_ReleasesThePlugin_AndReportsTheCancellation()
+    {
+        await using var host = CreateHost(("xihan.tests.a:stop", "wait"));
+        (await host.LoadAsync(Source("xihan.tests.a"), CancellationToken.None)).ValueOrThrow();
+        _steps.Clear();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await host.UnloadAsync("xihan.tests.a", new CancellationTokenSource(TimeSpan.FromMilliseconds(50)).Token));
+
+        Assert.Equal(["xihan.tests.a stopping", "xihan.tests.a disposed", "xihan.tests.a unloaded"], _steps);
+        Assert.Empty(host.Plugins);
     }
 
     /// <summary>

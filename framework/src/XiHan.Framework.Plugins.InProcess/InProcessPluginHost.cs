@@ -190,7 +190,7 @@ public sealed partial class InProcessPluginHost : IPluginHost, IAsyncDisposable
                 return Error.NotFound(PluginErrors.NotFound, PluginMessages.NotLoaded, MessageArguments.Of(("id", manifestId)));
             }
 
-            await plugin.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+            await plugin.ShutdownAsync(_logger, cancellationToken).ConfigureAwait(false);
             LogPluginState(_logger, manifestId, plugin.State);
             return Result.Success();
         }
@@ -209,10 +209,10 @@ public sealed partial class InProcessPluginHost : IPluginHost, IAsyncDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            // 逐个停止，单个插件停止失败只记在它自己的状态里，不中断其余插件的释放
+            // 逐个停止：一个插件停止或释放出错只记日志，不中断其余插件
             foreach (var plugin in _plugins.Values.ToList())
             {
-                await plugin.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                await plugin.ShutdownAsync(_logger, CancellationToken.None).ConfigureAwait(false);
             }
 
             _plugins.Clear();
@@ -420,7 +420,7 @@ public sealed partial class InProcessPluginHost : IPluginHost, IAsyncDisposable
         public LifecycleState State { get; private set; } = LifecycleState.Ready;
 
         /// <summary>
-        /// 停止失败时的错误
+        /// 停止或释放失败时的错误
         /// </summary>
         /// <remarks>
         /// 正常情况下为 <c>null</c>
@@ -436,30 +436,52 @@ public sealed partial class InProcessPluginHost : IPluginHost, IAsyncDisposable
         /// 停止插件并释放其容器与加载上下文
         /// </summary>
         /// <remarks>
-        /// 停止抛出的异常记为 <see cref="LifecycleState.Failed"/>，资源仍然释放
+        /// 停止与释放容器抛出的异常记日志并记为 <see cref="LifecycleState.Failed"/>，不向外抛出。调用方取消停止时同样释放，再把取消异常原样抛出；插件自己抛出的取消异常不是调用方取消，按停止失败处理
         /// </remarks>
+        /// <param name="logger">宿主日志</param>
         /// <param name="cancellationToken">取消令牌</param>
-        public async Task ShutdownAsync(CancellationToken cancellationToken)
+        public async Task ShutdownAsync(ILogger logger, CancellationToken cancellationToken)
         {
             // 先进入 Draining 再调停止逻辑：成功到 Stopped，抛出到 Failed
             State = LifecycleState.Draining;
             try
             {
                 await plugin.StopAsync(cancellationToken).ConfigureAwait(false);
-                State = LifecycleState.Stopped;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // 停止逻辑抛出：记下原因并进入 Failed，卸载照常继续
-                Error = Error.Unexpected(PluginErrors.LoadFailed, PluginMessages.StopFailed, details: MessageArguments.Of(("id", manifest.Id), ("reason", exception.Message)));
-                State = LifecycleState.Failed;
+                Fail(logger, exception);
             }
             finally
             {
                 // 无论停止成功与否都释放容器并卸载上下文，可收集上下文随之允许被 GC 回收
-                await provider.DisposeAsync().ConfigureAwait(false);
-                context.Unload();
+                if (await ReleaseAsync(provider, context).ConfigureAwait(false) is { } exception)
+                {
+                    Fail(logger, exception);
+                }
             }
+
+            // 停止与释放都没有出错
+            if (State == LifecycleState.Draining)
+            {
+                State = LifecycleState.Stopped;
+            }
+        }
+
+        /// <summary>
+        /// 记下停止或释放抛出的异常，进入 <see cref="LifecycleState.Failed"/>
+        /// </summary>
+        /// <remarks>
+        /// 停止与释放都出错时，状态里留的是先发生的那一个，日志里两个都有
+        /// </remarks>
+        /// <param name="logger">宿主日志</param>
+        /// <param name="exception">异常</param>
+        private void Fail(ILogger logger, Exception exception)
+        {
+            LogPluginFailed(logger, exception, manifest.Id);
+            Error ??= Error.Unexpected(PluginErrors.LoadFailed, PluginMessages.StopFailed, details: MessageArguments.Of(("id", manifest.Id), ("reason", exception.Message)));
+            State = LifecycleState.Failed;
         }
     }
 }
