@@ -807,8 +807,17 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
                 return Exists(container, key);
             }
 
-            // 占到位的才替换：rename 覆盖本进程刚建的空文件，与目标是否被打开无关；读取方要么看不到对象（元数据还没写），要么看到完整内容
-            File.Move(temporary, dataPath, overwrite: true);
+            try
+            {
+                // 占到位的才替换：rename 覆盖本进程刚建的空文件，与目标是否被打开无关；读取方要么看不到对象（元数据还没写），要么看到完整内容
+                File.Move(temporary, dataPath, overwrite: true);
+            }
+            catch
+            {
+                // 换不上：占位的空文件是自己刚建的，删掉它，否则留下一个空对象、以后不覆盖的写入都说已存在
+                File.Delete(dataPath);
+                throw;
+            }
         }
 
         // 记账：这份预留转成用量，被替换掉的旧内容同时扣除
@@ -1026,15 +1035,23 @@ public sealed partial class FileSystemBlobStore : IBlobStore, IBlobMultipartStor
             // 有元数据文件就用它记下的内容
             if (File.Exists(metaPath))
             {
-                BlobMetadataDocument? document;
+                BlobMetadataDocument? document = null;
                 // 容许删除共享：改名刚换上元数据、还没关掉句柄时那个句柄带着删除权限，不容许删除共享的打开以共享冲突失败（ADR-0239）；
                 // 读取不进锁，提交正好替换这个元数据文件时，这个句柄也不挡 POSIX 语义的改名
                 using (var file = new FileStream(metaPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                 {
-                    document = JsonSerializer.Deserialize(file, FileSystemJsonContext.Default.BlobMetadataDocument);
+                    try
+                    {
+                        document = JsonSerializer.Deserialize(file, FileSystemJsonContext.Default.BlobMetadataDocument);
+                    }
+                    catch (JsonException exception)
+                    {
+                        // 本存储原子替换元数据，写不坏它：是被外部改坏的。内容还在，记一条日志后按没有元数据处理
+                        LogMetadataDamaged(_logger, container.Value, key.Value, exception);
+                    }
                 }
 
-                // 文件内容是 JSON 的 null 时当作没有元数据，按下面的文件信息补
+                // 文件内容是 JSON 的 null 或已损坏时当作没有元数据，按下面的文件信息补
                 if (document is not null)
                 {
                     return ToMetadata(key, document);
