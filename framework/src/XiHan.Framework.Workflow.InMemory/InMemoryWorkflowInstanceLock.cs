@@ -106,11 +106,34 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
         {
             foreach (var entry in _entries.Values)
             {
+                entry.Disposed = true;
                 entry.Semaphore.Dispose();
             }
 
             _entries.Clear();
         }
+    }
+
+    /// <summary>
+    /// 持有者用完：放行下一个等待者，再退掉自己的计数
+    /// </summary>
+    /// <param name="instanceId">实例 ID</param>
+    /// <param name="entry">取锁时用的条目</param>
+    private void Exit(string instanceId, Entry entry)
+    {
+        // 与整把锁的释放在同一把表锁里分先后，不会去放已经释放的信号量
+        lock (_sync)
+        {
+            // 整把锁已先释放（停止时仍有人持锁）：信号量不在了，没有谁要放行
+            if (entry.Disposed)
+            {
+                return;
+            }
+
+            entry.Semaphore.Release();
+        }
+
+        Leave(instanceId, entry);
     }
 
     /// <summary>
@@ -147,6 +170,11 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
         /// 持有或等待的人数
         /// </summary>
         public int Users { get; set; }
+
+        /// <summary>
+        /// 信号量已随整把锁释放
+        /// </summary>
+        public bool Disposed { get; set; }
     }
 
     /// <summary>
@@ -172,9 +200,7 @@ public sealed class InMemoryWorkflowInstanceLock : IWorkflowInstanceLock, IDispo
             }
 
             _released = true;
-            // 先放行下一个等待者，再退掉自己的计数
-            entry.Semaphore.Release();
-            owner.Leave(instanceId, entry);
+            owner.Exit(instanceId, entry);
             return ValueTask.CompletedTask;
         }
     }
