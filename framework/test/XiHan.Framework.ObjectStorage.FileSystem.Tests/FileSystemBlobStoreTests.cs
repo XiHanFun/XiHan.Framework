@@ -162,6 +162,9 @@ public sealed class FileSystemBlobStoreTests : IDisposable
             Assert.Equal(segment, BlobPathEncoding.DecodeSegment(BlobPathEncoding.EncodeSegment(segment)));
         }
 
+        // 外部放入的名字可能同时带编码过的与没编码的字符，占两个代理的字符照样还原
+        Assert.Equal("A😀中", BlobPathEncoding.DecodeSegment("%41😀中"));
+
         var store = Store();
         Assert.True((await store.PutAsync(new ContainerName("enc"), new BlobKey("Dir/File"), Bytes("upper"), BlobPutOptions.Default, CancellationToken.None)).IsSuccess);
         Assert.True((await store.PutAsync(new ContainerName("enc"), new BlobKey("dir/file"), Bytes("lower"), BlobPutOptions.Default, CancellationToken.None)).IsSuccess);

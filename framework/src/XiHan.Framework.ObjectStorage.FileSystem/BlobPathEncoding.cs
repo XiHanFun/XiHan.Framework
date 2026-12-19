@@ -102,14 +102,17 @@ internal static class BlobPathEncoding
         for (var index = 0; index < name.Length; index++)
         {
             // 百分号后面跟着两位十六进制才是编码；不完整或不是十六进制的按普通字符处理
-            if (name[index] == '%' && index + 2 < name.Length + 0 && index + 2 <= name.Length - 1 && byte.TryParse(name.AsSpan(index + 1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
+            if (name[index] == '%' && index + 2 < name.Length && byte.TryParse(name.AsSpan(index + 1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
             {
                 bytes.Add(value);
                 index += 2;
                 continue;
             }
 
-            bytes.AddRange(Encoding.UTF8.GetBytes(name[index].ToString()));
+            // 代理对要两个字符一起转，拆开的每一半都不是合法的字符
+            var width = index + 1 < name.Length && char.IsSurrogatePair(name[index], name[index + 1]) ? 2 : 1;
+            bytes.AddRange(Encoding.UTF8.GetBytes(name.Substring(index, width)));
+            index += width - 1;
         }
 
         return Encoding.UTF8.GetString(bytes.ToArray());
