@@ -15,6 +15,14 @@ namespace XiHan.Framework.Cli.Packaging;
 internal sealed class YamlText
 {
     /// <summary>
+    /// 不加引号会被读成布尔、空值、无穷或非数的单词，不分大小写
+    /// </summary>
+    /// <remarks>
+    /// 取 YAML 1.1 与 1.2 的并集：Compose 与 kubectl 的解析器都还认 1.1 的写法
+    /// </remarks>
+    private static readonly string[] _reservedWords = ["true", "false", "yes", "no", "on", "off", "y", "n", "null", ".inf", ".nan"];
+
+    /// <summary>
     /// 缓冲
     /// </summary>
     private readonly StringBuilder _builder = new();
@@ -98,14 +106,57 @@ internal sealed class YamlText
     public static string Scalar(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        // 看起来像数字（含 YAML 1.1 的六十进制 8080:8080）、布尔、空值，或含 YAML 特殊字符、": " 序列的都加引号，避免被重新解释
+        // 看起来像数字、日期、布尔、空值，或含 YAML 特殊字符、": " 序列的都加引号，避免被重新解释
         var plain = value.Length > 0
             && (char.IsAsciiLetterOrDigit(value[0]) || value[0] is '/' or '.')
             && value.All(static c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '/' or ':' or '@' or '=')
-            && !(value.Any(char.IsAsciiDigit) && value.All(static c => char.IsAsciiDigit(c) || c is '.' or ':'))
+            && !LooksNumeric(value)
             && !value.Contains(": ", StringComparison.Ordinal)
             && !value.EndsWith(':')
-            && value is not ("true" or "false" or "null" or "yes" or "no" or "on" or "off" or "~");
-        return plain ? value : "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+            && !_reservedWords.Contains(value, StringComparer.OrdinalIgnoreCase);
+        return plain ? value : Quoted(value);
+    }
+
+    /// <summary>
+    /// 文本是否可能被读成数字或日期
+    /// </summary>
+    /// <remarks>
+    /// 宁可多加引号：以数字或小数点开头，且只由各种数字与日期写法用到的字符组成就算，含六十进制 <c>8080:8080</c>、科学计数 <c>1e5</c>、十六进制与 ISO 日期
+    /// </remarks>
+    /// <param name="value">文本值</param>
+    /// <returns>可能被读成数字或日期为真</returns>
+    private static bool LooksNumeric(string value)
+        => value.Length > 0
+            && (char.IsAsciiDigit(value[0]) || value[0] == '.')
+            && value.Any(char.IsAsciiDigit)
+            && value.All(static c => char.IsAsciiHexDigit(c) || c is '.' or ':' or '-' or '_' or 'x' or 'X' or 'o' or 'O' or 't' or 'T' or 'z' or 'Z');
+
+    /// <summary>
+    /// 双引号标量，不能原样出现的字符写成转义
+    /// </summary>
+    /// <param name="value">文本值</param>
+    /// <returns>带双引号的标量，始终只占一行</returns>
+    private static string Quoted(string value)
+    {
+        var builder = new StringBuilder(value.Length + 2).Append('"');
+        foreach (var c in value)
+        {
+            _ = c switch
+            {
+                '\\' => builder.Append(@"\\"),
+                '"' => builder.Append("\\\""),
+                // 换行原样写会被折叠成空格
+                '\n' => builder.Append(@"\n"),
+                '\r' => builder.Append(@"\r"),
+                '\t' => builder.Append(@"\t"),
+                // 其余控制字符不允许出现在 YAML 文本里
+                < ' ' or (>= '\u007f' and <= '\u009f') => builder.Append(@"\x").Append(((int)c).ToString("x2", CultureInfo.InvariantCulture)),
+                // 行分隔符、段分隔符按换行处理，字节序标记不可见，都写成转义
+                '\u2028' or '\u2029' or '\ufeff' => builder.Append(@"\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture)),
+                _ => builder.Append(c),
+            };
+        }
+
+        return builder.Append('"').ToString();
     }
 }
