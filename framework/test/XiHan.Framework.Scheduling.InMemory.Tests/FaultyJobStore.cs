@@ -28,7 +28,17 @@ internal sealed class FaultyJobStore(IJobStore inner) : IJobStore
     private bool _armed;
 
     /// <inheritdoc />
-    public bool IsShared => inner.IsShared;
+    public bool IsShared => Shared ?? inner.IsShared;
+
+    /// <summary>
+    /// 是否声称由多个节点共享；为 <see langword="null"/> 时照内层的
+    /// </summary>
+    public bool? Shared { get; set; }
+
+    /// <summary>
+    /// 写回运行结果之前调用；为 <see langword="null"/> 时直接写
+    /// </summary>
+    public Func<Task>? OnCompleting { get; set; }
 
     /// <summary>
     /// 下一次抢占到触发器之后，让指定操作失败若干次
@@ -80,8 +90,16 @@ internal sealed class FaultyJobStore(IJobStore inner) : IJobStore
         => TakeFailure(nameof(TryBeginRunAsync)) ? ValueTask.FromResult<Result<bool>>(Unavailable()) : inner.TryBeginRunAsync(run, exclusive, cancellationToken);
 
     /// <inheritdoc />
-    public ValueTask<Result> CompleteRunAsync(JobRunRecord run, CancellationToken cancellationToken)
-        => TakeFailure(nameof(CompleteRunAsync)) ? ValueTask.FromResult<Result>(Unavailable()) : inner.CompleteRunAsync(run, cancellationToken);
+    public async ValueTask<Result> CompleteRunAsync(JobRunRecord run, CancellationToken cancellationToken)
+    {
+        // 用例要在写回途中做事：等它做完再写
+        if (OnCompleting is { } hook)
+        {
+            await hook();
+        }
+
+        return TakeFailure(nameof(CompleteRunAsync)) ? Unavailable() : await inner.CompleteRunAsync(run, cancellationToken);
+    }
 
     /// <inheritdoc />
     public ValueTask<Result<bool>> BlockTriggerAsync(TriggerRecord trigger, CancellationToken cancellationToken)

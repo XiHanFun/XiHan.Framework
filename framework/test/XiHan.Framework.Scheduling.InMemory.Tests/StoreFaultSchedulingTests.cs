@@ -137,6 +137,32 @@ public sealed class StoreFaultSchedulingTests
         Assert.Empty(await node.TriggersAsync());
     }
 
+    [Fact]
+    public async Task CancellingOrStopping_WhileAFinishedRunIsBeingWrittenBack_DoesNotThrow()
+    {
+        await using var node = await NodeAsync(JobSchedule.FromCron("0 3 * * *"));
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        node.Store.OnCompleting = () =>
+        {
+            writing.TrySetResult();
+            return release.Task;
+        };
+        var polling = node.PollAfterAsync(TimeSpan.FromMinutes(1));
+        await writing.Task;
+
+        // 作业已经退出、结果正在写回：这时取消只是来晚了，不是错误
+        var runId = Assert.Single(await node.RunsAsync()).Id;
+        Assert.True(Assert.Single(await node.Engine.CancelRunsAsync([runId], CancellationToken.None)).IsSuccess);
+
+        // 宿主不再等待时的停止同样要等写回做完，而不是半路抛出
+        var stopping = node.Engine.StopAsync(new CancellationToken(canceled: true));
+        release.SetResult();
+        await stopping;
+        await polling;
+        Assert.Equal(JobRunState.Succeeded, Assert.Single(await node.RunsAsync()).State);
+    }
+
     /// <summary>
     /// 起一个存储可以注入故障的节点，作业已经写进存储
     /// </summary>

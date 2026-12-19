@@ -32,6 +32,24 @@ internal sealed class RunningRun
     public CancellationTokenSource Cancellation { get; }
 
     /// <summary>
+    /// 请求取消这次运行
+    /// </summary>
+    /// <remarks>
+    /// 作业退出后取消源就释放了，而写回结果与收尾还要一会儿，这期间运行仍在运行表里：来晚的取消什么也不做
+    /// </remarks>
+    public async Task CancelAsync()
+    {
+        try
+        {
+            await Cancellation.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // 作业已经退出，没有要取消的了
+        }
+    }
+
+    /// <summary>
     /// 运行结束后的收尾
     /// </summary>
     /// <remarks>

@@ -357,15 +357,15 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         catch (OperationCanceledException)
         {
             // 宿主不再等待：取消进行中的运行，再给它们收尾的机会（不受取消令牌约束，作业自己决定多快退出）
-            CancellationTokenSource[] cancellations;
+            RunningRun[] remaining;
             lock (_lock)
             {
-                cancellations = _running.Values.Select(static run => run.Cancellation).ToArray();
+                remaining = [.. _running.Values];
             }
 
-            foreach (var cancellation in cancellations)
+            foreach (var run in remaining)
             {
-                await cancellation.CancelAsync().ConfigureAwait(false);
+                await run.CancelAsync().ConfigureAwait(false);
             }
 
             await Task.WhenAll(running).ConfigureAwait(false);
@@ -594,7 +594,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         if (local is not null)
         {
             // 本节点的运行：直接取消令牌，不必绕存储
-            await local.Cancellation.CancelAsync().ConfigureAwait(false);
+            await local.CancelAsync().ConfigureAwait(false);
             return Result.Success();
         }
 
@@ -1068,7 +1068,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             // 运行可能刚结束、已离开运行表，找不到就不用取消
             if (run is not null)
             {
-                await run.Cancellation.CancelAsync().ConfigureAwait(false);
+                await run.CancelAsync().ConfigureAwait(false);
             }
         }
     }
