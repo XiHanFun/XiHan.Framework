@@ -155,6 +155,15 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     private readonly SemaphoreSlim _triggerWrites = new(1, 1);
 
     /// <summary>
+    /// 本节点抢占着、收尾却没能写进存储的触发器，按触发器键
+    /// </summary>
+    /// <remarks>
+    /// 值是收尾要做的改动，由之后的周期重读存储里的状态再补写。失联恢复只管死掉的节点：本节点还活着时没人放回它，触发器会一直停在已抢占、再也不运行。
+    /// 只在触发器写锁内读写；每条触发器至多一项，不会超过本节点抢占着的条数
+    /// </remarks>
+    private readonly Dictionary<TriggerKey, Action<TriggerRecord>> _unsettled = [];
+
+    /// <summary>
     /// 启动时刻
     /// </summary>
     private DateTimeOffset _startedAt;
@@ -1214,6 +1223,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask AcquireAndFireAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // 先补上之前存储故障时没写成的收尾：放回等待的触发器这个周期就能重新抢占
+        await UnderTriggerLockAsync(() => SettleHeldLockedAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+
         // 不共享的存储（进程内）：集群唯一的作业只在领导者上按计划运行，否则多实例各跑一份；入队的一次性运行只有本进程看得到，不受领导限制
         var scheduledAllowed = _store.IsShared || IsLeader;
         // 还能再起多少个运行：受抢占批量与本节点并发上限两者约束
@@ -1257,26 +1269,42 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <param name="cancellationToken">取消令牌</param>
     private async ValueTask FireAcquiredAsync(TriggerKey key, bool scheduledAllowed, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // 刚重新抢占到：以前没写成的收尾已经过时
+        _unsettled.Remove(key);
+
         var found = await _store.FindJobAsync(key.Job, cancellationToken).ConfigureAwait(false);
-        if (!found.TryGetValue(out var maybe) || !maybe.TryGetValue(out var job))
+        // 读不到作业不等于作业没了：触发器留着，下个周期放回等待再抢占
+        if (!found.TryGetValue(out var maybe))
         {
-            // 作业没了：触发器是孤儿，删掉
-            await _store.DeleteTriggersAsync([key], cancellationToken).ConfigureAwait(false);
+            LogStoreFailed(_logger, "fire-job", found.Error!.Code);
+            _unsettled[key] = Requeue;
+            return;
+        }
+
+        // 确实没有这个作业：触发器是孤儿，删掉；删不掉就放回，下次抢占到再删
+        if (!maybe.TryGetValue(out var job))
+        {
+            var deleted = await _store.DeleteTriggersAsync([key], cancellationToken).ConfigureAwait(false);
+            if (deleted.IsFailure)
+            {
+                LogStoreFailed(_logger, "delete-trigger", deleted.Error!.Code);
+                _unsettled[key] = Requeue;
+            }
+
             return;
         }
 
         // 重读触发器的当前状态：抢占时拿到的那份可能已经过时
-        var current = await _store.ListTriggersAsync(key.Job, cancellationToken).ConfigureAwait(false);
-        // 读不到当前状态：不运行，只记日志
-        if (!current.TryGetValue(out var triggers))
+        var current = await FindTriggerAsync(key, "fire-trigger", cancellationToken).ConfigureAwait(false);
+        // 读不到当前状态：不运行，下个周期放回等待再抢占
+        if (!current.TryGetValue(out var held))
         {
-            LogStoreFailed(_logger, "fire-trigger", current.Error!.Code);
+            _unsettled[key] = Requeue;
             return;
         }
 
-        var trigger = triggers.FirstOrDefault(candidate => string.Equals(candidate.Name, key.Trigger, StringComparison.Ordinal));
         // 已被删除、暂停或改过，不再由本节点持有：不运行
-        if (trigger is null || trigger.State != TriggerState.Acquired || !string.Equals(trigger.AcquiredBy, NodeId, StringComparison.Ordinal))
+        if (!held.TryGetValue(out var trigger) || !IsHeldHere(trigger))
         {
             return;
         }
@@ -1284,10 +1312,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         if (!scheduledAllowed && !trigger.Transient)
         {
             // 没有领导权：按计划的触发器放回等待，等领导权（或换成共享存储）再运行
-            trigger.State = TriggerState.Waiting;
-            trigger.AcquiredBy = null;
-            trigger.AcquiredAt = null;
-            await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
+            await SettleAsync(trigger, Requeue, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -1309,22 +1334,32 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         // 作业已暂停：触发器从已抢占转为暂停，等恢复后再运行
         if (job.Paused)
         {
-            trigger.State = TriggerState.Paused;
-            trigger.AcquiredBy = null;
-            trigger.AcquiredAt = null;
-            await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
+            await SettleAsync(
+                trigger,
+                static held =>
+                {
+                    held.State = TriggerState.Paused;
+                    held.AcquiredBy = null;
+                    held.AcquiredAt = null;
+                },
+                cancellationToken).ConfigureAwait(false);
             return;
         }
 
         // 作业类型没在本节点登记，运行不了：触发器从已抢占转为出错，写明原因
         if (!_types.Find(job.JobTypeName).TryGetValue(out var jobType))
         {
-            trigger.State = TriggerState.Error;
-            trigger.Error = $"Job type '{job.JobTypeName}' is not registered.";
-            trigger.AcquiredBy = null;
-            trigger.AcquiredAt = null;
             LogTypeMissing(_logger, job.Name.Value, job.JobTypeName);
-            await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
+            await SettleAsync(
+                trigger,
+                held =>
+                {
+                    held.State = TriggerState.Error;
+                    held.Error = $"Job type '{job.JobTypeName}' is not registered.";
+                    held.AcquiredBy = null;
+                    held.AcquiredAt = null;
+                },
+                cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -1334,8 +1369,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         // 策略是跳过：这次不运行，从现在推算下一次后放回等待
         if (skip)
         {
-            ReleaseTrigger(trigger, NextFire(trigger.Schedule, now, trigger.FireCount));
-            await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
+            await SettleAsync(trigger, held => ReleaseTrigger(held, NextFire(held.Schedule, now, held.FireCount)), cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -1348,10 +1382,7 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         if (!begun.TryGetValue(out var started))
         {
             LogStoreFailed(_logger, "begin-run", begun.Error!.Code);
-            trigger.State = TriggerState.Waiting;
-            trigger.AcquiredBy = null;
-            trigger.AcquiredAt = null;
-            await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
+            await SettleAsync(trigger, Requeue, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -1360,38 +1391,40 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
             // 上一次未结束：阻塞到它结束，存储在结束时把它改回等待，到期时刻不变，届时按 misfire 策略处理；
             // 确认占用与写入阻塞由存储一次完成，上一次恰在此时结束则直接回到等待，不会阻塞在一个再也不会结束的运行上
             var blocked = await _store.BlockTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
+            // 没写成：下个周期放回等待，重新抢占时再判断占用
             if (blocked.IsFailure)
             {
                 LogStoreFailed(_logger, "block-trigger", blocked.Error!.Code);
+                _unsettled[trigger.Key] = Requeue;
             }
 
             return;
         }
 
         // 已经开始：记下次数与本次时刻，再按触发器的种类决定它接下来的状态
-        trigger.FireCount++;
-        trigger.PreviousFireAt = scheduledAt;
+        var fireCount = trigger.FireCount + 1;
         var interval = trigger.Schedule.Kind == JobScheduleKind.Interval;
         if (interval)
         {
             // 间隔计划：完成后再推算下一次；运行期间保持已抢占，失联时由恢复改回等待
+            trigger.FireCount = fireCount;
+            trigger.PreviousFireAt = scheduledAt;
             trigger.NextFireAt = null;
-        }
-        else if (trigger.Transient)
-        {
-            // 一次性触发器：已经用掉，直接删除
-            await _store.DeleteTriggersAsync([trigger.Key], cancellationToken).ConfigureAwait(false);
+            await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            // 按时刻的计划：马上推算下一次并放回等待，没有下一次即完成
-            ReleaseTrigger(trigger, NextFire(trigger.Schedule, runFrom, trigger.FireCount));
-        }
-
-        // 一次性触发器已删，不再写回
-        if (!trigger.Transient)
-        {
-            await SaveTriggerAsync(trigger, cancellationToken).ConfigureAwait(false);
+            // 按时刻的计划：马上推算下一次并放回等待，没有下一次即完成；一次性触发器已经用掉，没有下一次、收尾时删除
+            var next = trigger.Transient ? null : NextFire(trigger.Schedule, runFrom, fireCount);
+            await SettleAsync(
+                trigger,
+                held =>
+                {
+                    held.FireCount = fireCount;
+                    held.PreviousFireAt = scheduledAt;
+                    ReleaseTrigger(held, next);
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         // 间隔计划的收尾分两段：标为完成之前写下一次时刻，之后才放回等待
@@ -1422,9 +1455,9 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <param name="completedAt">运行结束时刻</param>
     private async ValueTask FinishIntervalTriggerLockedAsync(TriggerRecord trigger, DateTimeOffset completedAt)
     {
-        var fresh = await FreshTriggerAsync(trigger, "finish-trigger").ConfigureAwait(false);
-        // 触发器已被删除，或这次读不到：没有可更新的
-        if (fresh is null)
+        var found = await FindTriggerAsync(trigger.Key, "finish-trigger", CancellationToken.None).ConfigureAwait(false);
+        // 触发器已被删除，或这次读不到：没有可更新的，下一次时刻由放回等待时再写
+        if (!found.TryGetValue(out var maybe) || !maybe.TryGetValue(out var fresh))
         {
             return;
         }
@@ -1463,44 +1496,100 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// <param name="completedAt">运行结束时刻</param>
     private async ValueTask ReleaseIntervalTriggerLockedAsync(TriggerRecord trigger, DateTimeOffset completedAt)
     {
-        var fresh = await FreshTriggerAsync(trigger, "release-trigger").ConfigureAwait(false);
+        // 下一次总从这次运行的结束时刻推算，隔几个周期才补写成也一样
+        void Release(TriggerRecord held) => ReleaseTrigger(held, NextFire(held.Schedule, completedAt, held.FireCount));
+
+        var found = await FindTriggerAsync(trigger.Key, "release-trigger", CancellationToken.None).ConfigureAwait(false);
+        // 这次读不到：登记下来，由之后的周期放回
+        if (!found.TryGetValue(out var maybe))
+        {
+            _unsettled[trigger.Key] = Release;
+            return;
+        }
+
         // 已被删除、被暂停或不再由本节点持有：不放回
-        if (fresh is null || !IsHeldHere(fresh))
+        if (!maybe.TryGetValue(out var fresh) || !IsHeldHere(fresh))
         {
             return;
         }
 
-        ReleaseTrigger(fresh, NextFire(fresh.Schedule, completedAt, fresh.FireCount));
-        // 一次性且没有下一次：用完即删
-        if (fresh.Transient && fresh.State == TriggerState.Complete)
-        {
-            await _store.DeleteTriggersAsync([fresh.Key], CancellationToken.None).ConfigureAwait(false);
-            return;
-        }
-
-        await SaveTriggerAsync(fresh, CancellationToken.None).ConfigureAwait(false);
+        await SettleAsync(fresh, Release, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// 重读一条触发器在存储里的当前状态
+    /// 在锁内对本节点抢占着的触发器做收尾并写进存储
     /// </summary>
     /// <remarks>
-    /// 读失败记日志；已被删除为 <see langword="null"/>
+    /// 收尾后是一次性且已完成的删除，其余写回。写不进去时存储里仍是已抢占：登记下来，由之后的周期重读再补
     /// </remarks>
-    /// <param name="trigger">要重读的触发器，按作业名与触发器名定位</param>
-    /// <param name="operation">写日志用的操作名</param>
-    /// <returns>存储里的当前状态；读失败或已被删除为 <see langword="null"/></returns>
-    private async ValueTask<TriggerRecord?> FreshTriggerAsync(TriggerRecord trigger, string operation)
+    /// <param name="trigger">本节点抢占着的触发器，原地修改</param>
+    /// <param name="settle">收尾要做的改动，可能在之后的周期对重读出的状态再执行一次</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    private async ValueTask SettleAsync(TriggerRecord trigger, Action<TriggerRecord> settle, CancellationToken cancellationToken)
     {
-        var found = await _store.ListTriggersAsync(trigger.Job, CancellationToken.None).ConfigureAwait(false);
-        // 读不到当前状态：记日志，由调用方放弃这次写回
+        settle(trigger);
+        // 一次性触发器用完即删，别的带着新状态写回
+        var settled = trigger is { Transient: true, State: TriggerState.Complete }
+            ? await _store.DeleteTriggersAsync([trigger.Key], cancellationToken).ConfigureAwait(false)
+            : await _store.SaveTriggersAsync([trigger], cancellationToken).ConfigureAwait(false);
+        // 没写成：留着改动，下个周期再补
+        if (settled.IsFailure)
+        {
+            LogStoreFailed(_logger, "settle-trigger", settled.Error!.Code);
+            _unsettled[trigger.Key] = settle;
+            return;
+        }
+
+        _unsettled.Remove(trigger.Key);
+    }
+
+    /// <summary>
+    /// 在锁内补上以前没能写进存储的收尾
+    /// </summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    private async ValueTask SettleHeldLockedAsync(CancellationToken cancellationToken)
+    {
+        // 先取快照再逐条补：补的过程会改这张表；平时是空的，不访问存储
+        foreach (var (key, settle) in _unsettled.ToList())
+        {
+            var found = await FindTriggerAsync(key, "settle-trigger", cancellationToken).ConfigureAwait(false);
+            // 存储还没恢复：剩下的也留到下个周期
+            if (!found.TryGetValue(out var maybe))
+            {
+                return;
+            }
+
+            // 已被删除、暂停、改过计划或被别的节点恢复：不再归本节点收尾
+            if (!maybe.TryGetValue(out var trigger) || !IsHeldHere(trigger))
+            {
+                _unsettled.Remove(key);
+                continue;
+            }
+
+            await SettleAsync(trigger, settle, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// 读一条触发器在存储里的当前状态
+    /// </summary>
+    /// <param name="key">触发器键</param>
+    /// <param name="operation">读失败写日志用的操作名</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>当前状态；已被删除为无值，存储读不到时为失败（已记日志）</returns>
+    private async ValueTask<Result<Maybe<TriggerRecord>>> FindTriggerAsync(TriggerKey key, string operation, CancellationToken cancellationToken)
+    {
+        var found = await _store.ListTriggersAsync(key.Job, cancellationToken).ConfigureAwait(false);
+        // 读失败要与已被删除分开：前者由调用方留着触发器，后者才是没有可做的
         if (!found.TryGetValue(out var triggers))
         {
             LogStoreFailed(_logger, operation, found.Error!.Code);
-            return null;
+            return found.Error!;
         }
 
-        return triggers.FirstOrDefault(candidate => string.Equals(candidate.Name, trigger.Name, StringComparison.Ordinal));
+        return triggers.FirstOrDefault(candidate => string.Equals(candidate.Name, key.Trigger, StringComparison.Ordinal)) is { } trigger
+            ? Maybe.Some(trigger)
+            : Maybe.None<TriggerRecord>();
     }
 
     /// <summary>
@@ -2494,6 +2583,20 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         trigger.NextFireAt = next;
         // 有下一次就回到等待，没有就是完成；两种情况都不再由任何节点持有
         trigger.State = next is null ? TriggerState.Complete : TriggerState.Waiting;
+        trigger.AcquiredBy = null;
+        trigger.AcquiredAt = null;
+    }
+
+    /// <summary>
+    /// 把没能运行的触发器从已抢占放回等待
+    /// </summary>
+    /// <remarks>
+    /// 到期时刻不变：之后重新抢占，按 misfire 策略处理
+    /// </remarks>
+    /// <param name="trigger">要放回的触发器，原地修改</param>
+    private static void Requeue(TriggerRecord trigger)
+    {
+        trigger.State = TriggerState.Waiting;
         trigger.AcquiredBy = null;
         trigger.AcquiredAt = null;
     }
