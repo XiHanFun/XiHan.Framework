@@ -60,6 +60,27 @@ public sealed class ActivityTimeTests
     }
 
     [Theory]
+    [InlineData(ActivityTypes.Delay, DelayActivity.DurationProperty, "1e15")]
+    [InlineData(ActivityTypes.Delay, DelayActivity.DurationProperty, "500000000000")]
+    [InlineData(ActivityTypes.EventGateway, EventGatewayActivity.TimeoutSecondsProperty, "500000000000")]
+    [InlineData(ActivityTypes.UserTask, UserTaskActivity.DueAfterSecondsProperty, "500000000000")]
+    [InlineData(ActivityTypes.UserTask, UserTaskActivity.ReminderAfterSecondsProperty, "500000000000")]
+    public async Task SecondsBeyondTheCalendar_AreAnInvalidProperty(string activityType, string property, string seconds)
+    {
+        await using var host = await StartHostAsync();
+        var instance = await RunAsync(host, "seconds-too-large", activityType, node => node
+            .WithProperty(UserTaskActivity.AssigneesProperty, new JsonArray("alice"))
+            .WithProperty(EventGatewayActivity.SignalsProperty, new JsonArray("go"))
+            .WithProperty(EventGatewayActivity.AcceptAnyCorrelationProperty, true)
+            .WithProperty(property, JsonNode.Parse(seconds)));
+
+        Assert.Equal(WorkflowInstanceStatus.Faulted, instance.Status);
+        var fault = Assert.IsType<WorkflowFault>(instance.Fault);
+        Assert.Equal((WorkflowErrors.InputInvalid, WorkflowMessages.PropertySecondsOverLimit), (fault.Code, fault.MessageKey));
+        Assert.Equal(property, fault.Arguments?["name"]);
+    }
+
+    [Theory]
     [InlineData("2030-01-02T03:04:05+08:00", "2030-01-01T19:04:05.0000000+00:00")]
     [InlineData("2030-01-02", "2030-01-02T00:00:00.0000000+00:00")]
     [InlineData("'2030-01-02 03:04'", "2030-01-02T03:04:00.0000000+00:00")]

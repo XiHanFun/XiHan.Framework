@@ -169,6 +169,12 @@ public static class WorkflowValues
         {
             if (TryDecimal(scalar, out var seconds))
             {
+                // 秒数大到 TimeSpan 装不下：不是一个可用的时长
+                if (Math.Abs((double)seconds) >= TimeSpan.MaxValue.TotalSeconds)
+                {
+                    return false;
+                }
+
                 value = (T)(object)TimeSpan.FromSeconds((double)seconds);
                 return true;
             }

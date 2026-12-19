@@ -109,6 +109,13 @@ public sealed class WorkflowValuesTests
     }
 
     [Theory]
+    [InlineData("1000000000000")]
+    [InlineData("-1000000000000")]
+    [InlineData("79228162514264337593543950335")]
+    public void TryConvert_SecondsThatDoNotFitATimeSpan_IsNotADuration(string json)
+        => Assert.False(WorkflowValues.TryConvert<TimeSpan>(JsonNode.Parse(json), out _));
+
+    [Theory]
     [InlineData("1.50", "1.5")]
     [InlineData("3.0", "3")]
     [InlineData("100", "100")]

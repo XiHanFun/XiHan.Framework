@@ -135,6 +135,7 @@ public sealed class DelayActivity : IResumableActivity
             return ActivityFailures.NotSeconds(DurationProperty);
         }
 
-        return now + TimeSpan.FromSeconds(total);
+        // 到期时刻超出日历的上限：属性错误
+        return UserTaskActivity.TryAfter(now, total, DurationProperty, out var dueAt) is { } overLimit ? overLimit : dueAt;
     }
 }

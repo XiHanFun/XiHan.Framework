@@ -194,6 +194,12 @@ public sealed class UserTaskActivity : IResumableActivity
                 return ActivityFailures.NotSeconds(ReminderAfterSecondsProperty);
             }
 
+            // 提醒时刻超出日历的上限
+            if (TryAfter(context.Clock.GetUtcNow(), interval, ReminderAfterSecondsProperty, out _) is { } overLimit)
+            {
+                return overLimit;
+            }
+
             reminder = interval;
         }
 
@@ -523,6 +529,31 @@ public sealed class UserTaskActivity : IResumableActivity
     }
 
     /// <summary>
+    /// 从现在起若干秒之后的时刻
+    /// </summary>
+    /// <remarks>
+    /// 等待、事件网关与用户任务的秒数属性共用
+    /// </remarks>
+    /// <param name="now">当前时刻</param>
+    /// <param name="seconds">秒数，正的有限数</param>
+    /// <param name="property">秒数所在的节点属性名，写进错误</param>
+    /// <param name="dueAt">算出的时刻；返回错误时没有意义</param>
+    /// <returns>时刻超出 <see cref="DateTimeOffset"/> 的范围时为属性错误，否则为 <see langword="null"/></returns>
+    internal static Error? TryAfter(DateTimeOffset now, double seconds, string property, out DateTimeOffset dueAt)
+    {
+        var max = DateTimeOffset.MaxValue - now;
+        // 先按秒数比较再换算：极大的秒数换成 TimeSpan、加到时刻上都会溢出
+        if (seconds >= max.TotalSeconds)
+        {
+            dueAt = default;
+            return ActivityFailures.SecondsOverLimit(property, max);
+        }
+
+        dueAt = now + TimeSpan.FromSeconds(seconds);
+        return null;
+    }
+
+    /// <summary>
     /// 会签判定
     /// </summary>
     /// <remarks>
@@ -634,7 +665,13 @@ public sealed class UserTaskActivity : IResumableActivity
                 return ActivityFailures.NotSeconds(DueAfterSecondsProperty);
             }
 
-            dueAt = context.Clock.GetUtcNow() + TimeSpan.FromSeconds(seconds);
+            // 截止时刻超出日历的上限
+            if (TryAfter(context.Clock.GetUtcNow(), seconds, DueAfterSecondsProperty, out var after) is { } overLimit)
+            {
+                return overLimit;
+            }
+
+            dueAt = after;
         }
 
         return null;

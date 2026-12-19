@@ -316,6 +316,12 @@ public sealed partial class DueBookmarkPoller : IDisposable
             return 0;
         }
 
+        // 保留期比公元元年至今还长：没有实例老到可以删，往回减也会越过时刻的下界
+        if (_options.Retention >= _clock.GetUtcNow() - DateTimeOffset.MinValue)
+        {
+            return 0;
+        }
+
         var purged = 0;
         // 逐个分区清理，一个分区失败不影响别的
         foreach (var tenantId in await PartitionsAsync(cancellationToken).ConfigureAwait(false))

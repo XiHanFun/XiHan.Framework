@@ -96,7 +96,13 @@ public sealed class EventGatewayActivity : IResumableActivity
                 return ValueTask.FromResult(Result.Failure<ActivityOutcome>(ActivityFailures.NotSeconds(TimeoutSecondsProperty)));
             }
 
-            bookmarks.Add(new BookmarkRequest { Kind = BookmarkKinds.Timer, DueAt = context.Clock.GetUtcNow() + TimeSpan.FromSeconds(seconds) });
+            // 到期时刻超出日历的上限
+            if (UserTaskActivity.TryAfter(context.Clock.GetUtcNow(), seconds, TimeoutSecondsProperty, out var dueAt) is { } overLimit)
+            {
+                return ValueTask.FromResult(Result.Failure<ActivityOutcome>(overLimit));
+            }
+
+            bookmarks.Add(new BookmarkRequest { Kind = BookmarkKinds.Timer, DueAt = dueAt });
         }
 
         return ValueTask.FromResult(Result.Success(ActivityOutcome.Suspend(bookmarks)));

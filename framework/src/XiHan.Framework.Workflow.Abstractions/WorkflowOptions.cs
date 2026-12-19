@@ -230,7 +230,7 @@ public sealed record WorkflowOptions
     /// 读取以天计的非负时长键
     /// </summary>
     /// <remarks>
-    /// 缺省返回 <see langword="null"/>，不是有限的数抛出 <see cref="ArgumentException"/>，负数抛出 <see cref="ArgumentOutOfRangeException"/>，消息都带配置键与原值
+    /// 缺省返回 <see langword="null"/>，不是有限的数抛出 <see cref="ArgumentException"/>，负数或超出 <see cref="TimeSpan"/> 的范围抛出 <see cref="ArgumentOutOfRangeException"/>，消息都带配置键与原值
     /// </remarks>
     /// <param name="configuration">应用配置，从根开始</param>
     /// <param name="key">配置节内的键</param>
@@ -248,6 +248,12 @@ public sealed record WorkflowOptions
         if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var days) || !double.IsFinite(days))
         {
             throw new ArgumentException($"{ConfigurationSection}:{key} must be a number of days, but was '{raw}'.");
+        }
+
+        // 天数大到 TimeSpan 装不下：换算会溢出，那时的消息里没有配置键
+        if (days >= TimeSpan.MaxValue.TotalDays)
+        {
+            throw new ArgumentOutOfRangeException($"{ConfigurationSection}:{key}", raw, $"{ConfigurationSection}:{key} must be less than {TimeSpan.MaxValue.Days} days.");
         }
 
         return days >= 0 ? TimeSpan.FromDays(days) : throw new ArgumentOutOfRangeException($"{ConfigurationSection}:{key}", raw, $"{ConfigurationSection}:{key} must not be negative.");
