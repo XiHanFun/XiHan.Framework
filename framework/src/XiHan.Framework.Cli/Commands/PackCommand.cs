@@ -50,8 +50,8 @@ internal sealed class PackCommand : ICommand
             kinds = PackKinds.None;
             foreach (var name in only.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                // 名字不认识，或写的是组合值 none / all：按用法错误退出
-                if (!Enum.TryParse<PackKinds>(name, ignoreCase: true, out var kind) || kind is PackKinds.None or PackKinds.All)
+                // 名字不认识，写的是数值（枚举解析也认），或是组合值 none / all：按用法错误退出
+                if (!char.IsAsciiLetter(name[0]) || !Enum.TryParse<PackKinds>(name, ignoreCase: true, out var kind) || kind is PackKinds.None or PackKinds.All)
                 {
                     return await CommandLineFailure.WriteAsync(context.Error, Error.Validation(CliErrors.ManifestInvalid, CliMessages.PackKindUnknown, MessageArguments.Of(("kind", name))), context.Services, null, CommandLineExitCodes.Usage).ConfigureAwait(false);
                 }

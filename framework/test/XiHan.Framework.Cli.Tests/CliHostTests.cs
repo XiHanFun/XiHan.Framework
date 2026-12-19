@@ -91,9 +91,13 @@ public sealed class CliHostTests
         Assert.Contains("不合法", FieldOf(invalidError, "detail"), StringComparison.Ordinal);
 
         using var valid = new ManifestFixture();
-        var (usage, _, usageError) = await RunAsync(null, "pack", "--manifest", valid.ManifestPath, "--only", "helm");
-        Assert.Equal(CommandLineExitCodes.Usage, usage);
-        Assert.Equal(CliErrors.ManifestInvalid, CodeOf(usageError));
+        // 只认种类的名字，枚举的数值不算
+        foreach (var only in new[] { "helm", "4", "compose,+1", "15" })
+        {
+            var (usage, _, usageError) = await RunAsync(null, "pack", "--manifest", valid.ManifestPath, "--only", only);
+            Assert.Equal(CommandLineExitCodes.Usage, usage);
+            Assert.Equal(CliErrors.ManifestInvalid, CodeOf(usageError));
+        }
     }
 
     [Fact]
