@@ -291,9 +291,9 @@ public sealed class ConditionCompiler(IConditionAttributeRegistry registry) : IC
 
             return true;
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // 以左方括号开头但不是合法 JSON：报错，不退回按分隔文本读
+            // 以左方括号开头但不是合法 JSON，或转义里有孤立的代理项：报错，不退回按分隔文本读
             error = Error.Validation(SecurityErrors.ConditionInvalid, SecurityMessages.ConditionListJsonInvalid, MessageArguments.Of(("reason", exception.Message)));
             return false;
         }
@@ -341,9 +341,9 @@ public sealed class ConditionCompiler(IConditionAttributeRegistry registry) : IC
             bounds = [min, max];
             return true;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // 不是合法 JSON
+            // 不是合法 JSON，或键与值的转义里有孤立的代理项，取不出文本
             return false;
         }
     }
@@ -373,7 +373,7 @@ public sealed class ConditionCompiler(IConditionAttributeRegistry registry) : IC
     /// 写成 JSON 字符串的标量去掉引号并解开转义
     /// </summary>
     /// <remarks>
-    /// 不是合法 JSON 字符串时原样返回
+    /// 不是合法 JSON 字符串，或转义解不开时原样返回
     /// </remarks>
     /// <param name="raw">条件值原文，已去掉首尾空白</param>
     /// <returns>解开后的文本；不是 JSON 字符串时为原文</returns>
@@ -390,9 +390,9 @@ public sealed class ConditionCompiler(IConditionAttributeRegistry registry) : IC
             using var document = JsonDocument.Parse(raw);
             return (document.RootElement.GetString() ?? string.Empty).Trim();
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // 只是恰好带引号的普通文本：原样使用
+            // 只是恰好带引号的普通文本，或转义里有孤立的代理项、解不开：原样使用
             return raw;
         }
     }

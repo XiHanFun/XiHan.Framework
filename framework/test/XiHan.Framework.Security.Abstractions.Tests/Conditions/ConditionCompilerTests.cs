@@ -106,6 +106,26 @@ public sealed class ConditionCompilerTests
         Assert.Empty(Compiler.Compile(Single(new ConditionClause("subject.userName", ConditionOperator.IsNull, null))).Errors);
     }
 
+    [Theory]
+    [InlineData("subject.userName", ConditionOperator.In, "[\"\\ud800\"]", "security.condition.list_json_invalid")]
+    [InlineData("resource.amount", ConditionOperator.Between, "{\"min\":\"\\ud800\",\"max\":9}", "security.condition.range_object_invalid")]
+    [InlineData("resource.amount", ConditionOperator.Between, "{\"\\ud800\":1,\"min\":1,\"max\":9}", "security.condition.range_object_invalid")]
+    [InlineData("resource.amount", ConditionOperator.LessThan, "\"\\ud800\"", "security.condition.value_invalid")]
+    public void LoneSurrogateEscapes_RecordErrors(string attribute, ConditionOperator @operator, string value, string messageKey)
+        // 修之前 System.Text.Json 取文本时抛 InvalidOperationException，保存或判定整套条件都失败
+        => Assert.Equal(messageKey, Assert.Single(Compiler.Compile(Single(new ConditionClause(attribute, @operator, value))).Errors).Error.MessageKey);
+
+    [Fact]
+    public void LoneSurrogateEscape_InAPlainText_IsKeptAsWritten()
+        => Assert.Empty(Compiler.Compile(Single(new ConditionClause("subject.userName", ConditionOperator.Equals, "\"\\ud800\""))).Errors);
+
+    [Theory]
+    [InlineData("environment.now", "0001-01-01T00:00:00")]
+    [InlineData("environment.now", "0001-01-01T00:00:00+08:00")]
+    public void MomentsBeforeTheFirstRepresentableInstant_RecordErrors(string attribute, string value)
+        // 东八区的公元元年零点换成 UTC 就早于能表示的最早时刻：修之前抛 ArgumentOutOfRangeException
+        => Assert.Equal(SecurityMessages.ConditionValueInvalid, Assert.Single(Compiler.Compile(Single(new ConditionClause(attribute, ConditionOperator.LessThan, value)), new ConditionCompileOptions { TimeZone = UtcPlus8 }).Errors).Error.MessageKey);
+
     [Fact]
     public void UndefinedOperatorOrEmptyAttribute_RecordsError()
     {

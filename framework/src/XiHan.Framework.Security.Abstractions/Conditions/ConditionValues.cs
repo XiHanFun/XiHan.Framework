@@ -101,7 +101,8 @@ internal static class ConditionValues
                     case decimal number:
                         value = number;
                         return true;
-                    case byte or sbyte or short or ushort or int or uint or long or ulong or float or double:
+                    // 枚举按底层的整数取值，底层是 ulong 的也不先过一道 long
+                    case byte or sbyte or short or ushort or int or uint or long or ulong or float or double or Enum:
                         try
                         {
                             value = Convert.ToDecimal(raw, CultureInfo.InvariantCulture);
@@ -113,9 +114,6 @@ internal static class ConditionValues
                             return false;
                         }
 
-                    case Enum:
-                        value = Convert.ToDecimal(Convert.ToInt64(raw, CultureInfo.InvariantCulture));
-                        return true;
                 }
 
                 break;
@@ -129,8 +127,8 @@ internal static class ConditionValues
                     case DateTimeOffset offset:
                         value = offset;
                         return true;
-                    case DateTime dateTime:
-                        value = FromDateTime(dateTime, timeZone);
+                    case DateTime dateTime when TryFromDateTime(dateTime, timeZone, out var moment):
+                        value = moment;
                         return true;
                 }
 
@@ -145,8 +143,8 @@ internal static class ConditionValues
                     case DateTimeOffset offset:
                         value = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(offset, timeZone).DateTime);
                         return true;
-                    case DateTime dateTime:
-                        value = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(FromDateTime(dateTime, timeZone), timeZone).DateTime);
+                    case DateTime dateTime when TryFromDateTime(dateTime, timeZone, out var moment):
+                        value = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, timeZone).DateTime);
                         return true;
                 }
 
@@ -164,8 +162,8 @@ internal static class ConditionValues
                     case DateTimeOffset offset:
                         value = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(offset, timeZone).DateTime);
                         return true;
-                    case DateTime dateTime:
-                        value = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(FromDateTime(dateTime, timeZone), timeZone).DateTime);
+                    case DateTime dateTime when TryFromDateTime(dateTime, timeZone, out var moment):
+                        value = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, timeZone).DateTime);
                         return true;
                 }
 
@@ -281,22 +279,39 @@ internal static class ConditionValues
         }
 
         // 不带偏移：读出的是墙钟时间，按给定时区换成时刻
-        value = FromDateTime(local, timeZone);
-        return true;
+        return TryFromDateTime(local, timeZone, out value);
     }
 
     /// <summary>
-    /// <see cref="DateTime"/> 按 Kind 换成时刻：UTC 与本地按其含义，未指定的按给定时区的墙钟
+    /// <see cref="DateTime"/> 按 Kind 换成时刻
     /// </summary>
+    /// <remarks>
+    /// UTC 与本地按其含义，未指定的按给定时区的墙钟。未赋值的 <see cref="DateTime"/> 在东边的时区里换成 UTC 会早于能表示的最早时刻，按换不了处理
+    /// </remarks>
     /// <param name="dateTime">日期时间</param>
     /// <param name="timeZone">没指明时区时用的时区</param>
-    /// <returns>带偏移的时刻</returns>
-    private static DateTimeOffset FromDateTime(DateTime dateTime, TimeZoneInfo timeZone) => dateTime.Kind switch
+    /// <param name="value">带偏移的时刻；换不了时为默认值</param>
+    /// <returns>换成 UTC 后仍在可表示的范围内为真</returns>
+    private static bool TryFromDateTime(DateTime dateTime, TimeZoneInfo timeZone, out DateTimeOffset value)
     {
-        DateTimeKind.Utc => new DateTimeOffset(dateTime, TimeSpan.Zero),
-        DateTimeKind.Local => new DateTimeOffset(dateTime),
-        _ => new DateTimeOffset(dateTime, timeZone.GetUtcOffset(dateTime)),
-    };
+        var offset = dateTime.Kind switch
+        {
+            DateTimeKind.Utc => TimeSpan.Zero,
+            DateTimeKind.Local => TimeZoneInfo.Local.GetUtcOffset(dateTime),
+            _ => timeZone.GetUtcOffset(dateTime),
+        };
+        var utcTicks = dateTime.Ticks - offset.Ticks;
+        // 换成 UTC 后越过公元元年或 9999 年末：表示不了
+        if (utcTicks < DateTime.MinValue.Ticks || utcTicks > DateTime.MaxValue.Ticks)
+        {
+            value = default;
+            return false;
+        }
+
+        // 偏移已经定下，去掉 Kind 再组合，构造时不再按 Kind 核对偏移
+        value = new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Unspecified), offset);
+        return true;
+    }
 
     /// <summary>
     /// IP 地址：IPv4 只收四段点分（<see cref="IPAddress.TryParse(string, out IPAddress)"/> 认 <c>10.1</c> 这类简写），IPv6 不收区域标识

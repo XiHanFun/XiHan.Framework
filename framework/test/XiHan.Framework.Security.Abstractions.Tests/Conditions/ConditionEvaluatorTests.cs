@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Net;
 using XiHan.Framework.Security.Abstractions.Conditions;
+using XiHan.Framework.Security.Abstractions.Tests.Fixtures;
 using static XiHan.Framework.Security.Abstractions.Tests.Fixtures.ConditionTestKit;
 
 namespace XiHan.Framework.Security.Abstractions.Tests.Conditions;
@@ -168,6 +169,24 @@ public sealed class ConditionEvaluatorTests
     {
         Assert.Equal(ConditionOutcome.Indeterminate, await EvaluateAsync(new ConditionClause("resource.amount", ConditionOperator.LessThan, "10"), Values(("resource.amount", "abc"))));
         Assert.Equal(ConditionOutcome.Indeterminate, await EvaluateAsync(new ConditionClause("subject.unknown", ConditionOperator.Equals, "x"), Values(("subject.unknown", "x"))));
+    }
+
+    [Theory]
+    [InlineData("environment.now", "2026-01-01T00:00:00Z")]
+    [InlineData("environment.date", "2026-01-01")]
+    [InlineData("environment.time", "08:00")]
+    public async Task UnrepresentableLocalTime_IsIndeterminate(string attribute, string value)
+        // 未赋值的 DateTime 按东八区的墙钟解释：修之前换成时刻时抛 ArgumentOutOfRangeException
+        => Assert.Equal(ConditionOutcome.Indeterminate, await EvaluateAsync(new ConditionClause(attribute, ConditionOperator.LessThan, value), Values((attribute, default(DateTime))), UtcPlus8));
+
+    [Fact]
+    public async Task EnumBeyondInt64_ComparesAsANumber()
+    {
+        var clause = new ConditionClause("resource.amount", ConditionOperator.Equals, "18446744073709551615");
+
+        // 修之前先转成 long 再转 decimal，高位为 1 的 ulong 枚举抛 OverflowException
+        Assert.Equal(ConditionOutcome.Matched, await EvaluateAsync(clause, Values(("resource.amount", WideFlags.All))));
+        Assert.Equal(ConditionOutcome.Matched, await EvaluateAsync(clause with { Value = "-1" }, Values(("resource.amount", NarrowCode.Unknown))));
     }
 
     [Fact]
