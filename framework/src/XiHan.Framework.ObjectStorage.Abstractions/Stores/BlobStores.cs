@@ -223,7 +223,17 @@ public sealed partial class BlobStores : IHealthContributor, IAsyncDisposable
         }
 
         // 没有建过：看配置里有没有定义；名字不合法时不去拼配置路径
-        var configured = BlobStoreDefinition.IsValidName(name) ? Configured(name) : null;
+        BlobStoreDefinition? configured;
+        try
+        {
+            configured = BlobStoreDefinition.IsValidName(name) ? Configured(name) : null;
+        }
+        catch (ArgumentException exception)
+        {
+            // 有这一节却拼不出定义（如没写 Provider）：是配置没写对，与 Provider 不认设置同一个错误
+            return Error.Validation(ObjectStorageErrors.StoreDefinitionInvalid, ObjectStorageMessages.StoreDefinitionInvalid, MessageArguments.Of(("store", name), ("reason", exception.Message)));
+        }
+
         // 配置里也没有：按找不到返回；有定义就现在建出来
         return configured is null
             ? Error.NotFound(ObjectStorageErrors.StoreNotFound, ObjectStorageMessages.StoreNotFound, MessageArguments.Of(("store", name)))
@@ -446,7 +456,7 @@ public sealed partial class BlobStores : IHealthContributor, IAsyncDisposable
     /// 配置里的定义
     /// </summary>
     /// <remarks>
-    /// <c>Provider</c> 必填，其余键（相对路径）作为设置；没有该节时为 <see langword="null"/>
+    /// <c>Provider</c> 必填，没写时抛出 <see cref="ArgumentException"/>；其余键（相对路径）作为设置；没有该节时为 <see langword="null"/>
     /// </remarks>
     /// <param name="name">实例名</param>
     /// <returns>存储定义；配置里没有这个名字时为 <see langword="null"/></returns>
@@ -459,6 +469,12 @@ public sealed partial class BlobStores : IHealthContributor, IAsyncDisposable
             return null;
         }
 
+        // 不知道交给哪个 Provider：报出缺的是哪个键
+        if (section[ProviderKey] is not { } provider || string.IsNullOrWhiteSpace(provider))
+        {
+            throw new ArgumentException($"{ConfigurationSection}:{name}:{ProviderKey} is required.");
+        }
+
         var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // 展平成相对路径的键值；没有值的中间节点与 Provider 键本身不算设置
         foreach (var (key, value) in section.AsEnumerable(makePathsRelative: true))
@@ -469,7 +485,7 @@ public sealed partial class BlobStores : IHealthContributor, IAsyncDisposable
             }
         }
 
-        return new BlobStoreDefinition(name, section[ProviderKey] ?? string.Empty, settings);
+        return new BlobStoreDefinition(name, provider, settings);
     }
 
     /// <summary>

@@ -44,12 +44,13 @@ public sealed class BlobStoresTests : IDisposable
             ("XiHan:ObjectStorage:Stores:broken:Provider", "filesystem"),
             ("XiHan:ObjectStorage:Stores:broken:RootPath", Path.Combine(_root.Path, "broken")),
             ("XiHan:ObjectStorage:Stores:broken:MaxTotalBytes", "lots"),
+            ("XiHan:ObjectStorage:Stores:no-provider:RootPath", Path.Combine(_root.Path, "no-provider")),
             ("XiHan:ObjectStorage:Stores:Invalid_Name:Provider", "filesystem"));
         var registry = new BlobStores([new FileSystemBlobStoreProvider(TimeProvider.System, NullLoggerFactory.Instance)], TimeProvider.System, NullLoggerFactory.Instance, configuration);
         await using (registry)
         {
             // 名字不合法的配置节不算实例
-            Assert.Equal(["archive", "broken"], registry.Names);
+            Assert.Equal(["archive", "broken", "no-provider"], registry.Names);
             var archive = (await registry.GetAsync("archive", CancellationToken.None)).ValueOrThrow();
             Assert.Same(archive, (await registry.GetAsync("archive", CancellationToken.None)).ValueOrThrow());
             Assert.Equal(Path.Combine(_root.Path, "archive"), Assert.IsType<FileSystemBlobStore>(archive).RootPath);
@@ -57,6 +58,9 @@ public sealed class BlobStoresTests : IDisposable
             var broken = await registry.GetAsync("broken", CancellationToken.None);
             Assert.Equal(ObjectStorageErrors.StoreDefinitionInvalid, broken.Error?.Code);
             Assert.Contains("MaxTotalBytes", broken.Error?.Details?["reason"]?.ToString(), StringComparison.Ordinal);
+            var noProvider = await registry.GetAsync("no-provider", CancellationToken.None);
+            Assert.Equal(ObjectStorageErrors.StoreDefinitionInvalid, noProvider.Error?.Code);
+            Assert.Contains("Provider", noProvider.Error?.Details?["reason"]?.ToString(), StringComparison.Ordinal);
             Assert.Equal(ObjectStorageErrors.StoreNotFound, (await registry.GetAsync("missing", CancellationToken.None)).Error?.Code);
             Assert.Equal(ObjectStorageErrors.StoreNotFound, (await registry.GetAsync("Invalid_Name", CancellationToken.None)).Error?.Code);
 
