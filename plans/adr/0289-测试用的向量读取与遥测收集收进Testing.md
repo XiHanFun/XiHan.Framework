@@ -42,7 +42,7 @@
     - `Spans(traceId[, name])` 取一条链路上结束的 Span。缺省采样同 OpenTelemetry 的 ParentBased(AlwaysOn)，`Sampler`（`init`）可以换。
   - `MetricCapture`：创建时启动一个只打开给定 Meter 名的仪表的 `MeterListener`，释放时停止。
     - 收全部数值类型的仪表，值换成 `double`；`Entries` 是快照，元素 `MetricCaptureEntry`：Meter、仪表、值、标签，重复的标签键取最后一个，不往被测组件里抛。
-    - `RestrictToCurrentFlow()` 之后只收当前异步流及它派生的流里记下的，同一条流可以绑几个收集器，绑定不传回调用方。
+    - `RestrictToCurrentFlow()` 丢掉此前收到的，之后只收当前异步流及它派生的流里记下的，同一条流可以绑几个收集器，绑定不传回调用方（2026-12-19 修订：以前此前收到的照样保留，并行用例在构造与限定之间记下的会混进来；已经限定过的再绑一条流时不丢）。
   - 两个收集器都最多留 `Capacity` 条（`DefaultCapacity` = 10000，与 `LogCapture` 相同，构造时可给、必须为正），满了丢最早的；每样各算各的；多线程同时写入与读取是安全的；释放之后正在途中的回调也不再收，已经收到的仍可读取（`LogCapture` 释放后照样收，它没有监听要停）。
 - 测试项目里的副本删除（16 个文件、23 处类内的定位或监听代码），调用点改用上面的类型：
   - 回放向量的一律 `SpecVectors.Read<T>("<目录>", "<文件>")`，按 `JsonDocument` 读的改用 `SpecVectors.PathOf`；只为找示例、构建产物与 `src/` 的改用 `FrameworkWorkspace.Root`，含架构测试的 `Workspace.Root`（架构测试本来就引用全部正式包）。

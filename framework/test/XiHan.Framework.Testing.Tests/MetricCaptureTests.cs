@@ -95,14 +95,16 @@ public sealed class MetricCaptureTests : IDisposable
         using var metrics = new MetricCapture([_meter.Name]);
         var counter = _meter.CreateCounter<int>("flows");
 
-        // 限定之前每条流的都收
+        // 限定之前每条流的都收，限定时一并丢掉：构造与限定之间并行的用例记下的不混进来
         await RunDetached(() => counter.Add(1, new KeyValuePair<string, object?>("flow", "detached before")));
+        Assert.Single(metrics.Entries);
         metrics.RestrictToCurrentFlow();
+        Assert.Empty(metrics.Entries);
         counter.Add(1, new KeyValuePair<string, object?>("flow", "this"));
         await Task.Run(() => counter.Add(1, new KeyValuePair<string, object?>("flow", "child")), TestContext.Current.CancellationToken);
         await RunDetached(() => counter.Add(1, new KeyValuePair<string, object?>("flow", "detached after")));
 
-        Assert.Equal(["detached before", "this", "child"], metrics.Entries.Select(static e => (string?)e.Tags["flow"]));
+        Assert.Equal(["this", "child"], metrics.Entries.Select(static e => (string?)e.Tags["flow"]));
     }
 
     [Fact]
@@ -116,6 +118,59 @@ public sealed class MetricCaptureTests : IDisposable
         counter.Add(1, new KeyValuePair<string, object?>("flow", "caller"));
 
         Assert.Equal(["inside"], metrics.Entries.Select(static e => (string?)e.Tags["flow"]));
+    }
+
+    [Fact]
+    public async Task RestrictToCurrentFlow_FromAnotherFlow_KeepsWhatTheBoundFlowsRecorded()
+    {
+        using var metrics = new MetricCapture([_meter.Name]);
+        var counter = _meter.CreateCounter<int>("second flow");
+        metrics.RestrictToCurrentFlow();
+        counter.Add(1, new KeyValuePair<string, object?>("flow", "first"));
+
+        // 已经限定过：此前收到的都来自绑定的流，再绑一条流不丢
+        await RunDetached(() =>
+        {
+            metrics.RestrictToCurrentFlow();
+            counter.Add(1, new KeyValuePair<string, object?>("flow", "second"));
+        });
+        counter.Add(1, new KeyValuePair<string, object?>("flow", "first again"));
+
+        Assert.Equal(["first", "second", "first again"], metrics.Entries.Select(static e => (string?)e.Tags["flow"]));
+    }
+
+    [Fact]
+    public async Task RestrictToCurrentFlow_WhileAnotherFlowKeepsRecording_LetsNothingOfItThrough()
+    {
+        const int Rounds = 500;
+        using var stop = new CancellationTokenSource();
+        var counter = _meter.CreateCounter<int>("busy");
+        var parallel = RunDetached(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                counter.Add(1, new KeyValuePair<string, object?>("flow", "parallel"));
+            }
+        });
+
+        try
+        {
+            // 限定的那一刻另一条流的记录可能正在途中：它也不能在清空之后再放进来
+            for (var round = 0; round < Rounds; round++)
+            {
+                using var metrics = new MetricCapture([_meter.Name]);
+                metrics.RestrictToCurrentFlow();
+                counter.Add(1, new KeyValuePair<string, object?>("flow", "this"));
+
+                Assert.Equal(["this"], metrics.Entries.Select(static e => (string?)e.Tags["flow"]));
+            }
+        }
+        finally
+        {
+            // 断言失败也要停下另一条流，不留它空转到进程结束
+            await stop.CancelAsync();
+            await parallel;
+        }
     }
 
     [Fact]
