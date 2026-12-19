@@ -104,8 +104,9 @@ internal sealed class WasiClockShims(WasmHostFunctions functions, WasmHostContex
                 continue;
             }
 
+            // 时长与时刻是无符号 64 位：超出有符号范围的（全 1 表示永远睡下去）取最大值，不能读成负数当成已经到点
+            var timeout = (long)Math.Min(unchecked((ulong)memory.ReadInt64(subscription + 24)), long.MaxValue);
             // 标志最低位为 1 表示绝对时刻：换算成还要等多久，已经过了的不等
-            var timeout = memory.ReadInt64(subscription + 24);
             var absolute = (memory.ReadInt16(subscription + 40) & 1) != 0;
             var wait = absolute ? timeout - Now(id) : timeout;
             clocks.Add((userData, wait < 0 ? 0 : wait));

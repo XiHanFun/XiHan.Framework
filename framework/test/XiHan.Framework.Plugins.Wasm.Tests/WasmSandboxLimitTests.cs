@@ -134,6 +134,28 @@ public sealed class WasmSandboxLimitTests : IDisposable
         Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(8));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task SleepForTheLargestTime_WaitsUntilTheDeadline(int flags)
+    {
+        // 时长与时刻是无符号 64 位纳秒，全 1 表示永远睡下去（标志 1 是绝对时刻）；修之前按有符号读成 -1，立刻就醒
+        using var plugin = WatPlugin.Custom(
+            imports: """(import "wasi_snapshot_preview1" "poll_oneoff" (func $poll (param i32 i32 i32 i32) (result i32)))""",
+            body: $$"""
+                (i32.store (i32.const 60016) (i32.const 1))
+                (i64.store (i32.const 60024) (i64.const -1))
+                (i32.store16 (i32.const 60040) (i32.const {{flags}}))
+                (drop (call $poll (i32.const 60000) (i32.const 60100) (i32.const 1) (i32.const 60200)))
+                {ok}
+                """);
+        await using var host = await StartAsync(plugin, configuration: [new("XiHan:Plugins:Wasm:CallTimeoutSeconds", "1")]);
+
+        var response = await CallAsync(host).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(KernelErrors.DeadlineExceeded, response.Outcome.Error?.Code);
+    }
+
     [Fact]
     public async Task SleepWithinTheDeadline_CompletesAndReportsTheClockEvent()
     {
