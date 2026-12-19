@@ -715,6 +715,36 @@ public sealed class OutOfProcessPluginHostTests
     }
 
     [Fact]
+    public async Task Stop_WithTheStopTimeoutUsedUp_StillTerminatesThePluginProcess()
+    {
+        // 内核给每个特性一个停止时限：前面的插件拖满时限之后，轮到后面的插件时令牌已经触发。修之前停止就此中断，进程与回调服务器都留着
+        var feature = new OutOfProcessPluginsFeature();
+        await using var host = await TestHost.StartAsync(b => b.UseFeature(feature), EchoPluginHost.Configuration());
+        var processId = EchoPluginHost.PluginHost(host).FindStatus(EchoPluginHost.PluginId).ValueOrThrow().ProcessId!.Value;
+
+        await feature.StopAsync(new CancellationToken(canceled: true)).WaitAsync(TimeSpan.FromSeconds(60), CancellationToken.None);
+
+        Assert.False(IsRunning(processId));
+    }
+
+    [Fact]
+    public async Task Unload_CancelledAfterTheOperationsAreWithdrawn_StillTerminatesThePluginProcess()
+    {
+        // 撤回之后插件已不在名册里：这时放弃停止，进程就再没有人管了
+        await using var host = await EchoPluginHost.StartAsync();
+        var plugins = EchoPluginHost.PluginHost(host);
+        var processId = plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().ProcessId!.Value;
+        using var cancellation = new CancellationTokenSource();
+        using var withdrawn = host.Services.GetRequiredService<OperationRegistry>().GetChangeToken().RegisterChangeCallback(_ => cancellation.Cancel(), null);
+
+        Assert.True((await plugins.UnloadAsync(EchoPluginHost.PluginId, cancellation.Token)).IsSuccess);
+
+        Assert.True(cancellation.IsCancellationRequested);
+        Assert.False(IsRunning(processId));
+        Assert.Empty(plugins.Plugins);
+    }
+
+    [Fact]
     public async Task LoadAtRuntime_ReceivesEventsOnTopicsTheHostSubscribedForIt_AndWarnsAboutTheRest()
     {
         // ADR-0363：修之前运行期加载的插件只有配置阶段别的插件恰好订阅过的主题收得到，应用没法事先为它订阅，没订阅到的也不留痕迹

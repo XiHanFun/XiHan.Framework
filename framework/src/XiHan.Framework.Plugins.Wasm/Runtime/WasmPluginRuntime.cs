@@ -320,8 +320,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 显式停止：不再重建，调用 <c>xihan_stop</c> 后丢弃实例
     /// </summary>
+    /// <remarks>
+    /// 开始之后一定做完，不因取消抛出：调用方这时往往已经把插件移出名册，半途放弃会留下没人释放的实例。取消只表示不再请插件收尾，直接丢弃
+    /// </remarks>
     /// <param name="reason">停止的原因，随 <c>xihan_stop</c> 告诉插件</param>
-    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="cancellationToken">触发后不再调用 <c>xihan_stop</c></param>
     public async Task StopAsync(string reason, CancellationToken cancellationToken)
     {
         // 已经释放：没有实例可停
@@ -333,18 +336,27 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         // 先置停止标志并取消退避中的重建与健康轮询，再排队拿锁
         _stopping = true;
         await _lifetime.CancelAsync().ConfigureAwait(false);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // 等锁不带取消令牌：排在前面的启动每一步都有时限，等得到；不等就丢不掉它建起的实例
+        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             // 已经配置或启动过的实例：先进入 Draining，再请插件自行收尾
             if (_instance is { } instance && State is LifecycleState.Configured or LifecycleState.Started or LifecycleState.Ready or LifecycleState.Degraded)
             {
                 _lifecycle.Enter(LifecycleState.Draining, null);
-                var stopped = await CallAsync<StopResponse>(instance, "xihan_stop", new StopRequest { GraceSeconds = (uint)Math.Ceiling(_host.Options.CallTimeout.TotalSeconds), Reason = reason }, _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
-                // Stop 调用失败只记日志，照样丢弃实例
-                if (stopped.IsFailure)
+                try
                 {
-                    LogStopFailed(Logger, Manifest.Id, stopped.Error!.Code);
+                    var stopped = await CallAsync<StopResponse>(instance, "xihan_stop", new StopRequest { GraceSeconds = (uint)Math.Ceiling(_host.Options.CallTimeout.TotalSeconds), Reason = reason }, _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
+                    // Stop 调用失败只记日志，照样丢弃实例
+                    if (stopped.IsFailure)
+                    {
+                        LogStopFailed(Logger, Manifest.Id, stopped.Error!.Code);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 停止时限用完，没轮到这次调用：不再请它收尾，照样丢弃实例
+                    LogStopFailed(Logger, Manifest.Id, KernelErrors.Cancelled);
                 }
             }
 

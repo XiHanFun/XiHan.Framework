@@ -285,8 +285,11 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <summary>
     /// 显式停止：不再重启，发 <c>Stop</c> 并在宽限内等待退出，超时终止
     /// </summary>
+    /// <remarks>
+    /// 开始之后一定做完，不因取消抛出：调用方这时往往已经把插件移出名册，半途放弃会留下没人管的进程。取消只表示不再给宽限，直接发终止信号
+    /// </remarks>
     /// <param name="reason">停止的原因，随 <c>Stop</c> 告诉插件</param>
-    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="cancellationToken">触发后不再等插件自行收尾</param>
     public async Task StopAsync(string reason, CancellationToken cancellationToken)
     {
         // 已经释放：没有进程可停
@@ -298,7 +301,8 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         // 先置停止标志并取消退避中的重启，再排队拿锁：排在前面的启动完成后紧接着就停
         _stopping = true;
         await _lifetime.CancelAsync().ConfigureAwait(false);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // 等锁不带取消令牌：排在前面的启动每一步都有时限，等得到；不等就停不掉它启动的进程
+        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             await ShutdownProcessAsync(reason, LifecycleState.Stopped, cancellationToken).ConfigureAwait(false);
@@ -658,11 +662,11 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// 有序停止当前进程
     /// </summary>
     /// <remarks>
-    /// 取消监视、发 <c>Stop</c>、等宽限、必要时终止；最后进入 <paramref name="finalState"/>
+    /// 取消监视、发 <c>Stop</c>、等宽限、必要时终止；最后进入 <paramref name="finalState"/>。取消时不抛出：跳过宽限，直接终止
     /// </remarks>
     /// <param name="reason">停止的原因，随 <c>Stop</c> 告诉插件</param>
     /// <param name="finalState">停止完成后进入的状态</param>
-    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="cancellationToken">触发后不再给宽限</param>
     private async Task ShutdownProcessAsync(string reason, LifecycleState finalState, CancellationToken cancellationToken)
     {
         // 先取消监视：接下来的退出是有意的，不能当成崩溃

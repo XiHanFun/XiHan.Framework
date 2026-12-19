@@ -317,7 +317,7 @@ public sealed partial class OutOfProcessPluginHost : IPluginHost, IHealthContrib
     /// <summary>
     /// 停止全部插件（与登记相反的顺序）并关闭回调服务器
     /// </summary>
-    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="cancellationToken">停止时限用完时触发：还没停的插件不再有宽限，但照样逐个停掉</param>
     internal async Task StopAllAsync(CancellationToken cancellationToken)
     {
         foreach (var runtime in Enumerable.Reverse(_roster.Runtimes))

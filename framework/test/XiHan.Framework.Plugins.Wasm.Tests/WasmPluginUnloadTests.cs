@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using XiHan.Framework.Kernel;
 using XiHan.Framework.Kernel.Operations;
 using XiHan.Framework.Kernel.Pipeline;
@@ -33,6 +34,43 @@ public sealed class WasmPluginUnloadTests
     /// 示例插件的中间件拦下租户 <c>blocked</c> 时的错误码
     /// </summary>
     private const string Denied = "ECHOWASM_DENIED_001";
+
+    [Fact]
+    public async Task Unload_CancelledAfterTheOperationsAreWithdrawn_StillStopsThePlugin_AndItLoadsAgain()
+    {
+        // 撤回之后插件已不在名册里：这时放弃停止，实例就再没有人释放了
+        using var plugin = WatPlugin.Custom(string.Empty, "{ok}");
+        using var logs = new LogCapture();
+        await using var host = await TestHost.StartAsync(static b => b.UseFeature<WasmPluginsFeature>(), null, s => s.AddSingleton<ILoggerFactory>(new LoggerFactory([logs], new LoggerFilterOptions { MinLevel = LogLevel.Debug })));
+        var plugins = host.Services.GetRequiredService<IPluginHost>();
+        var source = new PluginSource(plugin.Directory, new PluginPermissions([]));
+        Assert.True((await plugins.LoadAsync(source, CancellationToken.None)).IsSuccess);
+        using var cancellation = new CancellationTokenSource();
+        using var withdrawn = host.Services.GetRequiredService<OperationRegistry>().GetChangeToken().RegisterChangeCallback(_ => cancellation.Cancel(), null);
+
+        Assert.True((await plugins.UnloadAsync(WatPlugin.PluginId, cancellation.Token)).IsSuccess);
+
+        Assert.True(cancellation.IsCancellationRequested);
+        Assert.Contains(logs.Entries, static e => e.Message.Contains(WatPlugin.PluginId, StringComparison.Ordinal) && e.Message.Contains(nameof(LifecycleState.Stopped), StringComparison.Ordinal));
+        Assert.True((await plugins.LoadAsync(source, CancellationToken.None)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task Stop_WithTheStopTimeoutUsedUp_StillDropsTheInstance()
+    {
+        // 轮到这个插件时停止时限已经用完：不再请它收尾，但实例照样丢弃
+        using var plugin = WatPlugin.Custom(string.Empty, "{ok}");
+        var feature = new WasmPluginsFeature();
+        await using var host = await TestHost.StartAsync(b => b.UseFeature(feature), [new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory)]);
+        var plugins = host.Services.GetRequiredService<WasmPluginHost>();
+        Assert.NotNull(plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow().AbiVersion);
+
+        await feature.StopAsync(new CancellationToken(canceled: true)).WaitAsync(TimeSpan.FromSeconds(60), CancellationToken.None);
+
+        var stopped = plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow();
+        Assert.Null(stopped.AbiVersion);
+        Assert.Equal(LifecycleState.Stopped, stopped.Status.State);
+    }
 
     [Fact]
     public async Task Unload_WithdrawsTheProxyOperationAndDeclaredCodes_AndThePluginLoadsAgain()

@@ -330,7 +330,7 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <summary>
     /// 停止全部插件（与登记相反的顺序）
     /// </summary>
-    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="cancellationToken">停止时限用完时触发：还没停的插件不再请它收尾，但照样逐个停掉</param>
     internal async Task StopAllAsync(CancellationToken cancellationToken)
     {
         foreach (var runtime in Enumerable.Reverse(_roster.Runtimes))
