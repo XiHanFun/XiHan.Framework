@@ -110,7 +110,7 @@ public sealed record JobRetryPolicy
     /// 第 <paramref name="retry"/> 次重试前的等待
     /// </summary>
     /// <remarks>
-    /// <paramref name="retry"/> 从 1 起；结果不超过 <see cref="MaxDelay"/> 与 <see cref="DelayLimit"/>
+    /// <paramref name="retry"/> 从 1 起。指数退避的结果不超过 <see cref="MaxDelay"/> 与 <see cref="DelayLimit"/>；固定等待总是 <see cref="Delay"/>，不看 <see cref="MaxDelay"/>
     /// </remarks>
     /// <param name="retry">第几次重试，从 1 起</param>
     /// <returns>这次重试前要等待的时长</returns>
