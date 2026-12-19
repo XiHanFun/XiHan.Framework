@@ -2,8 +2,10 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using XiHan.Framework.Caching.InMemory;
 using XiHan.Framework.Localization.Abstractions;
 using XiHan.Framework.Localization.Abstractions.Locales;
@@ -155,6 +157,33 @@ public sealed class DatabaseLocalizationTests
         var loaded = new[] { ("zh-CN", "一"), ("zh-TW", "二"), ("ja-JP", "三") }
             .Count(pair => localizer.Find("orders.order.not_found", pair.Item1).TryGetValue(out var template) && template == pair.Item2);
         Assert.Equal(2, loaded);
+    }
+
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task TheLimitWarning_IsLoggedOnlyWhenTranslationsWereLeftOut(int limit, bool warned)
+    {
+        var logs = new LogCapture();
+        await using var host = await TestHost.StartAsync(
+            static b => b.UseFeature<InMemoryPersistenceFeature>().UseFeature<InMemoryLocalizationFeature>().UseFeature<InMemoryCachingFeature>().UseFeature<DatabaseLocalizationFeature>(),
+            [
+                new KeyValuePair<string, string?>("XiHan:Localization:Database:RefreshIntervalSeconds", "0"),
+                new KeyValuePair<string, string?>("XiHan:Localization:Database:MaxTranslations", limit.ToString(CultureInfo.InvariantCulture)),
+            ],
+            services => services.AddMessageCatalog(_orders).AddSingleton<ILoggerFactory>(logs));
+        Assert.True((await host.InvokeAsync(async context => await context.Services.GetRequiredService<MessageTranslationStore>().UpsertAsync(
+            [
+                new MessageTranslationEntry("orders.order.not_found", "zh-CN", "一"),
+                new MessageTranslationEntry("orders.order.not_found", "zh-TW", "二"),
+                new MessageTranslationEntry("orders.order.not_found", "ja-JP", "三"),
+            ], context.CancellationToken))).IsSuccess);
+
+        Assert.True((await host.Services.GetRequiredService<MessageTranslationLoader>().ReloadAsync(CancellationToken.None)).IsSuccess);
+
+        // 恰好等于上限时全部装进来了，没有要提醒的
+        Assert.Equal(limit, host.Services.GetRequiredService<DatabaseMessageLocalizer>().TranslationCount);
+        Assert.Equal(warned, logs.Entries.Any(static e => e.Level == LogLevel.Warning && e.Message.Contains("MaxTranslations", StringComparison.Ordinal)));
     }
 
     [Fact]

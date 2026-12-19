@@ -293,10 +293,11 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
                 }
 
                 skip += page.Count;
-                // 装满了上限：停止读取，记下可能有翻译没装进来
+                // 装满了上限：再探一条，后面还有才是没装全（恰好等于上限时全部装进来了）
                 if (loaded.Count >= _options.MaxTranslations)
                 {
-                    truncated = true;
+                    var rest = await repository.ListAsync(EntityQuery.All<MessageTranslation>().OrderBy(static t => t.Id).Page(skip, 1), ctx.CancellationToken).ConfigureAwait(false);
+                    truncated = rest.Count > 0;
                     return;
                 }
             }
@@ -314,7 +315,7 @@ public sealed partial class MessageTranslationLoader : IDisposable, IHealthContr
         LastLoadedAt = _clock.GetUtcNow();
         _lastError = null;
         _loaded = true;
-        // 到了上限：提醒运维调大，没装进来的翻译不会生效
+        // 有翻译没装进来：提醒运维调大上限，它们不会生效
         if (truncated)
         {
             LogLimitReached(_logger, _options.MaxTranslations);
