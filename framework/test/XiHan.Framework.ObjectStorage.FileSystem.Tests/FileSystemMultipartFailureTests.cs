@@ -30,9 +30,12 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
     private readonly TemporaryRoot _root = new();
 
     /// <summary>
-    /// 可以拨动的时钟
+    /// 可以拨动的时钟，从真实的此刻起算
     /// </summary>
-    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 19, 8, 0, 0, TimeSpan.Zero));
+    /// <remarks>
+    /// 清单已经没了的上传按目录的修改时间判断过期，那是文件系统记的真实时刻：起点写死成某一天，过了那天再拨快也追不上它
+    /// </remarks>
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
 
     /// <inheritdoc />
     public void Dispose() => _root.Dispose();
@@ -118,8 +121,7 @@ public sealed class FileSystemMultipartFailureTests : IDisposable
             Assert.NotNull(warning.Exception);
         }
 
-        // 能删了：下一个清理周期删掉。清单已经没了的按目录的修改时间判断，那是真实时钟的时刻，改成过期的
-        Directory.SetLastWriteTimeUtc(stuck, _clock.GetUtcNow().UtcDateTime.AddDays(-30));
+        // 能删了：下一个清理周期删掉
         _clock.Advance(TimeSpan.FromHours(1));
         Assert.True((await store.StartAsync(_container, new BlobKey("later"), BlobPutOptions.Default, CancellationToken.None)).IsSuccess);
         Assert.False(Directory.Exists(stuck));
