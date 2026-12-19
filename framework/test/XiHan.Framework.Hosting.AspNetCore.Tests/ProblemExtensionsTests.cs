@@ -66,6 +66,8 @@ public sealed class ProblemExtensionsTests
             ("id", "o-1"),
             ("count", 3),
             ("ratio", 0.5),
+            ("rate", double.NaN),
+            ("load", float.PositiveInfinity),
             ("enabled", true),
             ("when", new DateTimeOffset(2026, 10, 27, 8, 30, 0, TimeSpan.Zero)),
             ("key", Guid.Empty),
@@ -171,6 +173,8 @@ public sealed class ProblemExtensionsTests
         Assert.Equal("o-1", details.GetProperty("id").GetString());
         Assert.Equal(3, details.GetProperty("count").GetInt32());
         Assert.Equal(0.5, details.GetProperty("ratio").GetDouble());
+        // 非数与无穷不是 JSON 数字：写成字符串，不让错误应答自己写不出来
+        Assert.Equal(("NaN", "Infinity"), (details.GetProperty("rate").GetString(), details.GetProperty("load").GetString()));
         Assert.True(details.GetProperty("enabled").GetBoolean());
         Assert.Equal(new DateTimeOffset(2026, 10, 27, 8, 30, 0, TimeSpan.Zero), details.GetProperty("when").GetDateTimeOffset());
         Assert.Equal(Guid.Empty, details.GetProperty("key").GetGuid());

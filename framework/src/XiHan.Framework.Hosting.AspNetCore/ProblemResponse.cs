@@ -383,7 +383,7 @@ public sealed record ProblemResponse
     /// 写一个标量成员
     /// </summary>
     /// <remarks>
-    /// 数值按数值、布尔按布尔、其余按字符串（时间为 ISO 8601，时长为不变区域文本）
+    /// 数值按数值、布尔按布尔、其余按字符串（时间为 ISO 8601，时长为不变区域文本）。非数与无穷不是合法的 JSON 数字，写成字符串 <c>NaN</c>、<c>Infinity</c>、<c>-Infinity</c>
     /// </remarks>
     /// <param name="writer">JSON 写入器</param>
     /// <param name="name">成员名</param>
@@ -425,11 +425,15 @@ public sealed record ProblemResponse
             case ushort number:
                 writer.WriteNumber(name, number);
                 break;
-            case double number:
+            case double number when double.IsFinite(number):
                 writer.WriteNumber(name, number);
                 break;
-            case float number:
+            case float number when float.IsFinite(number):
                 writer.WriteNumber(name, number);
+                break;
+            case double or float:
+                // 上面没接住的是非数与无穷
+                writer.WriteString(name, Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture));
                 break;
             case decimal number:
                 writer.WriteNumber(name, number);
