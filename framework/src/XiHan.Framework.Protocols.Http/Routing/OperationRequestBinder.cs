@@ -235,9 +235,19 @@ public static class OperationRequestBinder
             // 超出 long 范围的正整数再按 ulong 试一次
             writer.WriteNumberValue(unsigned);
         }
-        else if ((type == typeof(decimal) || type == typeof(double) || type == typeof(float)) && decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+        else if (type == typeof(decimal) && decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
         {
             writer.WriteNumberValue(number);
+        }
+        else if (type == typeof(double) && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var real) && double.IsFinite(real))
+        {
+            // 浮点按自己的类型解析：经 decimal 会把极小的数归零、放不下极大的数；非数与无穷不是合法的 JSON 数值
+            writer.WriteNumberValue(real);
+        }
+        else if (type == typeof(float) && float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var single) && float.IsFinite(single))
+        {
+            // 单精度同理，超出单精度范围的留成文本
+            writer.WriteNumberValue(single);
         }
         else if (type is { IsEnum: true } && long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ordinal))
         {

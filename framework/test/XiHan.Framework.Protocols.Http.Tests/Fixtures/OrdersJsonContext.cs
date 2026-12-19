@@ -15,6 +15,7 @@ namespace XiHan.Framework.Protocols.Http.Tests.Fixtures;
 [JsonSerializable(typeof(OrderRequest))]
 [JsonSerializable(typeof(OrderReportRequest))]
 [JsonSerializable(typeof(OrderFilterRequest))]
+[JsonSerializable(typeof(OrderMeasureRequest))]
 [JsonSerializable(typeof(OrderSearchRequest))]
 [JsonSerializable(typeof(OrderReply))]
 [JsonSerializable(typeof(FlakyReply))]
