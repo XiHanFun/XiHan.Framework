@@ -652,7 +652,7 @@ public sealed partial class App : IDisposable
         }
         catch (Exception exception)
         {
-            // 停止时抛出其他异常：记下原因，同样继续停其余特性
+            // 停止时抛出其他异常：记下原因，同样继续停其余特性；错误码与启动失败同一个，靠消息键区分
             runtime.Fail(new Error(KernelErrors.FeatureStartFailed, KernelMessages.FeatureStopFailed, MessageArguments.Of(("id", id), ("reason", exception.Message))));
             LogFeatureFailed(_logger, exception, id);
         }

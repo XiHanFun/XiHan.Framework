@@ -68,8 +68,11 @@ public static class KernelErrors
     public const string MissingBinding = "KERNEL_HOSTING_001";
 
     /// <summary>
-    /// 特性启动失败
+    /// 特性启动或停止失败
     /// </summary>
+    /// <remarks>
+    /// 停止时抛出异常用同一个码，由消息键区分（错误码表的 <c>KERNEL_HOSTING_002</c>）；停止超时另有 <see cref="FeatureStopTimeout"/>
+    /// </remarks>
     public const string FeatureStartFailed = "KERNEL_HOSTING_002";
 
     /// <summary>
