@@ -189,9 +189,9 @@ public sealed partial class OutboxDispatcher
                 // 投递途中收到停止信号：正常退出
                 return;
             }
-            // 单轮异常只记录，循环继续；只有取消才退出
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception)
             {
+                // 单轮异常只记录，循环继续；驱动或目录自己的超时取消不是停止信号，也只算这一轮失败
                 LogRoundFailed(_logger, exception);
             }
 

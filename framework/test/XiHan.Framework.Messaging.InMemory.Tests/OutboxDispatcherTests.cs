@@ -191,6 +191,37 @@ public sealed class OutboxDispatcherTests
     }
 
     [Fact]
+    public async Task RoundThatTimesOut_DoesNotEndTheDispatchLoop()
+    {
+        // 读发件箱时驱动自己的超时也是 OperationCanceledException，但停止信号没有发出
+        var unitOfWork = new ScriptedUnitOfWork();
+        await using var services = new ServiceCollection()
+            .AddScoped<IUnitOfWork>(_ => unitOfWork)
+            .AddScoped<IRepository<OutboxMessage, Guid>>(_ => new ScriptedRepository<OutboxMessage, Guid> { Failure = new TaskCanceledException("The command timed out.") })
+            .BuildServiceProvider();
+        using var logs = new LogCapture();
+        var clock = new FakeTimeProvider(_start);
+        var options = new OutboxOptions();
+        var dispatcher = new OutboxDispatcher(services, new ScriptedBroker(), options, clock, logs);
+        using var stopping = new CancellationTokenSource();
+
+        var loop = dispatcher.RunAsync(stopping.Token);
+        // 每推进一个轮询间隔再跑一轮：修复前第一轮的超时就让循环结束，之后的消息再也发不出去
+        for (var attempt = 0; attempt < 200 && !loop.IsCompleted && FailedRounds(logs) < 3; attempt++)
+        {
+            clock.Advance(options.PollInterval);
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.False(loop.IsCompleted);
+        Assert.True(FailedRounds(logs) >= 3);
+
+        // 停止信号仍然让循环正常结束
+        await stopping.CancelAsync();
+        await loop.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task FailedCommit_IsThrownAsAStorageFailure_WithItsErrorCode()
     {
         var conflict = Error.Literal("PERSISTENCE_CONFLICT_001", "Concurrency conflict.");
@@ -281,6 +312,14 @@ public sealed class OutboxDispatcherTests
         Assert.Equal(TimeSpan.FromSeconds(30), options.RetryDelayAfter(int.MaxValue));
         Assert.Throws<ArgumentOutOfRangeException>(() => options.RetryDelayAfter(0));
     }
+
+    /// <summary>
+    /// 日志里整轮失败的条数
+    /// </summary>
+    /// <param name="logs">投递循环写入的日志</param>
+    /// <returns>投递循环记下的错误条数</returns>
+    private static int FailedRounds(LogCapture logs)
+        => logs.Entries.Count(static e => e.Category == typeof(OutboxDispatcher).FullName && e.Level == LogLevel.Error);
 
     /// <summary>
     /// 启动只有内存持久化与发件箱仓储的宿主
