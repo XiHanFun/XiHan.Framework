@@ -111,7 +111,8 @@ internal static class CapabilityResolver
                 return selected;
             }
 
-            // 配置指向了不存在或版本不符的清单：必需依赖直接失败，可选依赖按缺失处理
+            // 配置指向了不存在或版本不符的清单：必需依赖直接失败；可选依赖这里先按缺失处理，
+            // 清单存在只是版本不符时到此为止，指向的清单根本不提供这个能力时，随后为全部能力选提供者会按配置错误失败
             if (!requirement.Optional)
             {
                 throw new FrameworkException(
