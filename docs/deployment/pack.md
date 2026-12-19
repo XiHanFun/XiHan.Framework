@@ -99,7 +99,7 @@ kubectl apply -k deploy/kustomize
 | `profile` | `minimal` / `standard` / `full` | 否 | `standard` | 只写进标签 `xihan.profile`，不决定装配哪些包，装配仍在 `Program.cs` 里 |
 | `build.context` | 路径 | 否 | `.` | Docker 构建上下文，相对清单所在目录，必须存在；要包含项目引用的全部源码 |
 | `image.repository` | 字符串 | 否 | `name` | 镜像仓库，可带注册表前缀；不能是空白 |
-| `image.tag` | 字符串 | 否 | `latest` | 镜像标签，也写进标签 `app.kubernetes.io/version`；不能是空白 |
+| `image.tag` | 字符串 | 否 | `latest` | 镜像标签，也写进标签 `app.kubernetes.io/version`（[不合标签值要求时改写](#kustomize)）；不能是空白 |
 | `image.aot` | 布尔 | 否 | `false` | 以 Native AOT 发布，见 [Native AOT 发布](#native-aot-发布) |
 | `ports.http` | 整数 | 否 | `8080` | 1–65535 |
 | `ports.grpc` | 整数 | 否 | — | 1–65535，不等于 `ports.http`；有值时多一个 HTTP/2 明文端点 |
@@ -190,6 +190,8 @@ Deployment 里各字段的落点：
 | `environment` | 追加在上述环境变量之后，按键名排序 |
 
 Kubernetes 的名字不许以 `-` 结尾，卷名最长 63 个字符，Secret 名最长 253 个，清单没有这些限制。卷名 `binding-<绑定名>` 或缺省的 Secret 名 `<name>-<绑定名>` 不合要求时换一个：去掉结尾的 `-`，超长的截短，与别的名字重复时加 `-2`。例如应用 `orders` 的绑定 `db-`，Secret 叫 `orders-db`，仍挂到 `/bindings/db-`。`bindings.example.yaml` 里是同样的名字，照它创建即可。
+
+标签值最长 63 个字符，只许字母、数字与 `-`、`_`、`.`，首尾要是字母或数字。`image.tag` 不合要求时（长分支名加完整提交号、带 `@sha256:` 摘要等），只改写标签 `app.kubernetes.io/version`：不许的字符换成 `-`，超长的从末尾截短，首尾的符号去掉。拉取镜像仍用完整的 `image.tag`，选择器不用这个标签。
 
 安全基线固定写入：Pod `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`；容器 `allowPrivilegeEscalation: false`、`readOnlyRootFilesystem: true`、丢弃全部能力；只有 emptyDir 挂的 `/tmp` 可写。探针、停机、热更新与 Lease 在集群里的行为见 [Kubernetes](/deployment/kubernetes)。
 

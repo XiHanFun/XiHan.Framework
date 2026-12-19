@@ -245,6 +245,37 @@ public sealed partial class PackagerTests
         Assert.Equal("orders-db", mounts["queue"].Secret);
     }
 
+    [Theory]
+    [InlineData("1.2.0", "1.2.0")]
+    [InlineData("2026.12_rc.1-x", "2026.12_rc.1-x")]
+    [InlineData("1.0-", "1.0")]
+    [InlineData("_internal.", "internal")]
+    [InlineData("___", "")]
+    [InlineData("feature-some-long-branch-a-0123456789012345678901234567890123456", "feature-some-long-branch-a-012345678901234567890123456789012345")]
+    [InlineData("feature-some-long-branch-a-01234567890123456789012345678901234-0123456", "feature-some-long-branch-a-01234567890123456789012345678901234")]
+    [InlineData("1.2.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "1.2.0-sha256-0123456789abcdef0123456789abcdef0123456789abcdef01")]
+    public void Kustomize_VersionLabel_IsWhatKubernetesAccepts_AndTheImageKeepsItsTag(string tag, string label)
+    {
+        using var fixture = new ManifestFixture($$"""{ "name": "orders", "project": "Orders.csproj", "image": { "tag": "{{tag}}" } }""");
+        var (_, files) = Generate(fixture, PackKinds.Kustomize);
+
+        // Deployment 自己、它的 Pod 模板与 Service 各有一份
+        var labels = VersionLabel().Matches(files["kustomize/deployment.yaml"] + files["kustomize/service.yaml"]).Select(static match => match.Groups["value"].Value.Trim('"')).ToList();
+        Assert.Equal([label, label, label], labels);
+        // 空的标签值也合法；其余最长 63 个字符，首尾是字母或数字
+        Assert.Matches("^([A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?)?$", label);
+        // 拉镜像用的是原来的标签
+        Assert.Contains("image: orders:" + tag + "\n", files["kustomize/deployment.yaml"], StringComparison.Ordinal);
+        Assert.Contains("newTag: " + YamlText.Scalar(tag) + "\n", files["kustomize/kustomization.yaml"], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 版本标签的值
+    /// </summary>
+    /// <returns>匹配 <c>app.kubernetes.io/version</c> 的正则</returns>
+    [GeneratedRegex("app\\.kubernetes\\.io/version: (?<value>\\S+)")]
+    private static partial Regex VersionLabel();
+
     /// <summary>
     /// 生成 Kustomize 产物，断言绑定的卷名与 Secret 名 Kubernetes 都接受，并取出它们
     /// </summary>

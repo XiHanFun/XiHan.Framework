@@ -40,6 +40,11 @@ internal static class KustomizeGenerator
     private const int MaxSecretNameLength = 253;
 
     /// <summary>
+    /// 标签值最多多少个字符
+    /// </summary>
+    private const int MaxLabelValueLength = 63;
+
+    /// <summary>
     /// 生成全部文件
     /// </summary>
     /// <remarks>
@@ -155,8 +160,25 @@ internal static class KustomizeGenerator
     /// <returns>传入的 <paramref name="yaml"/>，供继续拼接</returns>
     private static YamlText Labels(YamlText yaml, int indent, AppManifest manifest)
         => yaml.Pair(indent, "app.kubernetes.io/name", manifest.Name)
-            .Pair(indent, "app.kubernetes.io/version", manifest.Image.Tag)
+            .Pair(indent, "app.kubernetes.io/version", LabelValue(manifest.Image.Tag))
             .Pair(indent, "xihan.profile", manifest.Profile);
+
+    /// <summary>
+    /// 把镜像标签变成 Kubernetes 接受的标签值
+    /// </summary>
+    /// <remarks>
+    /// 标签值只许字母、数字与 <c>-</c> <c>_</c> <c>.</c>，首尾要是字母或数字，也可以为空；镜像标签比它宽，最长 128 个字符，后面还可以带 <c>@sha256:</c> 摘要。
+    /// 这个标签只给人看，选择器不用它，改写不影响流量与滚动更新
+    /// </remarks>
+    /// <param name="tag">清单里的镜像标签</param>
+    /// <returns>合法的原样返回；其余把不许的字符换成 <c>-</c>、超长的从末尾截短，再去掉首尾的符号，全是符号时为空字符串</returns>
+    private static string LabelValue(string tag)
+    {
+        char[] symbols = ['-', '_', '.'];
+        var value = string.Concat(tag.Select(c => char.IsAsciiLetterOrDigit(c) || symbols.Contains(c) ? c : '-')).TrimStart(symbols);
+        // 先截短再去掉结尾的符号：截口可能正好落在符号上
+        return (value.Length > MaxLabelValueLength ? value[..MaxLabelValueLength] : value).TrimEnd(symbols);
+    }
 
     /// <summary>
     /// Deployment
