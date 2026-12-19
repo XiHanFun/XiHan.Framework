@@ -1,6 +1,9 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.ComponentModel;
+using System.Diagnostics;
+
 namespace XiHan.Framework.Plugins.OutOfProcess.Tests.Fixtures;
 
 /// <summary>
@@ -46,6 +49,35 @@ internal sealed class PluginCopy : IDisposable
         File.WriteAllText(ManifestPath, edited);
     }
 
+    /// <summary>
+    /// 结束从副本启动、还在运行的插件进程
+    /// </summary>
+    /// <remarks>
+    /// 只给宿主在配置阶段失败的用例用：插件那时已经启动，却没有宿主实例可以释放，没人停它
+    /// </remarks>
+    public void KillProcesses()
+    {
+        foreach (var process in Process.GetProcessesByName("EchoPlugin"))
+        {
+            using (process)
+            {
+                try
+                {
+                    // 并行的用例也在跑同名进程，只结束这份副本里的；临时目录可能是短路径或链接，所以只比目录名
+                    if (process.MainModule?.FileName.Contains(Path.GetFileName(Directory), StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        process.Kill();
+                        process.WaitForExit();
+                    }
+                }
+                catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
+                {
+                    // 列出之后它自己退出了：不用再结束
+                }
+            }
+        }
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -55,7 +87,7 @@ internal sealed class PluginCopy : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // 插件进程刚退出时文件句柄可能还没释放：临时目录留给系统清理
+            // 插件进程刚退出时文件句柄可能还没释放：留给 PrivateTempDirectory 在全部用例跑完后删除
         }
     }
 

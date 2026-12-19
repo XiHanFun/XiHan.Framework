@@ -402,18 +402,29 @@ public sealed class InProcessPluginHostTests
     }
 
     /// <summary>
-    /// 删除临时目录，删不掉就留给系统清理
+    /// 删除插件的临时目录，删不掉就留给系统清理
     /// </summary>
+    /// <remarks>
+    /// 在宿主卸载插件之后调用：加载过的程序集要等加载上下文被回收才放开文件，所以删不掉时先回收再试
+    /// </remarks>
     private static void DeleteQuietly(string directory)
     {
-        try
+        for (var attempt = 0; attempt < 10; attempt++)
         {
-            Directory.Delete(directory, recursive: true);
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+                return;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // 卸载只是发起：上下文里的对象都回收、终结器跑完之后才真正卸下，可能要几轮
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // 插件程序集已被加载时文件仍被占用：临时目录留给系统清理，不掩盖断言本身
-        }
+
+        // 断言失败、插件还没卸载时会走到这里：不抛出，免得掩盖断言本身
     }
 
     /// <summary>
