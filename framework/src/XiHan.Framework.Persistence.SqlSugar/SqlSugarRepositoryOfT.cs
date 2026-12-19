@@ -19,7 +19,7 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// SqlSugar 仓储
 /// </summary>
 /// <remarks>
-/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即执行，按协议维护审计字段、租户与软删除。实体落在哪个连接由工作单元的 <see cref="IEntityConnectionSelector"/> 决定（平台目录表走默认连接、租户表走分片连接），本仓储的全部操作都在所选连接上执行。批量方法用主键 <c>IN</c> 查询取回目标行、逐项校验后多行写入（<c>InsertableByObject(list)</c> / <c>UpdateableByObject(list)</c> / <c>DeleteableByObject(list)</c>）；主键与行多时按 <see cref="CommandBatches"/> 的行数分段，每段一条命令依次执行，都在同一事务里，不超过数据库的参数个数与 <c>IN</c> 列表上限。SqlSugar 没有变更跟踪：更新与删除先在事务内加行锁取回当前行（<c>TranLock</c>，SQLite 由数据库自身的写锁保证），比对并发戳后把调用方的实例整行写入，其中创建时间、租户与删除标记先换成当前行的值。新增撞上主键约束（检查之后别的事务提交了同一标识）时另开一个不在事务里的连接核对标识确已存在，就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或唯一 <c>[SugarIndex]</c>）时同样另开连接核对，按唯一键重复报告；两种情况工作单元随后都只能回滚（PostgreSQL 系语句失败后事务已中止，不能在原事务里再查）。实体类型没有 <c>new()</c> 约束，所以写入经 SqlSugar 的按对象入口而不是泛型构建器。带 SqlSugar <c>[SplitTable]</c> 的实体自动走分表入口：查询按 <see cref="EntityQuery{T}.TimeRange"/> 限定扫描的表（没有提示就扫全部分表），写入按 <c>[SplitField]</c> 的值落表；分表实体不加行锁，靠并发戳。<see cref="SqlSugarPersistenceOptions.DiffLog"/> 开启的实体，写入（含批量、软删除与分表）带 SqlSugar 差异日志，业务数据为 <see cref="SqlSugarDiffLogData"/>。实体过滤器（ADR-0367）与软删除、租户条件一起施加在查找、查询、计数与写入路径的取行上，范围外的行视为不存在
+/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即执行，按协议维护审计字段、租户与软删除。实体落在哪个连接由工作单元的 <see cref="IEntityConnectionSelector"/> 决定（平台目录表走默认连接、租户表走分片连接），本仓储的全部操作都在所选连接上执行。批量方法用主键 <c>IN</c> 查询取回目标行、逐项校验后多行写入（<c>InsertableByObject(list)</c> / <c>UpdateableByObject(list)</c> / <c>DeleteableByObject(list)</c>）；主键与行多时按 <see cref="CommandBatches"/> 的行数分段，每段一条命令依次执行，都在同一事务里，不超过数据库的参数个数与 <c>IN</c> 列表上限。SqlSugar 没有变更跟踪：更新与删除先在事务内加行锁取回当前行（<c>TranLock</c>，SQLite 由数据库自身的写锁保证），比对并发戳后把调用方的实例整行写入，其中创建时间、租户与删除标记先换成当前行的值。新增撞上主键约束（检查之后别的事务提交了同一标识）时另开一个不在事务里的连接核对标识确已存在，就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或唯一 <c>[SugarIndex]</c>）时同样另开连接核对，按唯一键重复报告；两种情况工作单元随后都只能回滚（PostgreSQL 系语句失败后事务已中止，不能在原事务里再查）。实体类型没有 <c>new()</c> 约束，所以写入经 SqlSugar 的按对象入口而不是泛型构建器。带 SqlSugar <c>[SplitTable]</c> 的实体自动走分表入口：查询按 <see cref="EntityQuery{T}.TimeRange"/> 限定扫描的表（没有提示就扫全部分表），写入按 <c>[SplitField]</c> 的值落表；更新与删除先跨分表找到行在哪张表，再在那张表上加行锁重读（ADR-0393）。<see cref="SqlSugarPersistenceOptions.DiffLog"/> 开启的实体，写入（含批量、软删除与分表）带 SqlSugar 差异日志，业务数据为 <see cref="SqlSugarDiffLogData"/>。实体过滤器（ADR-0367）与软删除、租户条件一起施加在查找、查询、计数与写入路径的取行上，范围外的行视为不存在
 /// </remarks>
 /// <typeparam name="TEntity">实体类型</typeparam>
 /// <typeparam name="TKey">标识类型</typeparam>
@@ -280,8 +280,8 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return rejected;
         }
 
-        // 取当前行并加行锁，事务结束前别人改不了它；分表实体与 SQLite 不加行锁
-        var existing = await Locked(q => q.Where(EntityExpressions.IdEquals<TEntity, TKey>(entity.Id)), await FilterAsync(cancellationToken).ConfigureAwait(false)).FirstAsync(cancellationToken).ConfigureAwait(false);
+        // 取当前行并加行锁，事务结束前别人改不了它；SQLite 不加行锁，写事务开着时别人本来就写不进去
+        var existing = await FindLockedAsync(entity.Id, cancellationToken).ConfigureAwait(false);
         // 行不存在，或对当前调用不可见：都按不存在返回
         if (existing is null)
         {
@@ -292,6 +292,12 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
         if (Stale(existing, entity))
         {
             return StaleStamp(entity.Id);
+        }
+
+        // 分表字段改成了别的周期：按它定位的表里没有这一行
+        if (LeavesTable(existing, entity))
+        {
+            return SplitFieldChanged();
         }
 
         // 创建时间、租户与删除标记沿用当前行：调用方实例上的值不写入
@@ -358,6 +364,13 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
                 continue;
             }
 
+            // 分表字段改成了别的周期：写下去一行也更新不到，不能报成功
+            if (LeavesTable(existing, entity))
+            {
+                results[index] = SplitFieldChanged();
+                continue;
+            }
+
             PersistenceConventions.ApplyOnUpdate(entity, existing, now);
             // 把当前行换成这一项，批内后面的同一标识就与它比对
             rows[entity.Id] = entity;
@@ -400,8 +413,8 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return rejected;
         }
 
-        // 取当前行并加行锁，事务结束前别人改不了它；分表实体与 SQLite 不加行锁
-        var existing = await Locked(q => q.Where(EntityExpressions.IdEquals<TEntity, TKey>(entity.Id)), await FilterAsync(cancellationToken).ConfigureAwait(false)).FirstAsync(cancellationToken).ConfigureAwait(false);
+        // 取当前行并加行锁，事务结束前别人改不了它；SQLite 不加行锁，写事务开着时别人本来就写不进去
+        var existing = await FindLockedAsync(entity.Id, cancellationToken).ConfigureAwait(false);
         // 行不存在，或对当前调用不可见：都按不存在返回
         if (existing is null)
         {
@@ -574,6 +587,12 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             && !string.Equals(current.ConcurrencyStamp, incoming.ConcurrencyStamp, StringComparison.Ordinal);
 
     /// <summary>
+    /// 构造分表字段被改动的错误
+    /// </summary>
+    /// <returns>并发冲突的错误，带实体名与原因</returns>
+    private static Error SplitFieldChanged() => Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.ConcurrencyConflict, MessageArguments.Of(("entity", typeof(TEntity).Name), ("reason", "the split field points to another table than the stored row")));
+
+    /// <summary>
     /// 同一结果重复给每一项（写入前置条件不满足时整批同一错误）
     /// </summary>
     /// <param name="result">每一项都要给的结果</param>
@@ -641,6 +660,20 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     }
 
     /// <summary>
+    /// 在本事务内加锁取回一个标识对应的可见行
+    /// </summary>
+    /// <param name="id">标识</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>当前行；不存在或不可见时为 <see langword="null"/></returns>
+    private async Task<TEntity?> FindLockedAsync(TKey id, CancellationToken cancellationToken)
+    {
+        var criteria = await FilterAsync(cancellationToken).ConfigureAwait(false);
+        var row = await Locked(q => q.Where(EntityExpressions.IdEquals<TEntity, TKey>(id)), criteria).FirstAsync(cancellationToken).ConfigureAwait(false);
+        // 分表实体取到的行还没加锁：到它所在的表上加锁重读，这时已被删掉的就没有了
+        return row is not null && NeedsRelock ? (await RelockAsync([row], criteria, cancellationToken).ConfigureAwait(false)).SingleOrDefault() : row;
+    }
+
+    /// <summary>
     /// 按主键 <c>IN</c> 查询在本事务内加锁取回这些实体对应的可见行，按标识索引
     /// </summary>
     /// <param name="entities">要写入的实体，只用到它们的标识</param>
@@ -650,8 +683,62 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     {
         var criteria = await FilterAsync(cancellationToken).ConfigureAwait(false);
         var rows = await ByKeysAsync(Distinct(entities.Select(static e => e.Id)), keys => Locked(q => q.In(keys), criteria).ToListAsync(cancellationToken)).ConfigureAwait(false);
+        // 分表实体取到的行还没加锁：到各自所在的表上加锁重读
+        if (NeedsRelock)
+        {
+            rows = await RelockAsync(rows, criteria, cancellationToken).ConfigureAwait(false);
+        }
+
         return rows.ToDictionary(static e => e.Id);
     }
+
+    /// <summary>
+    /// 跨分表取到的行是否还要到所在的表上加锁重读
+    /// </summary>
+    /// <remarks>
+    /// SQLite 整库只有一个写者，写事务开着时读到的就是最新的行，不必再读一遍
+    /// </remarks>
+    private bool NeedsRelock => _isSplitTable && Client.CurrentConnectionConfig.DbType != DbType.Sqlite;
+
+    /// <summary>
+    /// 到每一行所在的分表上加行锁重读
+    /// </summary>
+    /// <remarks>
+    /// 跨分表的查询是多表 <c>UNION ALL</c>，加不了行锁：取到之后、写入之前别的事务可能改了或删了这一行并提交。分表字段写入后不变，所以按取到的行就能定位它在哪张表；加锁后读到的是最新提交的值，比对并发戳与写回都以它为准（ADR-0393）
+    /// </remarks>
+    /// <param name="rows">跨分表取到的行，只用到标识与分表字段</param>
+    /// <param name="criteria">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>加好锁的当前行；重读时已不存在或不可见的不在其中</returns>
+    private async Task<List<TEntity>> RelockAsync(List<TEntity> rows, ISpecification<TEntity>? criteria, CancellationToken cancellationToken)
+    {
+        var locked = new List<TEntity>(rows.Count);
+        // 各事务按同一次序锁各张表，免得互相等待
+        foreach (var table in rows.GroupBy(TableOf).OrderBy(static group => group.Key, StringComparer.Ordinal))
+        {
+            locked.AddRange(await ByKeysAsync(
+                table.Select(static row => row.Id).ToList(),
+                keys => Visible(includeDeleted: false, criteria).In(keys).AS(table.Key).TranLock(DbLockType.Wait).ToListAsync(cancellationToken)).ConfigureAwait(false));
+        }
+
+        return locked;
+    }
+
+    /// <summary>
+    /// 一行按分表字段的值落在哪张表
+    /// </summary>
+    /// <param name="row">分表实体</param>
+    /// <returns>分表的表名</returns>
+    private string TableOf(TEntity row) => SplitTableCreation.TableOf(Client.SplitHelper(typeof(TEntity)), typeof(TEntity), row);
+
+    /// <summary>
+    /// 写入会不会落到当前行以外的分表
+    /// </summary>
+    /// <param name="existing">库里的当前行</param>
+    /// <param name="entity">调用方传入的实例</param>
+    /// <returns>分表字段改到了别的表为真；不分表的实体总为假</returns>
+    private bool LeavesTable(TEntity existing, TEntity entity)
+        => _isSplitTable && !ReferenceEquals(existing, entity) && !string.Equals(TableOf(existing), TableOf(entity), StringComparison.Ordinal);
 
     /// <summary>
     /// 按主键分段 <c>IN</c> 查询并合并结果
@@ -720,11 +807,11 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// 写入路径的读取
     /// </summary>
     /// <remarks>
-    /// 在可见行（含满足实体过滤器 <paramref name="criteria"/>）上施加 <paramref name="filter"/> 后加事务内行锁（<c>FOR UPDATE</c> / <c>UPDLOCK</c>），读取与写入之间别人改不了这些行。SQLite 不支持行锁，由其数据库级写锁保证；分表实体的查询是多表 <c>UNION ALL</c>，不能加行锁，靠并发戳
+    /// 在可见行（含满足实体过滤器 <paramref name="criteria"/>）上施加 <paramref name="filter"/> 后加事务内行锁（<c>FOR UPDATE</c> / <c>UPDLOCK</c>），读取与写入之间别人改不了这些行。SQLite 不支持行锁，由其数据库级写锁保证；分表实体的查询是多表 <c>UNION ALL</c>，不能加行锁，取到之后由 <see cref="RelockAsync"/> 到所在的表上加锁重读
     /// </remarks>
     /// <param name="filter">在可见行上追加的条件，多为按主键筛选</param>
     /// <param name="criteria">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
-    /// <returns>加好行锁的查询，还没有执行</returns>
+    /// <returns>加好行锁的查询，还没有执行；分表实体的没有加锁</returns>
     private ISugarQueryable<TEntity> Locked(Func<ISugarQueryable<TEntity>, ISugarQueryable<TEntity>> filter, ISpecification<TEntity>? criteria)
     {
         var source = Split(filter(Visible(includeDeleted: false, criteria)));

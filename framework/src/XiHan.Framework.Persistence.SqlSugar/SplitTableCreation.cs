@@ -72,6 +72,22 @@ internal static class SplitTableCreation
     }
 
     /// <summary>
+    /// 一行按分表字段的值落在哪张表
+    /// </summary>
+    /// <remarks>
+    /// 与 SqlSugar 的分表写入同一算法，自定义分表规则的由它的规则定
+    /// </remarks>
+    /// <param name="helper">写入所用连接的分表帮助对象</param>
+    /// <param name="entityType">分表实体</param>
+    /// <param name="row">要定位的行</param>
+    /// <returns>分表的表名</returns>
+    public static string TableOf(SplitTableContext helper, Type entityType, object row)
+    {
+        var split = entityType.GetCustomAttribute<SplitTableAttribute>()!;
+        return helper.GetTableName(split.SplitType, helper.GetValue(split.SplitType, row));
+    }
+
+    /// <summary>
     /// 记下分表实体的插入所用的连接
     /// </summary>
     /// <param name="insertable">SqlSugar 的插入构建器 <c>InsertableProvider&lt;T&gt;</c></param>
@@ -123,7 +139,7 @@ internal static class SplitTableCreation
 
         var helper = owner.SplitHelper(entityType);
         // 按每行的分表字段算出表名，去重后逐张核对
-        foreach (var table in rows.Select(row => helper.GetTableName(split.SplitType, helper.GetValue(split.SplitType, row))).Distinct())
+        foreach (var table in rows.Select(row => TableOf(helper, entityType, row)).Distinct())
         {
             var ready = _ready.GetOrAdd((owner.CurrentConnectionConfig.ConnectionString, table), static _ => new StrongBox<bool>());
             // 这张表已核对过：不加锁直接跳过

@@ -155,6 +155,37 @@ public sealed class SqlSugarSplitTableTests : IDisposable
         })).ThrowIfFailure();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Update_WithAChangedSplitField_ReportsAConflict_InsteadOfSucceeding(bool batch)
+    {
+        await using var host = await StartHostAsync();
+        var moved = Guid.CreateVersion7();
+        var kept = Guid.CreateVersion7();
+        (await RunAsync(host, async ctx => Fold(await Repository(ctx).AddRangeAsync(
+        [
+            new SplitTableRecord { Id = moved, RecordedAt = _january, Text = "moved" },
+            new SplitTableRecord { Id = kept, RecordedAt = _february, Text = "kept" },
+        ], ctx.CancellationToken)))).ThrowIfFailure();
+
+        // 把一月的记录改到二月：二月的表里没有这一行，写下去一行也更新不到
+        IReadOnlyList<Result> results = [];
+        (await RunAsync(host, async ctx =>
+        {
+            var records = await Repository(ctx).FindManyAsync([moved, kept], ctx.CancellationToken);
+            records[0].RecordedAt = _february;
+            records[1].Text = "kept-updated";
+            results = batch
+                ? await Repository(ctx).UpdateRangeAsync(records, ctx.CancellationToken)
+                : [await Repository(ctx).UpdateAsync(records[0], ctx.CancellationToken), await Repository(ctx).UpdateAsync(records[1], ctx.CancellationToken)];
+            return Result.Success();
+        })).ThrowIfFailure();
+
+        Assert.Equal(PersistenceErrors.Concurrency, results[0].Error?.Code);
+        Assert.True(results[1].IsSuccess, results[1].ToString());
+    }
+
     /// <summary>
     /// 启动带本数据库、分表实体与 <c>InitTables</c> 的宿主
     /// </summary>
