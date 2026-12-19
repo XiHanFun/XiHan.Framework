@@ -51,6 +51,17 @@ internal sealed class FaultyJobStore(IJobStore inner) : IJobStore
         _armed = false;
     }
 
+    /// <summary>
+    /// 从现在起，让指定操作失败若干次
+    /// </summary>
+    /// <param name="operation">方法名</param>
+    /// <param name="times">失败次数</param>
+    public void FailNow(string operation, int times = 1)
+    {
+        _failures[operation] = times;
+        _armed = true;
+    }
+
     /// <inheritdoc />
     public ValueTask<Result<Maybe<JobRecord>>> FindJobAsync(JobName name, CancellationToken cancellationToken)
         => TakeFailure(nameof(FindJobAsync)) ? ValueTask.FromResult<Result<Maybe<JobRecord>>>(Unavailable()) : inner.FindJobAsync(name, cancellationToken);

@@ -61,6 +61,11 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     private const int MaxUncompletedRuns = 1000;
 
     /// <summary>
+    /// 最多登记多少次没能排进去的补跑
+    /// </summary>
+    private const int MaxUnrecoveredRuns = 1000;
+
+    /// <summary>
     /// 存储
     /// </summary>
     private readonly IJobStore _store;
@@ -176,6 +181,15 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
     /// 只在轮询互斥内取出，至多 <see cref="MaxUncompletedRuns"/> 条，满了不再登记
     /// </remarks>
     private readonly Queue<JobRunRecord> _uncompleted = new();
+
+    /// <summary>
+    /// 已标为丢失、补跑却没能排进去的运行
+    /// </summary>
+    /// <remarks>
+    /// 存储只在标为丢失的那一次交出它们，之后由本节点的周期补排；不进存储，本节点退出时没排进去的就不再补跑。
+    /// 只在轮询互斥内读写，至多 <see cref="MaxUnrecoveredRuns"/> 条，满了不再登记
+    /// </remarks>
+    private readonly Queue<JobRunRecord> _unrecovered = new();
 
     /// <summary>
     /// 启动时刻
@@ -861,6 +875,8 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
 
         // 续约或竞选领导，后面的步骤要知道自己是不是领导者
         await EnsureLeadershipAsync(cancellationToken).ConfigureAwait(false);
+        // 先补排以前没排进去的补跑，再做维护：维护里新出现的留到下个周期
+        await RecoverRemainingAsync(now, cancellationToken).ConfigureAwait(false);
         // 只有领导者做维护，且距上次维护够一个间隔才做
         if (IsLeader && now - _lastHousekeeping >= _options.HousekeepingInterval)
         {
@@ -1021,19 +1037,70 @@ public sealed partial class JobSchedulerEngine : IJobScheduler, IDisposable
         foreach (var run in lost)
         {
             await PublishAsync(SchedulingTopics.RunLost, EventOf(run), cancellationToken).ConfigureAwait(false);
-            var job = await _store.FindJobAsync(run.Job, cancellationToken).ConfigureAwait(false);
-            // 作业还在且要求恢复：用原来的数据造一个立即到期的恢复触发器，由任一节点重新运行
-            if (job.TryGetValue(out var maybe) && maybe.TryGetValue(out var record) && record.RequestsRecovery)
+            // 没排进去：这次运行不会再被认出来，登记下来由之后的周期补排；攒到上限说明存储长期不可用，不再登记
+            if (!await TryRecoverRunAsync(run, now, cancellationToken).ConfigureAwait(false) && _unrecovered.Count < MaxUnrecoveredRuns)
             {
-                var trigger = TransientTrigger(run.Job, RecoveryTriggerPrefix + run.Id, JobTrigger.Recovery, run.Data, now);
-                var saved = await _store.SaveTriggersAsync([trigger], cancellationToken).ConfigureAwait(false);
-                // 写不进去只记日志，这次丢失的运行不再补跑
-                if (saved.IsFailure)
-                {
-                    LogStoreFailed(_logger, "recovery-trigger", saved.Error!.Code);
-                }
+                _unrecovered.Enqueue(run);
             }
         }
+    }
+
+    /// <summary>
+    /// 补排以前没能排进去的补跑
+    /// </summary>
+    /// <remarks>
+    /// 调用方已持有轮询互斥；平时是空的，不访问存储
+    /// </remarks>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    private async ValueTask RecoverRemainingAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // 先看不取：存储抛出异常时这一条还在
+        while (_unrecovered.TryPeek(out var run))
+        {
+            // 存储还没恢复：剩下的留到下个周期
+            if (!await TryRecoverRunAsync(run, now, cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            _unrecovered.Dequeue();
+        }
+    }
+
+    /// <summary>
+    /// 给一次丢失的运行排上补跑
+    /// </summary>
+    /// <param name="run">已标为丢失的运行</param>
+    /// <param name="now">当前时刻</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已排上或不用补跑为真；存储读写失败、需要再试为假</returns>
+    private async ValueTask<bool> TryRecoverRunAsync(JobRunRecord run, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var job = await _store.FindJobAsync(run.Job, cancellationToken).ConfigureAwait(false);
+        // 读失败不等于作业不存在：不知道要不要补跑，之后再看
+        if (!job.TryGetValue(out var maybe))
+        {
+            LogStoreFailed(_logger, "recovery-job", job.Error!.Code);
+            return false;
+        }
+
+        // 作业已删除，或没要求恢复：不补跑
+        if (!maybe.TryGetValue(out var record) || !record.RequestsRecovery)
+        {
+            return true;
+        }
+
+        // 用原来的数据造一个立即到期的恢复触发器，由任一节点重新运行
+        var trigger = TransientTrigger(run.Job, RecoveryTriggerPrefix + run.Id, JobTrigger.Recovery, run.Data, now);
+        var saved = await _store.SaveTriggersAsync([trigger], cancellationToken).ConfigureAwait(false);
+        if (saved.IsFailure)
+        {
+            LogStoreFailed(_logger, "recovery-trigger", saved.Error!.Code);
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>

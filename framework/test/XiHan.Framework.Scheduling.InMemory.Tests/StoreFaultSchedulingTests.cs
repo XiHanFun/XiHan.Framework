@@ -163,12 +163,34 @@ public sealed class StoreFaultSchedulingTests
         Assert.Equal(JobRunState.Succeeded, Assert.Single(await node.RunsAsync()).State);
     }
 
+    [Theory]
+    [InlineData(nameof(IJobStore.FindJobAsync))]
+    [InlineData(nameof(IJobStore.SaveTriggersAsync))]
+    public async Task StoreFaultWhenRecoveringALostRun_IsRetriedByALaterCycle(string operation)
+    {
+        await using var node = await NodeAsync(JobSchedule.Manual, recovery: true);
+        await node.LoseRunAsync("dead");
+
+        // 失联节点的运行已标为丢失，补跑却没排进去
+        node.Store.Shared = true;
+        node.Store.FailNow(operation);
+        await node.PollAfterAsync(TimeSpan.FromHours(1));
+        Assert.Equal(JobRunState.Lost, Assert.Single(await node.RunsAsync()).State);
+
+        // 丢失的运行不会再被认出来一次：由之后的周期补排
+        await node.PollAfterAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(JobTrigger.Recovery, Assert.Single(node.Log.Runs).Run.Trigger);
+        await node.PollAfterAsync(TimeSpan.FromSeconds(1));
+        Assert.Single(node.Log.Runs);
+    }
+
     /// <summary>
     /// 起一个存储可以注入故障的节点，作业已经写进存储
     /// </summary>
     /// <param name="schedule">作业的计划</param>
+    /// <param name="recovery">作业是否要求恢复丢失的运行</param>
     /// <returns>节点；由调用方释放</returns>
-    private static async Task<FaultNode> NodeAsync(JobSchedule schedule)
+    private static async Task<FaultNode> NodeAsync(JobSchedule schedule, bool recovery = false)
     {
         var clock = new FakeTimeProvider(_start);
         var log = new RecordingJobLog();
@@ -181,7 +203,7 @@ public sealed class StoreFaultSchedulingTests
                 services.AddSingleton<TimeProvider>(clock);
                 services.AddSingleton(log);
                 services.AddSingleton<IJobStore>(static provider => new FaultyJobStore(provider.GetRequiredService<InMemoryJobStore>()));
-                services.AddJob<RecordingJob>(_name, schedule);
+                services.AddJob<RecordingJob>(new JobDefinition(_name, schedule, typeof(RecordingJob)) { RequestsRecovery = recovery });
             });
         var node = new FaultNode(host, clock, log);
         await node.PollAfterAsync(TimeSpan.Zero);
@@ -232,6 +254,17 @@ public sealed class StoreFaultSchedulingTests
         /// </summary>
         public async Task<IReadOnlyList<JobRunRecord>> RunsAsync()
             => (await host.Services.GetRequiredService<InMemoryJobStore>().ListRunsAsync(new JobRunQuery { Job = _name }, CancellationToken.None)).ValueOrThrow();
+
+        /// <summary>
+        /// 在存储里留下另一个早已没有心跳的节点，以及它还在运行中的一次运行
+        /// </summary>
+        /// <param name="nodeId">那个节点的 ID</param>
+        public async Task LoseRunAsync(string nodeId)
+        {
+            var store = host.Services.GetRequiredService<InMemoryJobStore>();
+            Assert.True((await store.HeartbeatAsync(new SchedulerNodeRecord { Id = nodeId, StartedAt = _start, LastHeartbeatAt = _start }, CancellationToken.None)).IsSuccess);
+            Assert.True((await store.TryBeginRunAsync(new JobRunRecord { Id = "0123456789abcdef0123456789abcdef", Job = _name, NodeId = nodeId, StartedAt = _start, ScheduledAt = _start, Attempt = 1 }, true, CancellationToken.None)).ValueOrThrow());
+        }
 
         /// <inheritdoc />
         public ValueTask DisposeAsync() => host.DisposeAsync();
