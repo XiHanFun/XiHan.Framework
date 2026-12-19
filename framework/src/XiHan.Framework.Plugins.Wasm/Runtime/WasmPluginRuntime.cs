@@ -812,6 +812,12 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         _handshake ??= info;
         _lifecycle.Enter(LifecycleState.Resolved, null);
         LogHandshake(Logger, Manifest.Id, info.ProtocolVersion, info.Operations.Count, info.Subscriptions.Count);
+        // 有暴露面没生效：多半是名字写错了，不提醒的话操作就悄悄不对外发布
+        if (info.IgnoredExposures.Count > 0)
+        {
+            LogIgnoredExposures(Logger, Manifest.Id, string.Join(", ", info.IgnoredExposures));
+        }
+
         return info;
     }
 
@@ -1276,6 +1282,15 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         _instance = null;
         instance?.Dispose();
     }
+
+    /// <summary>
+    /// 记录不认识的暴露面
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exposures">没有生效的暴露面，以逗号分隔</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Wasm plugin {PluginId} declares exposures the host does not recognize; they have no effect: {Exposures}.")]
+    private static partial void LogIgnoredExposures(ILogger logger, string pluginId, string exposures);
 
     /// <summary>
     /// 记录握手完成

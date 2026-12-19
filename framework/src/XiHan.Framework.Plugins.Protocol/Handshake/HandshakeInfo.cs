@@ -24,6 +24,14 @@ internal sealed record HandshakeInfo(
     string Sdk)
 {
     /// <summary>
+    /// 声明里不认识、因而没有生效的暴露面，每项形如 <c>操作 ID: 名字</c>
+    /// </summary>
+    /// <remarks>
+    /// 较新的插件可能声明这个宿主还不支持的协议，所以不拒绝握手；写错名字也落在这里，由载体记一条警告
+    /// </remarks>
+    public IReadOnlyList<string> IgnoredExposures { get; init; } = [];
+
+    /// <summary>
     /// 两次握手是否描述同一个插件：清单、操作 ID 与订阅都相同
     /// </summary>
     /// <param name="other">另一次握手的结果</param>

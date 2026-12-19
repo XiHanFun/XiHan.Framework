@@ -62,6 +62,7 @@ internal static class HandshakeValidator
 
         var operations = new List<ProxyOperation>(response.Operations.Count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var ignored = new List<string>();
         // 逐个核对操作：清单里声明过、不重复、契约合法
         foreach (var declaration in response.Operations)
         {
@@ -83,6 +84,8 @@ internal static class HandshakeValidator
             }
 
             operations.Add(proxy);
+            // 不认识的暴露面不影响握手，记下来交给载体提醒
+            ignored.AddRange(declaration.Expose.Where(static protocol => ToExpose(protocol) == Expose.None).Select(protocol => $"{declaration.Id}: {protocol}"));
         }
 
         var subscriptions = new List<PluginSubscription>(response.Subscriptions.Count);
@@ -127,7 +130,7 @@ internal static class HandshakeValidator
         }
 
         var sdk = response.Sdk is { } info ? $"{info.Name} {info.Version} ({info.Language})".Trim() : string.Empty;
-        return new HandshakeInfo(response.ProtocolVersion, canonical, operations, subscriptions, catalogs, sdk);
+        return new HandshakeInfo(response.ProtocolVersion, canonical, operations, subscriptions, catalogs, sdk) { IgnoredExposures = ignored };
     }
 
     /// <summary>
@@ -146,26 +149,26 @@ internal static class HandshakeValidator
             return Error.Validation(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", declaration.Id), ("reason", $"operation ID '{declaration.Id}' is not valid")));
         }
 
-        var stability = Stability.Stable;
-        // 没写稳定性按 Stable；写了就必须认得
-        if (!string.IsNullOrEmpty(declaration.Stability) && !Enum.TryParse(declaration.Stability, ignoreCase: true, out stability))
+        // 没写稳定性按 Stable；写了就必须是协议列出的名字，不接受枚举的数值
+        Stability? named = declaration.Stability.ToLowerInvariant() switch
+        {
+            "" or "stable" => Stability.Stable,
+            "preview" => Stability.Preview,
+            "experimental" => Stability.Experimental,
+            "internal" => Stability.Internal,
+            "deprecated" => Stability.Deprecated,
+            _ => null,
+        };
+        if (named is not { } stability)
         {
             return Error.Validation(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", declaration.Id), ("reason", $"stability '{declaration.Stability}' is not valid")));
         }
 
         var expose = Expose.None;
-        // 各暴露面合并成标志位，不认识的名字忽略
+        // 各暴露面合并成标志位，不认识的名字不起作用
         foreach (var protocol in declaration.Expose)
         {
-            expose |= protocol.ToLowerInvariant() switch
-            {
-                "http" => Expose.Http,
-                "grpc" => Expose.Grpc,
-                "mcp" => Expose.Mcp,
-                "commandline" => Expose.CommandLine,
-                "ai" => Expose.Ai,
-                _ => Expose.None,
-            };
+            expose |= ToExpose(protocol);
         }
 
         try
@@ -191,6 +194,21 @@ internal static class HandshakeValidator
             return Error.Validation(PluginErrors.HandshakeMismatch, PluginMessages.HandshakeMismatch, MessageArguments.Of(("id", declaration.Id), ("reason", exception.Message)));
         }
     }
+
+    /// <summary>
+    /// 暴露面的名字 → 标志位
+    /// </summary>
+    /// <param name="protocol">协议里的名字，不分大小写</param>
+    /// <returns>对应的暴露面；不认识为 <see cref="Expose.None"/></returns>
+    private static Expose ToExpose(string protocol) => protocol.ToLowerInvariant() switch
+    {
+        "http" => Expose.Http,
+        "grpc" => Expose.Grpc,
+        "mcp" => Expose.Mcp,
+        "commandline" => Expose.CommandLine,
+        "ai" => Expose.Ai,
+        _ => Expose.None,
+    };
 
     /// <summary>
     /// 协议层面的握手失败

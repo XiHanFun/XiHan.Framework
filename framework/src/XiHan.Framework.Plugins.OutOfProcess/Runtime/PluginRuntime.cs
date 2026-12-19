@@ -447,7 +447,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         // 正在服务：直接用当前进程，不用排队拿锁
         if (Serving is { } current)
         {
-            return _process!;
+            return current;
         }
 
         // 先读退避标志再读用完标志，与生命周期组件置标志的次序相反，不会两个都读成假
@@ -634,6 +634,12 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         _process = process;
         _lifecycle.Enter(LifecycleState.Resolved, null);
         LogHandshake(Logger, Manifest.Id, info.ProtocolVersion, info.Operations.Count, info.Subscriptions.Count);
+        // 有暴露面没生效：多半是名字写错了，不提醒的话操作就悄悄不对外发布
+        if (info.IgnoredExposures.Count > 0)
+        {
+            LogIgnoredExposures(Logger, Manifest.Id, string.Join(", ", info.IgnoredExposures));
+        }
+
         return info;
     }
 
@@ -897,7 +903,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
         }
         catch (Exception exception) when (exception is RpcException or OperationCanceledException)
         {
-            // 停止监视：直接结束
+            // 停止监视：直接结束。gRPC 把取消报成 RpcException，没有人等这个任务，不能漏出去
             return;
         }
 
@@ -997,6 +1003,15 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <param name="subscriptions">声明的订阅数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Plugin {PluginId} completed the handshake with protocol v{ProtocolVersion}: {Operations} operations, {Subscriptions} subscriptions.")]
     private static partial void LogHandshake(ILogger logger, string pluginId, uint protocolVersion, int operations, int subscriptions);
+
+    /// <summary>
+    /// 记录不认识的暴露面
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exposures">没有生效的暴露面，以逗号分隔</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Plugin {PluginId} declares exposures the host does not recognize; they have no effect: {Exposures}.")]
+    private static partial void LogIgnoredExposures(ILogger logger, string pluginId, string exposures);
 
     /// <summary>
     /// 记录启动完成
