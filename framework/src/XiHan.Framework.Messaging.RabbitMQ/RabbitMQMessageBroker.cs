@@ -279,10 +279,10 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
         {
             reason = _connection?.CloseReason?.ReplyText ?? _publishChannel?.CloseReason?.ReplyText ?? "The connection has not been established.";
         }
-        else if (_consumers.FirstOrDefault(static consumer => consumer.Current is not { Channel.IsOpen: true }) is { } closed)
+        else if (_consumers.FirstOrDefault(static consumer => consumer.Current is not { Channel.IsOpen: true, Lost.IsCompleted: false }) is { } idle)
         {
             // 连接还在，但有队列此刻没人消费：等后台重新订阅
-            reason = $"The channel consuming queue '{closed.Queue}' is closed and is being opened again.";
+            reason = $"Nothing consumes queue '{idle.Queue}' at the moment; it is being subscribed again.";
         }
         else
         {
@@ -536,7 +536,7 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
 
     /// <inheritdoc />
     /// <remarks>
-    /// 竞争订阅声明持久队列 <c>&lt;QueuePrefix&gt;&lt;topic&gt;</c>，广播订阅声明本实例独占、非持久、随连接删除的队列 <c>&lt;QueuePrefix&gt;&lt;topic&gt;@&lt;InstanceId&gt;</c>，都以主题的路由键绑定到交换机；每个订阅一个通道与一个消费者。连接还在而消费通道被代理单独关闭时（如处理时间超过代理的确认时限）在后台重新订阅
+    /// 竞争订阅声明持久队列 <c>&lt;QueuePrefix&gt;&lt;topic&gt;</c>，广播订阅声明本实例独占、非持久、随连接删除的队列 <c>&lt;QueuePrefix&gt;&lt;topic&gt;@&lt;InstanceId&gt;</c>，都以主题的路由键绑定到交换机；每个订阅一个通道与一个消费者。连接还在而消费通道被代理单独关闭（如处理时间超过代理的确认时限）或消费者被取消（如队列被删掉）时在后台重新订阅
     /// </remarks>
     public async Task StartAsync(IReadOnlyCollection<MessageSubscription> subscriptions, MessageDispatch dispatch, CancellationToken cancellationToken)
     {
@@ -552,7 +552,7 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
             var queue = QueueOf(subscription);
             try
             {
-                await AddConsumerAsync(queue, (channel, token) => SubscribeAsync(channel, subscription, queue, dispatch, stopping, token), stopping, cancellationToken).ConfigureAwait(false);
+                await AddConsumerAsync(queue, (channel, lost, token) => SubscribeAsync(channel, lost, subscription, queue, dispatch, stopping, token), stopping, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is RabbitMQClientException or IOException)
             {
@@ -569,16 +569,17 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// 在一个新通道上备好订阅的队列并开始消费
     /// </summary>
     /// <remarks>
-    /// 启动时与通道被关闭后重新订阅时都经它：声明与绑定是幂等的，重新订阅时把可能已经随通道删除的广播队列补回来
+    /// 启动时与通道被关闭、消费者被取消后重新订阅时都经它：声明与绑定是幂等的，重新订阅时把可能已经随通道删除的广播队列补回来
     /// </remarks>
     /// <param name="channel">这个订阅专用的新通道</param>
+    /// <param name="lost">代理取消这个消费者时完成它</param>
     /// <param name="subscription">主题与订阅方式</param>
     /// <param name="queue">要消费的队列名</param>
     /// <param name="dispatch">把一次投递交给处理器的委托</param>
     /// <param name="stopping">停止令牌，交给每一次投递</param>
     /// <param name="cancellationToken">取消令牌，只管这一次订阅</param>
     /// <returns>代理给出的消费者标签</returns>
-    private async Task<string> SubscribeAsync(IChannel channel, MessageSubscription subscription, string queue, MessageDispatch dispatch, CancellationToken stopping, CancellationToken cancellationToken)
+    private async Task<string> SubscribeAsync(IChannel channel, TaskCompletionSource<string> lost, MessageSubscription subscription, string queue, MessageDispatch dispatch, CancellationToken stopping, CancellationToken cancellationToken)
     {
         // 先备好队列，再设预取数，最后开始消费
         if (subscription.Mode == SubscriptionMode.Broadcast)
@@ -597,7 +598,7 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
         // 未确认的消息到了预取数就不再推送，积压不会一次全压给本实例
         await channel.BasicQosAsync(0, _options.PrefetchCount, global: false, cancellationToken).ConfigureAwait(false);
 
-        var consumer = new AsyncEventingBasicConsumer(channel);
+        var consumer = new WatchedConsumer(channel, lost);
         consumer.ReceivedAsync += (_, received) => OnReceivedAsync(channel, subscription, queue, received, dispatch, stopping);
         return await channel.BasicConsumeAsync(queue, autoAck: false, consumer, cancellationToken).ConfigureAwait(false);
     }
@@ -609,7 +610,7 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// <param name="subscribe">在给定的新通道上备好队列并开始消费，返回消费者标签；重新订阅时再调用</param>
     /// <param name="stopping">停止令牌，结束后台的看守</param>
     /// <param name="cancellationToken">取消令牌，只管第一次订阅</param>
-    private async Task AddConsumerAsync(string queue, Func<IChannel, CancellationToken, Task<string>> subscribe, CancellationToken stopping, CancellationToken cancellationToken)
+    private async Task AddConsumerAsync(string queue, Func<IChannel, TaskCompletionSource<string>, CancellationToken, Task<string>> subscribe, CancellationToken stopping, CancellationToken cancellationToken)
     {
         var consumer = new QueueConsumer(queue, subscribe);
         // 第一次订阅失败直接抛出：启动失败，不留给后台重试
@@ -623,27 +624,27 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// </summary>
     /// <param name="consumer">要消费的队列与订阅的做法</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>打开的通道、消费者标签与通道被代理单独关闭的信号</returns>
+    /// <returns>打开的通道、消费者标签与没人消费了的信号</returns>
     private async Task<OpenConsumer> OpenConsumerAsync(QueueConsumer consumer, CancellationToken cancellationToken)
     {
         var connection = _connection!;
         var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         try
         {
-            var closed = new TaskCompletionSource<ShutdownEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             // 事件在客户端的读循环上触发，只发信号，不在这里等代理
             channel.ChannelShutdownAsync += (_, reason) =>
             {
                 // 连接还开着：代理只关了这个通道，客户端不会恢复它；连接断开时客户端连同消费者一起恢复，这里不插手
                 if (connection.IsOpen && reason.Initiator != ShutdownInitiator.Application)
                 {
-                    closed.TrySetResult(reason);
+                    lost.TrySetResult($"the channel was closed: {reason.ReplyCode} {reason.ReplyText}");
                 }
 
                 return Task.CompletedTask;
             };
-            var tag = await consumer.Subscribe(channel, cancellationToken).ConfigureAwait(false);
-            return new OpenConsumer(channel, tag, closed.Task);
+            var tag = await consumer.Subscribe(channel, lost, cancellationToken).ConfigureAwait(false);
+            return new OpenConsumer(channel, tag, lost.Task);
         }
         catch
         {
@@ -654,7 +655,7 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     }
 
     /// <summary>
-    /// 看着一个队列的消费通道，被代理单独关闭时重新订阅，直到停止
+    /// 看着一个队列的消费者，通道被代理单独关闭或消费者被取消时重新订阅，直到停止
     /// </summary>
     /// <param name="consumer">已经开始消费的队列</param>
     /// <param name="stopping">停止令牌</param>
@@ -665,10 +666,10 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
         {
             while (true)
             {
-                // 平时停在这里，通道被代理单独关闭才往下走
+                // 平时停在这里，通道被代理单独关闭或消费者被取消才往下走
                 var lost = consumer.Current!;
-                var reason = await lost.Closed.WaitAsync(stopping).ConfigureAwait(false);
-                LogConsumerClosed(_logger, consumer.Queue, reason.ReplyCode, reason.ReplyText);
+                var reason = await lost.Lost.WaitAsync(stopping).ConfigureAwait(false);
+                LogConsumerLost(_logger, consumer.Queue, reason);
                 // 没确认的消息已由代理放回队列；先丢掉旧通道再等，等待期间连接断开再恢复也不会多出一个消费者
                 consumer.Current = null;
                 await DiscardAsync(lost.Channel, stopping).ConfigureAwait(false);
@@ -1025,7 +1026,7 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     {
         try
         {
-            await AddConsumerAsync(RouteQueue, (channel, token) => SubscribeRouteAsync(channel, stopping, token), stopping, cancellationToken).ConfigureAwait(false);
+            await AddConsumerAsync(RouteQueue, (channel, lost, token) => SubscribeRouteAsync(channel, lost, stopping, token), stopping, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is RabbitMQClientException or IOException)
         {
@@ -1038,14 +1039,15 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// 在一个新通道上备好延迟投递的路由队列并开始消费
     /// </summary>
     /// <param name="channel">路由队列专用的新通道</param>
+    /// <param name="lost">代理取消这个消费者时完成它</param>
     /// <param name="stopping">停止令牌，交给每一次投递</param>
     /// <param name="cancellationToken">取消令牌，只管这一次订阅</param>
     /// <returns>代理给出的消费者标签</returns>
-    private async Task<string> SubscribeRouteAsync(IChannel channel, CancellationToken stopping, CancellationToken cancellationToken)
+    private async Task<string> SubscribeRouteAsync(IChannel channel, TaskCompletionSource<string> lost, CancellationToken stopping, CancellationToken cancellationToken)
     {
         await channel.QueueDeclareAsync(RouteQueue, durable: true, exclusive: false, autoDelete: false, arguments: null, cancellationToken: cancellationToken).ConfigureAwait(false);
         await channel.BasicQosAsync(0, _options.PrefetchCount, global: false, cancellationToken).ConfigureAwait(false);
-        var consumer = new AsyncEventingBasicConsumer(channel);
+        var consumer = new WatchedConsumer(channel, lost);
         consumer.ReceivedAsync += (_, received) => OnDelayedAsync(channel, received, stopping);
         return await channel.BasicConsumeAsync(RouteQueue, autoAck: false, consumer, cancellationToken).ConfigureAwait(false);
     }
@@ -1493,14 +1495,13 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     private static partial void LogPublishChannelReopened(ILogger logger, ushort replyCode, string replyText);
 
     /// <summary>
-    /// 记录一个消费通道被代理单独关闭，稍后重新订阅
+    /// 记录一个队列没人消费了，稍后重新订阅
     /// </summary>
     /// <param name="logger">日志</param>
     /// <param name="queue">它消费的队列</param>
-    /// <param name="replyCode">代理给出的状态码</param>
-    /// <param name="replyText">代理给出的原因</param>
-    [LoggerMessage(Level = LogLevel.Warning, Message = "RabbitMQ closed the channel consuming queue '{Queue}' ({ReplyCode} {ReplyText}) while the connection stayed open; subscribing again shortly.")]
-    private static partial void LogConsumerClosed(ILogger logger, string queue, ushort replyCode, string replyText);
+    /// <param name="reason">通道被关闭的原因，或消费者被取消</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "RabbitMQ stopped the consumer of queue '{Queue}' while the connection stayed open ({Reason}); subscribing again shortly.")]
+    private static partial void LogConsumerLost(ILogger logger, string queue, string reason);
 
     /// <summary>
     /// 记录一个队列重新有人消费
@@ -1547,15 +1548,33 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
     /// </summary>
     /// <param name="Channel">通道</param>
     /// <param name="Tag">代理给出的消费者标签，停止消费时用</param>
-    /// <param name="Closed">连接还在而通道被代理单独关闭时完成，结果是关闭原因；其余情况一直不完成</param>
-    private sealed record OpenConsumer(IChannel Channel, string Tag, Task<ShutdownEventArgs> Closed);
+    /// <param name="Lost">连接还在而通道被代理单独关闭或消费者被取消时完成，结果是原因；其余情况一直不完成</param>
+    private sealed record OpenConsumer(IChannel Channel, string Tag, Task<string> Lost);
+
+    /// <summary>
+    /// 被代理取消时发出信号的消费者
+    /// </summary>
+    /// <remarks>
+    /// 队列被删掉或所在节点下线时代理只取消消费者，通道与连接都还开着。客户端只有这个回调能把它与自己发起的取消分开
+    /// </remarks>
+    /// <param name="channel">消费用的通道</param>
+    /// <param name="lost">被取消时完成它</param>
+    private sealed class WatchedConsumer(IChannel channel, TaskCompletionSource<string> lost) : AsyncEventingBasicConsumer(channel)
+    {
+        /// <inheritdoc />
+        public override async Task HandleBasicCancelAsync(string consumerTag, CancellationToken cancellationToken = default)
+        {
+            await base.HandleBasicCancelAsync(consumerTag, cancellationToken).ConfigureAwait(false);
+            lost.TrySetResult("the broker cancelled the consumer, the queue was deleted or is unavailable");
+        }
+    }
 
     /// <summary>
     /// 一个正在消费的队列
     /// </summary>
     /// <param name="queue">队列名</param>
     /// <param name="subscribe">在给定的新通道上备好队列并开始消费，返回消费者标签</param>
-    private sealed class QueueConsumer(string queue, Func<IChannel, CancellationToken, Task<string>> subscribe)
+    private sealed class QueueConsumer(string queue, Func<IChannel, TaskCompletionSource<string>, CancellationToken, Task<string>> subscribe)
     {
         /// <summary>
         /// <see cref="Current"/> 的存储
@@ -1571,15 +1590,15 @@ public sealed partial class RabbitMQMessageBroker : IMessageBroker, IAsyncDispos
         public string Queue { get; } = queue;
 
         /// <summary>
-        /// 在给定的新通道上备好队列并开始消费，返回消费者标签
+        /// 在给定的新通道上备好队列并开始消费，返回消费者标签；代理取消消费者时完成给的信号
         /// </summary>
-        public Func<IChannel, CancellationToken, Task<string>> Subscribe { get; } = subscribe;
+        public Func<IChannel, TaskCompletionSource<string>, CancellationToken, Task<string>> Subscribe { get; } = subscribe;
 
         /// <summary>
         /// 当前的消费通道
         /// </summary>
         /// <remarks>
-        /// 通道被代理关闭、还没重新订阅上时为 <see langword="null"/>
+        /// 通道被代理关闭或消费者被取消、还没重新订阅上时为 <see langword="null"/>
         /// </remarks>
         public OpenConsumer? Current
         {

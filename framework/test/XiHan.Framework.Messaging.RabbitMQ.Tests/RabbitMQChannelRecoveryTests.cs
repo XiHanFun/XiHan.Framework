@@ -132,6 +132,31 @@ public sealed class RabbitMQChannelRecoveryTests
         Assert.Equal([5UL], resubscribed.Acked);
     }
 
+    [Theory]
+    [InlineData(SubscriptionMode.Competing, "xihan.orders")]
+    [InlineData(SubscriptionMode.Broadcast, "xihan.orders@node-1")]
+    public async Task ConsumerCancelledByTheBroker_IsSubscribedAgain(SubscriptionMode mode, string queue)
+    {
+        await using var host = await TestHost.StartAsync(static _ => { });
+        var clock = new RewindableTimeProvider(_start);
+        var (connection, fake) = FakeRabbitConnection.Create();
+        await using var broker = Broker(host, connection, clock, new LogCapture());
+        await broker.StartAsync([new MessageSubscription(Topic, mode)], static (_, _) => ValueTask.FromResult(Result.Success()), CancellationToken.None);
+
+        // 队列被人删掉：代理只取消消费者，通道与连接都还开着；修之前没有人知道，这个订阅再也收不到消息
+        await fake.Channels[1].Consumer!.HandleBasicCancelAsync("consumer-1", CancellationToken.None);
+        await fake.Channels[2].Consumer!.HandleBasicCancelAsync("consumer-2", CancellationToken.None);
+        Assert.True(broker.CheckConnection().IsFailure);
+        await AdvanceUntilAsync(clock, () => broker.CheckConnection().IsSuccess);
+
+        // 订阅的队列与延迟投递的路由队列都重新声明并消费，旧通道丢掉
+        Assert.Equal(5, fake.Channels.Count);
+        Assert.Equal([queue, "xihan.delay:route"], fake.Channels.Skip(3).Select(static channel => Assert.Single(channel.Declared).Name).OrderDescending(StringComparer.Ordinal));
+        Assert.All(fake.Channels.Skip(3), static channel => Assert.NotNull(channel.Consumer));
+        Assert.True(fake.Channels[1].Disposed);
+        Assert.True(fake.Channels[2].Disposed);
+    }
+
     [Fact]
     public async Task DelayRouteChannelClosedByTheBroker_IsConsumedAgain()
     {
