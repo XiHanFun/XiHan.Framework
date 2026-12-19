@@ -135,28 +135,37 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     /// 执行下游并把结论记给熔断器
     /// </summary>
     /// <remarks>
-    /// 异常与基础设施类失败结果算失败，下游的限流结果不计（ADR-0361），其余算成功
+    /// 异常与基础设施类失败结果算失败，下游的限流结果不计（ADR-0361），其余算成功。取消按 <see cref="DeadlineMiddleware"/> 的同一规则归因，抛出与写成结果两条路径相同：截止令牌已触发是超时、算失败，只有调用方取消时不计（ADR-0391）
     /// </remarks>
     /// <param name="context">调用上下文</param>
     /// <param name="nextStep">下一步</param>
     /// <param name="breaker">熔断器；不熔断为 <see langword="null"/></param>
     private static async ValueTask ExecuteAsync(InvocationContext context, PipelineStep nextStep, CircuitBreaker? breaker)
     {
+        // 没有熔断器：不需要看结论
+        if (breaker is null)
+        {
+            await nextStep(context).ConfigureAwait(false);
+            return;
+        }
+
+        // 进入下游之前取出这一次调用的截止令牌：下游在同一个上下文上嵌套调用时会换成它自己的
+        var deadline = context.Find(DeadlineMiddleware.DeadlineTokenKey).ValueOr(CancellationToken.None);
         try
         {
             await nextStep(context).ConfigureAwait(false);
         }
-        catch
+        catch (OperationCanceledException) when (IsCancelledByCaller(context, deadline))
         {
-            // 异常是最明确的失败信号；记完再原样抛给 Observe 阶段翻译
-            breaker?.RecordFailure();
+            // 调用方自己放弃了：没有得出下游是否健康的结论，半开态让出试探名额
+            breaker.Abandon();
             throw;
         }
-
-        // 没有熔断器：不需要看结果
-        if (breaker is null)
+        catch
         {
-            return;
+            // 其余异常是最明确的失败信号，超时与下游自己的取消也在内；记完再原样抛给外层翻译
+            breaker.RecordFailure();
+            throw;
         }
 
         // 没有抛出异常，再看管道写下的结果
@@ -166,9 +175,14 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
             // 下游的分区限流挡下了调用方：额度用超与下游是否健康无关，既不算失败也不算成功；半开态让出试探名额，由下一个调用接着试探
             breaker.Abandon();
         }
-        else if (error is not null && IsInfrastructureFailure(error))
+        else if (IsCancelled(error) && IsCancelledByCaller(context, deadline))
         {
-            // 下游不可用、超时或意外错误：算一次失败
+            // 下游接住调用方的取消、写成了取消结果：与抛出来的一样不计
+            breaker.Abandon();
+        }
+        else if (error is not null && (IsInfrastructureFailure(error) || (IsCancelled(error) && deadline.IsCancellationRequested)))
+        {
+            // 下游不可用、意外错误或超时：算一次失败；写成取消结果而截止时间已到的，外层会改报超时，这里按超时算
             breaker.RecordFailure();
         }
         else
@@ -185,6 +199,23 @@ public sealed class ResilienceMiddleware : IPipelineMiddleware, IDisposable
     /// <returns>说明下游不健康为真</returns>
     private static bool IsInfrastructureFailure(Error error)
         => Array.IndexOf(_failureKinds, ErrorCode.KindOf(error.Code)) >= 0;
+
+    /// <summary>
+    /// 错误是否是取消
+    /// </summary>
+    /// <param name="error">调用结果里的错误；成功为 <see langword="null"/></param>
+    /// <returns>错误码是 <see cref="KernelErrors.Cancelled"/> 为真</returns>
+    private static bool IsCancelled(Error? error)
+        => string.Equals(error?.Code, KernelErrors.Cancelled, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 取消是否只由调用方触发
+    /// </summary>
+    /// <param name="context">调用上下文，令牌由调用方的取消与截止时间链接而成</param>
+    /// <param name="deadline">截止令牌；没有截止时间时是不会触发的令牌</param>
+    /// <returns>调用方取消而截止时间没到为真；两个都触发按超时算，为假</returns>
+    private static bool IsCancelledByCaller(InvocationContext context, CancellationToken deadline)
+        => context.CancellationToken.IsCancellationRequested && !deadline.IsCancellationRequested;
 
     /// <summary>
     /// 时长按秒向上取整（至少 1 秒），作为 <c>retryAfter</c> 参数

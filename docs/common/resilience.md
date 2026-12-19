@@ -126,7 +126,8 @@ done
 熔断只统计下游的基础设施故障：
 
 - 结果的错误种类是 `UNAVAILABLE`、`TIMEOUT` 或 `UNEXPECTED` 时算一次失败。
-- 下游抛出任何异常都算一次失败，包括取消抛出的 `OperationCanceledException`。
+- 下游抛出异常算一次失败，取消除外，见下一条。
+- 取消按是谁触发的来算：截止时间到了算一次失败，调用方同时取消也一样；只有调用方取消（客户端断开）时既不算失败也不算成功。下游抛出 `OperationCanceledException` 与写下 `KERNEL_CANCELLED_001` 结果（插件运行时的写法）同一规则。两者都没触发而下游自己抛出取消，如驱动的超时，算一次失败。
 - 校验不通过、找不到、无权限、冲突这类调用方错误算成功：下游如实回答了，它是健康的。
 - 下游写下的限流结果 `KERNEL_UNAVAILABLE_002`（[分区限流](/caching/rate-limiting)就排在本中间件之后）既不算失败也不算成功：调用方用超了额度，与下游是否健康无关。
 
@@ -138,7 +139,7 @@ done
 
 - **Closed**：放行，统计连续失败；达到 `FailureThreshold` 即转 Open。
 - **Open**：拒绝，`retryAfter` 是剩余的打开时间；打开期间仍在执行的调用结束时不改变状态。
-- **HalfOpen**：`BreakSeconds` 到期后的第一个调用作为试探放行，其余调用照样拒绝（`retryAfter` 取 `BreakSeconds`）。试探成功转 Closed，失败转回 Open 重新计时。试探被后面的限流或并发挡下、排队时被取消，或下游返回分区限流的 `KERNEL_UNAVAILABLE_002` 时，让出试探名额，由下一个调用接着试探。
+- **HalfOpen**：`BreakSeconds` 到期后的第一个调用作为试探放行，其余调用照样拒绝（`retryAfter` 取 `BreakSeconds`）。试探成功转 Closed，失败转回 Open 重新计时。试探被后面的限流或并发挡下、排队时或执行途中被调用方取消，或下游返回分区限流的 `KERNEL_UNAVAILABLE_002` 时，让出试探名额，由下一个调用接着试探。
 
 熔断器在每个实例、每个操作上各一台，状态不跨实例共享，也不持久化，重启后都从 Closed 开始。
 

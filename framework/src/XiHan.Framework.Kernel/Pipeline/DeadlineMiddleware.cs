@@ -31,6 +31,14 @@ public sealed class DeadlineMiddleware(TimeProvider timeProvider) : IPipelineMid
     /// </remarks>
     internal static readonly TimeSpan MaxTimerDuration = TimeSpan.FromMilliseconds(uint.MaxValue - 1.0);
 
+    /// <summary>
+    /// 截止令牌在 <see cref="InvocationContext.Items"/> 中的键
+    /// </summary>
+    /// <remarks>
+    /// 下游拿到的令牌由截止时间与调用方的取消链接而成，看不出是哪一个触发的；紧随其后的熔断器据它区分超时与调用方取消（ADR-0391）。只在起了定时器时写入；同一个上下文上的嵌套调用会写进自己的，要用的一方在进入下游之前取出
+    /// </remarks>
+    internal static readonly ContextItemKey<CancellationToken> DeadlineTokenKey = new("xihan.deadline-token");
+
     /// <inheritdoc />
     public async ValueTask InvokeAsync(InvocationContext context, PipelineStep nextStep)
     {
@@ -57,6 +65,8 @@ public sealed class DeadlineMiddleware(TimeProvider timeProvider) : IPipelineMid
         // 截止时间落为定时取消，并与外部令牌链接；下游拿到的是派生上下文，原上下文的令牌不变
         using var deadline = new CancellationTokenSource(remaining.Value, _timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, deadline.Token);
+        // 截止令牌另外交给熔断器：它只看得到链接后的令牌
+        context.Set(DeadlineTokenKey, deadline.Token);
         await Invoke(context, context.WithCancellation(linked.Token), nextStep, deadline.Token).ConfigureAwait(false);
     }
 

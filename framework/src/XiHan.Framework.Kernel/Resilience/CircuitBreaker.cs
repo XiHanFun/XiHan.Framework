@@ -126,10 +126,10 @@ internal sealed class CircuitBreaker
     }
 
     /// <summary>
-    /// 放弃一次已放行但没有执行的进入（随后被限流或并发拒绝、排队被取消）
+    /// 放弃一次已放行但没有得出结论的进入
     /// </summary>
     /// <remarks>
-    /// 半开态让出试探名额给下一个调用
+    /// 随后被限流或并发拒绝、排队被取消，或执行途中调用方取消。半开态让出试探名额给下一个调用
     /// </remarks>
     public void Abandon()
     {
