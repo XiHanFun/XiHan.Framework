@@ -308,6 +308,12 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
             if (runtime.Handshake is null)
             {
                 LogDiscoveryFailed(_logger, runtime.Manifest.Id, runtime.Error?.Code ?? string.Empty, runtime.Error?.Message ?? string.Empty);
+                // 错误里只有陷阱种类：原文另记一条，排错要看它
+                if (runtime.FailureDetail is { } detail)
+                {
+                    LogDiscoveryDetail(_logger, runtime.Manifest.Id, detail);
+                }
+
                 continue;
             }
 
@@ -622,6 +628,15 @@ public sealed partial class WasmPluginHost : IPluginHost, IHealthContributor, IA
     /// <param name="message">错误消息</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Wasm plugin {Plugin} failed during discovery: {Code} {Message}")]
     private static partial void LogDiscoveryFailed(ILogger logger, string plugin, string code, string message);
+
+    /// <summary>
+    /// 记录发现阶段失败的原文
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="plugin">插件 ID</param>
+    /// <param name="detail">运行时给出的原文，可能带模块内部的函数名</param>
+    [LoggerMessage(Level = LogLevel.Error, Message = "The WebAssembly runtime reported for plugin {Plugin}: {Detail}")]
+    private static partial void LogDiscoveryDetail(ILogger logger, string plugin, string detail);
 
     /// <summary>
     /// 记录插件启动失败（宿主继续运行）

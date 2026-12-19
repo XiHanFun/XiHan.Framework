@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Wasmtime;
 using XiHan.Framework.Kernel;
 using XiHan.Framework.Kernel.Capabilities;
@@ -220,6 +221,24 @@ public sealed class WasmPluginHostTests
         Assert.Equal(1, plugins.FindStatus(EchoWasmPluginHost.PluginId).ValueOrThrow().Restarts);
         Assert.Equal(LifecycleState.Ready, host.App.State);
         Assert.True((await EchoWasmPluginHost.InvokeAsync(host, "echoes.create", """{"text":"again"}""")).Outcome.IsSuccess);
+    }
+
+    [Fact]
+    public async Task TrapWhileInstantiating_ReportsOnlyTheTrapKind()
+    {
+        // 起始函数在实例化时就陷阱；陷阱原文带着模块里的函数名，只进日志（wasm.md §5）
+        using var plugin = WatPlugin.Custom("", "{ok}", fields: "(func $secret_setup (unreachable)) (start $secret_setup)");
+        var logs = new LogCapture();
+        await using var host = await TestHost.StartAsync(
+            static b => b.UseFeature<WasmPluginsFeature>(),
+            [new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory)],
+            services => services.AddSingleton<ILoggerFactory>(logs));
+
+        var status = Assert.Single(EchoWasmPluginHost.PluginHost(host).Plugins);
+
+        Assert.Equal((LifecycleState.Failed, PluginErrors.Crashed), (status.State, status.Error?.Code));
+        Assert.Equal(nameof(TrapCode.Unreachable), status.Error!.Details!["trap"]);
+        Assert.Contains(logs.Entries, static entry => entry.Level == LogLevel.Error && entry.Message.Contains("secret_setup", StringComparison.Ordinal));
     }
 
     [Fact]

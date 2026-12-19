@@ -188,6 +188,14 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     public ILogger Logger { get; set; }
 
     /// <summary>
+    /// 最近一次实例化失败或调用崩溃的原文
+    /// </summary>
+    /// <remarks>
+    /// 错误会返回给调用方，里面只有陷阱种类；发现阶段还没有宿主日志，原文留在这里由宿主附着之后补记。没有失败过时为 <see langword="null"/>
+    /// </remarks>
+    public string? FailureDetail { get; private set; }
+
+    /// <summary>
     /// 是否在发现时被拒
     /// </summary>
     /// <remarks>
@@ -738,8 +746,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         }
         catch (Exception exception) when (exception is WasmtimeException or InvalidOperationException)
         {
-            // 链接不上宿主的导入，或初始化时陷入陷阱：记为 Failed
-            var error = Error.Unexpected(PluginErrors.Crashed, PluginMessages.ModuleTrapped, details: MessageArguments.Of(("id", Manifest.Id), ("trap", exception.Message)));
+            // 链接不上宿主的导入，或初始化时陷入陷阱：记为 Failed。错误里只写陷阱种类或异常类型，原文只进日志
+            FailureDetail = exception.Message;
+            LogInstantiationFailed(Logger, Manifest.Id, exception);
+            var trap = exception is TrapException trapped ? trapped.Type.ToString() : exception.GetType().FullName;
+            var error = Error.Unexpected(PluginErrors.Crashed, PluginMessages.ModuleTrapped, details: MessageArguments.Of(("id", Manifest.Id), ("trap", trap)));
             _lifecycle.Fail(error);
             return error;
         }
@@ -984,6 +995,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
                 return new Error(KernelErrors.DeadlineExceeded, KernelMessages.DeadlineExceeded);
             default:
                 // 这个错误会返回给调用方，陷阱原文可能带模块内部的函数名：错误里只写陷阱种类，原文只进日志
+                FailureDetail = outcome.Detail;
                 LogCallCrashed(Logger, Manifest.Id, export, outcome.Detail);
                 var crashed = Error.Unexpected(PluginErrors.Crashed, PluginMessages.ModuleTrapped, details: MessageArguments.Of(("id", Manifest.Id), ("trap", outcome.Summary)));
                 Background(() => HandleCrashAsync(instance, crashed));
@@ -1386,6 +1398,15 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <param name="code">停止调用失败的错误码</param>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stop call to Wasm plugin {PluginId} failed with {Code}; dropping the instance.")]
     private static partial void LogStopFailed(ILogger logger, string pluginId, string code);
+
+    /// <summary>
+    /// 模块实例化失败
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exception">失败原因，带原文</param>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "WebAssembly plugin '{PluginId}' could not be instantiated.")]
+    private static partial void LogInstantiationFailed(ILogger logger, string pluginId, Exception exception);
 
     /// <summary>
     /// 调用崩溃
