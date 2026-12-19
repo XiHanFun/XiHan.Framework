@@ -214,6 +214,15 @@ internal sealed class WatPlugin : IDisposable
         => Create("invoke", new JsonObject { ["operation"] = "pings.create", ["payload"] = Convert.ToBase64String("{}"u8) }, permissions ?? [], null, customImports: imports, customBody: body, pages: pages, fields: fields);
 
     /// <summary>
+    /// 生成一个首次调用 <see cref="Operation"/> 时才启动、调用回成功的插件
+    /// </summary>
+    /// <remarks>
+    /// 清单的 <c>activation</c> 是 <c>onOperation:wat.call</c>，用来核对按需启动（<c>spec/plugin/wasm.md</c> §5）
+    /// </remarks>
+    public static WatPlugin Lazy()
+        => Create("invoke", new JsonObject { ["operation"] = "pings.create", ["payload"] = Convert.ToBase64String("{}"u8) }, [], null, customBody: "{ok}", activation: "onOperation:" + Operation);
+
+    /// <summary>
     /// 生成一个声明了一个绑定、并在 <c>xihan_configure</c> 里核对它的插件
     /// </summary>
     /// <remarks>
@@ -271,7 +280,8 @@ internal sealed class WatPlugin : IDisposable
         JsonArray? bindings = null,
         string? configureExpects = null,
         string? middlewareResponse = null,
-        string? middlewareBody = null)
+        string? middlewareBody = null,
+        string activation = "onStartup")
     {
         var contributes = new JsonObject { ["operations"] = new JsonArray(operation) };
         if (pipeline is not null)
@@ -295,7 +305,7 @@ internal sealed class WatPlugin : IDisposable
             ["isolation"] = "wasm",
             ["contributes"] = contributes,
             ["permissions"] = new JsonArray(permissions.Select(static p => (JsonNode)p).ToArray()),
-            ["activation"] = new JsonArray("onStartup"),
+            ["activation"] = new JsonArray(activation),
             ["entry"] = "plugin.wat",
         };
         if (bindings is not null)

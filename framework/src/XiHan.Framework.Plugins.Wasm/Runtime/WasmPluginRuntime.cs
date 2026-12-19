@@ -743,7 +743,18 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
 
         // 实例先就位再调用：调用时核对的就是它是不是当前实例
         _instance = instance;
-        var handshake = await CallAsync<HandshakeResponse>(instance, "xihan_handshake", BuildHandshake(), _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
+        Result<HandshakeResponse> handshake;
+        try
+        {
+            handshake = await CallAsync<HandshakeResponse>(instance, "xihan_handshake", BuildHandshake(), _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 握手之前就被取消：实例不能留着，下一次启动看到已有实例会跳过握手直接配置
+            await DropInstanceAsync().ConfigureAwait(false);
+            throw;
+        }
+
         // 握手调用失败：丢弃实例，记为 Failed
         if (!handshake.TryGetValue(out var response))
         {
@@ -823,6 +834,9 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <summary>
     /// 执行一个生命周期调用（配置 / 启动）：失败丢弃实例并记为 Failed
     /// </summary>
+    /// <remarks>
+    /// 中途被取消时同样丢弃实例，但不算插件失败：状态回到 Resolved，取消照常抛给调用方
+    /// </remarks>
     /// <typeparam name="TResponse">响应的类型</typeparam>
     /// <param name="instance">要调用的实例</param>
     /// <param name="export">导出函数名</param>
@@ -834,7 +848,19 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     private async Task<Result> StepAsync<TResponse>(WasmInstance instance, string export, IMessage request, Func<TResponse, Status?> status, string phase, CancellationToken cancellationToken)
         where TResponse : IMessage<TResponse>, new()
     {
-        var called = await CallAsync<TResponse>(instance, export, request, _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
+        Result<TResponse> called;
+        try
+        {
+            called = await CallAsync<TResponse>(instance, export, request, _host.Options.CallTimeout, null, null, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 停在半途的实例不能接着用：留着它，下一次启动会再配置一遍；丢掉后从实例化、握手重新走起
+            await DropInstanceAsync().ConfigureAwait(false);
+            _lifecycle.Enter(LifecycleState.Resolved, null);
+            throw;
+        }
+
         Error error;
         // 调用完成了，再看插件报的是成功还是失败
         if (called.TryGetValue(out var response))
