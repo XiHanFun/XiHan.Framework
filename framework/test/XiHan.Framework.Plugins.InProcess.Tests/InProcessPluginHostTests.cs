@@ -421,6 +421,8 @@ public sealed class InProcessPluginHostTests
                 // 卸载只是发起：上下文里的对象都回收、终结器跑完之后才真正卸下，可能要几轮
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
+                // 机器忙时别的线程可能还没走出插件的代码，隔一会儿再试
+                Thread.Sleep(50);
             }
         }
 
