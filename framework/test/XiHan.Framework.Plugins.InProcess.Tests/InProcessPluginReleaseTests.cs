@@ -19,7 +19,7 @@ namespace XiHan.Framework.Plugins.InProcess.Tests;
 /// <remarks>
 /// 以 <see cref="ScriptedPlugin"/> 记下每个插件走过的步骤：容器释放与加载上下文卸载都看得到
 /// </remarks>
-public sealed class InProcessPluginReleaseTests : IDisposable
+public sealed class InProcessPluginReleaseTests : IAsyncDisposable
 {
     /// <summary>
     /// 插件记录步骤的队列
@@ -42,8 +42,10 @@ public sealed class InProcessPluginReleaseTests : IDisposable
     public InProcessPluginReleaseTests() => AppContext.SetData(_slot, _steps);
 
     /// <inheritdoc />
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
+        // 取消会在同一个调用栈上一路接着跑到这里，栈底还压着插件的方法：换到新的栈上，加载上下文才回收得掉
+        await Task.Yield();
         AppContext.SetData(_slot, null);
         foreach (var directory in _directories)
         {
