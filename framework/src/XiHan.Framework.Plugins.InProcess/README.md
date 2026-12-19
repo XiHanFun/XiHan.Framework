@@ -6,7 +6,7 @@
 
 ## 主要特性
 
-* 插件的私有依赖隔离在自己的加载上下文，框架类型与宿主共享
+* 插件的私有依赖隔离在自己的加载上下文，框架类型与宿主共享；框架与 .NET 的程序集宿主没有时用插件自带的
 * 加载前核对清单权限，失败以 `Result` 返回、不抛到宿主
 * 加载前核对清单声明的绑定，与内核、进程外与 Wasm 宿主同一条规则：必需的绑定（`required` 缺省为 `true`）在宿主配置与 Service Binding 目录里都没有能用的内容，或来源声明的类型与清单不同，即加载失败（`PLUGINS_UNEXPECTED_001`）；宿主不向插件下发绑定，插件自己经 `BindingResolver.Resolve(context.Configuration, context.ServiceBindingRoot)` 读
 * 绑定的根目录是构造时给的 `serviceBindingRoot`（没给时取环境变量 `SERVICE_BINDING_ROOT`），插件经 `PluginContext.ServiceBindingRoot` 拿到同一个值：应用经 `UseServiceBindingRoot` 指定了根目录时把同一个值传进来，宿主核对的、插件读到的与内核读的是同一个目录
