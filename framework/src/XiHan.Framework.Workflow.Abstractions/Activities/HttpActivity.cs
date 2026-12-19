@@ -123,6 +123,7 @@ public sealed partial class HttpActivity : IActivity
         }
 
         using var request = new HttpRequestMessage(new HttpMethod(method.ToUpperInvariant()), uri);
+        var contentHeaders = new List<(string Name, string Value)>();
         // 请求头的值逐个按模板渲染
         if (context.Property(HeadersProperty) is JsonObject headers)
         {
@@ -135,8 +136,15 @@ public sealed partial class HttpActivity : IActivity
                     return rendered.Error!;
                 }
 
-                // 内容类头放到内容上，其余放到请求上；无法解析的头名是属性错误
-                if (!name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) && !request.Headers.TryAddWithoutValidation(name, text))
+                // 描述正文的头要等正文写好再放上去
+                if (name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase))
+                {
+                    contentHeaders.Add((name, text));
+                    continue;
+                }
+
+                // 其余放到请求上；无法解析的头名是属性错误
+                if (!request.Headers.TryAddWithoutValidation(name, text))
                 {
                     return ActivityFailures.HeaderInvalid(HeadersProperty, name);
                 }
@@ -144,7 +152,7 @@ public sealed partial class HttpActivity : IActivity
         }
 
         // 请求体不合法（模板渲染失败或内容类型写错）：不发请求
-        if (BuildBody(context, out var content) is { } bodyError)
+        if (BuildBody(context, contentHeaders, out var content) is { } bodyError)
         {
             return bodyError;
         }
@@ -277,15 +285,24 @@ public sealed partial class HttpActivity : IActivity
     private static Error TimedOut() => Error.Unexpected(WorkflowErrors.ActivityFailed, WorkflowMessages.HttpTimedOut);
 
     /// <summary>
+    /// 是不是这个头，头名不区分大小写
+    /// </summary>
+    /// <param name="name">属性里写的头名</param>
+    /// <param name="header">标准写法的头名</param>
+    /// <returns>是同一个头为真</returns>
+    private static bool IsHeader(string? name, string header) => string.Equals(name, header, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// 组装请求体
     /// </summary>
     /// <remarks>
     /// 字符串按模板渲染，对象序列化为 JSON；没有请求体时 <paramref name="content"/> 为空。返回属性错误，成功为空
     /// </remarks>
     /// <param name="context">活动执行的上下文</param>
+    /// <param name="contentHeaders"><c>Headers</c> 里描述正文的头，值已渲染；没有请求体时不用</param>
     /// <param name="content">组装好的请求体；没有请求体或属性不合法时为 <see langword="null"/></param>
     /// <returns>属性错误；成功为 <see langword="null"/></returns>
-    private static Error? BuildBody(ActivityContext context, out HttpContent? content)
+    private static Error? BuildBody(ActivityContext context, IReadOnlyList<(string Name, string Value)> contentHeaders, out HttpContent? content)
     {
         content = null;
         var body = context.Property(BodyProperty);
@@ -295,7 +312,9 @@ public sealed partial class HttpActivity : IActivity
             return null;
         }
 
-        var contentType = context.Property<string>(ContentTypeProperty);
+        // 内容类型先看 ContentType 属性，没写再看 Headers 里的 Content-Type
+        var contentType = context.Property<string>(ContentTypeProperty)
+            ?? contentHeaders.FirstOrDefault(static header => IsHeader(header.Name, "Content-Type")).Value;
         string text;
         // 字符串当模板渲染，缺省内容类型是 text/plain
         if (body is JsonValue scalar && scalar.TryGetValue<string>(out var template))
@@ -329,6 +348,16 @@ public sealed partial class HttpActivity : IActivity
         if (mediaType.CharSet is null)
         {
             built.Headers.ContentType.CharSet = "utf-8";
+        }
+
+        // 其余描述正文的头原样带上：内容类型已在上面定好，长度由客户端按正文算
+        foreach (var (name, value) in contentHeaders)
+        {
+            if (!IsHeader(name, "Content-Type") && !IsHeader(name, "Content-Length") && !built.Headers.TryAddWithoutValidation(name, value))
+            {
+                built.Dispose();
+                return ActivityFailures.HeaderInvalid(HeadersProperty, name);
+            }
         }
 
         content = built;
