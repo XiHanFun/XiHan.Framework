@@ -45,6 +45,18 @@ public sealed class LeaseFailureLoggingTests
     /// </summary>
     private static LogCaptureEntry[] At(LogCapture logs, LogLevel level) => [.. logs.Entries.Where(entry => entry.Level == level)];
 
+    [Theory]
+    [InlineData("<html>login</html>")]
+    [InlineData("")]
+    [InlineData("{\"metadata\":")]
+    public async Task AnswerThatIsNotALease_IsUnavailable(string text)
+    {
+        var api = new FakeLeaseApi { AnswerWith = text };
+        var election = Pod(api, new LogCapture(), new FakeTimeProvider(new DateTimeOffset(2026, 12, 19, 8, 0, 0, TimeSpan.Zero)));
+
+        Assert.Equal(SchedulingErrors.LeaseUnavailable, (await election.TryAcquireAsync(_resource, TimeSpan.FromSeconds(15), CancellationToken.None)).Error?.Code);
+    }
+
     [Fact]
     public async Task AcquireFailures_AreLoggedOncePerReason_AndRecoveryIsLogged()
     {

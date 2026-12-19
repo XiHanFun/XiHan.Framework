@@ -251,9 +251,17 @@ public sealed class KubernetesLeaseClient
             return Unavailable(name, reason);
         }
 
-        var lease = await message.Content.ReadFromJsonAsync(KubernetesJsonContext.Default.LeaseDocument, cancellationToken).ConfigureAwait(false);
-        // 成功的应答却没有内容：同样归为不可达
-        return lease is null ? Unavailable(name, "empty response") : Result.Success(lease);
+        try
+        {
+            var lease = await message.Content.ReadFromJsonAsync(KubernetesJsonContext.Default.LeaseDocument, cancellationToken).ConfigureAwait(false);
+            // 成功的应答却没有内容：同样归为不可达
+            return lease is null ? Unavailable(name, "empty response") : Result.Success(lease);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // 成功的应答却不是 Lease（如中间的代理答了登录页）：对面不是能用的 API Server，归为不可达
+            return Unavailable(name, $"HTTP {(int)message.StatusCode}: the response is not a Lease");
+        }
     }
 
     /// <summary>

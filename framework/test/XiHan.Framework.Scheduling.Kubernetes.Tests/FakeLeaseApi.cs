@@ -47,6 +47,11 @@ internal sealed class FakeLeaseApi : HttpMessageHandler
     public HttpStatusCode? FailWith { get; set; }
 
     /// <summary>
+    /// 不为空时之后的每个请求都答 200 与这段文本，直到清空
+    /// </summary>
+    public string? AnswerWith { get; set; }
+
+    /// <summary>
     /// 为真时之后的每个请求都抛出连接异常，直到清空
     /// </summary>
     public bool Unreachable { get; set; }
@@ -100,6 +105,11 @@ internal sealed class FakeLeaseApi : HttpMessageHandler
         if (FailWith is { } status)
         {
             return Status(status, status.ToString(), "injected persistent failure");
+        }
+
+        if (AnswerWith is { } text)
+        {
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text) };
         }
 
         var segments = request.RequestUri!.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
