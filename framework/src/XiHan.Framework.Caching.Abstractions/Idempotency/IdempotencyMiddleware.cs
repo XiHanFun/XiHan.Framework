@@ -93,7 +93,8 @@ public sealed partial class IdempotencyMiddleware(IdempotencyOptions options) : 
 
             // 处理完成后用结果替换"处理中"标记；没有显式结果视为成功。响应写不出时 Complete 已把结果换成写不出的错误，记下的也是它
             var outcome = context.FindOutcome().ValueOr(Result.Success());
-            await store.SetAsync(key, Serialize(Complete(context, outcome)), CacheEntryOptions.Expires(_options.TimeToLive), context.CancellationToken).ConfigureAwait(false);
+            // 副作用已经发生：调用方此刻断开也要记下结果，否则标记过期后的重试会再执行一次
+            await store.SetAsync(key, Serialize(Complete(context, outcome)), CacheEntryOptions.Expires(_options.TimeToLive), CancellationToken.None).ConfigureAwait(false);
             return;
         }
 

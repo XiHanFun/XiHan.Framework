@@ -74,10 +74,11 @@ internal sealed class FakeCacheStore : ICacheStore
     /// 记录 <c>set:</c> 并写入
     /// </summary>
     /// <remarks>
-    /// 忽略过期选项
+    /// 忽略过期选项；令牌已取消时与远程存储一样抛出、不写入
     /// </remarks>
     public ValueTask SetAsync(CacheKey key, ReadOnlyMemory<byte> value, CacheEntryOptions options, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Operations.Add("set:" + key.Value);
         if (FailingWrites)
         {

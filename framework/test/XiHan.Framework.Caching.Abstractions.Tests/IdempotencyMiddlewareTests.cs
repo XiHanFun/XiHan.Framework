@@ -149,6 +149,27 @@ public sealed class IdempotencyMiddlewareTests
     }
 
     [Fact]
+    public async Task CallerCancelsAfterTheHandlerCompletes_TheOutcomeIsStillRecorded()
+    {
+        using var caller = new CancellationTokenSource();
+        var first = TestInvocationContext.Create(_services, baggage: new Dictionary<string, string> { [BaggageKeys.IdempotencyKey] = "late" }, cancellationToken: caller.Token);
+
+        // 处理器已经做完副作用，调用方这时断开
+        await _middleware.InvokeAsync(first, async context =>
+        {
+            await Handler(context);
+            await caller.CancelAsync();
+        });
+
+        // 修复前写回结果被取消、「处理中」标记留到过期，过期后的重试会再执行一次
+        var retry = Context("late");
+        await _middleware.InvokeAsync(retry, Handler);
+        Assert.Equal(1, _executions);
+        Assert.True(IdempotencyMiddleware.WasReplayed(retry));
+        Assert.True(retry.FindOutcome().ValueOrThrow().IsSuccess);
+    }
+
+    [Fact]
     public async Task Scope_SeparatesTenantsAndPrincipals()
     {
         await _middleware.InvokeAsync(Context("shared", tenant: "t1"), Handler);
