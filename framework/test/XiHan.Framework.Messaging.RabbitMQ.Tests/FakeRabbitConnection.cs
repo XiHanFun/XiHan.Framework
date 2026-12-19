@@ -25,6 +25,14 @@ public class FakeRabbitConnection : DispatchProxy
     public Action<FakeRabbitChannel>? OnChannel { get; set; }
 
     /// <summary>
+    /// 连接是否打开
+    /// </summary>
+    /// <remarks>
+    /// 缺省打开；设为假模拟整条连接断开、等客户端自动恢复
+    /// </remarks>
+    public bool IsOpen { get; set; } = true;
+
+    /// <summary>
     /// 是否已经释放
     /// </summary>
     public bool Disposed { get; private set; }
@@ -58,7 +66,7 @@ public class FakeRabbitConnection : DispatchProxy
                 OnChannel?.Invoke(fake);
                 return Task.FromResult(channel);
             case "get_IsOpen":
-                return true;
+                return IsOpen;
             case "get_CloseReason":
                 return null;
             case "DisposeAsync":

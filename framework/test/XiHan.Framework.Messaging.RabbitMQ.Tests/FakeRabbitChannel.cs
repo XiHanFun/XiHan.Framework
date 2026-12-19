@@ -3,6 +3,8 @@
 
 using System.Reflection;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 
 namespace XiHan.Framework.Messaging.RabbitMQ.Tests;
 
@@ -10,7 +12,7 @@ namespace XiHan.Framework.Messaging.RabbitMQ.Tests;
 /// 打桩的 <see cref="IChannel"/>
 /// </summary>
 /// <remarks>
-/// 以 <see cref="DispatchProxy"/> 生成，只实现代理用到的成员：记录交换机与队列的声明、绑定、发布、确认与退回，按 <see cref="Confirm"/> 决定每次发布的确认结果，<see cref="HoldConfirms"/> 时确认挂起到 <see cref="ReleaseConfirms"/>。其余成员抛 <see cref="NotSupportedException"/>
+/// 以 <see cref="DispatchProxy"/> 生成，只实现代理用到的成员：记录交换机与队列的声明、绑定、发布、确认与退回，按 <see cref="Confirm"/> 决定每次发布的确认结果，<see cref="HoldConfirms"/> 时确认挂起到 <see cref="ReleaseConfirms"/>；<see cref="CloseByBrokerAsync"/> 之后通道不再打开，各操作与真实客户端一样抛 <see cref="AlreadyClosedException"/>。其余成员抛 <see cref="NotSupportedException"/>
 /// </remarks>
 public class FakeRabbitChannel : DispatchProxy
 {
@@ -18,6 +20,21 @@ public class FakeRabbitChannel : DispatchProxy
     /// 放行挂起确认的信号
     /// </summary>
     private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// 登记的通道关闭处理
+    /// </summary>
+    private AsyncEventHandler<ShutdownEventArgs>? _shutdown;
+
+    /// <summary>
+    /// 关闭原因；为 <see langword="null"/> 时通道打开着
+    /// </summary>
+    public ShutdownEventArgs? CloseReason { get; private set; }
+
+    /// <summary>
+    /// 是否已经释放
+    /// </summary>
+    public bool Disposed { get; private set; }
 
     /// <summary>
     /// 本通道的序号，从 0 开始，按连接创建通道的顺序
@@ -85,18 +102,46 @@ public class FakeRabbitChannel : DispatchProxy
     /// </summary>
     public void ReleaseConfirms() => _release.TrySetResult();
 
+    /// <summary>
+    /// 代理关闭了本通道：记下原因，再通知登记的处理
+    /// </summary>
+    /// <param name="replyCode">代理给出的状态码</param>
+    /// <param name="replyText">代理给出的原因</param>
+    /// <returns>全部处理返回后完成</returns>
+    public async Task CloseByBrokerAsync(ushort replyCode = 406, string replyText = "PRECONDITION_FAILED")
+    {
+        // 与真实客户端同序：先标记关闭，处理里看到的通道已经不打开
+        CloseReason = new ShutdownEventArgs(ShutdownInitiator.Peer, replyCode, replyText);
+        if (_shutdown is { } shutdown)
+        {
+            await shutdown(this, CloseReason);
+        }
+    }
+
     /// <inheritdoc />
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         ArgumentNullException.ThrowIfNull(targetMethod);
         args ??= [];
+        // 关闭之后还能做的只有看状态、增减事件与释放，其余操作与真实客户端一样失败
+        if (CloseReason is { } reason && targetMethod.Name is "QueueDeclareAsync" or "ExchangeDeclareAsync" or "QueueBindAsync" or "BasicPublishAsync" or "BasicQosAsync" or "BasicCancelAsync" or "BasicConsumeAsync" or "BasicAckAsync" or "BasicNackAsync")
+        {
+            throw new AlreadyClosedException(reason);
+        }
+
         switch (targetMethod.Name)
         {
             case "get_IsOpen":
-                return true;
+                return CloseReason is null;
             case "get_IsClosed":
-                return false;
+                return CloseReason is not null;
             case "get_CloseReason":
+                return CloseReason;
+            case "add_ChannelShutdownAsync":
+                _shutdown += (AsyncEventHandler<ShutdownEventArgs>)args[0]!;
+                return null;
+            case "remove_ChannelShutdownAsync":
+                _shutdown -= (AsyncEventHandler<ShutdownEventArgs>)args[0]!;
                 return null;
             case "get_ChannelNumber":
                 return Number + 1;
@@ -146,6 +191,7 @@ public class FakeRabbitChannel : DispatchProxy
 
                 return ValueTask.CompletedTask;
             case "DisposeAsync":
+                Disposed = true;
                 return ValueTask.CompletedTask;
             case "Dispose":
                 return null;
