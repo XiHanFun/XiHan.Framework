@@ -186,6 +186,31 @@ public sealed class InMemoryWorkflowTests
         Assert.Equal(2, (await catalog.NewVersionAsync(new WorkflowName("lock-held"), CancellationToken.None)).ValueOrThrow().Version);
     }
 
+    [Fact]
+    public async Task Catalog_RepeatedIdsInABatch_ApplyInOrder_SoACronDefinitionGetsOneTimer()
+    {
+        await using var host = await TestHost.StartAsync(static b => b.UseFeature<InMemoryWorkflowFeature>(), [new($"{InMemoryWorkflowOptions.ConfigurationSection}:PollIntervalSeconds", "3600")]);
+        await using var scope = host.Services.CreateAsyncScope();
+        var catalog = scope.ServiceProvider.GetRequiredService<IWorkflowDefinitionCatalog>();
+        var draft = (await catalog.CreateAsync(
+            WorkflowDefinitionBuilder.Create(new WorkflowName("cron-twice"))
+                .AddNode("start", new ActivityType(ActivityTypes.Start), configure: static node => node.WithProperty(StartActivity.CronProperty, "0 3 * * *")).AddEnd()
+                .AddTransition("start", "end")
+                .Build(),
+            CancellationToken.None)).ValueOrThrow();
+
+        // 第二次看到的是第一次发布之后的状态：不是草稿，不再排一个定时启动
+        var published = await catalog.PublishAsync([draft.Id, draft.Id], CancellationToken.None);
+        Assert.Equal([null, WorkflowErrors.DefinitionStatus], published.Select(static result => result.Error?.Code));
+        var bookmarks = scope.ServiceProvider.GetRequiredService<IWorkflowBookmarkStore>();
+        Assert.Single((await bookmarks.ByInstanceAsync(null, draft.Id, CancellationToken.None)).ValueOrThrow());
+
+        // 停用同样只有第一次的状态允许；归档任何状态都允许
+        Assert.Equal([null, WorkflowErrors.DefinitionStatus], (await catalog.DisableAsync([draft.Id, draft.Id], CancellationToken.None)).Select(static result => result.Error?.Code));
+        Assert.All(await catalog.ArchiveAsync([draft.Id, draft.Id], CancellationToken.None), static result => Assert.Null(result.Error));
+        Assert.Equal(WorkflowDefinitionStatus.Archived, (await catalog.FindAsync(draft.Id, CancellationToken.None)).ValueOrThrow().ValueOrThrow().Status);
+    }
+
     /// <summary>
     /// 能发布的定义：开始 → 结束
     /// </summary>

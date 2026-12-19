@@ -431,7 +431,7 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     /// 批量状态迁移：按锁内重读的状态逐项迁移，成功的一次写回
     /// </summary>
     /// <remarks>
-    /// <paramref name="transition"/> 给出新状态或错误。拿不到锁的项以取锁的错误失败，看不到的项（不存在或在别的分区）按不存在处理
+    /// <paramref name="transition"/> 给出新状态或错误。拿不到锁的项以取锁的错误失败，看不到的项（不存在或在别的分区）按不存在处理。重复的 ID 按次序逐项施加：后一次看到的是前一次迁移后的状态
     /// </remarks>
     /// <param name="ids">要迁移的定义 ID</param>
     /// <param name="locked">取得的锁与锁内重读到的定义</param>
@@ -441,7 +441,7 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     private async ValueTask<IReadOnlyList<Result<WorkflowDefinition>>> TransitionAsync(IReadOnlyList<string> ids, LockedDefinitions locked, Func<WorkflowDefinition, Result<WorkflowDefinition>> transition, CancellationToken cancellationToken)
     {
         var results = new Result<WorkflowDefinition>[ids.Count];
-        var changed = new List<WorkflowDefinition>();
+        var changed = new Dictionary<string, WorkflowDefinition>(StringComparer.Ordinal);
         // 先在内存里逐项迁移，攒下成功的
         for (var index = 0; index < ids.Count; index++)
         {
@@ -460,17 +460,18 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
             }
 
             results[index] = transition(definition);
-            // 允许迁移的才写回
+            // 允许迁移的才写回；锁内的这份也换成新状态，同一批里重复的 ID 据它判断，不会再发布一次、多排一个定时启动
             if (results[index].TryGetValue(out var next))
             {
-                changed.Add(next);
+                locked.Definitions[ids[index]] = next;
+                changed[ids[index]] = next;
             }
         }
 
         // 成功的项一次写回
         if (changed.Count > 0)
         {
-            var saved = await _store.SaveAsync(Tenant, changed, cancellationToken).ConfigureAwait(false);
+            var saved = await _store.SaveAsync(Tenant, changed.Values.ToList(), cancellationToken).ConfigureAwait(false);
             // 写回失败：原本成功的项都改报写入的错误，本来就失败的保留各自的原因
             if (saved.IsFailure)
             {
@@ -576,7 +577,7 @@ internal sealed class WorkflowDefinitionCatalog : IWorkflowDefinitionCatalog
     private sealed class LockedDefinitions : IAsyncDisposable
     {
         /// <summary>
-        /// 锁内重读到的定义：ID → 定义
+        /// 锁内重读到的定义，迁移之后是新状态：ID → 定义
         /// </summary>
         public Dictionary<string, WorkflowDefinition> Definitions { get; } = new(StringComparer.Ordinal);
 

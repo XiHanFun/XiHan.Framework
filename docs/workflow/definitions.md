@@ -315,7 +315,7 @@ public sealed class LeavePreview(IWorkflowSimulator simulator)
 | `QueryAsync(WorkflowDefinitionQuery)` | — | 定义列表：摘要的一页与总数（`WorkflowDefinitionPage`） |
 | `ActivityTypes()` | — | 已登记活动的描述符（类型、显示名、分类、输入属性），供设计器列出可用节点；显示名、分类显示名、说明与输入说明按调用方的区域渲染 |
 
-状态不允许时返回 `WORKFLOW_CONFLICT_002`。按标识的操作都是批量、逐项结果，单条写法是 `WorkflowDefinitionCatalogExtensions` 里的扩展方法（快速开始里的 `PublishAsync(draft.Id, …)` 就是）。
+状态不允许时返回 `WORKFLOW_CONFLICT_002`。按标识的操作都是批量、逐项结果，单条写法是 `WorkflowDefinitionCatalogExtensions` 里的扩展方法（快速开始里的 `PublishAsync(draft.Id, …)` 就是）。发布、停用与归档时，同一批里重复的 ID 按次序逐项处理，后一次看到前一次改过的状态：`PublishAsync([a, a])` 的第二项已经不是草稿，返回 `WORKFLOW_CONFLICT_002`。
 
 已发布的版本不能改。要改流程，以最新版本为底复制出草稿，改完再发布：
 
