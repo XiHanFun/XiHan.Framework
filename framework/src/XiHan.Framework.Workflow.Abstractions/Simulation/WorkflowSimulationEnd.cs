@@ -27,8 +27,11 @@ public enum WorkflowSimulationEnd
     Faulted = 2,
 
     /// <summary>
-    /// 再次到达走过的节点（按假定的结果会循环）
+    /// 绕回自己上游的节点（按假定的结果会循环）
     /// </summary>
+    /// <remarks>
+    /// 没有路径走到结束、终止或故障节点时才报告；几条并行路径汇到同一个节点不算循环，那个节点只走一次
+    /// </remarks>
     Looped = 3,
 
     /// <summary>

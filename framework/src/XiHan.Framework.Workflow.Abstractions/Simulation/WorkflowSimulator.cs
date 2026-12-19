@@ -19,7 +19,7 @@ namespace XiHan.Framework.Workflow.Abstractions.Simulation;
 /// 流程推演
 /// </summary>
 /// <remarks>
-/// 在内存里的实例上从开始节点逐个走：用户任务按节点属性解析指派人、取假定的结果，判断与汇合按引擎的规则选边与计数，有外部作用的节点不执行、只按出边走过。每个节点只走一次，再次到达即停下。作用域服务
+/// 在内存里的实例上从开始节点逐个走：用户任务按节点属性解析指派人、取假定的结果，判断与汇合按引擎的规则选边与计数，有外部作用的节点不执行、只按出边走过。每个节点只走一次，再次到达就跳过；全部走完仍没有结局时，有路径绕回了自己的上游就是循环。作用域服务
 /// </remarks>
 internal sealed class WorkflowSimulator : IWorkflowSimulator
 {
@@ -141,8 +141,9 @@ internal sealed class WorkflowSimulator : IWorkflowSimulator
         };
         var values = new WorkflowVariables(instance.Variables);
         var steps = new List<WorkflowSimulationStep>();
-        // 第四步：准备走图用的账本：走过的节点、每个汇合到达过的转移、已触发的汇合
+        // 第四步：准备走图用的账本：走过的节点、走过的转移、每个汇合到达过的转移、已触发的汇合
         var visited = new HashSet<string>(StringComparer.Ordinal);
+        var walked = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var arrivals = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var fired = new HashSet<string>(StringComparer.Ordinal);
         var queue = new Queue<WorkflowNode>();
@@ -154,12 +155,10 @@ internal sealed class WorkflowSimulator : IWorkflowSimulator
         while (end is null && queue.TryDequeue(out var node))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // 又到了走过的节点：推演不重复走，停在这里
+            // 又到了走过的节点：不重复走，是汇合还是循环等全部走完再分
             if (!visited.Add(node.Id))
             {
-                end = WorkflowSimulationEnd.Looped;
-                stoppedAt = node.Id;
-                break;
+                continue;
             }
 
             var context = new ActivityContext(definition, instance, node, NodeInstance(instance, node, now), values, _services, invocation, _evaluator, _clock);
@@ -264,12 +263,31 @@ internal sealed class WorkflowSimulator : IWorkflowSimulator
             // 把选中的出边的目标排进队列
             foreach (var transition in chosen)
             {
+                // 转移指向的节点不在图里：没有可走的
+                if (graph.Node(transition.TargetNodeId) is not { } target)
+                {
+                    continue;
+                }
+
+                // 已触发的汇合会吸收后到的分支，不再往下走：这条转移不算走过
+                if (!fired.Contains(target.Id))
+                {
+                    Walk(walked, node.Id, target.Id);
+                }
+
                 // 汇合没等齐时先不排，等其余分支到达
-                if (graph.Node(transition.TargetNodeId) is { } target && Arrive(graph, target, transition, arrivals, fired))
+                if (Arrive(graph, target, transition, arrivals, fired))
                 {
                     queue.Enqueue(target);
                 }
             }
+        }
+
+        // 都走完了仍没有结局，而有路径绕回了自己的上游：按假定的结果会一直循环
+        if (end is null && FindLoop(start.Id, walked) is { } loopedAt)
+        {
+            end = WorkflowSimulationEnd.Looped;
+            stoppedAt = loopedAt;
         }
 
         // 走完了还有汇合没等齐：引擎会以汇合不全让实例故障，推演如实报告停在那里
@@ -342,6 +360,69 @@ internal sealed class WorkflowSimulator : IWorkflowSimulator
         return allowed.Contains(assumed, StringComparer.OrdinalIgnoreCase)
             ? assumed.ToLowerInvariant()
             : Error.Validation(WorkflowErrors.InputInvalid, WorkflowMessages.TaskOutcomeInvalid, MessageArguments.Of(("outcome", assumed)));
+    }
+
+    /// <summary>
+    /// 记下走过的一条转移
+    /// </summary>
+    /// <param name="walked">走过的转移：来源节点 ID → 目标节点 ID</param>
+    /// <param name="sourceId">来源节点 ID</param>
+    /// <param name="targetId">目标节点 ID</param>
+    private static void Walk(Dictionary<string, List<string>> walked, string sourceId, string targetId)
+    {
+        // 这个节点第一次走出去
+        if (!walked.TryGetValue(sourceId, out var targets))
+        {
+            targets = [];
+            walked[sourceId] = targets;
+        }
+
+        targets.Add(targetId);
+    }
+
+    /// <summary>
+    /// 沿走过的转移找绕回自己上游的地方
+    /// </summary>
+    /// <remarks>
+    /// 几条并行路径汇到同一个节点不是绕回。每个节点与每条转移只看一遍
+    /// </remarks>
+    /// <param name="startId">开始节点 ID</param>
+    /// <param name="walked">走过的转移：来源节点 ID → 目标节点 ID</param>
+    /// <returns>被绕回的节点 ID；没有循环为 <see langword="null"/></returns>
+    private static string? FindLoop(string startId, Dictionary<string, List<string>> walked)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal) { startId };
+        // 从开始节点到当前节点的这条路径，每项带着下一个要看的后继
+        var onPath = new HashSet<string>(StringComparer.Ordinal) { startId };
+        var path = new Stack<(string NodeId, int Next)>();
+        path.Push((startId, 0));
+        // 深度优先：走到头就退回上一个节点，接着看它的下一个后继
+        while (path.TryPop(out var current))
+        {
+            // 后继都看过了：这个节点离开当前路径
+            if (!walked.TryGetValue(current.NodeId, out var targets) || current.Next >= targets.Count)
+            {
+                onPath.Remove(current.NodeId);
+                continue;
+            }
+
+            path.Push(current with { Next = current.Next + 1 });
+            var target = targets[current.Next];
+            // 指回了当前路径上的节点：绕回了自己的上游
+            if (onPath.Contains(target))
+            {
+                return target;
+            }
+
+            // 第一次见到才往下看；看过的节点之下没有循环
+            if (seen.Add(target))
+            {
+                onPath.Add(target);
+                path.Push((target, 0));
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

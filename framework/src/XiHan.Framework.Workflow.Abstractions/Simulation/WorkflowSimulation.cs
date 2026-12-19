@@ -33,7 +33,7 @@ public sealed record WorkflowSimulation
     /// 停下的节点
     /// </summary>
     /// <remarks>
-    /// <see cref="WorkflowSimulationEnd.Looped"/> 时是再次到达的节点，<see cref="WorkflowSimulationEnd.Faulted"/> 时是出错的节点
+    /// <see cref="WorkflowSimulationEnd.Looped"/> 时是被绕回的节点，<see cref="WorkflowSimulationEnd.Faulted"/> 时是出错的节点
     /// </remarks>
     public string? StoppedAtNodeId { get; init; }
 }
