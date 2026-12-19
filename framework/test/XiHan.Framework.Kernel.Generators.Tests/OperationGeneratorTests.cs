@@ -1134,4 +1134,49 @@ public sealed class OperationGeneratorTests
         Assert.Equal("ORDER-LINES", NamingPolicies.Apply(JsonNamingPolicyKind.KebabCaseUpper, "OrderLines"));
         Assert.Equal("OrderLines", NamingPolicies.Apply(JsonNamingPolicyKind.Unspecified, "OrderLines"));
     }
+
+    [Fact]
+    public void NamingPolicies_MatchSystemTextJson_ForEveryMixOfCaseDigitsAndUnderscores()
+    {
+        // 契约里的属性名按这里算，线上的属性名由 System.Text.Json 写：两边差一个字符，按契约构造的请求就读不到
+        var mismatches = new List<string>();
+        foreach (var name in Names(maxLength: 6).Concat(["Address1", "IP4", "IPv4Address", "SHA256", "X509Data", "HTTP2Server", "Straße", "Ñandú1", "订单A1"]))
+        {
+            foreach (var (kind, policy) in new[]
+            {
+                (JsonNamingPolicyKind.CamelCase, JsonNamingPolicy.CamelCase),
+                (JsonNamingPolicyKind.SnakeCaseLower, JsonNamingPolicy.SnakeCaseLower),
+                (JsonNamingPolicyKind.SnakeCaseUpper, JsonNamingPolicy.SnakeCaseUpper),
+                (JsonNamingPolicyKind.KebabCaseLower, JsonNamingPolicy.KebabCaseLower),
+                (JsonNamingPolicyKind.KebabCaseUpper, JsonNamingPolicy.KebabCaseUpper),
+            })
+            {
+                var (expected, actual) = (policy.ConvertName(name), NamingPolicies.Apply(kind, name));
+                if (expected != actual)
+                {
+                    mismatches.Add($"{kind} {name}: {expected} / {actual}");
+                }
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
+
+    /// <summary>
+    /// 由大写字母、小写字母、数字与下划线组成的全部短名字
+    /// </summary>
+    /// <param name="maxLength">最长几个字符</param>
+    /// <returns>不重复的名字，含以数字开头的</returns>
+    private static IEnumerable<string> Names(int maxLength)
+    {
+        IEnumerable<string> names = [string.Empty];
+        for (var length = 1; length <= maxLength; length++)
+        {
+            names = [.. names.SelectMany(static name => "Ab1_".Select(c => name + c))];
+            foreach (var name in names)
+            {
+                yield return name;
+            }
+        }
+    }
 }

@@ -30,6 +30,9 @@ internal static class NamingPolicies
     /// <summary>
     /// camelCase：连续的前导大写字母一起转小写（<c>IOStream</c> → <c>ioStream</c>），与 STJ 一致
     /// </summary>
+    /// <remarks>
+    /// 前导大写后面跟着数字时，数字前的那个大写字母照 STJ 保留（<c>IP4</c> → <c>iP4</c>）
+    /// </remarks>
     /// <param name="name">原名</param>
     /// <returns>首个单词转成小写后的名字</returns>
     private static string CamelCase(string name)
@@ -43,14 +46,14 @@ internal static class NamingPolicies
         var characters = name.ToCharArray();
         for (var i = 0; i < characters.Length; i++)
         {
-            // 下一个字符是小写时停止，保留后面单词的首字母（HTTPServer → httpServer）
-            if (i > 0 && i + 1 < characters.Length && char.IsLower(characters[i + 1]))
+            // 第二个字符不是大写：只有首字母要转（OrderLines → orderLines）
+            if (i == 1 && !char.IsUpper(characters[i]))
             {
                 break;
             }
 
-            // 前导的大写字母到此为止，后面保持原样
-            if (!char.IsUpper(characters[i]))
+            // 下一个字符不是大写时停止：这个大写字母属于后面的单词（HTTPServer → httpServer），后面是数字也一样
+            if (i > 0 && i + 1 < characters.Length && !char.IsUpper(characters[i + 1]))
             {
                 break;
             }
@@ -65,7 +68,7 @@ internal static class NamingPolicies
     /// 按单词边界插入分隔符
     /// </summary>
     /// <remarks>
-    /// 小写后接大写、大写后接"大写+小写"、字母与数字之间都算边界
+    /// 边界都在大写字母之前：前一个是小写字母或数字，或者前一个是大写字母而后一个是小写字母。数字跟在字母后面不算边界（<c>Address1</c> → <c>address1</c>），字母与数字以外的字符原样写出
     /// </remarks>
     /// <param name="name">原名</param>
     /// <param name="separator">单词之间的分隔符</param>
@@ -106,12 +109,6 @@ internal static class NamingPolicies
         }
 
         // 连续大写后面跟着小写：最后一个大写字母属于下一个单词，如 HTTPServer 的 S
-        if (char.IsUpper(current) && char.IsUpper(previous) && i + 1 < name.Length && char.IsLower(name[i + 1]))
-        {
-            return true;
-        }
-
-        // 字母后面出现数字也算边界
-        return char.IsDigit(current) && char.IsLetter(previous);
+        return char.IsUpper(current) && char.IsUpper(previous) && i + 1 < name.Length && char.IsLower(name[i + 1]);
     }
 }
