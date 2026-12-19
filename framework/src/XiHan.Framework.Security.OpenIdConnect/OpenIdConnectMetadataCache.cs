@@ -131,12 +131,18 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
     /// 按需刷新（签名密钥未知时调用）
     /// </summary>
     /// <remarks>
-    /// 距上次按需刷新不足 <see cref="OpenIdConnectOptions.MinimumRefreshInterval"/> 时不取数，直接返回当前结果
+    /// 距上次按需刷新不足 <see cref="OpenIdConnectOptions.MinimumRefreshInterval"/> 时不取数，直接返回当前结果。取数不随调用方取消而中止，调用方只是不再等它
     /// </remarks>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>刷新后的元数据；没有取数或取数失败时为缓存的一份，没有缓存时为签发者不可用的错误</returns>
     public ValueTask<Result<OpenIdConnectMetadata>> RefreshAsync(CancellationToken cancellationToken)
     {
+        // 已经取消的调用不占刷新名额，也不访问签发者
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<Result<OpenIdConnectMetadata>>(cancellationToken);
+        }
+
         var now = _clock.GetUtcNow();
         lock (_refreshLock)
         {
@@ -150,7 +156,8 @@ public sealed partial class OpenIdConnectMetadataCache : IDisposable
             _lastRequestedRefresh = now;
         }
 
-        return new ValueTask<Result<OpenIdConnectMetadata>>(FetchAsync(force: true, cancellationToken));
+        // 名额已经占用，取数就要做完：随调用方中止的话，最短间隔内谁都拿不到新密钥；取数时长由 HTTP 客户端的超时约束
+        return new ValueTask<Result<OpenIdConnectMetadata>>(FetchAsync(force: true, CancellationToken.None).WaitAsync(cancellationToken));
     }
 
     /// <inheritdoc />

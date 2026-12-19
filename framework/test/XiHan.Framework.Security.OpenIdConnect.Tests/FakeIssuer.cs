@@ -52,6 +52,14 @@ internal sealed class FakeIssuer : HttpMessageHandler
     public bool Offline { get; set; }
 
     /// <summary>
+    /// 非空时发现文档的请求等它完成才应答
+    /// </summary>
+    /// <remarks>
+    /// 请求被取消时随之中止，与真实连接一样
+    /// </remarks>
+    public TaskCompletionSource? Hold { get; set; }
+
+    /// <summary>
     /// 发现文档被请求的次数
     /// </summary>
     public int MetadataRequests { get; private set; }
@@ -108,7 +116,7 @@ internal sealed class FakeIssuer : HttpMessageHandler
     }
 
     /// <inheritdoc />
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (Offline)
         {
@@ -119,12 +127,17 @@ internal sealed class FakeIssuer : HttpMessageHandler
         {
             case "/.well-known/openid-configuration":
                 MetadataRequests++;
-                return Task.FromResult(Json($$"""{"issuer":"{{Issuer}}","jwks_uri":"{{Authority}}/jwks"}"""));
+                if (Hold is { } hold)
+                {
+                    await hold.Task.WaitAsync(cancellationToken);
+                }
+
+                return Json($$"""{"issuer":"{{Issuer}}","jwks_uri":"{{Authority}}/jwks"}""");
             case "/jwks":
                 JwksRequests++;
-                return Task.FromResult(Json(Jwks()));
+                return Json(Jwks());
             default:
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
     }
 

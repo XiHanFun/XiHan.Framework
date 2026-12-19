@@ -130,6 +130,43 @@ public sealed class OpenIdConnectAuthenticationTests
     }
 
     [Fact]
+    public async Task CallerThatLeavesDuringTheRefresh_DoesNotWasteIt()
+    {
+        using var issuer = new FakeIssuer();
+        var (handler, cache, _) = Create(issuer);
+        Assert.True((await AuthenticateAsync(handler, issuer.CreateToken())).IsSuccess);
+
+        // 签发者轮换密钥后，触发刷新的那个调用方在取数途中断开
+        var rotated = issuer.Rotate();
+        issuer.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        var leaving = handler.AuthenticateAsync(new AuthenticationCredential("Bearer", issuer.CreateToken()), TestInvocationContext.Create(cancellationToken: cancellation.Token)).AsTask();
+        await WaitUntilAsync(() => issuer.MetadataRequests == 2);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => leaving);
+
+        // 取数照常做完：最短间隔内不会再取，别的调用方靠这一次拿到新密钥
+        issuer.Hold.SetResult();
+        await WaitUntilAsync(() => cache.Current!.SigningKeys.Any(key => key.KeyId == rotated.KeyId));
+        Assert.True((await AuthenticateAsync(handler, issuer.CreateToken())).IsSuccess);
+        Assert.Equal(2, issuer.MetadataRequests);
+    }
+
+    /// <summary>
+    /// 等到条件成立，最多 10 秒
+    /// </summary>
+    /// <param name="condition">要等的条件</param>
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The condition was not met in time.");
+            await Task.Delay(10);
+        }
+    }
+
+    [Fact]
     public async Task IssuerOutage_KeepsCachedKeys_AndRetriesAfterMinimumInterval()
     {
         using var issuer = new FakeIssuer();
