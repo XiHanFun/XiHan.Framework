@@ -663,6 +663,46 @@ public sealed class OutOfProcessPluginHostTests
     }
 
     [Fact]
+    public async Task WorkDirectoryThatCannotBeCreated_FailsTheConfigureStep_AndIsRetriedWithBackoff()
+    {
+        // 工作目录的位置上是一个文件：目录建不出来。修之前异常穿出启动，整个宿主起不来；重启时穿出则后台重启就此结束
+        var root = Directory.CreateTempSubdirectory("xihan-plugin-work-");
+        var blocked = Path.Combine(root.FullName, EchoPluginHost.PluginId);
+        await File.WriteAllTextAsync(blocked, "not a directory");
+        try
+        {
+            var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            using var logs = new LogCapture();
+            await using var host = await EchoPluginHost.StartAsync(
+                services: s => s.AddSingleton<TimeProvider>(clock).AddSingleton<ILoggerFactory>(new LoggerFactory([logs])),
+                extra: ("XiHan:Plugins:OutOfProcess:WorkDirectory", root.FullName));
+            var plugins = EchoPluginHost.PluginHost(host);
+
+            // 宿主照常启动，只有这个插件停在 Failed：进程已丢弃，错误不带路径，完整异常进日志
+            var failed = plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow();
+            Assert.Equal(LifecycleState.Failed, failed.Status.State);
+            Assert.Equal((PluginErrors.Unexpected, PluginMessages.ProcessFailed), (failed.Status.Error?.Code, failed.Status.Error?.MessageKey));
+            Assert.Equal("configure", failed.Status.Error?.Details?["phase"]);
+            Assert.DoesNotContain(root.Name, failed.Status.Error!.ToString(), StringComparison.Ordinal);
+            Assert.Null(failed.ProcessId);
+            Assert.Contains(logs.Entries, static e => e.Level == LogLevel.Error && e.Exception is IOException && e.Message.Contains("work directory", StringComparison.Ordinal));
+
+            // 第一次重启同样失败，后台不因此停下；挪开文件之后的下一次重启照常配置并启动
+            Assert.True(await RetriesAfterBackoffAsync(plugins, clock, TimeSpan.FromSeconds(30)), "The restart must start after the backoff.");
+            Assert.True(await EchoPluginHost.WaitUntilAsync(() => logs.Entries.Any(static e => e.Message.Contains("(attempt 2)", StringComparison.Ordinal)), TimeSpan.FromSeconds(30)), "The failed restart must schedule another one.");
+            File.Delete(blocked);
+            Assert.True(await RecoversAfterBackoffAsync(plugins, clock, TimeSpan.FromSeconds(60)));
+            Assert.True(Directory.Exists(blocked));
+            Assert.Equal(2, plugins.FindStatus(EchoPluginHost.PluginId).ValueOrThrow().Restarts);
+            Assert.Equal(LifecycleState.Ready, host.App.State);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Stop_TerminatesThePluginProcess()
     {
         var host = await EchoPluginHost.StartAsync();

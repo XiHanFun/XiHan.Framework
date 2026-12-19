@@ -131,6 +131,61 @@ public sealed class PluginLifecycleTests
     }
 
     [Fact]
+    public async Task Restart_WhenARetryThrows_ReportsIt_AndKeepsRetrying()
+    {
+        // 重试抛出没预料到的异常：修之前后台任务就此结束、没有任何记录，插件停在崩溃时的状态不再重启
+        var clock = new TimerSignalingClock();
+        var retries = 0;
+        var carrier = new RecordingCarrier { Recover = () => ++retries == 1 ? throw new IOException("The disk is gone.") : Result.Success() };
+        using var lifetime = new CancellationTokenSource();
+        var lifecycle = Create(carrier, clock, 5, lifetime.Token);
+
+        lifecycle.MarkRestartPending();
+        var restarting = lifecycle.RestartAsync();
+        foreach (var seconds in new[] { 1, 2 })
+        {
+            var scheduled = await carrier.NextScheduledAsync();
+            Assert.Equal(TimeSpan.FromSeconds(seconds), scheduled.Delay);
+            await clock.TimerCreatedAsync();
+            clock.Advance(scheduled.Delay);
+        }
+
+        await restarting.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.IsType<IOException>(Assert.Single(carrier.Faulted));
+        Assert.Equal([LifecycleState.Failed], carrier.Entered);
+        Assert.Equal(PluginErrors.Unexpected, lifecycle.Error?.Code);
+        Assert.DoesNotContain("disk", lifecycle.Error!.ToString(), StringComparison.Ordinal);
+        Assert.Equal([2], carrier.Restarted);
+        Assert.False(lifecycle.IsRestartPending);
+    }
+
+    [Fact]
+    public async Task Restart_WhenARetryThrowsAfterTheCarrierStopped_EndsSilently()
+    {
+        // 停止与释放赶在重试前面：撞上已释放的锁不是故障，不记错误也不再重试
+        var clock = new TimerSignalingClock();
+        var carrier = new RecordingCarrier();
+        using var lifetime = new CancellationTokenSource();
+        var lifecycle = Create(carrier, clock, 5, lifetime.Token);
+        carrier.Recover = () =>
+        {
+            carrier.IsStopped = true;
+            throw new ObjectDisposedException("gate");
+        };
+
+        lifecycle.MarkRestartPending();
+        var restarting = lifecycle.RestartAsync();
+        var scheduled = await carrier.NextScheduledAsync();
+        await clock.TimerCreatedAsync();
+        clock.Advance(scheduled.Delay);
+
+        await restarting.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.Empty(carrier.Faulted);
+        Assert.Empty(carrier.Entered);
+        Assert.False(carrier.HasScheduled);
+    }
+
+    [Fact]
     public async Task Restart_WhenTheCarrierStopsDuringARetry_DoesNotRetryAgain()
     {
         var clock = new TimerSignalingClock();

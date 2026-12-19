@@ -18,7 +18,7 @@ namespace XiHan.Framework.Plugins.Protocol.Hosting;
 /// 组装 <c>Configure</c> 请求
 /// </summary>
 /// <remarks>
-/// 进程外与 Wasm 宿主共用（<c>spec/plugin/lifecycle.md</c> §2，ADR-0260）。工作目录由载体给出：进程外在组装时准备，Wasm 在实例化时已经准备好。绑定与内核按同一套来源解析（ADR-0268），连同属性一起下发（ADR-0285），下发之前核对必需、类型与整个请求的大小（ADR-0292）
+/// 进程外与 Wasm 宿主共用（<c>spec/plugin/lifecycle.md</c> §2，ADR-0260）。工作目录在组装时备好，备不出来按配置这一步失败处理。绑定与内核按同一套来源解析（ADR-0268），连同属性一起下发（ADR-0285），下发之前核对必需、类型与整个请求的大小（ADR-0292）
 /// </remarks>
 internal static partial class PluginConfigureRequests
 {
@@ -29,6 +29,38 @@ internal static partial class PluginConfigureRequests
     /// gRPC 缺省消息上限（4194304）的一半：余量留给 Wasm 载体，它写进客体内存的是同一个请求的 proto3 JSON 文本，比二进制编码长。两种载体都按二进制编码的大小核对，同一份配置与绑定在两种载体上结果相同（ADR-0292）
     /// </remarks>
     public const int MaxBytes = 2097152;
+
+    /// <summary>
+    /// 备好这个插件的工作目录，再组装请求
+    /// </summary>
+    /// <remarks>
+    /// 工作目录建不出来，或缺省的根不是本用户私有的（ADR-0207），返回 <c>PLUGINS_UNEXPECTED_001</c>：原因只写异常类型，带路径的完整异常进日志。与绑定读不出来同样由调用方按配置这一步失败处理，别的插件与宿主照常启动
+    /// </remarks>
+    /// <param name="manifest">清单</param>
+    /// <param name="configuration">宿主配置</param>
+    /// <param name="serviceBindingRoot">应用指定的 Service Binding 根目录；<see langword="null"/> 时取环境变量</param>
+    /// <param name="workRoot">工作目录根，每个插件一个子目录</param>
+    /// <param name="defaultWorkRoot">没有配置工作目录根、用的是缺省的那个为真，这时要核对它是私有的</param>
+    /// <param name="logger">载体的日志器</param>
+    /// <returns>可以发出的配置请求；工作目录、配置节或绑定不合格时是说明原因的错误</returns>
+    public static Result<ConfigureRequest> Build(Manifest manifest, IConfiguration configuration, string? serviceBindingRoot, string workRoot, bool defaultWorkRoot, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(logger);
+        string workDirectory;
+        try
+        {
+            workDirectory = PluginWorkDirectories.Prepare(workRoot, manifest.Id, defaultWorkRoot);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // 位置上是文件、没有权限、磁盘满，或缺省的根不私有：只让这个插件失败，异常穿出去会连宿主一起启动不了
+            LogWorkDirectoryUnavailable(logger, manifest.Id, exception);
+            return Failed(manifest.Id, $"the work directory cannot be prepared ({exception.GetType().FullName})");
+        }
+
+        return Build(manifest, configuration, serviceBindingRoot, workDirectory, logger);
+    }
 
     /// <summary>
     /// 配置节 JSON、已授予权限、清单声明的绑定与工作目录
@@ -205,6 +237,15 @@ internal static partial class PluginConfigureRequests
         LogConfigureRejected(logger, pluginId, reason);
         return Failed(pluginId, reason);
     }
+
+    /// <summary>
+    /// 记录工作目录备不出来
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exception">异常，带着路径</param>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Preparing the work directory of plugin {PluginId} failed; the plugin is not configured.")]
+    private static partial void LogWorkDirectoryUnavailable(ILogger logger, string pluginId, Exception exception);
 
     /// <summary>
     /// 记录绑定读不出来

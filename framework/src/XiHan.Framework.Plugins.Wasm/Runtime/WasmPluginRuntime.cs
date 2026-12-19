@@ -648,7 +648,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             }
 
             var instance = _instance!;
-            // 请求在调用之前组装：绑定读不出来（挂载的目录读失败）与配置这一步失败同样处理，丢弃实例、记为 Failed，由宿主排的退避重建再试（懒激活的首次调用是下一次调用再试）
+            // 请求在调用之前组装：工作目录备不出来、绑定读不出来（挂载的目录读失败）与配置这一步失败同样处理，丢弃实例、记为 Failed，由宿主排的退避重建再试（懒激活的首次调用是下一次调用再试）
             var request = BuildConfigure();
             if (!request.TryGetValue(out var configure))
             {
@@ -722,13 +722,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         WasmInstance instance;
         try
         {
-            // 缺省的根要先核对是私有的，子目录只给本用户（ADR-0207）
-            PluginWorkDirectories.Prepare(_host.WorkRoot, Manifest.Id, _host.Options.WorkDirectory is null);
             instance = await Task.Run(() => new WasmInstance(_host.Engine, _module, _functions, BuildWasi(), _host.Options.MemoryLimitBytes, _host.Options.MaxTableElements, _shims, _host.Options.EpochInterval, _host.Options.CallTimeout), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is WasmtimeException or InvalidOperationException)
         {
-            // 初始化时陷入陷阱，或工作目录不合要求：记为 Failed
+            // 链接不上宿主的导入，或初始化时陷入陷阱：记为 Failed
             var error = Error.Unexpected(PluginErrors.Crashed, PluginMessages.ModuleTrapped, details: MessageArguments.Of(("id", Manifest.Id), ("trap", exception.Message)));
             _lifecycle.Fail(error);
             return error;
@@ -1023,6 +1021,9 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     void IPluginCarrier.OnRestarted(int restarts) => LogRestarted(Logger, Manifest.Id, restarts);
 
     /// <inheritdoc />
+    void IPluginCarrier.OnRestartFaulted(Exception exception) => LogRestartFaulted(Logger, Manifest.Id, exception);
+
+    /// <inheritdoc />
     void IPluginCarrier.OnRestartLimitReached(int limit, TimeSpan window) => LogRestartLimit(Logger, Manifest.Id, limit, window);
 
     /// <summary>
@@ -1154,11 +1155,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// 组装 <c>Configure</c> 请求
     /// </summary>
     /// <remarks>
-    /// 配置节 JSON、已授予权限（含已映射的文件系统权限）、清单声明的绑定与工作目录。工作目录在实例化时已经准备好，这里只给出路径
+    /// 配置节 JSON、已授予权限（含已映射的文件系统权限）、清单声明的绑定与工作目录。缺省的工作目录根要先核对是私有的，子目录只给本用户（ADR-0207）
     /// </remarks>
-    /// <returns>配置请求；配置节或绑定不合格时是说明原因的错误</returns>
+    /// <returns>配置请求；工作目录备不出来，或配置节、绑定不合格时是说明原因的错误</returns>
     private Result<ConfigureRequest> BuildConfigure()
-        => PluginConfigureRequests.Build(Manifest, _host.Configuration, _host.ServiceBindingRoot, Path.Combine(_host.WorkRoot, Manifest.Id), Logger);
+        => PluginConfigureRequests.Build(Manifest, _host.Configuration, _host.ServiceBindingRoot, _host.WorkRoot, _host.Options.WorkDirectory is null, Logger);
 
     /// <summary>
     /// WASI 配置：协议约定的环境变量、按权限预开放目录
@@ -1295,6 +1296,15 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// <param name="restarts">累计自动重建次数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Wasm plugin {PluginId} rebuilt (total restarts: {Restarts}).")]
     private static partial void LogRestarted(ILogger logger, string pluginId, int restarts);
+
+    /// <summary>
+    /// 记录重建时抛出的异常
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exception">抛出的异常</param>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Rebuilding Wasm plugin {PluginId} threw an unexpected exception; the restart counts as failed.")]
+    private static partial void LogRestartFaulted(ILogger logger, string pluginId, Exception exception);
 
     /// <summary>
     /// 记录重建次数耗尽

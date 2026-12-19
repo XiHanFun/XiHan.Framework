@@ -238,7 +238,7 @@ internal sealed class PluginLifecycle
     /// 退避重启，直到成功、次数用完或载体停止
     /// </summary>
     /// <remarks>
-    /// 每一轮：清掉时间窗外的记录、按窗内次数算退避（1 秒起翻倍、上限 60 秒）、等待、记一次重启、交载体重试。窗内次数达到上限即停下，插件保持 Failed，直到被卸载再加载
+    /// 每一轮：清掉时间窗外的记录、按窗内次数算退避（1 秒起翻倍、上限 60 秒）、等待、记一次重启、交载体重试。重试抛出没预料到的异常也算一次失败。窗内次数达到上限即停下，插件保持 Failed，直到被卸载再加载
     /// </remarks>
     public async Task RestartAsync()
     {
@@ -299,6 +299,19 @@ internal sealed class PluginLifecycle
             {
                 // 重试途中被显式停止
                 return;
+            }
+            catch (Exception exception)
+            {
+                // 已经停止：停止与释放赶在重试前面，撞上已释放的对象不是故障
+                if (_carrier.IsStopped)
+                {
+                    return;
+                }
+
+                // 没人等着这个后台任务：放任异常穿出去，重启就悄悄停了。记日志、记为 Failed，接着下一轮退避
+                _carrier.OnRestartFaulted(exception);
+                restarted = Error.Unexpected(PluginErrors.Unexpected, PluginMessages.ProcessFailed, MessageArguments.Of(("id", _manifest.Id), ("phase", "restart"), ("reason", exception.GetType().FullName!)));
+                Fail(restarted.Error!);
             }
 
             // 已经可服务：通知载体，退避到此结束

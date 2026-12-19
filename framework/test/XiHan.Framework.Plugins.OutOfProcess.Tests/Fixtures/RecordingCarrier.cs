@@ -53,6 +53,11 @@ internal sealed class RecordingCarrier : IPluginCarrier
     public List<(int Limit, TimeSpan Window)> Exhausted { get; } = [];
 
     /// <summary>
+    /// 重试抛出的没预料到的异常，按顺序
+    /// </summary>
+    public List<Exception> Faulted { get; } = [];
+
+    /// <summary>
     /// 等下一次排上的重试
     /// </summary>
     public async Task<(TimeSpan Delay, int Attempt)> NextScheduledAsync()
@@ -82,6 +87,9 @@ internal sealed class RecordingCarrier : IPluginCarrier
 
     /// <inheritdoc />
     public void OnRestarted(int restarts) => Restarted.Add(restarts);
+
+    /// <inheritdoc />
+    public void OnRestartFaulted(Exception exception) => Faulted.Add(exception);
 
     /// <inheritdoc />
     public void OnRestartLimitReached(int limit, TimeSpan window) => Exhausted.Add((limit, window));

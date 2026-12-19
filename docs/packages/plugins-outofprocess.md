@@ -209,9 +209,11 @@ static IEnumerable<string> UnapprovedTopics(IPluginHost plugins, IReadOnlySet<st
 
 清单声明的权限与清单要读的配置节、绑定都要在 `Grants:<清单 ID>` 里授予：例如清单 `contributes.config.section` 是 `XiHan:Echo` 时要授予 `config:XiHan:Echo`。缺任何一项都以 `PLUGINS_DENIED_001` 拒绝加载，不启动进程。
 
-### Unix 上启动插件失败，说工作目录不安全
+### 插件停在 `Failed`，原因是 `the work directory cannot be prepared`
 
-缺省的工作目录根（临时目录下的 `xihan-plugins-<用户名>`）必须是本用户私有的真实目录。被别的用户先建了、权限不是 0700 或是链接时会拒绝；删掉它让宿主重建，或用 `WorkDirectory` 指到一个私有目录。
+工作目录建不出来：`WorkDirectory` 没有写权限，或插件子目录的位置上是一个文件。没有配置 `WorkDirectory` 时，Unix 上还要求缺省的根（临时目录下的 `xihan-plugins-<用户名>`）是本用户私有的真实目录，被别的用户先建了、权限不是 0700 或是链接时会拒绝；删掉它让宿主重建，或用 `WorkDirectory` 指到一个私有目录。
+
+具体原因与路径在日志的异常里。只有这个插件失败，宿主与别的插件照常运行；改正之后，下一次退避重启会把它带起来。
 
 ### 运行期加载的插件收不到消息
 

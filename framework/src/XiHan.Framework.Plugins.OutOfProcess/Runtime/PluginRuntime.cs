@@ -500,7 +500,7 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
             }
 
             var process = _process!;
-            // 请求在发出之前组装：绑定读不出来（挂载的目录读失败）与配置这一步失败同样处理，丢弃进程、记为 Failed，由重启策略再试
+            // 请求在发出之前组装：工作目录备不出来、绑定读不出来（挂载的目录读失败）与配置这一步失败同样处理，丢弃进程、记为 Failed，由重启策略再试
             var request = BuildConfigure();
             if (!request.TryGetValue(out var configure))
             {
@@ -793,6 +793,9 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     void IPluginCarrier.OnRestarted(int restarts) => LogRestarted(Logger, Manifest.Id, restarts);
 
     /// <inheritdoc />
+    void IPluginCarrier.OnRestartFaulted(Exception exception) => LogRestartFaulted(Logger, Manifest.Id, exception);
+
+    /// <inheritdoc />
     void IPluginCarrier.OnRestartLimitReached(int limit, TimeSpan window) => LogRestartLimit(Logger, Manifest.Id, limit, window);
 
     /// <inheritdoc />
@@ -948,9 +951,9 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <remarks>
     /// 缺省的工作目录根要先核对是私有的，子目录只给本用户（ADR-0207）
     /// </remarks>
-    /// <returns>配置请求；配置节或绑定不合格时是说明原因的错误</returns>
+    /// <returns>配置请求；工作目录备不出来，或配置节、绑定不合格时是说明原因的错误</returns>
     private Result<ConfigureRequest> BuildConfigure()
-        => PluginConfigureRequests.Build(Manifest, _host.Configuration, _host.ServiceBindingRoot, PluginWorkDirectories.Prepare(_host.WorkRoot, Manifest.Id, _host.Options.WorkDirectory is null), Logger);
+        => PluginConfigureRequests.Build(Manifest, _host.Configuration, _host.ServiceBindingRoot, _host.WorkRoot, _host.Options.WorkDirectory is null, Logger);
 
     /// <summary>
     /// 某阶段超时
@@ -1017,6 +1020,15 @@ internal sealed partial class PluginRuntime : IPluginRuntime, IPluginCarrier, ID
     /// <param name="restarts">累计自动重启次数</param>
     [LoggerMessage(Level = LogLevel.Information, Message = "Plugin {PluginId} restarted (total restarts: {Restarts}).")]
     private static partial void LogRestarted(ILogger logger, string pluginId, int restarts);
+
+    /// <summary>
+    /// 记录重启时抛出的异常
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="pluginId">插件 ID</param>
+    /// <param name="exception">抛出的异常</param>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Restarting plugin {PluginId} threw an unexpected exception; the restart counts as failed.")]
+    private static partial void LogRestartFaulted(ILogger logger, string pluginId, Exception exception);
 
     /// <summary>
     /// 记录重启次数耗尽

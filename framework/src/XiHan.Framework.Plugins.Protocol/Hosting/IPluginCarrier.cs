@@ -48,6 +48,12 @@ internal interface IPluginCarrier
     void OnRestarted(int restarts);
 
     /// <summary>
+    /// 一次重试抛出了没预料到的异常，按失败处理、接着退避
+    /// </summary>
+    /// <param name="exception">抛出的异常</param>
+    void OnRestartFaulted(Exception exception);
+
+    /// <summary>
     /// 时间窗内的重试次数用完，插件保持 Failed 直到卸载再加载
     /// </summary>
     /// <param name="limit">次数上限</param>
