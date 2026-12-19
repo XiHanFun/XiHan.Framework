@@ -648,7 +648,8 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         try
         {
             // HTTP 的范围两端都含，所以末尾要减 1；没指定长度就写成开放的范围，读到末尾
-            var byteRange = range.Length is { } length ? new ByteRange(range.Offset, range.Offset + length - 1) : new ByteRange($"bytes={range.Offset.ToString(CultureInfo.InvariantCulture)}-");
+            // 末尾超出能表示的最大位置时也写成开放的：对象没有那么长，读到末尾就是要的内容
+            var byteRange = range.Length is { } length && length - 1 <= long.MaxValue - range.Offset ? new ByteRange(range.Offset, range.Offset + length - 1) : new ByteRange($"bytes={range.Offset.ToString(CultureInfo.InvariantCulture)}-");
             response = await _client.GetObjectAsync(new GetObjectRequest { BucketName = container.Value, Key = key.Value, ByteRange = byteRange }, cancellationToken).ConfigureAwait(false);
 
             // 206 的 Content-Range 是 bytes 起-止/总长；服务端忽略了 Range（200 整对象）时不猜，按存储故障报告
@@ -1019,6 +1020,11 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
             // 条件不成立：HEAD 之后、完成之前别人写了这个键
             return Exists(upload.Container, upload.Key);
         }
+        catch (AmazonS3Exception exception) when (IsConcurrentConflict(exception))
+        {
+            // 完成途中别人动了这个键：看它现在在不在，再决定怎么报
+            return await ConflictAsync(upload.Container, upload.Key, exception, cancellationToken).ConfigureAwait(false);
+        }
         catch (AmazonS3Exception exception) when (IsNoSuchUpload(exception))
         {
             // 服务端说没有这个上传：已经完成、放弃，或从没发起过
@@ -1027,7 +1033,9 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
         catch (AmazonS3Exception exception) when (exception.ErrorCode is "InvalidPart" or "InvalidPartOrder" or "EntityTooSmall" or "MalformedXML")
         {
             // 服务端不认这份清单：没上传过、ETag 不符、顺序不对或非末片过小，上传仍然保留
-            return Error.Validation(ObjectStorageErrors.PartsInvalid, ObjectStorageMessages.PartsRejected, MessageArguments.Of(("reason", exception.ErrorCode + ": " + exception.Message)));
+            // 错误会返回给调用方，只写错误码；服务端的原文（可能带内部地址与请求标识）进日志
+            LogOperationFailed(_logger, exception);
+            return Error.Validation(ObjectStorageErrors.PartsInvalid, ObjectStorageMessages.PartsRejected, MessageArguments.Of(("reason", exception.ErrorCode)));
         }
         catch (Exception exception) when (IsUnparsableAnswer(exception))
         {
@@ -1388,6 +1396,11 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
                     // 条件不成立：HEAD 之后、写入之前别人写了这个键
                     return Exists(container, upload.Key);
                 }
+                catch (AmazonS3Exception exception) when (IsConcurrentConflict(exception))
+                {
+                    // 写入途中别人动了这个键：看它现在在不在，再决定怎么报
+                    return await ConflictAsync(container, upload.Key, exception, cancellationToken).ConfigureAwait(false);
+                }
                 catch (AmazonS3Exception exception) when (IsMetadataTooLarge(exception))
                 {
                     // 元数据的上限按服务自己的计法（Amazon S3 按编码之后的头）超了：是调用方能改的输入，不是存储故障；服务拒收了，对象没有写进去（ADR-0343）
@@ -1696,6 +1709,33 @@ public sealed partial class S3BlobStore : IBlobStore, IBlobMultipartStore, IBlob
     /// <param name="exception">S3 异常</param>
     /// <returns>错误码说没有这个桶为真</returns>
     private static bool IsNoSuchBucket(AmazonS3Exception exception) => exception.ErrorCode == "NoSuchBucket";
+
+    /// <summary>
+    /// 条件写入途中碰上别人对同一个键的操作
+    /// </summary>
+    /// <remarks>
+    /// S3 回 409 <c>ConditionalRequestConflict</c>：它没有判定条件成立与否，只说这次没写进去
+    /// </remarks>
+    /// <param name="exception">S3 异常</param>
+    /// <returns>错误码说条件请求撞上了并发操作为真</returns>
+    private static bool IsConcurrentConflict(AmazonS3Exception exception) => exception.ErrorCode == "ConditionalRequestConflict";
+
+    /// <summary>
+    /// 条件写入撞上并发操作之后的错误
+    /// </summary>
+    /// <remarks>
+    /// 对方写进去了就是已存在；对方是删除或还没写完时对象不在，这次写入可以重试，按存储此刻不可用返回
+    /// </remarks>
+    /// <param name="container">容器</param>
+    /// <param name="key">对象键</param>
+    /// <param name="exception">服务端的冲突应答</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>对象已存在，或存储不可用的错误</returns>
+    private async ValueTask<Error> ConflictAsync(ContainerName container, BlobKey key, AmazonS3Exception exception, CancellationToken cancellationToken)
+    {
+        var existing = await HeadExistsAsync(container, key, cancellationToken).ConfigureAwait(false);
+        return existing.TryGetValue(out var found) && found ? Exists(container, key) : Unavailable(exception);
+    }
 
     /// <summary>
     /// 服务按它自己的计法判定自定义元数据超过上限

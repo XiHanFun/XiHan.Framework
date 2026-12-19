@@ -83,6 +83,11 @@ public class FakeS3Client : DispatchProxy
     public bool HonoursCompleteCondition { get; set; } = true;
 
     /// <summary>
+    /// 最近一次范围读取请求的范围；没有时为 <see langword="null"/>
+    /// </summary>
+    public string? RequestedRange { get; private set; }
+
+    /// <summary>
     /// 按请求名注入的故障
     /// </summary>
     /// <remarks>
@@ -235,6 +240,32 @@ public class FakeS3Client : DispatchProxy
     public IAmazonS3 AsClient() => (IAmazonS3)(object)this;
 
     /// <summary>
+    /// 当作别人写了一个对象
+    /// </summary>
+    /// <param name="bucket">桶</param>
+    /// <param name="key">对象键</param>
+    public void Add(string bucket, string key)
+    {
+        lock (_gate)
+        {
+            _objects.Add(bucket + "/" + key);
+        }
+    }
+
+    /// <summary>
+    /// 当作别人删了一个对象
+    /// </summary>
+    /// <param name="bucket">桶</param>
+    /// <param name="key">对象键</param>
+    public void Remove(string bucket, string key)
+    {
+        lock (_gate)
+        {
+            _objects.Remove(bucket + "/" + key);
+        }
+    }
+
+    /// <summary>
     /// 对象是否存在
     /// </summary>
     public bool Contains(string bucket, string key)
@@ -379,13 +410,14 @@ public class FakeS3Client : DispatchProxy
     /// 整读
     /// </summary>
     /// <remarks>
-    /// 交回写下的内容、内容类型与元数据，应答头同 HEAD（不经 <see cref="HeadAnswer"/>）；不认范围读取，收到即抛出
+    /// 交回写下的内容、内容类型与元数据，应答头同 HEAD（不经 <see cref="HeadAnswer"/>）；不认范围读取，收到即记下范围并抛出
     /// </remarks>
     private GetObjectResponse GetObject(GetObjectRequest request)
     {
         RequireBucket(request.BucketName);
         if (request.ByteRange is not null)
         {
+            RequestedRange = request.ByteRange.FormattedByteRange;
             throw new NotSupportedException("The fake S3 client does not simulate ranged GetObject requests.");
         }
 

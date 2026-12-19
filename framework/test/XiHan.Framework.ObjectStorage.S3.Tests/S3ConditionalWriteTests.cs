@@ -56,6 +56,66 @@ public sealed class S3ConditionalWriteTests
         Assert.IsType<HttpRequestException>(Assert.Single(logs.Entries, static entry => entry.Exception is not null && entry.Category == typeof(S3BlobStore).FullName).Exception);
     }
 
+    [Theory]
+    [InlineData(true, ObjectStorageErrors.BlobExists)]
+    [InlineData(false, ObjectStorageErrors.StoreUnavailable)]
+    public async Task ConcurrentConflict_IsExistsOnlyWhenTheBlobIsThere(bool written, string expected)
+    {
+        var (container, key) = (new ContainerName(Bucket), new BlobKey("a.txt"));
+        var fake = FakeS3Client.Create(Bucket);
+        var store = new S3BlobStore(fake.AsClient(), Options(), TimeProvider.System, NullLoggerFactory.Instance);
+        var upload = (await store.StartAsync(container, key, new BlobPutOptions { Overwrite = false }, CancellationToken.None)).ValueOrThrow();
+        var part = (await store.UploadPartAsync(upload, 1, new MemoryStream([1]), CancellationToken.None)).ValueOrThrow();
+
+        // 写入途中碰上别人对同一个键的操作：S3 回 409，对方可能是写进去了，也可能是删掉了
+        fake.Fault = request =>
+        {
+            if (request is not ("PutObject" or "CompleteMultipartUpload"))
+            {
+                return null;
+            }
+
+            if (written)
+            {
+                fake.Add(Bucket, key.Value);
+            }
+
+            return FakeS3Client.ServiceError(HttpStatusCode.Conflict, "ConditionalRequestConflict");
+        };
+
+        Assert.Equal(expected, (await store.CompleteAsync(upload, [part], CancellationToken.None)).Error?.Code);
+        fake.Remove(Bucket, key.Value);
+        Assert.Equal(expected, (await store.PutAsync(container, key, new byte[] { 1 }, new BlobPutOptions { Overwrite = false }, CancellationToken.None)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task RejectedPartList_ReportsTheCode_NotTheServersText()
+    {
+        var logs = new LogCapture();
+        var fake = FakeS3Client.Create(Bucket);
+        var store = new S3BlobStore(fake.AsClient(), Options(), TimeProvider.System, logs);
+        fake.Fault = static request => request == "CompleteMultipartUpload" ? FakeS3Client.ServiceError(HttpStatusCode.BadRequest, "InvalidPart") : null;
+
+        var failed = await store.CompleteAsync(new BlobMultipartUpload(new ContainerName(Bucket), new BlobKey("b.bin"), "upload") { Overwrite = true }, [new BlobPart(1, "a", 1)], CancellationToken.None);
+
+        Assert.Equal((ObjectStorageErrors.PartsInvalid, "InvalidPart"), (failed.Error?.Code, failed.Error?.Details?["reason"]));
+        Assert.Contains(logs.Entries, static entry => entry.Exception is { Message: "Simulated InvalidPart." });
+    }
+
+    [Theory]
+    [InlineData(10L, 5L, "bytes=10-14")]
+    [InlineData(10L, long.MaxValue, "bytes=10-")]
+    [InlineData(long.MaxValue, 1L, "bytes=9223372036854775807-9223372036854775807")]
+    public async Task RangedRead_PastTheLargestOffset_ReadsToTheEnd(long offset, long length, string expected)
+    {
+        var fake = FakeS3Client.Create(Bucket);
+        var store = new S3BlobStore(fake.AsClient(), Options(), TimeProvider.System, NullLoggerFactory.Instance);
+
+        await Assert.ThrowsAsync<NotSupportedException>(async () => await store.GetAsync(new ContainerName(Bucket), new BlobKey("a.txt"), new BlobRange(offset, length), CancellationToken.None));
+
+        Assert.Equal(expected, fake.RequestedRange);
+    }
+
     [Fact]
     public async Task Completion_ChecksThePartListLocally_WithTheSharedRules_BeforeAnyRequest()
     {
