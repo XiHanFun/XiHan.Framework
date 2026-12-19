@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Text.RegularExpressions;
 using XiHan.Framework.Cli.Packaging;
 
 namespace XiHan.Framework.Cli.Tests.Packaging;
@@ -8,7 +9,7 @@ namespace XiHan.Framework.Cli.Tests.Packaging;
 /// <summary>
 /// 各生成器：Dockerfile、Kustomize、Compose 与 Aspire 的关键内容与条件产物
 /// </summary>
-public sealed class PackagerTests
+public sealed partial class PackagerTests
 {
     /// <summary>
     /// 从夹具读清单并生成全部产物
@@ -200,7 +201,8 @@ public sealed class PackagerTests
 
         Assert.Contains("// 需要的包：Aspire.Hosting.PostgreSQL、Aspire.Hosting.RabbitMQ、Aspire.Hosting.Redis", aspire, StringComparison.Ordinal);
         Assert.Contains("public static IResourceBuilder<ProjectResource> AddOrders(this IDistributedApplicationBuilder builder)", aspire, StringComparison.Ordinal);
-        Assert.Contains("var db = builder.AddPostgres(\"db\").AddDatabase(\"orders\");", aspire, StringComparison.Ordinal);
+        // 数据库资源有自己的名字，库名仍是应用名：与应用项目同名的话 AppHost 一启动就抛异常
+        Assert.Contains("var db = builder.AddPostgres(\"db\").AddDatabase(\"db-database\", \"orders\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var cache = builder.AddRedis(\"cache\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var queue = builder.AddRabbitMQ(\"queue\");", aspire, StringComparison.Ordinal);
         Assert.Contains("var blob = builder.AddContainer(\"blob\", \"rustfs/rustfs\", \"1.0.7\").WithEnvironment(\"RUSTFS_ACCESS_KEY\", \"xihan\").WithEnvironment(\"RUSTFS_SECRET_KEY\", \"xihanxihan\").WithHttpEndpoint(port: 9000, targetPort: 9000, name: \"api\");\n", aspire, StringComparison.Ordinal);
@@ -252,6 +254,41 @@ public sealed class PackagerTests
         // 字符串字面量里的换行也要转义，否则生成的代码编译不过
         Assert.Contains(".WithEnvironment(\"TEXT\", \"a\\\"b\\\\c\\u000Ad\")", aspire, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("orders", "db", "db-2")]
+    [InlineData("orders", "db", "db-database")]
+    [InlineData("db-database", "db", "reports")]
+    [InlineData("db", "db", "db-2")]
+    public void Aspire_ResourceNamesAreUnique(string name, string relational, string other)
+    {
+        using var fixture = new ManifestFixture($$"""
+            {
+              "name": "{{name}}",
+              "project": "Orders.csproj",
+              "bindings": {
+                "{{relational}}": { "type": "connection:relational" },
+                "{{other}}": { "type": "cache:distributed" },
+                "reporting": { "type": "connection:relational" }
+              }
+            }
+            """);
+        var aspire = Generate(fixture, PackKinds.Aspire).Files["aspire/XiHanAppHost.g.cs"];
+
+        // AppHost 里的资源名不分大小写都不能重复，应用保留清单里的名字，库名总是应用名
+        var names = ResourceName().Matches(aspire).Select(static match => match.Groups[1].Value).ToList();
+        Assert.Equal(6, names.Count);
+        Assert.Equal(names.Count, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Contains($"builder.AddProject<Projects.Orders>(\"{name}\")", aspire, StringComparison.Ordinal);
+        Assert.Equal(2, aspire.Split($", \"{name}\");").Length - 1);
+    }
+
+    /// <summary>
+    /// 生成的代码里添加资源的调用，第一个参数是资源名
+    /// </summary>
+    /// <returns>匹配调用的正则</returns>
+    [GeneratedRegex("\\.Add(?:Postgres|Database|Redis|Project<[^>]+>)\\(\"([^\"]+)\"")]
+    private static partial Regex ResourceName();
 
     [Fact]
     public void Compose_ABindingNamedApp_DoesNotReplaceTheApplicationService()

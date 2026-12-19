@@ -240,12 +240,14 @@ HPA 按 CPU 利用率伸缩，利用率是相对 `resources.requests.cpu` 计算
 
 | 绑定类型 | Aspire 资源 | 注入的主值 |
 | --- | --- | --- |
-| `connection:relational` | `AddPostgres("<绑定名>").AddDatabase("<name>")`，并 `WithReference` | 资源的连接串 |
+| `connection:relational` | `AddPostgres("<绑定名>").AddDatabase("<绑定名>-database", "<name>")`，并 `WithReference` | 资源的连接串 |
 | `cache:distributed` | `AddRedis("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `queue` | `AddRabbitMQ("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `stream` | `AddKafka("<绑定名>")`，并 `WithReference` | 资源的连接串 |
 | `blob` | `AddContainer` 起 RustFS，`WithHttpEndpoint(9000, name: "api")`，凭据同 Compose | `GetEndpoint("api")` |
 | `configuration:remote` | `AddContainer` 起 Nacos，鉴权同 Compose，`WithHttpEndpoint(8848, name: "http")` | `GetEndpoint("http")` |
+
+AppHost 里的资源名不能重复：绑定与应用同名，或 `<绑定名>-database` 已被占用时，这个资源名后面加 `-2`。
 
 文件头注释列出 AppHost 需要的 Aspire 集成包（`Aspire.Hosting.PostgreSQL`、`Aspire.Hosting.Redis`、`Aspire.Hosting.RabbitMQ`、`Aspire.Hosting.Kafka` 中用到的那些）。探针、停机宽限与配置挂载不进 Aspire 产物。
 

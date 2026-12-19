@@ -65,35 +65,41 @@ internal static class AspireGenerator
         builder.Append("    /// <summary>\n    /// 添加 ").Append(manifest.Name).Append(" 及其绑定的资源。\n    /// </summary>\n");
         builder.Append("    public static IResourceBuilder<ProjectResource> ").Append(method).Append("(this IDistributedApplicationBuilder builder)\n    {\n");
         var variables = Variables(manifest);
+        // AppHost 里的资源名不分大小写都不能重复，重名时一启动就抛异常：应用与各绑定的名字先占住
+        var names = new HashSet<string>(manifest.Bindings.Keys, StringComparer.OrdinalIgnoreCase) { manifest.Name };
         // 记下有 Aspire 集成的资源，后面给应用加引用；容器资源不能这样引用
         var references = new List<string>();
         // 每个绑定生成一个资源变量，按名字排序，重复生成的内容相同
         foreach (var (binding, settings) in manifest.Bindings.OrderBy(static b => b.Key, StringComparer.Ordinal))
         {
             var variable = variables[binding];
+            // 资源名就是绑定名；绑定与应用同名时应用保留名字，绑定的资源另起一个
+            var resource = string.Equals(binding, manifest.Name, StringComparison.OrdinalIgnoreCase) ? Unique(names, binding, "-") : binding;
             switch (settings.Type)
             {
                 case "connection:relational":
-                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddPostgres(\"{binding}\").AddDatabase(\"{manifest.Name}\");\n");
+                    // 数据库是服务器之外的又一个资源，要有自己的名字；库名另外给出，仍是应用名
+                    var database = Unique(names, binding + "-database", "-");
+                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddPostgres(\"{resource}\").AddDatabase(\"{database}\", \"{manifest.Name}\");\n");
                     references.Add(variable);
                     break;
                 case "cache:distributed":
-                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddRedis(\"{binding}\");\n");
+                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddRedis(\"{resource}\");\n");
                     references.Add(variable);
                     break;
                 case "queue":
-                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddRabbitMQ(\"{binding}\");\n");
+                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddRabbitMQ(\"{resource}\");\n");
                     references.Add(variable);
                     break;
                 case "stream":
                     // Aspire 的 Kafka 资源连接串就是引导地址 host:port，与 Kafka Provider 读取绑定主值的形式相同
-                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddKafka(\"{binding}\");\n");
+                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddKafka(\"{resource}\");\n");
                     references.Add(variable);
                     break;
                 case "configuration:remote":
                     // Aspire 没有 Nacos 集成：以容器运行 standalone、鉴权全关（与 Compose 同一组环境变量，ADR-0374），注入端点 URL（路径缺省即上下文路径 /nacos）
                     var nacos = BindingKind.Find(settings.Type)!;
-                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddContainer(\"{binding}\", \"{nacos.ImageName}\", \"{nacos.ImageTag}\")");
+                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddContainer(\"{resource}\", \"{nacos.ImageName}\", \"{nacos.ImageTag}\")");
                     foreach (var (name, value) in BindingKind.NacosEnvironment)
                     {
                         builder.Append(CultureInfo.InvariantCulture, $".WithEnvironment(\"{name}\", \"{value}\")");
@@ -105,7 +111,7 @@ internal static class AspireGenerator
                     // Aspire 没有 RustFS 集成：以容器运行，用固定的本地联调凭据启动，应用经 blob 绑定的属性拿到同一对凭据（RFC-0016）；
                     // 其余资源的凭据在 Aspire 集成的连接串里，或服务没有开认证
                     var blob = BindingKind.Find(settings.Type)!;
-                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddContainer(\"{binding}\", \"{blob.ImageName}\", \"{blob.ImageTag}\").WithEnvironment(\"RUSTFS_ACCESS_KEY\", \"{BindingKind.BlobAccessKey}\").WithEnvironment(\"RUSTFS_SECRET_KEY\", \"{BindingKind.BlobSecretKey}\").WithHttpEndpoint(port: {blob.Port}, targetPort: {blob.Port}, name: \"api\");\n");
+                    builder.Append(CultureInfo.InvariantCulture, $"        var {variable} = builder.AddContainer(\"{resource}\", \"{blob.ImageName}\", \"{blob.ImageTag}\").WithEnvironment(\"RUSTFS_ACCESS_KEY\", \"{BindingKind.BlobAccessKey}\").WithEnvironment(\"RUSTFS_SECRET_KEY\", \"{BindingKind.BlobSecretKey}\").WithHttpEndpoint(port: {blob.Port}, targetPort: {blob.Port}, name: \"api\");\n");
                     break;
             }
         }
@@ -178,18 +184,29 @@ internal static class AspireGenerator
         // 按名字排序，重复生成的内容相同
         foreach (var binding in manifest.Bindings.Keys.OrderBy(static name => name, StringComparer.Ordinal))
         {
-            var name = Identifier(binding, lowerFirst: true);
-            var variable = name;
-            // 被占用就从 2 起往后找第一个空着的
-            for (var suffix = 2; !taken.Add(variable); suffix++)
-            {
-                variable = name + suffix.ToString(CultureInfo.InvariantCulture);
-            }
-
-            variables[binding] = variable;
+            variables[binding] = Unique(taken, Identifier(binding, lowerFirst: true), string.Empty);
         }
 
         return variables;
+    }
+
+    /// <summary>
+    /// 取一个没被占用的名字并占住它
+    /// </summary>
+    /// <param name="taken">已被占用的名字，取到的也加进去</param>
+    /// <param name="name">想用的名字，没被占用就用它</param>
+    /// <param name="separator">名字与数字之间的分隔符</param>
+    /// <returns>没有重复的名字</returns>
+    private static string Unique(HashSet<string> taken, string name, string separator)
+    {
+        var unique = name;
+        // 被占用就从 2 起往后找第一个空着的
+        for (var suffix = 2; !taken.Add(unique); suffix++)
+        {
+            unique = name + separator + suffix.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return unique;
     }
 
     /// <summary>
