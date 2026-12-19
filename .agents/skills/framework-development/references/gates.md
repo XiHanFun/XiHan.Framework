@@ -19,7 +19,7 @@ dotnet run -c Release --project framework/benchmarks/XiHan.Framework.Benchmarks 
 | --- | --- | --- |
 | 警告即错误、`latest-recommended` 分析器、Nullable | `framework/Directory.Build.props` | 修代码，不加 `NoWarn`（测试、示例、基准项目仅允许 CA1515、CA1707、xUnit1051、CS1591） |
 | 构建期代码样式 `EnforceCodeStyleInBuild`：IDE1006 命名（私有字段 `_camelCase`、私有常量 PascalCase）、IDE0005 未使用 using | `framework/Directory.Build.props`、`framework/.editorconfig` | 改名、删 using；批量清理 `dotnet format style framework/XiHan.Framework.slnx --diagnostics IDE0005 --severity warn`；增量构建可能不重编译，验证时加 `--no-incremental` |
-| XML 文档 `GenerateDocumentationFile`（CS1591 在 src 为错误） | `src/Directory.Build.props` | 给全部成员含私有补中文 `<summary>` |
+| XML 文档 `GenerateDocumentationFile`（CS1591 在 src 为错误） | `src/Directory.Build.props` | 给全部成员含私有补中文 `<summary>`，方法的 `<param>` 与 `<returns>` 写全（只写一部分参数报 CS1573） |
 | NU1903/NU1904 漏洞 | 同上 | 升级依赖 |
 | PublicAPI 文件（RS00xx） | `src/Directory.Build.props` | 运行 `pwsh -File framework/scripts/Sync-PublicApi.ps1 -Project <csproj>` 同步 `PublicAPI.Unshipped.txt`；`Stable` 与原语层的已发布行不改，`Preview` / `Experimental` 的已发布行用 Unshipped 里的 `*REMOVED*` 行撤下 |
 | 包验证 `EnablePackageValidation` | 同上 | `Stable` 小版本不得破坏；`Preview` / `Experimental` 小版本的破坏用 `dotnet pack -p:ApiCompatGenerateSuppressionFile=true` 写进包目录的 `CompatibilitySuppressions.xml`，与改动同一提交、引用 ADR、更新日志写迁移方式；补丁版本都不破坏；大版本列出破坏清单（RFC-0001「稳定性级别」、ADR-0131；基线随 5.0.0 发版设置） |
