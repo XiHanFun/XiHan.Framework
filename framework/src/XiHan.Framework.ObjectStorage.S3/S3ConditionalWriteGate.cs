@@ -44,6 +44,14 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     internal const int UploadIdMissingLimit = 10;
 
     /// <summary>
+    /// 最多留下多少次后台重试的延迟
+    /// </summary>
+    /// <remarks>
+    /// 服务长期连不上时重试没有次数上限，更早的不再留
+    /// </remarks>
+    internal const int ScheduledDelayHistory = 32;
+
+    /// <summary>
     /// 客户端
     /// </summary>
     private readonly IAmazonS3 _client;
@@ -107,9 +115,17 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     private readonly List<(int Count, TaskCompletionSource Signal)> _scheduledWaiters = [];
 
     /// <summary>
-    /// 后台重试已排定的延迟，按次序（测试核对退避用）
+    /// 后台重试最近排定的延迟，按次序（测试核对退避用）
     /// </summary>
-    private readonly List<TimeSpan> _scheduledDelays = [];
+    /// <remarks>
+    /// 至多 <see cref="ScheduledDelayHistory"/> 个，满了丢最早的
+    /// </remarks>
+    private readonly Queue<TimeSpan> _scheduledDelays = new(ScheduledDelayHistory);
+
+    /// <summary>
+    /// 后台重试一共排定过多少次
+    /// </summary>
+    private long _scheduledCount;
 
     /// <summary>
     /// 当前状态
@@ -256,7 +272,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
     internal Task Settled => _settled.Task;
 
     /// <summary>
-    /// 后台重试已排定的延迟，按次序
+    /// 后台重试最近排定的延迟，按次序，至多 <see cref="ScheduledDelayHistory"/> 个
     /// </summary>
     internal IReadOnlyList<TimeSpan> ScheduledDelays
     {
@@ -478,7 +494,7 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
         lock (_sync)
         {
             // 已经排定到这一次：不用等
-            if (_scheduledDelays.Count >= count)
+            if (_scheduledCount >= count)
             {
                 return Task.CompletedTask;
             }
@@ -949,12 +965,19 @@ internal sealed partial class S3ConditionalWriteGate : IAsyncDisposable, IDispos
         // 锁内记下间隔并挑出已满足的等待者，到锁外再唤醒它们
         lock (_sync)
         {
-            _scheduledDelays.Add(delay);
+            _scheduledCount++;
+            // 只留最近的一批：满了先丢最早的
+            if (_scheduledDelays.Count == ScheduledDelayHistory)
+            {
+                _scheduledDelays.Dequeue();
+            }
+
+            _scheduledDelays.Enqueue(delay);
             // 从后往前找，边找边删不会漏掉
             for (var index = _scheduledWaiters.Count - 1; index >= 0; index--)
             {
                 // 等的次数已经到了
-                if (_scheduledWaiters[index].Count <= _scheduledDelays.Count)
+                if (_scheduledWaiters[index].Count <= _scheduledCount)
                 {
                     ready.Add(_scheduledWaiters[index].Signal);
                     _scheduledWaiters.RemoveAt(index);

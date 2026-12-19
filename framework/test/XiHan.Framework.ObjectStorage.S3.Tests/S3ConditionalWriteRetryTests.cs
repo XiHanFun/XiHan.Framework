@@ -241,6 +241,29 @@ public sealed class S3ConditionalWriteRetryTests
     }
 
     [Fact]
+    public async Task LongOutage_KeepsOnlyTheMostRecentDelays()
+    {
+        // 服务长期连不上：后台重试没有次数上限，留下的记录要有上限
+        var fake = FakeS3Client.Create(Bucket);
+        fake.Fault = static _ => new HttpRequestException("Connection refused.");
+        var clock = new FakeTimeProvider();
+        await using var host = await StartAsync(fake, clock);
+        var gate = host.Services.GetRequiredService<S3ConditionalWriteGate>();
+        var rounds = S3ConditionalWriteGate.ScheduledDelayHistory + 20;
+
+        for (var scheduled = 1; scheduled <= rounds; scheduled++)
+        {
+            await Within(gate.WhenRetryScheduledAsync(scheduled));
+            clock.Advance(gate.ScheduledDelays[^1]);
+        }
+
+        // 次数照常往上数，延迟只留最近的一批：退避早已到上限，留下的都是健康探测间隔
+        await Within(gate.WhenRetryScheduledAsync(rounds + 1));
+        Assert.Equal(S3ConditionalWriteGate.ScheduledDelayHistory, gate.ScheduledDelays.Count);
+        Assert.All(gate.ScheduledDelays, static delay => Assert.Equal(TimeSpan.FromSeconds(15), delay));
+    }
+
+    [Fact]
     public async Task TheLimit_CountsEveryAnswerWithoutAnUploadId_SoTheAbandonedUploadsStayBounded()
     {
         // 缺上传标识与正常的发起交替出现时退避一再清零，次数上限按累计计：每个实例至多留下 10 个放弃不了的上传（ADR-0317）
