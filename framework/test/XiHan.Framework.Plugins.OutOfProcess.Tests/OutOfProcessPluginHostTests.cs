@@ -361,22 +361,14 @@ public sealed class OutOfProcessPluginHostTests
         using var copy = new PluginCopy(EchoPluginHost.Directory);
         copy.EditManifest(static manifest => manifest.Replace("\"operations\": [ \"echoes.create\"", "\"permissions\": [ \"echoes.audit\" ], \"operations\": [ \"echoes.create\"", StringComparison.Ordinal));
 
-        try
+        // 宿主特性已定义 echoes.audit：插件再声明是冲突，配置阶段即启动失败
+        var exception = await Assert.ThrowsAsync<FrameworkException>(() => EchoPluginHost.StartAsync(static b => b.UseFeature(new StubFeature(TestManifests.Create("xihan.app.audit"))
         {
-            // 宿主特性已定义 echoes.audit：插件再声明是冲突，配置阶段即启动失败
-            var exception = await Assert.ThrowsAsync<FrameworkException>(() => EchoPluginHost.StartAsync(static b => b.UseFeature(new StubFeature(TestManifests.Create("xihan.app.audit"))
-            {
-                OnConfigure = static ctx => ctx.AddPermission(new PermissionDefinition("echoes.audit", "Audit echoes")),
-            }), directory: copy.Directory));
+            OnConfigure = static ctx => ctx.AddPermission(new PermissionDefinition("echoes.audit", "Audit echoes")),
+        }), directory: copy.Directory));
 
-            Assert.Equal(KernelErrors.DuplicatePermission, exception.Code);
-            Assert.Contains("echoes.audit", exception.Message, StringComparison.Ordinal);
-        }
-        finally
-        {
-            // 启动失败没有宿主可释放，配置阶段已经启动的插件进程由用例自己结束，否则副本删不掉
-            copy.KillProcesses();
-        }
+        Assert.Equal(KernelErrors.DuplicatePermission, exception.Code);
+        Assert.Contains("echoes.audit", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

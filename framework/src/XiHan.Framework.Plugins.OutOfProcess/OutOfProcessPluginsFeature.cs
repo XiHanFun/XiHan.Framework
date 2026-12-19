@@ -23,7 +23,7 @@ namespace XiHan.Framework.Plugins.OutOfProcess;
 /// 配置阶段按 <c>XiHan:Plugins:OutOfProcess:Directories</c> 发现插件（启动进程并握手），把声明的操作登记为代理操作、消息目录以清单 ID 为归属注册进容器、事件订阅接进容器；启动阶段启动回调服务器与 <c>onStartup</c> 的插件；停止阶段停止全部插件
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
-public sealed class OutOfProcessPluginsFeature : IHostedFeature
+public sealed class OutOfProcessPluginsFeature : IHostedFeature, IAsyncDisposable
 {
     /// <summary>
     /// 提供的能力
@@ -96,4 +96,12 @@ public sealed class OutOfProcessPluginsFeature : IHostedFeature
             await host.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// 停止配置阶段启动的插件进程并释放宿主
+    /// </summary>
+    /// <remarks>
+    /// 由内核调用。正常停止过的已经释放，什么都不做；应用启动失败时没有人调用 <see cref="StopAsync"/>，插件进程在这里停掉
+    /// </remarks>
+    public ValueTask DisposeAsync() => _host?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

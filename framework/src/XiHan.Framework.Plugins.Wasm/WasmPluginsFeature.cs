@@ -23,7 +23,7 @@ namespace XiHan.Framework.Plugins.Wasm;
 /// 配置阶段按 <c>XiHan:Plugins:Wasm:Directories</c> 发现插件（编译、实例化并握手），把声明的操作登记为代理操作、消息目录以清单 ID 为归属注册进容器、事件订阅接进容器、清单贡献的中间件按名字插进对应阶段（归属为插件的清单 ID，卸载时按归属撤回，ADR-0088）；启动阶段启动 <c>onStartup</c> 的插件；停止阶段停止全部插件
 /// </remarks>
 [ApiLevel(Stability.Experimental, "5.0")]
-public sealed class WasmPluginsFeature : IHostedFeature
+public sealed class WasmPluginsFeature : IHostedFeature, IAsyncDisposable
 {
     /// <summary>
     /// 提供的能力
@@ -99,4 +99,12 @@ public sealed class WasmPluginsFeature : IHostedFeature
             await host.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// 停止配置阶段建出的插件实例并释放宿主
+    /// </summary>
+    /// <remarks>
+    /// 由内核调用。正常停止过的已经释放，什么都不做；应用启动失败时没有人调用 <see cref="StopAsync"/>，实例、引擎与计时器在这里释放
+    /// </remarks>
+    public ValueTask DisposeAsync() => _host?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

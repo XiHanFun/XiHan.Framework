@@ -134,8 +134,8 @@ app.MapGet("/diagnostics/state", (App xihan) => xihan.Health().State.ToString())
 | --- | --- |
 | `HostApplicationBuilderExtensions.AddXiHan` | 在 `IHostApplicationBuilder` 上装配应用；宿主包另有面向 `WebApplicationBuilder` 与 `HostApplicationBuilder` 的同名重载 |
 | `AppBuilder` | `UseFeature<T>()`、`UseFeature(instance)`、`UseProvider(capabilityId, manifestId)`、`UseOptions`、`UseNodeRoles`、`UseServiceBindingRoot`、`ConfigurePipeline`（归属缺省 `app`，按类型登记的中间件在构建时补登记为单例）、`Pipeline`、`Services`、`Configuration`；只能构建一次 |
-| `App` | 运行中的应用：`State`、`Graph`、`Features`（休眠的特性 `IsDormant` 为真）、`Contributions`、`Bindings`、`Options`、`NodeRoles`、`Health()`、`InvokeAsync(context, handler)`、静态的 `CreateContext`、`DescribeGraph()`、`DescribePipeline()`、`StartAsync` / `StopAsync`（由宿主服务调用） |
-| `IFeature` / `IHostedFeature` | 特性：`Manifest` + `Configure`；托管特性另有 `StartAsync` / `StopAsync` |
+| `App` | 运行中的应用：`State`、`Graph`、`Features`（休眠的特性 `IsDormant` 为真）、`Contributions`、`Bindings`、`Options`、`NodeRoles`、`Health()`、`InvokeAsync(context, handler)`、静态的 `CreateContext`、`DescribeGraph()`、`DescribePipeline()`、`StartAsync` / `StopAsync`（由宿主服务调用）、`DisposeAsync`（由容器调用，连同特性一起释放） |
+| `IFeature` / `IHostedFeature` | 特性：`Manifest` + `Configure`；托管特性另有 `StartAsync` / `StopAsync`；实现了 `IAsyncDisposable` / `IDisposable` 的由内核[释放](/startup/lifecycle#释放特性) |
 | `IShadowAwareFeature` | 能力全部被顶替时内核改调 `ConfigureShadowed`，只登记与能力选择无关的服务（如命名存储实例的 Provider）；不注册契约、不贡献中间件、不启动 |
 | `FeatureContext` | `Configure` 的入口：`Manifest`、`Node`、`Services`、`Configuration`、`NodeRoles`、`Pipeline`、`Operations`、`Permissions`、`AddMiddleware`、`AddOperation`、`AddPermission`（归属为本特性的清单 ID）、`AddStartupCheck`（容器建好之后、任何特性启动之前执行，抛出即终止启动，不归失败策略管）、`GetBinding` / `FindBinding`、`Bindings`、`ServiceBindingRoot`，见[特性与清单](/startup/features#featurecontext) |
 | `KernelOptions` / `FailurePolicy` | 内核选项（`FromConfiguration` 读 `XiHan:Kernel`）与失败策略 |

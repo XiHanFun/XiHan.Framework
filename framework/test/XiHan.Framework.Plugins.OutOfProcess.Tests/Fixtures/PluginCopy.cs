@@ -50,32 +50,35 @@ internal sealed class PluginCopy : IDisposable
     }
 
     /// <summary>
-    /// 结束从副本启动、还在运行的插件进程
+    /// 从副本启动、还在运行的插件进程
     /// </summary>
     /// <remarks>
-    /// 只给宿主在配置阶段失败的用例用：插件那时已经启动，却没有宿主实例可以释放，没人停它
+    /// 宿主启动失败的用例据此核对插件没有留下：那时没有宿主实例可以问
     /// </remarks>
-    public void KillProcesses()
+    /// <returns>进程 ID；没有时为空列表</returns>
+    public IReadOnlyList<int> RunningProcesses()
     {
+        var running = new List<int>();
         foreach (var process in Process.GetProcessesByName("EchoPlugin"))
         {
             using (process)
             {
                 try
                 {
-                    // 并行的用例也在跑同名进程，只结束这份副本里的；临时目录可能是短路径或链接，所以只比目录名
+                    // 并行的用例也在跑同名进程，只算这份副本里的；临时目录可能是短路径或链接，所以只比目录名
                     if (process.MainModule?.FileName.Contains(Path.GetFileName(Directory), StringComparison.OrdinalIgnoreCase) == true)
                     {
-                        process.Kill();
-                        process.WaitForExit();
+                        running.Add(process.Id);
                     }
                 }
                 catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
                 {
-                    // 列出之后它自己退出了：不用再结束
+                    // 列出之后它自己退出了：不算在运行
                 }
             }
         }
+
+        return running;
     }
 
     /// <inheritdoc />

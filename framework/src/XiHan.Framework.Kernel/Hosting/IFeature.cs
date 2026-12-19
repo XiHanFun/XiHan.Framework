@@ -10,7 +10,8 @@ namespace XiHan.Framework.Kernel.Hosting;
 /// 能力包入口
 /// </summary>
 /// <remarks>
-/// 一个实例对应一份清单；通过 <see cref="AppBuilder.UseFeature{TFeature}()"/> 显式加入，内核不扫描、不推断
+/// 一个实例对应一份清单；通过 <see cref="AppBuilder.UseFeature{TFeature}()"/> 显式加入，内核不扫描、不推断。
+/// 在 <see cref="Configure"/> 里就占住资源的特性实现 <see cref="IAsyncDisposable"/> 或 <see cref="IDisposable"/>（两个都实现时只调前者）：配置过的特性由内核释放一次，构建失败时随构建释放，否则随 <see cref="App"/> 释放，启动失败、没有停止过的也一样；正常停止时排在停止之后，要能接在 <see cref="IHostedFeature.StopAsync"/> 后面调用（ADR-0396）
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public interface IFeature

@@ -18,7 +18,7 @@ namespace XiHan.Framework.Kernel.Hosting;
 /// 持有已解析图、特性运行时与管道；按拓扑顺序启动、逆序停止；聚合健康状态
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
-public sealed partial class App : IDisposable
+public sealed partial class App : IDisposable, IAsyncDisposable
 {
     /// <summary>
     /// 调用处理器在 <see cref="InvocationContext.Items"/> 中的键
@@ -68,6 +68,11 @@ public sealed partial class App : IDisposable
     /// 只在 <see cref="_lifecycleLock"/> 内读写；通过后重复调用 <see cref="StartAsync"/> 不再核对
     /// </remarks>
     private bool _checked;
+
+    /// <summary>
+    /// 是否已经释放
+    /// </summary>
+    private bool _disposed;
 
     /// <summary>
     /// 创建应用实例
@@ -489,12 +494,38 @@ public sealed partial class App : IDisposable
     }
 
     /// <summary>
-    /// 释放生命周期锁
+    /// 释放应用与它装配的特性，阻塞到全部释放完
     /// </summary>
     /// <remarks>
-    /// 由容器在应用停止后调用
+    /// 等同于 <see cref="DisposeAsync"/>；能异步释放时用后者
     /// </remarks>
-    public void Dispose() => _lifecycleLock.Dispose();
+    public void Dispose()
+    {
+        // 同步释放只能阻塞等待；放到线程池上执行，避开调用方的同步上下文
+        Task.Run(() => DisposeAsync().AsTask()).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// 释放应用与它装配的特性
+    /// </summary>
+    /// <remarks>
+    /// 由容器调用，可以重复调用。按装配的相反顺序释放实现了 <see cref="IAsyncDisposable"/> 或 <see cref="IDisposable"/> 的特性，不论它有没有启动过、启动是否成功：启动失败的应用不经过 <see cref="StopAsync"/>，特性在配置时占住的资源只有这里能放掉。一个特性释放出错只记日志，不影响其余的
+    /// </remarks>
+    public async ValueTask DisposeAsync()
+    {
+        // 重复释放：什么都不做
+        if (Interlocked.Exchange(ref _disposed, true))
+        {
+            return;
+        }
+
+        foreach (var (featureId, exception) in await FeatureRelease.RunAsync([.. _model.Features.Select(static f => f.Feature)]).ConfigureAwait(false))
+        {
+            LogFeatureReleaseFailed(_logger, exception, featureId);
+        }
+
+        _lifecycleLock.Dispose();
+    }
 
     /// <summary>
     /// 找出 <see cref="InvokeAsync"/> 放进上下文的处理器
@@ -708,6 +739,15 @@ public sealed partial class App : IDisposable
     /// <param name="featureId">特性的清单 ID</param>
     [LoggerMessage(Level = LogLevel.Error, Message = "Feature '{FeatureId}' failed.")]
     private static partial void LogFeatureFailed(ILogger logger, Exception exception, string featureId);
+
+    /// <summary>
+    /// 记录特性释放时抛出的异常
+    /// </summary>
+    /// <param name="logger">日志</param>
+    /// <param name="exception">异常</param>
+    /// <param name="featureId">特性的清单 ID</param>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Releasing feature '{FeatureId}' failed.")]
+    private static partial void LogFeatureReleaseFailed(ILogger logger, Exception exception, string featureId);
 
     /// <summary>
     /// 记录启动核对不通过（启动随之终止）

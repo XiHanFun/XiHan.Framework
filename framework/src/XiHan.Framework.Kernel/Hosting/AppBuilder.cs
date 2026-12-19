@@ -70,6 +70,14 @@ public sealed class AppBuilder
     private bool _built;
 
     /// <summary>
+    /// 已经开始配置的特性，按装配顺序
+    /// </summary>
+    /// <remarks>
+    /// 构建失败时据此释放；构建成功后归 <see cref="App"/> 释放
+    /// </remarks>
+    private readonly List<IFeature> _configured = [];
+
+    /// <summary>
     /// 创建构建器
     /// </summary>
     /// <param name="services">服务集合</param>
@@ -111,6 +119,9 @@ public sealed class AppBuilder
     /// <summary>
     /// 加入一个已创建的特性实例
     /// </summary>
+    /// <remarks>
+    /// 实例交给内核：装配过的特性实现了 <see cref="IAsyncDisposable"/> 或 <see cref="IDisposable"/> 时由内核释放，见 <see cref="IFeature"/>
+    /// </remarks>
     /// <param name="feature">特性实例</param>
     /// <returns>自身，便于连写</returns>
     public AppBuilder UseFeature(IFeature feature)
@@ -202,23 +213,46 @@ public sealed class AppBuilder
     /// 求解能力图谱、配置特性并注册 <see cref="App"/>
     /// </summary>
     /// <remarks>
-    /// 只能调用一次
+    /// 只能调用一次。失败时先按装配的相反顺序释放已经开始配置的特性，再原样抛出；释放又出错的，异常以清单 ID 为键附在抛出的异常的 <see cref="Exception.Data"/> 里
     /// </remarks>
     /// <returns>已解析图</returns>
     public ResolvedGraph Build()
     {
-        // 第一步：标记已构建，之后的修改一律拒绝
+        // 标记已构建，之后的修改一律拒绝。重复构建在这里就抛出，不能走到下面的释放：那些特性已经归建好的应用管
         EnsureNotBuilt();
         _built = true;
+        try
+        {
+            return Assemble();
+        }
+        catch (Exception exception)
+        {
+            // 没有应用可以释放它们：配置时占住的资源（如插件宿主启动的进程）在这里放掉。
+            // 构建是同步的，只能阻塞等待；放到线程池上执行，避开调用方的同步上下文
+            foreach (var (featureId, failure) in Task.Run(() => FeatureRelease.RunAsync(_configured)).GetAwaiter().GetResult())
+            {
+                // 此时还没有日志：附在原异常上，不盖掉真正的失败原因
+                exception.Data[featureId] = failure;
+            }
 
-        // 第二步：确定内核选项与节点角色，代码给出的优先于配置
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 求解能力图谱、配置特性并登记全部服务
+    /// </summary>
+    /// <returns>已解析图</returns>
+    private ResolvedGraph Assemble()
+    {
+        // 第一步：确定内核选项与节点角色，代码给出的优先于配置
         var options = _options ?? KernelOptions.FromConfiguration(Configuration);
         // 节点角色写错在构建时就报出，不等到某个特性启动；之后装配的每个特性看到的是同一个值
         var nodeRoles = _nodeRoles ?? NodeRoles.FromConfiguration(Configuration);
         // 内核清单永远参与求解，它是所有 kernel.* 能力的唯一提供者，也是图谱的根
         var manifests = new List<Manifest> { KernelCapabilities.Manifest };
         var featuresById = new Dictionary<string, IFeature>(StringComparer.Ordinal);
-        // 第三步：收集各特性的清单并逐份校验
+        // 第二步：收集各特性的清单并逐份校验
         foreach (var feature in _features)
         {
             var manifest = feature.Manifest ?? throw new FrameworkException(ErrorCode.InvalidArgument, $"Feature '{feature.GetType().FullName}' has a null manifest.");
@@ -248,7 +282,7 @@ public sealed class AppBuilder
             selections[capability] = manifestId;
         }
 
-        // 第四步：求解能力图谱、读取资源绑定，并建好全部特性共用的登记表
+        // 第三步：求解能力图谱、读取资源绑定，并建好全部特性共用的登记表
         var graph = CapabilityResolver.Resolve(manifests, selections);
         var bindings = BindingResolver.Resolve(Configuration, _serviceBindingRoot);
         var permissions = new PermissionRegistry();
@@ -270,7 +304,7 @@ public sealed class AppBuilder
             Pipeline.UseAt<ValidationMiddleware>(PipelineStage.Validate, Placement.Beginning, KernelCapabilities.Manifest.Id);
         }
 
-        // 第五步：按拓扑顺序装配特性，被依赖的先配置
+        // 第四步：按拓扑顺序装配特性，被依赖的先配置
         var runtimes = new List<FeatureRuntime>();
         foreach (var node in graph.Nodes)
         {
@@ -303,6 +337,8 @@ public sealed class AppBuilder
                 }
             }
 
+            // 先记下再配置：配置到一半抛出的特性也可能已经占住资源，同样要释放
+            _configured.Add(feature);
             // 角色不相交的特性照常装配：它提供的能力、服务、操作与权限码别的特性还要用，只是在本节点上不启动（RFC-0002「节点角色」）
             feature.Configure(new FeatureContext(node, Services, Configuration, Pipeline, bindings, _serviceBindingRoot, permissions, operations, startupChecks, nodeRoles));
             runtimes.Add(new FeatureRuntime(node, feature, dormant: !nodeRoles.Admits(node.Manifest)));
