@@ -267,7 +267,7 @@ public sealed class OfficeHoursPolicy : IPolicy
 | 值种类（值） | 比较与写法 |
 | --- | --- |
 | `String`（0） | 不区分大小写的序数比较 |
-| `Number`（1）、`Boolean`（2） | 十进制；`true` / `false` / `1` / `0` |
+| `Number`（1）、`Boolean`（2） | 十进制，属性值是 `double` / `float` 的先取 15 / 7 位有效数字，金额与比例直接给 `decimal`；`true` / `false` / `1` / `0` |
 | `DateTime`（3）、`Date`（4）、`TimeOfDay`（5） | ISO 8601，不带偏移的按编译时区的墙钟解释；`HH:mm[:ss]`，区间下限大于上限表示跨零点 |
 | `IpAddress`（6） | IPv4 只收四段点分，IPv4 映射的 IPv6 还原为 IPv4；集合可写 CIDR，主机位必须为零 |
 

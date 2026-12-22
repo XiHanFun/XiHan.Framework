@@ -101,19 +101,15 @@ internal static class ConditionValues
                     case decimal number:
                         value = number;
                         return true;
+                    // 浮点数按各自的有效位数取整成十进制，0.1 就等于条件里写的 0.1
+                    case double number:
+                        return TryFromFloatingPoint(number.ToString("G15", CultureInfo.InvariantCulture), out value);
+                    case float number:
+                        return TryFromFloatingPoint(number.ToString("G7", CultureInfo.InvariantCulture), out value);
                     // 枚举按底层的整数取值，底层是 ulong 的也不先过一道 long
-                    case byte or sbyte or short or ushort or int or uint or long or ulong or float or double or Enum:
-                        try
-                        {
-                            value = Convert.ToDecimal(raw, CultureInfo.InvariantCulture);
-                            return true;
-                        }
-                        catch (OverflowException)
-                        {
-                            // 超出 decimal 的范围，或是 NaN 与无穷
-                            return false;
-                        }
-
+                    case byte or sbyte or short or ushort or int or uint or long or ulong or Enum:
+                        value = Convert.ToDecimal(raw, CultureInfo.InvariantCulture);
+                        return true;
                 }
 
                 break;
@@ -233,6 +229,22 @@ internal static class ConditionValues
     /// <param name="address">IP 地址</param>
     /// <returns>还原后的地址；本来就不是映射地址时原样返回</returns>
     public static IPAddress Normalize(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    /// <summary>
+    /// 把取整后的浮点数文本换成 <see cref="decimal"/>
+    /// </summary>
+    /// <remarks>
+    /// 不用 <see cref="Convert.ToDecimal(double)"/>：它在 .NET 10 按 15 位有效数字取整，.NET 11 起不取整（0.1 变成 0.1000000000000000055…），同一条件的判定会随运行时变
+    /// </remarks>
+    /// <param name="text">不变文化的浮点数文本，可以带指数</param>
+    /// <param name="value">换成的 <see cref="decimal"/>；失败时不可使用</param>
+    /// <returns>转换成功为真；NaN、无穷与超出 <see cref="decimal"/> 范围的为假</returns>
+    private static bool TryFromFloatingPoint(string text, out object value)
+    {
+        var converted = decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number);
+        value = number;
+        return converted;
+    }
 
     /// <summary>
     /// 布尔：<c>true</c> / <c>false</c> / <c>1</c> / <c>0</c>（不区分大小写）

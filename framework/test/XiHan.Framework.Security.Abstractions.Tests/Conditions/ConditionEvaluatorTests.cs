@@ -45,6 +45,34 @@ public sealed class ConditionEvaluatorTests
         Assert.Equal(expected, await EvaluateAsync(new ConditionClause("resource.amount", @operator, value), Values(("resource.amount", "10000"))));
     }
 
+    [Theory]
+    [InlineData(0.1, ConditionOperator.Equals, "0.1", ConditionOutcome.Matched)]
+    [InlineData(0.1, ConditionOperator.LessThanOrEquals, "0.1", ConditionOutcome.Matched)]
+    [InlineData(0.1, ConditionOperator.In, "0.1,0.2", ConditionOutcome.Matched)]
+    [InlineData(99.99, ConditionOperator.LessThan, "99.99", ConditionOutcome.NotMatched)]
+    [InlineData(99.99, ConditionOperator.GreaterThanOrEquals, "99.99", ConditionOutcome.Matched)]
+    [InlineData(99.99, ConditionOperator.Between, "0,99.99", ConditionOutcome.Matched)]
+    [InlineData(-19.9, ConditionOperator.Equals, "-19.9", ConditionOutcome.Matched)]
+    [InlineData(0.00001, ConditionOperator.Equals, "0.00001", ConditionOutcome.Matched)]
+    [InlineData(0.1 + 0.2, ConditionOperator.Equals, "0.3", ConditionOutcome.Matched)]
+    [InlineData(1e20, ConditionOperator.Equals, "100000000000000000000", ConditionOutcome.Matched)]
+    [InlineData(0.1f, ConditionOperator.Equals, "0.1", ConditionOutcome.Matched)]
+    [InlineData(99.99f, ConditionOperator.LessThan, "99.99", ConditionOutcome.NotMatched)]
+    [InlineData(99.99f, ConditionOperator.GreaterThanOrEquals, "99.99", ConditionOutcome.Matched)]
+    public async Task FloatingPointNumbers_CompareAsTheirDecimalText(object raw, ConditionOperator @operator, string value, ConditionOutcome expected)
+        // .NET 11 起 double 换成 decimal 不再取整（0.1 变成 0.1000000000000000055…），判定不能随运行时变
+        => Assert.Equal(expected, await EvaluateAsync(new ConditionClause("resource.amount", @operator, value), Values(("resource.amount", raw))));
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(1e300)]
+    [InlineData(float.NaN)]
+    [InlineData(float.NegativeInfinity)]
+    [InlineData(float.MaxValue)]
+    public async Task FloatingPointNumbers_OutsideTheDecimalRange_AreIndeterminate(object raw)
+        => Assert.Equal(ConditionOutcome.Indeterminate, await EvaluateAsync(new ConditionClause("resource.amount", ConditionOperator.GreaterThan, "0"), Values(("resource.amount", raw))));
+
     [Fact]
     public async Task MultiValued_AnyElement_AndEmptyListIsPresent()
     {

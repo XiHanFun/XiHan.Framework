@@ -24,6 +24,9 @@ public enum ConditionValueKind
     /// <summary>
     /// 数字（按十进制比较）
     /// </summary>
+    /// <remarks>
+    /// 属性值是 <see cref="double"/> 的先取 15 位有效数字，<see cref="float"/> 取 7 位
+    /// </remarks>
     Number = 1,
 
     /// <summary>
