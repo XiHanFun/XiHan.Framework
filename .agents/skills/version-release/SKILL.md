@@ -19,7 +19,7 @@ description: 为 XiHan.Framework 准备版本、更新 framework/Directory.Build
 
 1. 核对上一 tag 到当前提交的公共 API、包、破坏性变更和 `docs/changelog.md` 未发布区。
 2. 在 `dev` 上改 `<Version>` 与 `docs/package.json`，在 `docs/changelog.md` 补这一版；不替用户预选版本级别或发布通道。
-3. 执行 Release 还原、构建、MTP 测试与打包，检查 `framework/artifacts/packages/` 的包数量、版本与内容。
+3. 先逐个跑这一版改到的测试项目（`pwsh -File framework/scripts/Test-Project.ps1 <项目>`），通过后执行 Release 还原、构建与打包；发版前同样绝对禁止在本机跑全量单测，全部测试的结果看这个提交的 CI。检查 `framework/artifacts/packages/` 的包数量、版本与内容。
 4. 版本提交使用 `build: vX.Y.Z`；推 `dev`，等 `ci.yml` 全绿。
 5. 正式版（不带预发布后缀）的版本提交里执行 `framework/scripts/Ship-PublicApi.ps1`，把各包 `PublicAPI.Unshipped.txt` 移进 `Shipped`（先 `-Check` 预览）。
 6. 规范子模块要正好在规范标签上（RFC-0024）：预览版可钉规范的 `vX.Y.Z-rc.N`，正式版只钉规范的 `vX.Y.Z`。规范没有对应标签时，先在规范仓库 `main` 上打 `vX.Y.Z[-rc.N]`（规范 `v1.0.1` 起只打这一个标签，不再打 `conformance/` 标签，ADR-0372；打规范标签同样要用户明确要求），再把 `framework/spec` 指过去，与版本提交一起进 `dev`。

@@ -58,13 +58,13 @@ XiHan.Framework 是面向 .NET 10 的微内核应用框架。能力按环层拆�
 | --- | --- |
 | 初始化规范 | `git submodule update --init framework/spec` |
 | 还原 | `dotnet restore framework/XiHan.Framework.slnx` |
+| 测试（一次一个项目，没有全量入口） | `pwsh -File framework/scripts/Test-Project.ps1 <项目>`，如 `Caching.InMemory`（会先构建它；`-Class <类名>` 只跑几个测试类，`-List` 列出项目） |
 | 构建 | `dotnet build framework/XiHan.Framework.slnx -c Release --no-restore` |
-| 测试 | `dotnet test --solution framework/XiHan.Framework.slnx --configuration Release --no-build` |
 | 打包验证 | `dotnet pack framework/XiHan.Framework.slnx -c Release --no-build` |
 | 文档安装 | `pnpm --dir docs install --frozen-lockfile` |
 | 文档构建 | `pnpm --dir docs build` |
 
-`global.json` 已选择 Microsoft.Testing.Platform。不要改回 VSTest 形式，也不要删除 `--solution` 来规避测试运行错误。
+`global.json` 已选择 Microsoft.Testing.Platform，不要改回 VSTest 形式。本机直接 `dotnet test`（整个解决方案、分片筛选器或某个项目）会报「运行 ComputeRunArguments 目标失败」：那是 `framework/test/Directory.Build.targets` 的分项目限制，改用 `Test-Project.ps1`。
 
 ## 架构约束
 
@@ -118,6 +118,19 @@ XiHan.Framework 是面向 .NET 10 的微内核应用框架。能力按环层拆�
 
 ## 测试
 
+### 分项目跑，禁止全量
+
+本机跑测试必须分项目，一次只跑一个测试项目，跑完一个再跑下一个；绝对禁止全量单测。几十个测试项目一起跑会同时起几十个测试进程，把开发机占满。
+
+- 用 `pwsh -File framework/scripts/Test-Project.ps1 <项目>`。不写项目或写几个项目，脚本直接拒绝；不改脚本与 `framework/test/Directory.Build.targets`，不手工设 `GITHUB_ACTIONS` 或 `XIHAN_SINGLE_TEST_PROJECT` 去绕开它们。
+- 不用别的写法凑出全量：不写循环把所有项目依次跑完，不同时开几个测试命令，不逐个启动测试程序跑完全部。
+- 只跑改动影响到的项目：先用 `-Class` 跑被改处的那几个测试类，再跑所在包的测试项目；改了公共契约或抽象包，再逐个跑受影响的 Provider 与下游；动了包结构、命名、依赖或本地化文件，另跑 `Architecture`。没跑的项目如实写明。
+- 先测试，后门禁：等受影响项目的测试跑完、结果出来并通过，再跑整个解决方案的 Release 构建、打包与其余门禁；测试运行时不同时跑它们，测试红了先修。
+- 测试线程数用脚本的缺省值，不往上调；中途停掉测试后，确认它起的子进程也退出了。
+- 全部测试项目都过一遍只由 CI 做：它按 `framework/test/shards.json` 分片，各占一台 runner。
+
+### 写法
+
 - 修改哪个正式包，就在对应测试项目添加或更新测试。
 - 优先验证公开可观察行为、错误、取消、并发、边界容量和生命周期顺序。
 - 修复缺陷先写能复现问题的测试，再改实现。
@@ -166,11 +179,12 @@ XiHan.Framework 是面向 .NET 10 的微内核应用框架。能力按环层拆�
 - 使用 Conventional Commits：`<type>(<scope>): <中文说明>`，scope 用术语表领域词小写或 `spec`、`docs`、`build`。
 - 提交信息只写一行标题，不写正文。说明一句话讲这次改动的结果，不超过 40 个字（汉字、字母、数字、标点各算一个，末尾的 `（ADR-NNNN）` 不计）；不再用「：」「；」往下展开，不罗列文件、成员、取值与改前改后，不写测试数量与门禁结果，这些细节写进 ADR、更新日志或 PR 描述。细则见 `commit-msg` 技能。
 - 每项能力或独立修复单独提交；契约、实现、测试和文档属于同一闭环时放在同一提交。
-- 提交前检查 `git diff --check`、相关测试和必要的 Release 构建。
+- 提交前检查 `git diff --check`、受影响项目的测试（逐个跑，不跑全量），通过后再做必要的 Release 构建。
 - 不推送、不发布、不创建远程 PR，除非用户明确要求。
 
 ## 禁止事项
 
+- 不在本机跑全量单测，也不绕开测试脚本的分项目限制。
 - 不跨环放置实现，不以“方便”绕过依赖方向。
 - 不添加静默兜底、无限重试或无界内存集合。
 - 不把 BasicApp 或其他应用的具体存储实现放入框架默认路径。

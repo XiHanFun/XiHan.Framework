@@ -154,12 +154,12 @@ kubectl edit configmap kubernetes-app-config                                    
 
 ```bash
 dotnet restore framework/XiHan.Framework.slnx
+pwsh -File framework/scripts/Test-Project.ps1 Caching.InMemory   # 跑一个测试项目，-List 列出全部
 dotnet build framework/XiHan.Framework.slnx -c Release --no-restore
-dotnet test --solution framework/XiHan.Framework.slnx --configuration Release --no-build
 dotnet pack framework/XiHan.Framework.slnx -c Release --no-build
 ```
 
-`global.json` 已启用 Microsoft.Testing.Platform，`dotnet test` 必须用 `--solution`。
+测试在本机一次只跑一个项目：几十个测试项目一起跑会占满开发机，直接 `dotnet test` 会被 `test/Directory.Build.targets` 拦下。只跑改动影响到的项目，通过后再跑构建与打包；全部测试由 CI 分片跑。
 
 ## 门禁
 

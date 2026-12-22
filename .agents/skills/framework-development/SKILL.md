@@ -83,7 +83,7 @@ if (_runs.TryGetValue(id, out var run) && run.State == JobRunState.Running)
 
 1. 包名、命名空间、能力 ID、配置节、错误码域由术语表推出，`framework/test/XiHan.Framework.Architecture.Tests` 通过。
 2. 公开类型有 `[ApiLevel]` 与 XML 文档，`PublicAPI.Unshipped.txt` 已更新。
-3. `dotnet build -c Release` 零警告；`dotnet test --solution` 通过；`dotnet pack` 通过包验证。
+3. 受影响的测试项目逐个跑过并通过（`pwsh -File framework/scripts/Test-Project.ps1 <项目>`，绝对禁止全量单测，见 `AGENTS.md`「分项目跑，禁止全量」）；之后 `dotnet build -c Release` 零警告，`dotnet pack` 通过包验证。
 4. 新公开契约有 RFC、ADR 与一致性向量；新错误码与术语已登记；新消息键有常量与 10 个语言文件。
 5. 一个类型一个文件；文案只在语言文件里、代码只引用键；全部成员含私有有中文 `<summary>`，方法的参数与返回值说明齐全；方法体的步骤、判断点与状态流转有 `//` 注释，按「方法内注释」自查过。
 6. 一项能力一个提交：`<type>(<scope>): <中文说明>`，scope 用术语表领域词小写或 `spec`、`docs`、`build`。

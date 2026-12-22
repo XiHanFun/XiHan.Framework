@@ -169,9 +169,9 @@ xihan version
 
 规范子模块没有初始化。在仓库根运行 `git submodule update --init framework/spec`。
 
-### 框架仓库里 `dotnet test` 报不认识 `--solution`
+### 框架仓库里 `dotnet test` 报「运行 ComputeRunArguments 目标失败」
 
-仓库用 Microsoft.Testing.Platform 作为测试运行器，由 `global.json` 启用，命令是 `dotnet test --solution framework/XiHan.Framework.slnx`。不要改回 VSTest 形式。
+框架仓库的测试在本机一次只跑一个项目，直接 `dotnet test` 会被拦下。用 `pwsh -File framework/scripts/Test-Project.ps1 <项目>`，`-List` 列出能跑的项目。测试运行器是 Microsoft.Testing.Platform，由 `global.json` 启用，不要改回 VSTest 形式。
 
 ### 引用了框架包，`UseXiHan` 之类的方法找不到
 

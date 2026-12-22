@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 # 生成：只有清单测试会因变量改写文件，其余测试照常运行，失败也不影响这一步
 $env:XIHAN_UPDATE_CLI_KNOWLEDGE = '1'
 try {
-    & dotnet test --project $project -c Release --no-build | Out-Null
+    & (Join-Path $PSScriptRoot 'Test-Project.ps1') Cli -NoBuild | Out-Null
 }
 finally {
     Remove-Item Env:XIHAN_UPDATE_CLI_KNOWLEDGE
@@ -34,5 +34,5 @@ finally {
 # 工具把索引作为嵌入资源打进程序集：重新构建后再核对一遍
 & dotnet build $project -c Release -m:4 -nr:false
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-& dotnet test --project $project -c Release --no-build
+& (Join-Path $PSScriptRoot 'Test-Project.ps1') Cli -NoBuild
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed after regenerating the catalog; fix Knowledge/configuration.json by the reported differences.' }

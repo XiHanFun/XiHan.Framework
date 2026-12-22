@@ -6,7 +6,7 @@
     分片表只列要外部服务或工具链的测试项目；没列进任何分片的测试项目归 core
     测试项目与 framework/test/Directory.Build.props 的判定相同：test 下名字以 .Tests 结尾、有同名项目文件的目录；给测试项目引用的类库（如 XiHan.Framework.Testing.Workspace）不进筛选器
     筛选器写到 framework/artifacts/shards/<分片>.slnf，只含这一片的测试项目，被引用的正式包与示例由项目引用带出
-    CI 的各测试作业与本机用同一份：dotnet build <筛选器> -c Release，再 dotnet test --solution <筛选器> -c Release --no-build
+    给 CI 的各测试作业用：dotnet build <筛选器> -c Release，再 dotnet test --solution <筛选器> -c Release --no-build；本机不整片跑，用 Test-Project.ps1 逐个跑测试项目
 
 .PARAMETER Shard
     分片名：core，或分片表里的名字

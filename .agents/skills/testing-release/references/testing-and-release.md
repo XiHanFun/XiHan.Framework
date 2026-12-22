@@ -6,12 +6,17 @@
 
 ```bash
 dotnet restore framework/XiHan.Framework.slnx
-dotnet build framework/XiHan.Framework.slnx -c Release --no-restore
-dotnet test --solution framework/XiHan.Framework.slnx --configuration Release --no-build -p:TestingPlatformCommandLineArguments="--coverage --coverage-output-format cobertura"
+pwsh -File framework/scripts/Test-Project.ps1 -List                    # 列出测试项目
+pwsh -File framework/scripts/Test-Project.ps1 Caching.InMemory         # 跑一个测试项目，先构建它
+pwsh -File framework/scripts/Test-Project.ps1 Caching.InMemory -Class <类名>,<类名>
+dotnet build framework/XiHan.Framework.slnx -c Release --no-restore          # 受影响项目的测试通过后再跑
 ```
 
+本机跑测试必须分项目，一次只跑一个，跑完一个再跑下一个；绝对禁止全量单测（见 `AGENTS.md`「分项目跑，禁止全量」）。
+
 - `global.json` 使用 Microsoft.Testing.Platform；测试命令必须保留 MTP 形式。
-- 先跑受影响测试项目，再跑完整解决方案。
+- 本机直接 `dotnet test` 会报「运行 ComputeRunArguments 目标失败」：`framework/test/Directory.Build.targets` 只放行脚本点名的那一个项目，不去改它或设环境变量绕开。
+- 只跑受影响的测试项目，逐个跑；结果出来并通过后再跑整个解决方案的构建与打包。覆盖率由 CI 采集。
 - CI 工作流是覆盖率产物位置、阈值和程序集数量的事实源；不得降低门槛掩盖缺陷。
 - 系统明确报告资源不足时，可临时加 `/m:4 /nr:false` 降低 MSBuild 并发，并在结果中说明。
 
@@ -24,12 +29,11 @@ CI 的作业并行，总时长取最慢的一个：`build`（带全部分析器�
 - 用例多、串行又慢的一片可以在 `ci.yml` 里按 xUnit 的类与方法过滤器（`--filter-class`、`--filter-not-class`、`--filter-method`、`--filter-not-method`，经 `test-shard` 的 `filter` 输入传给测试程序）拆成几个并行作业，各份必须互补：选中的一份用正向过滤器，其余的份用同一组反向过滤器。Oracle 拆成 `rest`、`workflow-a`、`workflow-b` 三份（分片 `oracle` 与只含 `Workflow.Database.Tests` 的 `oracle-workflow`）；过滤器选不出用例时测试程序以退出码 8 失败，过滤器里的类名由架构测试 `TestShardTests` 核对（ADR-0327）。
 - 测试项目是 `framework/test/<名>/<名>.csproj` 且名字以 `.Tests` 结尾的项目：`test/Directory.Build.props` 只按这个后缀设测试项目的属性与包，`New-TestShard.ps1` 从它的条件取后缀、只把这样的项目列进筛选器。给测试项目引用的类库（如 `XiHan.Framework.Testing.Workspace`）不以 `.Tests` 结尾，要列进架构测试 `TestProjectNamingTests` 的 `_libraries`；它核对含测试（`[Fact]` / `[Theory]` 或从一致性套件派生）的项目都以 `.Tests` 结尾、以 `.Tests` 结尾的都含测试，项目文件不自己设 `IsTestProject`、不引用 xUnit 与测试 SDK（ADR-0307）。
 - 新测试项目不用登记，自动进 `core`。用了 `XIHAN_TEST_*` 门控变量或要 Go 的测试项目必须列进提供它的分片，否则用例在 CI 上静默跳过；架构测试 `TestShardTests` 把这种情况变成失败。新增服务时同时改分片表的 `variables` 与 `ci.yml` 里那个作业的 `services`、`env`。
-- 本机跑一片：
+- 分片是给 CI 用的，本机不整片跑。查某一片的失败时，起好它要的服务、设好对应的门控环境变量，再逐个跑片里的测试项目：
 
 ```bash
-pwsh -File framework/scripts/New-TestShard.ps1 -Shard database   # 输出 framework/artifacts/shards/database.slnf
-dotnet build framework/artifacts/shards/database.slnf -c Release
-dotnet test --solution framework/artifacts/shards/database.slnf --configuration Release --no-build
+pwsh -File framework/scripts/Test-Project.ps1 Persistence.SqlSugar -Class <类名>   # 先跑失败的类
+pwsh -File framework/scripts/Test-Project.ps1 Persistence.SqlSugar
 ```
 
 ## 测试质量

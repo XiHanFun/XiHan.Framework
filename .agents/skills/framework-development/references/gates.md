@@ -4,14 +4,14 @@
 
 ```bash
 dotnet restore framework/XiHan.Framework.slnx
+pwsh -File framework/scripts/Test-Project.ps1 <项目>   # 受影响的测试项目，一次一个；通过后再往下跑
 dotnet build framework/XiHan.Framework.slnx -c Release --no-restore
-dotnet test --solution framework/XiHan.Framework.slnx --configuration Release --no-build
 dotnet pack framework/XiHan.Framework.slnx -c Release --no-build
 dotnet publish framework/samples/SimpleApp/SimpleApp.csproj -c Release   # PublishAot 在项目里声明，别在命令行传（NETSDK1207）；需要本机 C++ 工具链
 dotnet run -c Release --project framework/benchmarks/XiHan.Framework.Benchmarks -- --filter '*'
 ```
 
-`global.json` 启用了 Microsoft.Testing.Platform：`dotnet test` 必须用 `--solution`，不要改回 VSTest。CI（`.github/workflows/ci.yml`）跑同样的门禁，只是把测试按 `framework/test/shards.json` 分片并行，见 testing-release 技能的「CI 的测试分片」。
+本机跑测试必须分项目，一次只跑一个，跑完一个再跑下一个；绝对禁止全量单测（见 `AGENTS.md`「分项目跑，禁止全量」）。`global.json` 启用了 Microsoft.Testing.Platform，不要改回 VSTest。CI（`.github/workflows/ci.yml`）跑同样的门禁，并把全部测试按 `framework/test/shards.json` 分片并行，见 testing-release 技能的「CI 的测试分片」。
 
 ## 门禁清单
 

@@ -259,7 +259,7 @@ SDK 仓库自己怎样验证：
 
 - 测试直接回放 `spec/conformance/vectors`；[`tests/VectorCoverageTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/VectorCoverageTest.php) 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么被测试回放、要么列为缺口。
 - [`tests/Plugin/ConformanceTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/Plugin/ConformanceTest.php) 把示例 echo 放进临时目录、生成启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin` 以 `--config '{"greeting":"hello"}' --exclude echoes.crash --envelopes events.list` 跑全部用例，要求全部通过、没有跳过。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
-- CI 用 PHP 8.3 与 8.4 跑 `composer validate --strict`、`composer lint` 与 `composer analyse`（PHPStan），在 Linux 与 Windows 上跑 `composer test`，并核对插件协议的生成代码与 `plugin.proto` 一致。
+- CI 用 PHP 8.3 与 8.4 跑 `composer validate --strict`、`composer lint` 与 `composer analyse`（PHPStan），在 Linux 与 Windows 上跑 `composer test -- --all`，并核对插件协议的生成代码与 `plugin.proto` 一致。
 
 你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，运行器用你钉的规范标签，退出码不为 0 即失败。
 

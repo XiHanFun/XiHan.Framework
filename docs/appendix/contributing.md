@@ -22,17 +22,19 @@ cd XiHan.Framework
 git submodule update --init framework/spec
 dotnet restore framework/XiHan.Framework.slnx
 dotnet build framework/XiHan.Framework.slnx -c Release --no-restore
-dotnet test --solution framework/XiHan.Framework.slnx --configuration Release --no-build
+pwsh -File framework/scripts/Test-Project.ps1 Primitives
 ```
 
 | 项 | 要求 |
 | --- | --- |
 | .NET SDK | 仓库 `global.json` 锁定的功能带；版本不对时 `dotnet` 会提示 |
-| 测试运行器 | Microsoft.Testing.Platform，由 `global.json` 启用；`dotnet test` 用 `--solution` 或 `--project`，不要改回 VSTest 形式 |
+| 测试 | `pwsh -File framework/scripts/Test-Project.ps1 <项目>`，一次一个测试项目（`-List` 列出项目，`-Class <类名>` 只跑几个测试类）；运行器是 Microsoft.Testing.Platform，由 `global.json` 启用，不要改回 VSTest 形式 |
 | 文档站 | `pnpm --dir docs install --frozen-lockfile`，`pnpm --dir docs build` |
 | 可选 | Go 工具链（Go 插件示例与测试）、Rust 工具链（重新编译 Wasm 示例）、Docker（Provider 实测要的 Redis、RabbitMQ、Kafka、PostgreSQL、MySQL、SQL Server、Oracle、Qdrant、Nacos 与 S3 兼容存储） |
 
-Provider 的实测用例靠环境变量门控，没有设置时跳过，所以不装 Docker 也能跑通全部测试。变量按设施命名：`XIHAN_TEST_REDIS`、`XIHAN_TEST_RABBITMQ`、`XIHAN_TEST_KAFKA`、`XIHAN_TEST_POSTGRES`、`XIHAN_TEST_MYSQL`、`XIHAN_TEST_SQLSERVER`、`XIHAN_TEST_ORACLE`、`XIHAN_TEST_QDRANT`、`XIHAN_TEST_NACOS`、`XIHAN_TEST_S3` 等，值是连接串或地址，各测试项目的夹具里写了要哪些变量与格式。CI 按 `framework/test/shards.json` 把测试分成几片，每片只起自己要的服务容器。
+本机没有全量测试的入口：几十个测试项目一起跑会占满开发机，直接 `dotnet test` 会被拦下。只跑改动影响到的项目，跑完一个再跑下一个，通过后再跑整个解决方案的构建与打包；全部测试由 CI 分片跑。
+
+Provider 的实测用例靠环境变量门控，没有设置时跳过，所以不装 Docker 也能跑每一个测试项目。变量按设施命名：`XIHAN_TEST_REDIS`、`XIHAN_TEST_RABBITMQ`、`XIHAN_TEST_KAFKA`、`XIHAN_TEST_POSTGRES`、`XIHAN_TEST_MYSQL`、`XIHAN_TEST_SQLSERVER`、`XIHAN_TEST_ORACLE`、`XIHAN_TEST_QDRANT`、`XIHAN_TEST_NACOS`、`XIHAN_TEST_S3` 等，值是连接串或地址，各测试项目的夹具里写了要哪些变量与格式。CI 按 `framework/test/shards.json` 把测试分成几片，每片只起自己要的服务容器。
 
 ## 仓库布局
 
