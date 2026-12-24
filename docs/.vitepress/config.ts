@@ -7,7 +7,7 @@ import { defineXiHanConfig } from "@xihanfun/vitepress-theme/config";
 const { version } = createRequire(import.meta.url)("../package.json");
 
 const title: string = "曦寒开发框架文档";
-const description: string = "快速、轻量、高效、用心的 .NET 微内核开发框架。";
+const description: string = "基于 .NET 的微内核开发框架，业务写一次，同时发布为 HTTP、gRPC、MCP 和命令行接口";
 const keywords: string =
   "曦寒,曦寒懿,开发框架,DotNet,微内核,能力图谱,操作契约,官方文档,开源,XiHanFun,XiHan.Framework";
 

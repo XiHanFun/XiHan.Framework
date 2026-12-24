@@ -4,7 +4,7 @@
   "kernel.banner.environment": "Environnement : {environment}",
   "kernel.banner.os": "Système d'exploitation : {os}",
   "kernel.banner.runtime": "Environnement d'exécution : {runtime} ({architecture})",
-  "kernel.banner.tagline": "Un framework .NET rapide, léger, efficace et soigné : micronoyau, graphe des capacités, exécution en pipeline.",
+  "kernel.banner.tagline": "Un framework .NET à micronoyau : écrivez une opération une fois, exposez-la via HTTP, gRPC, MCP et CLI.",
   "kernel.feature.start_failed": "La fonctionnalité '{id}' n'a pas pu démarrer : {reason}",
   "kernel.feature.stop_failed": "La fonctionnalité '{id}' n'a pas pu s'arrêter : {reason}",
   "kernel.feature.stop_timeout": "La fonctionnalité '{id}' a expiré lors de l'arrêt.",

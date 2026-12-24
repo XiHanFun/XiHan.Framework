@@ -51,7 +51,7 @@ public sealed class StartupBannerTests
 
         var text = output.ToString();
         Assert.StartsWith(Environment.NewLine + "   _  __ ______  _____    _   __" + Environment.NewLine, text, StringComparison.Ordinal);
-        Assert.Contains($"XiHan Framework v{FrameworkInfo.Version}{Environment.NewLine}快速、轻量、高效、用心的 .NET 框架：微内核、能力图谱与管道执行。", text, StringComparison.Ordinal);
+        Assert.Contains($"XiHan Framework v{FrameworkInfo.Version}{Environment.NewLine}基于 .NET 的微内核开发框架，业务写一次，同时发布为 HTTP、gRPC、MCP 和命令行接口。", text, StringComparison.Ordinal);
         Assert.Contains($"应用：{app.Environment.ApplicationName} v1.2.3", text, StringComparison.Ordinal);
         Assert.Contains($"环境：{app.Environment.EnvironmentName}", text, StringComparison.Ordinal);
         Assert.Contains("运行时：.NET ", text, StringComparison.Ordinal);

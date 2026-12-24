@@ -4,7 +4,7 @@
   "kernel.banner.environment": "环境：{environment}",
   "kernel.banner.os": "操作系统：{os}",
   "kernel.banner.runtime": "运行时：{runtime}（{architecture}）",
-  "kernel.banner.tagline": "快速、轻量、高效、用心的 .NET 框架：微内核、能力图谱与管道执行。",
+  "kernel.banner.tagline": "基于 .NET 的微内核开发框架，业务写一次，同时发布为 HTTP、gRPC、MCP 和命令行接口。",
   "kernel.feature.start_failed": "特性 '{id}' 启动失败：{reason}",
   "kernel.feature.stop_failed": "特性 '{id}' 停止失败：{reason}",
   "kernel.feature.stop_timeout": "特性 '{id}' 停止超时。",

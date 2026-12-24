@@ -1,7 +1,7 @@
 ---
 layout: home
 title: 曦寒开发框架
-titleTemplate: 语言中立的应用框架规范与 .NET 参考实现
+titleTemplate: 基于 .NET 的微内核开发框架
 
 hero:
   name: 曦寒开发框架

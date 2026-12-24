@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="./assets/banner.png" alt="XiHan.Framework, a fast, lightweight, efficient, thoughtful .NET framework: microkernel, capability graph, pipeline execution" />
+<img src="./assets/banner.png" alt="XiHan.Framework, a microkernel .NET framework: write an operation once, serve it over HTTP, gRPC, MCP and CLI" />
 
-<h3>One operation contract, served over HTTP, gRPC, MCP and the command line</h3>
+<h3>Write an operation once, serve it over HTTP, gRPC, MCP and CLI</h3>
 
 <p>
   <a href="https://github.com/XiHanFun/XiHan.Framework/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/XiHanFun/XiHan.Framework/ci.yml?branch=dev&style=flat-square&label=CI" /></a>
@@ -27,7 +27,7 @@
 
 </div>
 
-XiHan.Framework is a .NET application framework for long-lived systems, built on a microkernel, a capability graph and an execution pipeline. It is also the reference implementation of the language-neutral [XiHan Spec](https://github.com/XiHanFun/framework-spec).
+XiHan.Framework is a microkernel .NET framework. Dependencies are checked before startup, an 11-stage pipeline handles auth, tenancy, validation, idempotency and transactions, and Native AOT is supported. No external services are needed by default; swap in EF Core/SqlSugar, Redis, RabbitMQ, Kafka or S3. Plugins can be written in multiple languages. It is also the reference implementation of the language-neutral [XiHan Spec](https://github.com/XiHanFun/framework-spec) and the backend foundation of the XiHanFun open-source ecosystem.
 
 ## Features
 
@@ -158,8 +158,8 @@ See [Why XiHan](https://framework.docs.xihanfun.com/appendix/why) for selection 
 | [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | Java SDK for out-of-process plugins |
 | [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | Python SDK for out-of-process plugins |
 | [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | PHP SDK for out-of-process plugins |
-| [XiHan.UI](https://github.com/XiHanFun/XiHan.UI) | A fast, lightweight, efficient and thoughtfully built framework-agnostic headless UI component library |
-| [XiHan.BasicApp](https://github.com/XiHanFun/XiHan.BasicApp) | A beautifully crafted general-purpose admin kernel built on XiHan.Framework and XiHan.UI, and the framework's reference application |
+| [XiHan.UI](https://github.com/XiHanFun/XiHan.UI) | A framework-agnostic headless UI library |
+| [XiHan.BasicApp](https://github.com/XiHanFun/XiHan.BasicApp) | A beautiful general-purpose admin kernel on .NET + Vue, and the framework's reference application |
 
 ## Documentation
 

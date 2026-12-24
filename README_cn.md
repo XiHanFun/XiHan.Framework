@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="./assets/banner_cn.png" alt="XiHan.Framework，快速、轻量、高效、用心的 .NET 开发框架：微内核、能力图谱、管道执行" />
+<img src="./assets/banner_cn.png" alt="XiHan.Framework，基于 .NET 的微内核开发框架，业务写一次，同时发布为 HTTP、gRPC、MCP 和命令行接口" />
 
-<h3>一份操作契约，同时服务 HTTP、gRPC、MCP 与命令行</h3>
+<h3>业务写一次，同时发布为 HTTP、gRPC、MCP 和命令行接口</h3>
 
 <p>
   <a href="https://github.com/XiHanFun/XiHan.Framework/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/XiHanFun/XiHan.Framework/ci.yml?branch=dev&style=flat-square&label=CI" /></a>
@@ -27,7 +27,7 @@
 
 </div>
 
-XiHan.Framework 是面向长期演进系统的 .NET 应用框架，以微内核、能力图谱与管道执行为核心，同时是语言中立规范 [XiHan Spec](https://github.com/XiHanFun/framework-spec) 的参考实现。
+XiHan.Framework 是基于 .NET 的微内核开发框架。启动前校验依赖，11 段管道统一处理认证、多租户、授权、校验、幂等、事务，内核零反射，支持 Native AOT。持久化、缓存、消息、调度、对象存储默认零外部依赖，可换 SqlSugar/EF Core、Redis、RabbitMQ、Kafka、S3。支持多语言插件。它也是语言无关规范 [XiHan Spec](https://github.com/XiHanFun/framework-spec) 的参考实现，属曦寒懿（XiHanFun）开源生态的后端基座。
 
 ## 特性
 
@@ -158,8 +158,8 @@ dotnet run --project framework/samples/SimpleApp
 | [framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) | Java SDK：进程外插件 |
 | [framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) | Python SDK：进程外插件 |
 | [framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) | PHP SDK：进程外插件 |
-| [XiHan.UI](https://github.com/XiHanFun/XiHan.UI) | 快速、轻量、高效、用心的框架无关 Headless UI 组件库 |
-| [XiHan.BasicApp](https://github.com/XiHanFun/XiHan.BasicApp) | 基于 XiHan.Framework 和 XiHan.UI 的超高颜值通用中后台内核，亦为框架的参考应用 |
+| [XiHan.UI](https://github.com/XiHanFun/XiHan.UI) | 框架无关的 Headless UI 组件库 |
+| [XiHan.BasicApp](https://github.com/XiHanFun/XiHan.BasicApp) | 基于 .NET + Vue 的超高颜值通用中后台开发框架，亦为框架的参考应用 |
 
 ## 文档
 

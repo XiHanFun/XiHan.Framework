@@ -204,7 +204,7 @@ app.MapGet("/diagnostics/pipeline", () => Results.Text(kernel.DescribePipeline()
  /   |_/ // __  / ___ |/ /|  /
 /_/|_/___/_/ /_/_/  |_/_/ |_/
 XiHan Framework v<版本>
-A fast, lightweight, efficient and thoughtful .NET framework: microkernel, capability graph, pipeline execution.
+A microkernel .NET framework: write an operation once, serve it over HTTP, gRPC, MCP and CLI.
 
 碧落降恩承淑颜，共挚崎缘挽曦寒。
 迁般故事终成忆，谨此葳蕤换思短。

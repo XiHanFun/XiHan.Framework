@@ -4,7 +4,7 @@
   "kernel.banner.environment": "Umgebung: {environment}",
   "kernel.banner.os": "Betriebssystem: {os}",
   "kernel.banner.runtime": "Laufzeit: {runtime} ({architecture})",
-  "kernel.banner.tagline": "Ein schnelles, schlankes, effizientes und durchdachtes .NET-Framework: Mikrokernel, Fähigkeitsgraph, Pipeline-Ausführung.",
+  "kernel.banner.tagline": "Ein Mikrokernel-Framework für .NET: eine Operation einmal schreiben und über HTTP, gRPC, MCP und CLI bereitstellen.",
   "kernel.feature.start_failed": "Das Feature '{id}' konnte nicht gestartet werden: {reason}",
   "kernel.feature.stop_failed": "Das Feature '{id}' konnte nicht gestoppt werden: {reason}",
   "kernel.feature.stop_timeout": "Das Feature '{id}' hat beim Stoppen die Zeitüberschreitung erreicht.",
