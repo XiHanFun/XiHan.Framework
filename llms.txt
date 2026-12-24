@@ -14,7 +14,7 @@
 ## 首页与更新日志
 
 - [更新日志 · XiHan Framework](https://framework.docs.xihanfun.com/changelog): 这里只列影响使用与升级的变更，用法见链接的章节。
-- [曦寒开发框架](https://framework.docs.xihanfun.com/): 语言中立的应用框架规范与 .NET 参考实现
+- [曦寒开发框架](https://framework.docs.xihanfun.com/): 基于 .NET 的微内核开发框架
 
 ## 关于曦寒与附录
 

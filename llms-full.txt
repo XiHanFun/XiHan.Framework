@@ -10,6 +10,10 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
+## 未发布
+
+- **修复** 应用跑在 .NET 11 上时，授权条件拿 `double` / `float` 属性与小数比较会判错，如 `0.1` 不等于 `0.1`
+
 ## v5.4.0（2026-12-19）
 
 ::: tip 升级须知
@@ -200,7 +204,7 @@
 ```yaml
 layout: home
 title: 曦寒开发框架
-titleTemplate: 语言中立的应用框架规范与 .NET 参考实现
+titleTemplate: 基于 .NET 的微内核开发框架
 
 hero:
   name: 曦寒开发框架
@@ -282,17 +286,19 @@ cd XiHan.Framework
 git submodule update --init framework/spec
 dotnet restore framework/XiHan.Framework.slnx
 dotnet build framework/XiHan.Framework.slnx -c Release --no-restore
-dotnet test --solution framework/XiHan.Framework.slnx --configuration Release --no-build
+pwsh -File framework/scripts/Test-Project.ps1 Primitives
 ```
 
 | 项 | 要求 |
 | --- | --- |
 | .NET SDK | 仓库 `global.json` 锁定的功能带；版本不对时 `dotnet` 会提示 |
-| 测试运行器 | Microsoft.Testing.Platform，由 `global.json` 启用；`dotnet test` 用 `--solution` 或 `--project`，不要改回 VSTest 形式 |
+| 测试 | `pwsh -File framework/scripts/Test-Project.ps1 <项目>`，一次一个测试项目（`-List` 列出项目，`-Class <类名>` 只跑几个测试类）；运行器是 Microsoft.Testing.Platform，由 `global.json` 启用，不要改回 VSTest 形式 |
 | 文档站 | `pnpm --dir docs install --frozen-lockfile`，`pnpm --dir docs build` |
 | 可选 | Go 工具链（Go 插件示例与测试）、Rust 工具链（重新编译 Wasm 示例）、Docker（Provider 实测要的 Redis、RabbitMQ、Kafka、PostgreSQL、MySQL、SQL Server、Oracle、Qdrant、Nacos 与 S3 兼容存储） |
 
-Provider 的实测用例靠环境变量门控，没有设置时跳过，所以不装 Docker 也能跑通全部测试。变量按设施命名：`XIHAN_TEST_REDIS`、`XIHAN_TEST_RABBITMQ`、`XIHAN_TEST_KAFKA`、`XIHAN_TEST_POSTGRES`、`XIHAN_TEST_MYSQL`、`XIHAN_TEST_SQLSERVER`、`XIHAN_TEST_ORACLE`、`XIHAN_TEST_QDRANT`、`XIHAN_TEST_NACOS`、`XIHAN_TEST_S3` 等，值是连接串或地址，各测试项目的夹具里写了要哪些变量与格式。CI 按 `framework/test/shards.json` 把测试分成几片，每片只起自己要的服务容器。
+本机没有全量测试的入口：几十个测试项目一起跑会占满开发机，直接 `dotnet test` 会被拦下。只跑改动影响到的项目，跑完一个再跑下一个，通过后再跑整个解决方案的构建与打包；全部测试由 CI 分片跑。
+
+Provider 的实测用例靠环境变量门控，没有设置时跳过，所以不装 Docker 也能跑每一个测试项目。变量按设施命名：`XIHAN_TEST_REDIS`、`XIHAN_TEST_RABBITMQ`、`XIHAN_TEST_KAFKA`、`XIHAN_TEST_POSTGRES`、`XIHAN_TEST_MYSQL`、`XIHAN_TEST_SQLSERVER`、`XIHAN_TEST_ORACLE`、`XIHAN_TEST_QDRANT`、`XIHAN_TEST_NACOS`、`XIHAN_TEST_S3` 等，值是连接串或地址，各测试项目的夹具里写了要哪些变量与格式。CI 按 `framework/test/shards.json` 把测试分成几片，每片只起自己要的服务容器。
 
 ## 仓库布局
 
@@ -2524,9 +2530,9 @@ xihan version
 
 规范子模块没有初始化。在仓库根运行 `git submodule update --init framework/spec`。
 
-### 框架仓库里 `dotnet test` 报不认识 `--solution`
+### 框架仓库里 `dotnet test` 报「运行 ComputeRunArguments 目标失败」
 
-仓库用 Microsoft.Testing.Platform 作为测试运行器，由 `global.json` 启用，命令是 `dotnet test --solution framework/XiHan.Framework.slnx`。不要改回 VSTest 形式。
+框架仓库的测试在本机一次只跑一个项目，直接 `dotnet test` 会被拦下。用 `pwsh -File framework/scripts/Test-Project.ps1 <项目>`，`-List` 列出能跑的项目。测试运行器是 Microsoft.Testing.Platform，由 `global.json` 启用，不要改回 VSTest 形式。
 
 ### 引用了框架包，`UseXiHan` 之类的方法找不到
 
@@ -7622,7 +7628,7 @@ app.MapGet("/diagnostics/pipeline", () => Results.Text(kernel.DescribePipeline()
  /   |_/ // __  / ___ |/ /|  /
 /_/|_/___/_/ /_/_/  |_/_/ |_/
 XiHan Framework v<版本>
-A fast, lightweight, efficient and thoughtful .NET framework: microkernel, capability graph, pipeline execution.
+A microkernel .NET framework: write an operation once, serve it over HTTP, gRPC, MCP and CLI.
 
 碧落降恩承淑颜，共挚崎缘挽曦寒。
 迁般故事终成忆，谨此葳蕤换思短。
@@ -20070,7 +20076,7 @@ public sealed class OfficeHoursPolicy : IPolicy
 | 值种类（值） | 比较与写法 |
 | --- | --- |
 | `String`（0） | 不区分大小写的序数比较 |
-| `Number`（1）、`Boolean`（2） | 十进制；`true` / `false` / `1` / `0` |
+| `Number`（1）、`Boolean`（2） | 十进制，属性值是 `double` / `float` 的先取 15 / 7 位有效数字，金额与比例直接给 `decimal`；`true` / `false` / `1` / `0` |
 | `DateTime`（3）、`Date`（4）、`TimeOfDay`（5） | ISO 8601，不带偏移的按编译时区的墙钟解释；`HH:mm[:ss]`，区间下限大于上限表示跨零点 |
 | `IpAddress`（6） | IPv4 只收四段点分，IPv4 映射的 IPv6 还原为 IPv4；集合可写 CIDR，主机位必须为零 |
 
@@ -33671,7 +33677,7 @@ SDK 仓库自己怎样验证：
 
 - 测试直接回放 `spec/conformance/vectors`；[`tests/VectorCoverageTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/VectorCoverageTest.php) 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么被测试回放、要么列为缺口。
 - [`tests/Plugin/ConformanceTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/Plugin/ConformanceTest.php) 把示例 echo 放进临时目录、生成启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin` 以 `--config '{"greeting":"hello"}' --exclude echoes.crash --envelopes events.list` 跑全部用例，要求全部通过、没有跳过。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
-- CI 用 PHP 8.3 与 8.4 跑 `composer validate --strict`、`composer lint` 与 `composer analyse`（PHPStan），在 Linux 与 Windows 上跑 `composer test`，并核对插件协议的生成代码与 `plugin.proto` 一致。
+- CI 用 PHP 8.3 与 8.4 跑 `composer validate --strict`、`composer lint` 与 `composer analyse`（PHPStan），在 Linux 与 Windows 上跑 `composer test -- --all`，并核对插件协议的生成代码与 `plugin.proto` 一致。
 
 你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，运行器用你钉的规范标签，退出码不为 0 即失败。
 
@@ -34708,7 +34714,7 @@ SDK 仓库自己怎样验证：
 
 - [`test/conformance-vectors.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/conformance-vectors.test.ts) 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么被某个测试回放、要么列为缺口，回放的文件都存在。
 - [`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 把 `examples/echo` 放进临时目录、按平台写出启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin --json` 跑全部用例；跑过的用例必须等于运行器的全部用例。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
-- CI 在 Linux 与 Windows 上依次跑 `pnpm check`（Biome）、`pnpm typecheck`、`pnpm check:pack`（核对发布包的内容）与 `pnpm test`，另核对 `buf generate` 生成的协议代码与提交的一致。
+- CI 在 Linux 与 Windows 上依次跑 `pnpm check`（Biome）、`pnpm typecheck`、`pnpm check:pack`（核对发布包的内容）与 `pnpm test --all`，另核对 `buf generate` 生成的协议代码与提交的一致。
 
 你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，运行器用你钉的规范标签，退出码不为 0 即失败。
 

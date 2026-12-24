@@ -241,7 +241,7 @@ SDK 仓库自己怎样验证：
 
 - [`test/conformance-vectors.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/conformance-vectors.test.ts) 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么被某个测试回放、要么列为缺口，回放的文件都存在。
 - [`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 把 `examples/echo` 放进临时目录、按平台写出启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin --json` 跑全部用例；跑过的用例必须等于运行器的全部用例。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
-- CI 在 Linux 与 Windows 上依次跑 `pnpm check`（Biome）、`pnpm typecheck`、`pnpm check:pack`（核对发布包的内容）与 `pnpm test`，另核对 `buf generate` 生成的协议代码与提交的一致。
+- CI 在 Linux 与 Windows 上依次跑 `pnpm check`（Biome）、`pnpm typecheck`、`pnpm check:pack`（核对发布包的内容）与 `pnpm test --all`，另核对 `buf generate` 生成的协议代码与提交的一致。
 
 你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，运行器用你钉的规范标签，退出码不为 0 即失败。
 
