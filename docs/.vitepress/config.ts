@@ -477,6 +477,7 @@ const nav: DefaultTheme.NavItem[] = [
       {
         text: "官方生态",
         items: [
+          { text: "社区官网", link: "https://www.xihanfun.com" },
           { text: "开发框架", link: "/" },
           { text: "视图组件", link: "https://ui.docs.xihanfun.com" },
           { text: "基础应用", link: "https://basicapp.docs.xihanfun.com" },
@@ -551,6 +552,8 @@ export default defineXiHanConfig({
   description,
   keywords,
   repo: "XiHan.Framework",
+  // 构建时产出 sitemap.xml 供搜索引擎发现全部页面；地址与 package.json 的 homepage 一致，public/robots.txt 指向它
+  sitemap: { hostname: "https://framework.docs.xihanfun.com" },
   banner: {
     id: "2026-12-framework-5-0",
     text: "XiHan Framework 5.0 正式版已发布",
@@ -573,6 +576,8 @@ export default defineXiHanConfig({
     ],
   },
   themeConfig: {
+    // 左上角显示的项目名；浏览器标签与搜索结果用上面的 title
+    siteTitle: "XiHan.Framework",
     nav,
     sidebar,
     // 文档在 dev 分支的 docs/ 下，主题按 main 分支 docs/ 推出的编辑链接不适用
