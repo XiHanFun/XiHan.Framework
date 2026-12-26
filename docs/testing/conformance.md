@@ -306,7 +306,10 @@ public sealed class CacheKeyVectorTests
 | `EverySourceProject_HasReadmeAndPublicApiFiles`、`EverySourceProject_IsReferencedByArchitectureTests` | 每个正式包都有 `README.md` 与两个 PublicAPI 文件，并加进架构测试项目的引用 |
 | `EveryLocalizedPackage_HasOneFilePerLocale_WithConsistentKeys`、`LocaleFiles_AreEmbeddedWithTheConventionalLogicalName`、`MessageConstants_MatchTheEnglishLocaleFile`、`ErrorCallSites_UseMessageKeyConstants` | 本地化：内置各区域的语言文件齐全、占位符一致、按约定嵌入、消息键常量与 `en-US.json` 一一对应、错误调用点只用常量（[全球化和本地化](/common/localization)） |
 | `KernelMessages_MatchConstantsAndEnglishCatalogs`（`KernelMessageVectorTests`） | 规范向量 `kernel-messages.json` 与 .NET 的内核错误码常量、消息键常量和 `en-US.json` 逐项一致，各语言 SDK 的内核错误默认模板以它为准 |
-| `ErrorCodes_AreRegisteredOnce`、`ErrorCodes_InSourcesAreRegistered` | 错误码全仓库唯一；正式包里写成字面量的框架错误码必须已登记 |
+| `ErrorCodes_InSourcesAreRegistered` | 正式包里写成字面量的框架错误码必须已登记 |
+| `SpecRegistryTests` | 规范的错误码与能力 ID 登记表自洽：不重复、域在术语表里、撤销的码不再登记；规范正文与向量里出现的框架错误码都已登记或已撤销 |
+| `SpecProfileTests` | 规范的一致性档表：每个规范文件与向量文件至少属于一档，档名取自术语表，RFC 状态行写的档与档表一致 |
+| `SpecSchemaTests` | 规范的两份 JSON Schema：清单 Schema 与清单向量的判定一致，应用清单 Schema 放行正文允许的写法、拒绝正文禁止的写法 |
 | `DeclaredHealthItems_AreImplementedInTheSamePackage`、`PackagesRegisteringContributors_DeclareHealthItems` | 清单 `contributes.health` 的条目由同一个包实现，登记了 `IHealthContributor` 的包必须声明条目（插件宿主例外）；`samples/` 下的示例项目同样受检 |
 | `SourceProjects_DoNotCallSingleItemMethodsInsideLoops` | 批量优先：不在循环里调用仓储、缓存存储、消息发布的单条方法，改用批量方法 |
 | `DatabaseRecords_DeclareEveryStringColumnLength` | 数据库记录的字符串列都声明 `[StringLength(n)]` 或 `[LongText]` |
