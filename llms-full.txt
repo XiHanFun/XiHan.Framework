@@ -1,6 +1,6 @@
 # 曦寒开发框架 · 全站正文
 
-共 196 页。索引见 https://framework.docs.xihanfun.com/llms.txt
+共 197 页。索引见 https://framework.docs.xihanfun.com/llms.txt
 
 ---
 
@@ -9,6 +9,18 @@
 # 更新日志 · XiHan Framework
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
+
+## v5.5.0（2026-12-27）
+
+::: tip 升级须知
+- Wasm 插件用了中间件钩子、并发又高的，升级时调大 `MiddlewareTimeoutMilliseconds`（缺省 100 毫秒）：排队现在也计入这个时限，排不上的调用会失败
+:::
+
+- **新增** 模型可以调用别人的 MCP 服务里的工具：新包 `XiHan.Framework.AI.Mcp` 负责连接、超时、密钥与出站限制，连哪些服务、放行哪些工具由应用决定，见[外部 MCP 工具](/ai/tools#外部-mcp-工具)（ADR-0402）
+- **新增** 聊天请求的 `ExtraTools`：附带工具目录之外、只给这次请求用的工具，可以与 `Tools` 一起用
+- **调整** Wasm 插件的调用排队时间计入时限，中间件钩子排队超过 `MiddlewareTimeoutMilliseconds`（缺省 100 毫秒）时调用以 `KERNEL_TIMEOUT_001` 失败，以前会一直等，见[沙箱边界](/plugins/wasm#沙箱边界)
+- **修复** 线程池被占满时，超时的 Wasm 插件调用没有按截止时间中断，一直占着线程
+- **修复** Wasm 插件的调用排过队之后仍能用满整个时限，调用方最多等到两倍时限
 
 ## v5.4.1（2026-12-26）
 
@@ -698,7 +710,7 @@ wasmtime 与 Windows 的用户态影子栈（CET）冲突。宿主应用、测�
 | 认证 Provider | Microsoft.IdentityModel.JsonWebTokens |
 | 通行密钥 | System.Formats.Cbor |
 | IP 归属地 | IP2Region.Net |
-| AI | Microsoft.Extensions.AI、Microsoft.Extensions.AI.OpenAI、Microsoft.Extensions.VectorData |
+| AI | Microsoft.Extensions.AI、Microsoft.Extensions.AI.OpenAI、Microsoft.Extensions.VectorData、ModelContextProtocol.Core |
 | gRPC 与插件协议 | Grpc.AspNetCore.Server、Grpc.Net.Client、Google.Protobuf |
 | 可观测性 | OpenTelemetry |
 | Wasm 插件 | Wasmtime |
@@ -846,6 +858,7 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 | 12 月 10 日 | 5.2.0 | 钉在规范 `v1.2.0` 上；工作流用户任务的减签、撤销、退回发起人与推演 |
 | 12 月 14 日 | 5.3.0 | 钉在规范 `v1.3.0` 上；操作可以用 `HttpRoute` 声明自己的 HTTP 路由 |
 | 12 月 19 日 | 5.4.0 | 钉在规范 `v1.4.0` 上；内核释放它装配过的特性，以及一大批修复 |
+| 12 月 27 日 | 5.5.0 | 钉在规范 `v1.6.0` 上；新包 `AI.Mcp`，模型可以调用别人的 MCP 服务里的工具 |
 
 ## 现在
 
@@ -2640,7 +2653,7 @@ Minimal 与 Standard 不含协议适配器，按对外暴露的方式加。每�
 | 工作流 | `Workflow.InMemory` | `Workflow.Database` |
 | 审计 | `Auditing.InMemory` | `Auditing.Database` |
 | 远程配置 | .NET 原生配置（无包） | `Configuration.Nacos` |
-| AI | `AI.Abstractions` 的工具目录 | `AI.OpenAI`（OpenAI 兼容的对话与嵌入模型）、`AI.VectorData`（知识库的向量存储） |
+| AI | `AI.Abstractions` 的工具目录 | `AI.OpenAI`（OpenAI 兼容的对话与嵌入模型）、`AI.VectorData`（知识库的向量存储）、`AI.Mcp`（外部 MCP 服务的工具） |
 
 `.Database` 后缀的 Provider 经持久化子系统的仓储读写，用哪种数据库由你选中的持久化 Provider 决定。EF Core 还要按数据库引用它的驱动包（如 `Npgsql.EntityFrameworkCore.PostgreSQL`）。
 
@@ -30933,7 +30946,7 @@ builder.Services.AddSingleton<ICacheSerializer>(new JsonCacheSerializer(new Json
 | 多租户、本地化、审计、调度、工作流 | 全部 `InMemory` 与 `Database` 实现、`Scheduling.Kubernetes` | — |
 | 对象存储 | `ObjectStorage.FileSystem` | `ObjectStorage.S3`（AWS SDK 请求编组基于反射） |
 | 配置与观测 | `Configuration.Nacos`、`Observability.Host`、`Observability.OpenTelemetry` | — |
-| AI | `AI.Abstractions` | `AI.OpenAI`、`AI.VectorData`（SDK 未声明 AOT 兼容或基于反射映射） |
+| AI | `AI.Abstractions`、`AI.Mcp` | `AI.OpenAI`、`AI.VectorData`（SDK 未声明 AOT 兼容或基于反射映射） |
 | 插件 | — | `Plugins.Protocol`、`Plugins.InProcess`、`Plugins.OutOfProcess`、`Plugins.Wasm`（protobuf 描述符反射、程序集加载或原生绑定） |
 | 工具链 | `Kernel.Generators` 与 `Persistence.Generators` 生成的代码 | 生成器、分析器与 `Cli` 本身是编译期或工具组件，不随应用发布 |
 
@@ -31015,8 +31028,9 @@ Database 包本身兼容，但它们经仓储访问数据库，实际能否 AOT 
 | `ai.embedding@1` | 按名字解析 `IEmbeddingGenerator<string, Embedding<float>>` | [AI.OpenAI](/packages/ai-openai) |
 | `ai.tools@1` | 工具目录：显式登记的 `AITool` 与 `Expose.Ai` 的操作 | `AI.Abstractions` 的 `AIToolsFeature`（`role: default`，`Profiles.Full` 已包含） |
 | `ai.knowledge@1` | 知识库存储 `IKnowledgeStore` | [AI.VectorData](/packages/ai-vectordata) |
+| `ai.mcp@1` | 连接外部 MCP 服务，把它的工具交给模型 | [AI.Mcp](/packages/ai-mcp) |
 
-模型端点与向量存储都是外部资源，`ai.chat`、`ai.embedding`、`ai.knowledge` 没有默认实现，框架不伪造；只有进程内的工具目录有默认实现。
+模型端点、向量存储与 MCP 服务都是外部资源，`ai.chat`、`ai.embedding`、`ai.knowledge`、`ai.mcp` 没有默认实现，框架不伪造；只有进程内的工具目录有默认实现。
 
 一次 `CompleteAsync` 依次经过下面几层，任何一层失败都以 `Result` 返回，不抛到调用方：
 
@@ -31155,7 +31169,7 @@ builder.AddXiHan(xihan => xihan
 `IAIChat` 是作用域服务，`CompleteAsync` 返回 `Result<ChatResponse>`，`StreamAsync` 返回 `Result<IAsyncEnumerable<ChatResponseUpdate>>`。一次请求按以下顺序准备：
 
 1. 提示词：`Prompt` 不为空时按 `PromptArguments` 渲染模板，结果作为第一条 `System` 消息；模板不存在为 `AI_NOTFOUND_002`。
-2. 工具：`Tools` 不为空时，列出的名字从工具目录绑定到当前调用（调用方的上下文；不在调用里时新建一个），绑定结果覆盖 `Options.Tools`；目录里没有的名字为 `AI_NOTFOUND_003`。`Tools` 为空时 `Options.Tools` 原样传给模型。
+2. 工具：`Tools` 不为空时，列出的名字从工具目录绑定到当前调用（调用方的上下文；不在调用里时新建一个），绑定结果覆盖 `Options.Tools`；目录里没有的名字为 `AI_NOTFOUND_003`。`Tools` 为空时 `Options.Tools` 原样传给模型。`ExtraTools` 接在这些工具后面，与已选的或彼此重名为 `AI_VALIDATION_001`。
 3. 护栏：`SkipGuardrails` 为假时按登记顺序以输入方向检查全部消息，任一拦截即返回。
 4. Provider：`Provider` 为空取目录的 `DefaultProvider`（没有即 `AI_NOTFOUND_001`），解析客户端。
 5. 调用模型；`CompleteAsync` 拿到响应后再以输出方向检查一次，被拦下就返回错误、不交出响应。
@@ -31166,6 +31180,7 @@ builder.AddXiHan(xihan => xihan
 | `Provider` | Provider 名，空取目录的默认聊天 Provider |
 | `Prompt`、`PromptArguments` | 提示词模板名与参数 |
 | `Tools` | 要带上的工具名（目录里的名字）；空表示不从目录绑定，`Options.Tools` 里自己放的工具照常带上，见[工具与知识库](/ai/tools) |
+| `ExtraTools` | 工具目录之外、只给这次请求用的工具，如[外部 MCP 工具](/ai/tools#外部-mcp-工具)；可以与 `Tools` 一起用 |
 | `Options` | `ChatOptions`：温度、`MaxOutputTokens` 等原样传给模型 |
 | `SkipGuardrails` | 跳过护栏，缺省 `false` |
 
@@ -31285,7 +31300,7 @@ AI 配置不热更新：`XiHan:AI` 下的全部键在装配时读一次，改了
 | `AI_NOTFOUND_001` | Provider 名未配置、种类没有工厂、没有默认 Provider |
 | `AI_NOTFOUND_002` | 请求的提示词模板不存在 |
 | `AI_NOTFOUND_003` | `Tools` 里的工具名不在目录里 |
-| `AI_VALIDATION_001` | 提示词缺参数、Provider 配置不足以创建客户端（如缺 `ChatModel`） |
+| `AI_VALIDATION_001` | 提示词缺参数、`ExtraTools` 与已选的工具重名、Provider 配置不足以创建客户端（如缺 `ChatModel`） |
 | `AI_DENIED_001` | 护栏拦截，细节带 `guardrail` 与 `reason` |
 | `AI_TIMEOUT_001` | Provider 调用超时 |
 | `AI_UNAVAILABLE_001` | 模型端点不可达或返回错误 |
@@ -31526,6 +31541,29 @@ public sealed class AssistantsFeature : IFeature
 
 工具调用沿用调用方此刻的主体与租户：调用方已在自己的管道里认证过，凭据不复制，Authenticate 阶段没有凭据可认证即保留这个主体。Authorize 阶段以调用方主体按契约判定，契约声明了 `Permission` 的操作，调用方持有该权限才放行；没有权限得到 `SECURITY_DENIED_004`、匿名调用得到 `SECURITY_DENIED_001`，错误以 JSON 交给模型。模型能做的事不超过发起聊天的用户本人能做的事。
 
+### 外部 MCP 工具
+
+别人的 MCP 服务里的工具，由 [AI.Mcp](/packages/ai-mcp) 连接并交给模型。它们不进工具目录：每次回复开一个会话，登记这次要用的工具，经聊天请求的 `ExtraTools` 附带上：
+
+```csharp
+await using var session = connector.OpenSession(context);
+session.Add(endpoint, tools);
+
+var reply = await chat.CompleteAsync(new AIChatRequest
+{
+    Messages = messages,
+    Tools = ["orders_list"],
+    ExtraTools = session.Tools,
+}, context.CancellationToken);
+```
+
+- `Tools` 与 `ExtraTools` 可以同时用，外部工具接在后面；重名时请求返回 `AI_VALIDATION_001`。
+- 模型真的调用了才去连，同一个服务在一次回复里只连一次；连不上、超时、对方报错都以 `{"error","message"}` 交给模型，回复照常。
+- 外部工具不经操作管道，权限由应用在 `Add` 之前判断：不该给这个用户用的就不登记。
+- `ExtraTools` 收任何 `AITool`，只给这一次请求用的工具都可以这样带。
+
+连接配置、密钥与出站限制见 [AI.Mcp](/packages/ai-mcp)。
+
 ### 知识库
 
 | 服务 | 作用 |
@@ -31642,7 +31680,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 
 ## 与 MCP 的关系
 
-`Expose.Ai` 面向进程内的模型调用：工具在本进程的聊天里被模型发起、在本进程的管道里执行。要让外部的 Agent 或 IDE 通过 Model Context Protocol 调用同一份操作契约，由 `Protocols.Mcp` 把 `Expose.Mcp` 的操作暴露成 MCP tool，见 [MCP](/protocols/mcp)。两者共用操作契约与管道，一个操作可以同时标 `Expose.Ai | Expose.Mcp`（`Expose.All` 包含两者），分别服务于「我的应用里的模型」与「别人的 Agent」。框架不提供 Agent 工厂，多步规划由应用自己基于 `IAIChat` 与工具组合。
+`Expose.Ai` 面向进程内的模型调用：工具在本进程的聊天里被模型发起、在本进程的管道里执行。要让外部的 Agent 或 IDE 通过 Model Context Protocol 调用同一份操作契约，由 `Protocols.Mcp` 把 `Expose.Mcp` 的操作暴露成 MCP tool，见 [MCP](/protocols/mcp)；反过来让自己的模型用别人的 MCP 服务，见上面的[外部 MCP 工具](#外部-mcp-工具)。`Expose.Ai` 与 `Expose.Mcp` 共用操作契约与管道，一个操作可以同时标 `Expose.Ai | Expose.Mcp`（`Expose.All` 包含两者），分别服务于「我的应用里的模型」与「别人的 Agent」。框架不提供 Agent 工厂，多步规划由应用自己基于 `IAIChat` 与工具组合。
 
 ## 常见问题
 
@@ -31672,6 +31710,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 - [AI.Abstractions](/packages/ai-abstractions)：工具目录、知识库流水线、契约与[错误码](/packages/ai-abstractions#错误码)
 - [AI.OpenAI](/packages/ai-openai)：带函数调用循环的聊天客户端与嵌入生成器
 - [AI.VectorData](/packages/ai-vectordata)：`IKnowledgeStore` 的向量库适配与健康项
+- [AI.Mcp](/packages/ai-mcp)：连接外部 MCP 服务
 - [MCP](/protocols/mcp)：把操作暴露成 MCP tool
 - 官方文档：[检索增强生成](https://learn.microsoft.com/zh-cn/dotnet/ai/conceptual/rag)、[嵌入](https://learn.microsoft.com/zh-cn/dotnet/ai/conceptual/embeddings)、[向量数据库](https://learn.microsoft.com/zh-cn/dotnet/ai/conceptual/vector-databases)
 - 维基百科：[检索增强生成](https://zh.wikipedia.org/wiki/检索增强生成)
@@ -32634,6 +32673,8 @@ Wasm 插件清单 `contributes.pipeline` 的每一项在对应阶段插入一个
 
 CPU 按 epoch 中断强制截止：操作与事件用调用上下文的剩余时间（没有时取 `CallTimeoutSeconds`），中间件用 `MiddlewareTimeoutMilliseconds`，生命周期调用用 `CallTimeoutSeconds`。
 
+还没轮到就到了截止时间的调用不进插件，以 `KERNEL_TIMEOUT_001` 结束，实例不重建。轮到时扣掉已经等过的时间，但至少给 1 秒（不超过原来的时限），免得正常的调用刚开始就被中断。中间件钩子同样计：并发高时排队容易超过缺省的 100 毫秒，调用随之失败，这时调大 `MiddlewareTimeoutMilliseconds`。
+
 - **网络**：没有。`net.outbound:` 永不授予，声明了即加载失败；需要访问外部服务的逻辑经 `xihan.invoke` 回调宿主操作完成。
 - **文件系统**：只有预开放目录。`Mounts:<清单 ID>:<客体路径>` 把客体路径映射到宿主目录，清单的 `fs.read:` / `fs.write:` 只有映射了才算授予，没有映射时加载以 `PLUGINS_DENIED_001` 拒绝。
 - **配置与绑定**：清单声明并授予的配置节与资源绑定随 `xihan_configure` 下发，核对规则与进程外插件相同，见[配置节](/plugins/out-of-process#配置节)与[资源绑定](/configuration/bindings#下发给插件的绑定)。
@@ -32645,7 +32686,8 @@ CPU 按 epoch 中断强制截止：操作与事件用调用上下文的剩余时
 | 情形 | 结果 |
 | --- | --- |
 | 陷阱、导出返回 `0` | 插件 `Failed`（`PLUGINS_UNEXPECTED_002`，细节只写陷阱种类，原文进日志），按 1 秒起翻倍、上限 60 秒退避重建实例，重建后的握手声明必须与首次一致 |
-| 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 调用执行中超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 排队时就到了截止时间 | 不进插件，调用方得到 `KERNEL_TIMEOUT_001`，实例不重建（ADR-0401） |
 | 内存超过上限 | `memory.grow` 失败或陷阱，按崩溃重建 |
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002`，实例不变 |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入重启次数；运行期加载的失败照样返回给调用方（ADR-0337） |
@@ -37798,7 +37840,7 @@ AI 的抽象包：以 Microsoft.Extensions.AI 为线格式的 Provider 目录、
 | --- | --- |
 | 包 ID | `XiHan.Framework.AI.Abstractions` |
 | 环层 | Ring 2（抽象） |
-| 能力 | 提供 `ai.tools@1`（`AIToolsFeature`，`role: default`）；定义 `ai.chat@1`、`ai.embedding@1`、`ai.knowledge@1`；`AIToolsFeature` 依赖 `kernel.hosting@1` |
+| 能力 | 提供 `ai.tools@1`（`AIToolsFeature`，`role: default`）；定义 `ai.chat@1`、`ai.embedding@1`、`ai.knowledge@1`、`ai.mcp@1`；`AIToolsFeature` 依赖 `kernel.hosting@1` |
 | 特性入口 | `AIToolsFeature`（清单 `xihan.ai.tools`，`kind: capability`，`IHostedFeature`） |
 | 配置节 | `XiHan:AI` |
 | 依赖 | `XiHan.Framework.Kernel`、`XiHan.Framework.Localization.Abstractions`；`Microsoft.Extensions.AI.Abstractions`、`Microsoft.Extensions.Configuration.Abstractions`、`Microsoft.Extensions.DependencyInjection.Abstractions`、`Microsoft.Extensions.Logging.Abstractions` |
@@ -37809,7 +37851,7 @@ AI 的抽象包：以 Microsoft.Extensions.AI 为线格式的 Provider 目录、
 
 公开签名直接使用 `IChatClient`、`IEmbeddingGenerator<string, Embedding<float>>`、`ChatMessage`、`AITool` 等 Microsoft.Extensions.AI 类型，不复制一套模型接口（ADR-0017）。本包把与具体模型、具体向量库无关的部分都收在这里，Provider 包只负责「把配置变成客户端」与「把记录写进向量库」：
 
-> 图：应用只面对 AI.Abstractions 的契约；模型与向量库由 Provider 包按能力接入，向量库连接器由应用自己登记
+> 图：应用只面对 AI.Abstractions 的契约；模型、向量库与外部 MCP 服务由 Provider 包按能力接入，向量库连接器由应用自己登记
 
 本包提供：
 
@@ -37829,6 +37871,7 @@ AI 的抽象包：以 Microsoft.Extensions.AI 为线格式的 Provider 目录、
 | 业务代码调用模型、做问答与检索 | 只依赖本包的接口：`IAIChat`、`IKnowledgeIngestor`、`IKnowledgeRetriever` |
 | 接 OpenAI 或 OpenAI 兼容端点（Ollama、vLLM 等） | [AI.OpenAI](./ai-openai) |
 | 知识库存储 | [AI.VectorData](./ai-vectordata) 加应用选的向量库连接器 |
+| 让模型用别人的 MCP 服务里的工具 | [AI.Mcp](./ai-mcp) |
 | 接不兼容 OpenAI 接口的模型服务 | 自己实现 `IChatClientFactory` / `IEmbeddingGeneratorFactory`，或把 Microsoft.Extensions.AI 生态里已有的 `IChatClient` 实现包一层工厂 |
 | 只要工具目录，不调用模型（例如把工具声明交给别处） | 本包的 `AIToolsFeature` 即可 |
 
@@ -37894,13 +37937,13 @@ dotnet add package XiHan.Framework.AI.Abstractions
 
 | 类型 | 说明 |
 | --- | --- |
-| `AICapabilities` | `Chat`、`Embedding`、`Tools`、`Knowledge` 与版本 1 |
+| `AICapabilities` | `Chat`、`Embedding`、`Tools`、`Knowledge`、`Mcp` 与版本 1 |
 | `AIOptions`、`Providers.AIProviderOptions` | 选项；`ResolveDefaultProvider()`、`ResolveDefaultEmbeddingProvider()` 按配置推出框架自带目录的默认名；`AIProviderOptions.DefaultTimeout` 为 100 秒 |
 | `AIServiceCollectionExtensions` | `AddAI(IConfiguration)`、`AddAI(AIOptions)`、`AddAIChatClientFactory<T>`、`AddAIEmbeddingGeneratorFactory<T>`、`AddAIGuardrail<T>`、`AddAIPrompt`、`AddAITool` |
 | `AIToolsFeature` | `ai.tools@1` 的特性入口；启动时构建工具目录、解析提示增强器 |
 | `Providers.IAIProviderCatalog` | `Providers`、`DefaultProvider`、`DefaultEmbeddingProvider`、`Find`、`ResolveChatClient`、`ResolveEmbeddingGenerator`、`Invalidate`、`InvalidateAll`；框架的实现不公开，经接口从容器取用 |
 | `Providers.IChatClientFactory`、`IEmbeddingGeneratorFactory` | Provider 包实现：`Kind` 与 `Create(AIProviderOptions)` |
-| `Chat.IAIChat`、`Chat.AIChatRequest` | 聊天入口；`CompleteAsync`、`StreamAsync` |
+| `Chat.IAIChat`、`Chat.AIChatRequest` | 聊天入口；`CompleteAsync`、`StreamAsync`；`Tools` 点名目录里的工具，`ExtraTools` 附带目录之外的 |
 | `Prompts.IAIPromptCatalog`、`Prompts.AIPromptTemplate` | 提示词目录与模板；`Render`、`Placeholders` |
 | `Guardrails.IAIGuardrail`、`GuardrailInspection`、`GuardrailDirection`、`GuardrailVerdict`、`KeywordBlocklistGuardrail`、`AIGuardrailOptions` | 护栏：输入方向在调用模型前，输出方向在非流式调用拿到响应后 |
 | `Tools.IAIToolCatalog`、`Tools.OperationAIFunction`、`Tools.AIToolNameConvention` | 工具目录、操作工具（`OperationId`）、命名约定（`Derive`、`DescriptionKeyOf`，`MaxLength` 为 64） |
@@ -37964,6 +38007,7 @@ public sealed class EmbeddingService(IAIProviderCatalog catalog)
 - `IAIChat` 是作用域服务；没有当前调用时工具绑定到本作用域新建的调用上下文。
 - 护栏按登记顺序执行，只作用于 `IAIChat`；直接从目录取客户端的调用不经护栏。
 - 工具目录在 `AIToolsFeature` 或 `OpenAIFeature` 启动时构建；稳定性为 `Internal` 的操作不进目录。操作推导或覆盖出的工具名按工具名文法校验，显式 `AddAITool` 的工具名不校验文法；任何两个工具重名都启动失败。
+- 聊天请求的 `ExtraTools` 接在 `Tools` 选出的工具后面；与已选的或彼此重名时整个请求返回 `AI_VALIDATION_001`（`ai.tool.duplicate`），不悄悄丢掉一个。
 - 操作工具在新作用域、新调用上下文里经完整管道执行，trace-id、截止时间、Baggage 与安全上下文（主体与租户）复制自调用方，以调用方身份按契约授权；凭据不复制、不重新认证；失败以 `{"error","message"}` JSON 交给模型。
 - 同一文档再摄入先写新块、写入成功后再删多余的块：嵌入、维度校验或写入失败时原有内容照常可检索；存储没有事务，写入中途失败可能留下新旧混合的块，重试摄入即恢复一致；嵌入维度必须等于 `Knowledge:Dimensions`。
 - 批量删除时任何一个文档 ID 有孤立的代理项，整批返回 `AI_VALIDATION_001`，不访问存储。
@@ -37983,8 +38027,10 @@ public sealed class EmbeddingService(IAIProviderCatalog catalog)
 | `AI_NOTFOUND_003` | `ToolNotFound` | 请求里的工具名不在目录里（`ai.tool.not_found`） |
 | `AI_DENIED_001` | `GuardrailBlocked` | 被护栏拦截（`ai.guardrail.blocked`），细节带 `guardrail` 与 `reason` |
 | `AI_TIMEOUT_001` | `ModelTimeout` | 模型调用超时（`ai.model.timeout`）：Provider 的超时令牌已触发（`TimeoutSeconds` 到了，调用方同时取消也一样），或 Provider 报告了自己的超时 |
+| `AI_TIMEOUT_002` | `McpToolTimeout` | 外部 MCP 工具在时限内没有应答（`ai.mcp.call_timeout`）；只交给模型，不作为调用的错误返回 |
 | `AI_UNAVAILABLE_001` | `ModelUnavailable` | 模型端点不可达或返回错误（`ai.model.unavailable`），`reason` 只写异常类型的全名 |
 | `AI_UNAVAILABLE_002` | `KnowledgeUnavailable` | 没有知识库 Provider，或向量存储不可达（`ai.knowledge.unavailable`） |
+| `AI_UNAVAILABLE_003` | `McpToolFailed` | 外部 MCP 工具没有调成（`ai.mcp.call_failed`，对方给了原因时是它的原因）；只交给模型，不作为调用的错误返回 |
 | `AI_UNEXPECTED_001` | `Unexpected` | 护栏抛出异常或返回失败（`ai.guardrail.failed`） |
 
 ## 进阶与大型项目
@@ -38024,9 +38070,178 @@ public sealed class EmbeddingService(IAIProviderCatalog catalog)
 ## 延伸阅读
 
 - [模型与对话](/ai/chat)、[工具与知识库](/ai/tools)
-- [AI.OpenAI](./ai-openai)、[AI.VectorData](./ai-vectordata)、[Protocols.Mcp](./protocols-mcp)、[Conformance](./conformance)
+- [AI.OpenAI](./ai-openai)、[AI.VectorData](./ai-vectordata)、[AI.Mcp](./ai-mcp)、[Protocols.Mcp](./protocols-mcp)、[Conformance](./conformance)
 - 规范：RFC-0022《AI：聊天、嵌入、工具与知识》
 - 官方文档：[Microsoft.Extensions.AI 库](https://learn.microsoft.com/zh-cn/dotnet/ai/microsoft-extensions-ai)
+
+---
+
+来源：https://framework.docs.xihanfun.com/packages/ai-mcp
+
+# XiHan.Framework.AI.Mcp
+
+让应用以 MCP 客户端的身份连接别人的 MCP 服务，把其中选定的工具交给模型；提供 `ai.mcp@1`。把自己的操作暴露给外部 Agent 是反过来的事，见 [Protocols.Mcp](./protocols-mcp)。
+
+| 项 | 内容 |
+| --- | --- |
+| 包 ID | `XiHan.Framework.AI.Mcp` |
+| 环层 | Ring 3（实现） |
+| 能力 | 提供 `ai.mcp@1`（`role: provider`）；依赖 `kernel.hosting@1` |
+| 特性入口 | `McpClientFeature`（清单 `xihan.ai.mcp`，`kind: provider`） |
+| 配置节 | 无 |
+| 依赖 | `XiHan.Framework.AI.Abstractions`；`ModelContextProtocol.Core`、`Microsoft.Extensions.Http` |
+| AOT | 兼容 |
+| 稳定性 | Preview |
+
+## 概念
+
+本包管怎么连、怎么调：握手、超时、断开、密钥、出站限制、失败怎样告诉模型。连哪些服务、放行哪些工具、哪些用户能用由应用决定并保存，框架不带这部分的存储与界面。
+
+| 类型 | 作用 |
+| --- | --- |
+| `McpEndpoint` 与 `McpCredential` | 一个服务的地址、时限与密钥，由应用从自己的配置里拼出来 |
+| `McpConnector` | 单例；读取工具清单，给一次回复开会话 |
+| `McpToolSession` | 一次回复里用到的外部工具，说完释放 |
+
+本包不进任何 Profile，用到时单独启用。
+
+## 快速开始
+
+```bash
+dotnet add package XiHan.Framework.AI.Mcp
+```
+
+从源码或本地包源引用见[环境与安装](/getting-started/installation)。在 `Program.cs` 里启用，模型 Provider 的配置见 [AI.OpenAI](./ai-openai#快速开始)：
+
+```csharp
+using XiHan.Framework.AI.Mcp;
+using XiHan.Framework.AI.OpenAI;
+
+builder.AddXiHan(xihan => xihan
+    .UseStandardProfile()
+    .UseFeature<OpenAIFeature>()
+    .UseFeature<McpClientFeature>());
+```
+
+先读对方有哪些工具，给配置服务的人挑选：
+
+```csharp
+using XiHan.Framework.AI.Mcp;
+
+var weather = new McpEndpoint("weather", new Uri("https://mcp.example.com/mcp"))
+{
+    Credential = McpCredential.Bearer(secret),
+    Timeout = TimeSpan.FromSeconds(20),
+};
+
+var listing = await connector.ListToolsAsync(weather, context);
+if (listing.Tools is null)
+{
+    // 没连上：FailureReason 给配置服务的人看，不要返回给最终用户
+    return new TestResult(false, listing.FailureReason);
+}
+```
+
+把挑好的工具存下来，聊天时交给模型：
+
+```csharp
+using Microsoft.Extensions.AI;
+using XiHan.Framework.AI.Abstractions.Chat;
+using XiHan.Framework.AI.Mcp;
+using XiHan.Framework.Primitives;
+
+namespace MyApp.Assistants;
+
+public sealed class WeatherAssistant(IAIChat chat, McpConnector connector, ApprovedTools approved)
+{
+    public async ValueTask<Result<string>> AskAsync(string question, InvocationContext context)
+    {
+        // 一次回复一个会话，说完断开；模型没有调用外部工具就不会去连
+        await using var session = connector.OpenSession(context);
+        session.Add(approved.Endpoint, approved.Tools);
+
+        var reply = await chat.CompleteAsync(new AIChatRequest
+        {
+            Messages = [new ChatMessage(ChatRole.User, question)],
+            Tools = ["orders_list"],
+            ExtraTools = session.Tools,
+        }, context.CancellationToken);
+        return reply.Map(static response => response.Text);
+    }
+}
+```
+
+`ApprovedTools` 是应用自己的类型，`Tools` 里每一项是 `McpToolBinding(交给模型的名字, 对方的工具名, 说明, 输入 Schema)`。流式输出时，会话要等整条流读完再释放。
+
+## 主要类型
+
+| 类型 | 说明 |
+| --- | --- |
+| `McpClientFeature` | 能力包入口；常量 `HttpClientName`（`xihan.ai.mcp`） |
+| `McpEndpoint` | 名字（只用于日志）、地址、`Credential`、`Timeout`（缺省 30 秒，连接也算在内）；地址必须是绝对的 http 或 https 地址，不能带用户名与口令 |
+| `McpCredential` | `Bearer(secret)`、`Header(name, secret)`、`Query(name, secret)`；没有读取密钥的公开成员 |
+| `McpConnector` | `ListToolsAsync(endpoint, caller)`、`OpenSession(caller)` |
+| `McpToolListing` | `Tools`（没连上为 `null`，空列表是连上了但一个工具都没有）、`FailureReason`、`ServerName`、`ServerVersion`、`Elapsed` |
+| `McpRemoteTool` | 对方报的工具：名字、说明、输入 Schema、是否声明只读 |
+| `McpToolBinding` | 要交给模型的工具：名字、对方的工具名、说明、输入 Schema |
+| `McpToolSession` | `Add(endpoint, tools)`、`Tools`、`DisposeAsync()`；常量 `MaxResultLength`（32768） |
+
+## 行为与限制
+
+模型调用会话里的工具时：
+
+| 场景 | 结果 |
+| --- | --- |
+| 第一次调用某个服务的工具 | 这时才连接，同一个会话里只连一次 |
+| 没连上 | 这个会话里不再重试，之后的调用直接失败 |
+| 对方说没有执行成，或按协议拒绝 | `AI_UNAVAILABLE_003`，`message` 是对方给的原因 |
+| 到了 `Timeout` 还没有应答 | `AI_TIMEOUT_002` |
+| 断线、错误页、响应过大等 | `AI_UNAVAILABLE_003`，只说没有调成，细节在 Warning 日志里 |
+| 调用方取消，或 Provider 超时 | 照常抛出取消，由 `IAIChat` 归因（[超时与取消](/ai/chat#超时与取消)） |
+
+- 失败都以 `{"error","message"}` 交给模型，不抛异常，`message` 按调用方的区域翻译。
+- 只取文字：多段以换行相接，图片与音频不取；没有文字时取结构化内容的 JSON。超过 32768 个字符即截断，并告诉模型后面还有。
+- 响应超过 4 MiB 即中断。
+- 不自动重试：分不清对方执行了没有，会改数据的工具可能执行两遍。
+- 不声明客户端能力，对方不能反过来调用模型或向用户提问。
+- 只支持 Streamable HTTP 传输与静态密钥，不支持 OAuth、stdio 与旧的 HTTP+SSE。
+
+发出的请求：
+
+- 过[出站地址策略](/security/outbound)，内网与回环地址缺省连不上；连自己内网里的服务用策略的放行配置。
+- 不跟随重定向，不收 Cookie，请求头与 JSON-RPC 正文里都没有追踪上下文。
+- 密钥只在发出的那一刻写进请求，应用给 `xihan.ai.mcp` 挂的处理器看不到；对方回显的密钥换成 `***` 之后才交给模型、写进日志。
+
+## 进阶与大型项目
+
+- **先审核再放行**：工具的说明会进提示词，对方改一句话就能影响模型。把说明与输入 Schema 存下来、由人看过再放行，`McpToolBinding` 用的是存下的这一份；重新读取清单发现变了，就退回未放行。
+- **名字带上服务的前缀**：两个服务可能有同名的工具，会话里重名会抛 `ArgumentException`。用 `<服务>__<工具>` 这样的写法，并按 `^[A-Za-z0-9_-]{1,64}$` 替换不允许的字符。
+- **会改数据的工具要人确认**：`IsReadOnly` 只是对方自己的声明，不能当成安全边界。
+- **外部内容不可信**：工具返回的文字同样可能夹带指令，不要让它和高权限的操作工具出现在同一次对话里，见[提示词注入与最小权限](/ai/chat#提示词注入与最小权限)。
+- **记出站日志**：给命名客户端挂自己的处理器即可，登记的先后不影响密钥是否可见：
+
+```csharp
+builder.Services.AddHttpClient(McpClientFeature.HttpClientName)
+    .AddHttpMessageHandler<OutboundCallLogHandler>();
+```
+
+## 常见问题
+
+### 连本机或内网的 MCP 服务报 outbound address policy
+
+出站地址策略缺省拒绝回环与内网地址。开发时放行回环地址，生产上只放行需要的网段，写法见[出站地址策略](/security/outbound)。
+
+### 会话里的工具一个都没有被调用
+
+先看请求有没有带上 `ExtraTools = session.Tools`，而且是在 `Add` 之后取的；再看工具有没有说明，模型靠说明判断什么时候用它。
+
+## 延伸阅读
+
+- [工具与知识库](/ai/tools#外部-mcp-工具)、[模型与对话](/ai/chat)
+- [AI.Abstractions](./ai-abstractions)、[Protocols.Mcp](./protocols-mcp)
+- [出站地址策略](/security/outbound)
+- 规范：RFC-0022《AI：聊天、嵌入、工具与知识》
+- 官方网站：[Model Context Protocol](https://modelcontextprotocol.io)
 
 ---
 
@@ -42409,6 +42624,7 @@ XiHan Framework 由一组可以独立引用的 NuGet 包组成。这一页按领
 | [Observability.OpenTelemetry](/packages/observability-opentelemetry) | 把框架与 .NET、ASP.NET Core 的追踪、指标和日志接到 OpenTelemetry，按配置启用 OTLP 导出 |
 | [AI.Abstractions](/packages/ai-abstractions) | 基于 `Microsoft.Extensions.AI` 的 Provider 目录、`IAIChat`、护栏、工具目录与知识库契约 |
 | [AI.OpenAI](/packages/ai-openai) | OpenAI 兼容的聊天与嵌入 Provider，覆盖 OpenAI 官方与兼容服务 |
+| [AI.Mcp](/packages/ai-mcp) | 连接外部 MCP 服务，把选定的工具交给模型 |
 | [AI.VectorData](/packages/ai-vectordata) | 把知识库存储接到 `Microsoft.Extensions.VectorData` 的向量库上 |
 
 ## 宿主与协议
@@ -49108,7 +49324,7 @@ Windows 上宿主可执行项目要关闭 CET 兼容，原因见 [Wasm 插件](/
 | `StackLimitBytes` | 正整数 | 1048576（1 MiB） | Wasm 栈上限 |
 | `EpochIntervalMilliseconds` | 正数 | 10 | epoch 递增间隔，即 CPU 截止的粒度 |
 | `CallTimeoutSeconds` | 正数 | 30 | 生命周期调用（握手、配置、启动、停止、健康）与没有截止时间的调用的时限 |
-| `MiddlewareTimeoutMilliseconds` | 正数 | 100 | 中间件钩子每次调用的时限 |
+| `MiddlewareTimeoutMilliseconds` | 正数 | 100 | 中间件钩子每次调用的时限，排队时间计入；并发高时调大 |
 | `HealthIntervalSeconds` | 正数 | 10 | 健康轮询间隔 |
 | `HealthFailures` | 正整数 | 3 | 连续多少次健康探测失败视为实例失效 |
 | `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重建多少次；用完后插件停在 `Failed`，后台不再重试，调用也不再重建实例，直到卸载再加载 |
@@ -49200,7 +49416,8 @@ static string Describe(WasmPluginHost host, string manifestId)
 | 声明了流式操作 | 握手失败 `PLUGINS_VALIDATION_004` |
 | 未声明的操作 | 插件返回 `KERNEL_NOTFOUND_001` 的失败状态 |
 | 陷阱、导出返回 `0` | 插件 `Failed`（`PLUGINS_UNEXPECTED_002`，细节 `trap` 只写陷阱种类或异常类型，陷阱原文进日志），按 1 秒起翻倍、上限 60 秒退避重建实例 |
-| 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 调用执行中超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 排队时就到了截止时间 | 不进插件，调用方得到 `KERNEL_TIMEOUT_001`，实例不重建（ADR-0401） |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入 `RestartLimit`，运行期加载的失败照样返回给调用方；退避期间的调用与投递是 `PLUGINS_UNAVAILABLE_001`（ADR-0337） |
 | 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台不再重试；之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`、不再重建实例，直到卸载再加载 |
 | 导出的响应不是合法的 JSON 消息（严格的 UTF-8，非法字节序列也算），或整条没过 JSON 文本的共同检查（孤立代理项的转义、任何一层的重复成员、超过 64 层，未知字段里的也算，ADR-0345） | 调用以 `PLUGINS_UNEXPECTED_001` 失败（`reason` 为 `the response is not a valid JSON message`），实例按崩溃重建；中间件钩子的响应同此，失败即关闭 |
@@ -49208,7 +49425,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 | 导入 `invoke`、`publish` 的请求不是合法的 JSON 消息 | 以 `PLUGINS_VALIDATION_005`（`plugins.module.invalid`）应答，回调不陷阱，实例不变 |
 | 上下文的已登记 Baggage（只有幂等键可能）有孤立的代理项 | 这次调用、投递或中间件钩子不交给插件，以 `PLUGINS_UNEXPECTED_001` 结束（`phase` 为操作 ID、`event` 或中间件名），不取实例，中间件随之关闭调用（ADR-0334） |
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002` |
-| 中间件钩子陷阱、返回 `0` 或超时 | 失败即关闭，码与操作调用相同：陷阱与返回 `0` 是 `PLUGINS_UNEXPECTED_002`（`plugins.module.trapped`），超时是 `KERNEL_TIMEOUT_001`；插件按崩溃重建（ADR-0355） |
+| 中间件钩子陷阱、返回 `0` 或超时 | 失败即关闭，码与操作调用相同：陷阱与返回 `0` 是 `PLUGINS_UNEXPECTED_002`（`plugins.module.trapped`），超时是 `KERNEL_TIMEOUT_001`；插件按崩溃重建（ADR-0355），排队时就超时的不重建 |
 | 清单声明的权限码与已登记的重复、声明的操作与已有操作重名、`permission` 无从解析或 `policy` 不存在 | 配置阶段发现的启动失败（`KERNEL_SECURITY_001` / `KERNEL_OPERATION_001` / `KERNEL_VALIDATION_005`；`policy` 不存在在授权能力启动时报 `SECURITY_VALIDATION_004`）；运行期 `LoadAsync` 返回失败，一个权限码与代理操作都不留下 |
 | 清单 `contributes.permissions` 不合权限码文法或有重复 | 清单读不出，按发现时被拒（`PLUGINS_VALIDATION_001`） |
 | 发现时清单不合法、权限未授予或映射、模块文件不存在 | 不实例化，插件以 `Failed` 登记（可 `FindStatus`、健康条目 `plugins.<清单 ID>`，清单读不出来时为 `plugins.<目录名>`），宿主启动时记错误日志，不重试 |
@@ -49229,7 +49446,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 ## 进阶与大型项目
 
 - **资源配额**：沙箱上限是整个宿主的设置，对所有 Wasm 插件生效。按最重的插件定 `MemoryLimitBytes`，`CallTimeoutSeconds` 只是没有截止时间的调用的兜底，业务调用的截止时间由调用方给出；`EpochIntervalMilliseconds` 越小截止越准、开销越大，一般不用改。
-- **中间件的代价**：每个 Wasm 中间件在它所在阶段对每次调用都执行两次（before、after），并与这个插件的操作共用一个串行实例。只把轻量的元数据判断放进中间件，`MiddlewareTimeoutMilliseconds` 保持在百毫秒以内。
+- **中间件的代价**：每个 Wasm 中间件在它所在阶段对每次调用都执行两次（before、after），并与这个插件的操作共用一个串行实例。只把轻量的元数据判断放进中间件；`MiddlewareTimeoutMilliseconds` 把排队时间也算在内，按「并发调用数 × 单次耗时」留足余量。
 - **最小权限**：`Mounts` 只映射专用目录，能只读就让清单写 `fs.read:`；`config:` 只授予插件专用的配置节。不可信插件的 `capability:` 授予要逐项审批。
 - **版本治理**：模块与清单一起发布、一起换；换版本走 `UnloadAsync` 再 `LoadAsync`，有别的中间件以次序约束引用它时先撤回引用方。
 - **观测**：`FindStatus` 的 `Restarts` 持续增长说明插件反复陷阱或超时，陷阱原文在日志里（来源 `plugins.<清单 ID>`）。

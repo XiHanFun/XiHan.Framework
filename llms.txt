@@ -6,9 +6,9 @@
 
 ## 机读资产
 
-- [llms-full.txt](https://framework.docs.xihanfun.com/llms-full.txt): 全部 196 页正文
+- [llms-full.txt](https://framework.docs.xihanfun.com/llms-full.txt): 全部 197 页正文
 - [llms-guide.txt](https://framework.docs.xihanfun.com/llms-guide.txt): 122 页教程
-- [llms-packages.txt](https://framework.docs.xihanfun.com/llms-packages.txt): 72 页包参考
+- [llms-packages.txt](https://framework.docs.xihanfun.com/llms-packages.txt): 73 页包参考
 - 每页 Markdown：把站点地址后缀成 `.md`，如 https://framework.docs.xihanfun.com/agents/agents.md
 
 ## 首页与更新日志
@@ -210,6 +210,7 @@
 ## 包参考
 
 - [XiHan.Framework.AI.Abstractions](https://framework.docs.xihanfun.com/packages/ai-abstractions): AI 的抽象包：以 Microsoft.Extensions.AI 为线格式的 Provider 目录、带提示词 / 护栏 / 工具的聊天入口、把操作契约桥接成模型工具的目录，以及知识库流水线与存储契约；自带进程内工具目录的默认实现 `ai.tools@1`。
+- [XiHan.Framework.AI.Mcp](https://framework.docs.xihanfun.com/packages/ai-mcp): 让应用以 MCP 客户端的身份连接别人的 MCP 服务，把其中选定的工具交给模型；提供 `ai.mcp@1`。
 - [XiHan.Framework.AI.OpenAI](https://framework.docs.xihanfun.com/packages/ai-openai): AI 的 OpenAI 兼容 Provider：`Kind` 为 `openai` 的 Provider 都由本包按配置创建聊天客户端与嵌入生成器，覆盖 OpenAI 官方端点与 Ollama、vLLM、LM Studio 等 OpenAI 兼容端点；提供 `ai.chat@1` 与 `ai.embedding@1`。
 - [XiHan.Framework.AI.VectorData](https://framework.docs.xihanfun.com/packages/ai-vectordata): AI 知识库的存储 Provider：把 `IKnowledgeStore` 映射到应用登记的 Microsoft.Extensions.VectorData 向量存储 `VectorStore`，任何连接器都可以用；提供 `ai.knowledge@1`，并自带向量库的健康项。
 - [XiHan.Framework.Auditing.Abstractions](https://framework.docs.xihanfun.com/packages/auditing-abstractions): 审计的抽象包：Observe 阶段的审计中间件、处理器补充动作、资源与细节的扩展、查询契约 `IAuditTrail` 与选项。
