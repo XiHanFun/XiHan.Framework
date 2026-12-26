@@ -124,6 +124,7 @@ XiHan Framework 由一组可以独立引用的 NuGet 包组成。这一页按领
 | [Observability.OpenTelemetry](/packages/observability-opentelemetry) | 把框架与 .NET、ASP.NET Core 的追踪、指标和日志接到 OpenTelemetry，按配置启用 OTLP 导出 |
 | [AI.Abstractions](/packages/ai-abstractions) | 基于 `Microsoft.Extensions.AI` 的 Provider 目录、`IAIChat`、护栏、工具目录与知识库契约 |
 | [AI.OpenAI](/packages/ai-openai) | OpenAI 兼容的聊天与嵌入 Provider，覆盖 OpenAI 官方与兼容服务 |
+| [AI.Mcp](/packages/ai-mcp) | 连接外部 MCP 服务，把选定的工具交给模型 |
 | [AI.VectorData](/packages/ai-vectordata) | 把知识库存储接到 `Microsoft.Extensions.VectorData` 的向量库上 |
 
 ## 宿主与协议

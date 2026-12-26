@@ -157,7 +157,7 @@ builder.Services.AddSingleton<ICacheSerializer>(new JsonCacheSerializer(new Json
 | 多租户、本地化、审计、调度、工作流 | 全部 `InMemory` 与 `Database` 实现、`Scheduling.Kubernetes` | — |
 | 对象存储 | `ObjectStorage.FileSystem` | `ObjectStorage.S3`（AWS SDK 请求编组基于反射） |
 | 配置与观测 | `Configuration.Nacos`、`Observability.Host`、`Observability.OpenTelemetry` | — |
-| AI | `AI.Abstractions` | `AI.OpenAI`、`AI.VectorData`（SDK 未声明 AOT 兼容或基于反射映射） |
+| AI | `AI.Abstractions`、`AI.Mcp` | `AI.OpenAI`、`AI.VectorData`（SDK 未声明 AOT 兼容或基于反射映射） |
 | 插件 | — | `Plugins.Protocol`、`Plugins.InProcess`、`Plugins.OutOfProcess`、`Plugins.Wasm`（protobuf 描述符反射、程序集加载或原生绑定） |
 | 工具链 | `Kernel.Generators` 与 `Persistence.Generators` 生成的代码 | 生成器、分析器与 `Cli` 本身是编译期或工具组件，不随应用发布 |
 

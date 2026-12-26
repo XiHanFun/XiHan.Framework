@@ -50,6 +50,14 @@ public static class AIErrors
     public const string ModelTimeout = "AI_TIMEOUT_001";
 
     /// <summary>
+    /// 外部 MCP 工具在时限内没有应答
+    /// </summary>
+    /// <remarks>
+    /// 只交给模型，不作为调用的错误返回
+    /// </remarks>
+    public const string McpToolTimeout = "AI_TIMEOUT_002";
+
+    /// <summary>
     /// 模型端点不可达或返回错误
     /// </summary>
     public const string ModelUnavailable = "AI_UNAVAILABLE_001";
@@ -58,6 +66,14 @@ public static class AIErrors
     /// 知识库存储未装配、不可达或容量已满
     /// </summary>
     public const string KnowledgeUnavailable = "AI_UNAVAILABLE_002";
+
+    /// <summary>
+    /// 外部 MCP 工具没有调成：连不上、对方报错或拒绝
+    /// </summary>
+    /// <remarks>
+    /// 只交给模型，不作为调用的错误返回
+    /// </remarks>
+    public const string McpToolFailed = "AI_UNAVAILABLE_003";
 
     /// <summary>
     /// 护栏、工具或 Provider 抛出未处理异常

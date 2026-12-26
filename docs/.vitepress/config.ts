@@ -377,6 +377,7 @@ const packageGroups: PackageGroup[] = [
       ["Observability.OpenTelemetry", "observability-opentelemetry"],
       ["AI.Abstractions", "ai-abstractions"],
       ["AI.OpenAI", "ai-openai"],
+      ["AI.Mcp", "ai-mcp"],
       ["AI.VectorData", "ai-vectordata"],
     ],
   },

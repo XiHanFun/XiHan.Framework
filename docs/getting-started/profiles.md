@@ -90,7 +90,7 @@ Minimal 与 Standard 不含协议适配器，按对外暴露的方式加。每�
 | 工作流 | `Workflow.InMemory` | `Workflow.Database` |
 | 审计 | `Auditing.InMemory` | `Auditing.Database` |
 | 远程配置 | .NET 原生配置（无包） | `Configuration.Nacos` |
-| AI | `AI.Abstractions` 的工具目录 | `AI.OpenAI`（OpenAI 兼容的对话与嵌入模型）、`AI.VectorData`（知识库的向量存储） |
+| AI | `AI.Abstractions` 的工具目录 | `AI.OpenAI`（OpenAI 兼容的对话与嵌入模型）、`AI.VectorData`（知识库的向量存储）、`AI.Mcp`（外部 MCP 服务的工具） |
 
 `.Database` 后缀的 Provider 经持久化子系统的仓储读写，用哪种数据库由你选中的持久化 Provider 决定。EF Core 还要按数据库引用它的驱动包（如 `Npgsql.EntityFrameworkCore.PostgreSQL`）。
 

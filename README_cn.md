@@ -112,7 +112,7 @@ flowchart TB
 | [国际化](https://framework.docs.xihanfun.com/common/localization) | 内存（10 种区域） | 数据库 |
 | [配置](https://framework.docs.xihanfun.com/configuration/options) | .NET 配置 | Nacos |
 | [可观测性](https://framework.docs.xihanfun.com/common/observability) | `System.Diagnostics` | OpenTelemetry |
-| [AI](https://framework.docs.xihanfun.com/ai/chat) | 工具桥 | OpenAI 兼容端点、VectorData |
+| [AI](https://framework.docs.xihanfun.com/ai/chat) | 工具桥 | OpenAI 兼容端点、VectorData、外部 MCP 服务 |
 
 组合包：`Profiles.Minimal`（内核与宿主）、`Profiles.Standard`（增加领域模型与五个子系统）、`Profiles.Full`（增加其余子系统与四种协议适配器）。
 

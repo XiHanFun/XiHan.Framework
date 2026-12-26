@@ -32,6 +32,11 @@ public static class AICapabilities
     public const string Knowledge = "ai.knowledge";
 
     /// <summary>
+    /// 外部 MCP 工具：连接别人的 MCP 服务，把选定的工具交给模型
+    /// </summary>
+    public const string Mcp = "ai.mcp";
+
+    /// <summary>
     /// 能力版本
     /// </summary>
     public const int Version = 1;

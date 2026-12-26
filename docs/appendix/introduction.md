@@ -101,7 +101,7 @@
 | 认证 Provider | Microsoft.IdentityModel.JsonWebTokens |
 | 通行密钥 | System.Formats.Cbor |
 | IP 归属地 | IP2Region.Net |
-| AI | Microsoft.Extensions.AI、Microsoft.Extensions.AI.OpenAI、Microsoft.Extensions.VectorData |
+| AI | Microsoft.Extensions.AI、Microsoft.Extensions.AI.OpenAI、Microsoft.Extensions.VectorData、ModelContextProtocol.Core |
 | gRPC 与插件协议 | Grpc.AspNetCore.Server、Grpc.Net.Client、Google.Protobuf |
 | 可观测性 | OpenTelemetry |
 | Wasm 插件 | Wasmtime |

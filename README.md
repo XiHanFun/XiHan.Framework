@@ -112,7 +112,7 @@ Three tiers of promise, after the I Ching's unchanging (不易), simple (简易)
 | [Localization](https://framework.docs.xihanfun.com/common/localization) | In-memory (10 locales) | Database |
 | [Configuration](https://framework.docs.xihanfun.com/configuration/options) | .NET configuration | Nacos |
 | [Observability](https://framework.docs.xihanfun.com/common/observability) | `System.Diagnostics` | OpenTelemetry |
-| [AI](https://framework.docs.xihanfun.com/ai/chat) | Tool bridge | OpenAI-compatible endpoints, VectorData |
+| [AI](https://framework.docs.xihanfun.com/ai/chat) | Tool bridge | OpenAI-compatible endpoints, VectorData, external MCP servers |
 
 Profiles: `Profiles.Minimal` (kernel and host), `Profiles.Standard` (adds the domain model and five subsystems), `Profiles.Full` (adds the remaining subsystems and four protocol adapters).
 

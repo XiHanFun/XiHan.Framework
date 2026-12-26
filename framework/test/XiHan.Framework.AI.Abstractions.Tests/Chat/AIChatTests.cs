@@ -128,6 +128,56 @@ public sealed class AIChatTests
         Assert.Equal(AIErrors.GuardrailBlocked, (await chat.StreamAsync(new AIChatRequest { Messages = [new ChatMessage(ChatRole.User, "forbidden")] }, CancellationToken.None)).Error?.Code);
     }
 
+    [Fact]
+    public async Task ExtraTools_FollowTheCatalogTools_AndTheCallersOptionsStayUntouched()
+    {
+        var factory = new FakeChatClientFactory();
+        await using var host = await StartAsync(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var chat = scope.ServiceProvider.GetRequiredService<IAIChat>();
+        var clock = AIFunctionFactory.Create(static () => "noon", "clock_now");
+        var weather = AIFunctionFactory.Create(static () => "sunny", "weather__get");
+        var options = new ChatOptions { Temperature = 0.1f };
+        var request = new AIChatRequest { Messages = [new ChatMessage(ChatRole.User, "hi")], Options = options };
+
+        // 目录里的在前，附带的按给的次序接在后面
+        Assert.True((await chat.CompleteAsync(request with { Tools = ["echoes_create"], ExtraTools = [weather, clock] }, CancellationToken.None)).IsSuccess);
+        var client = Assert.Single(factory.Created);
+        Assert.Equal(["echoes_create", "weather__get", "clock_now"], client.LastOptions!.Tools!.Select(static tool => tool.Name));
+        Assert.Same(weather, client.LastOptions.Tools![1]);
+        Assert.Equal(0.1f, client.LastOptions.Temperature);
+        Assert.Null(options.Tools);
+
+        // 只附带、流式也一样
+        Assert.True((await chat.StreamAsync(request with { ExtraTools = [clock] }, CancellationToken.None)).IsSuccess);
+        Assert.Equal(0.1f, client.LastOptions.Temperature);
+        Assert.True((await chat.CompleteAsync(request with { ExtraTools = [clock] }, CancellationToken.None)).IsSuccess);
+        Assert.Same(clock, Assert.Single(client.LastOptions.Tools!));
+
+        // 两样都没有时选项原样交给模型
+        Assert.True((await chat.CompleteAsync(request, CancellationToken.None)).IsSuccess);
+        Assert.Same(options, client.LastOptions);
+    }
+
+    [Fact]
+    public async Task ExtraTools_WithADuplicateName_FailTheRequest()
+    {
+        var factory = new FakeChatClientFactory();
+        await using var host = await StartAsync(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var chat = scope.ServiceProvider.GetRequiredService<IAIChat>();
+        var echo = AIFunctionFactory.Create(static () => "echo", "echoes_create");
+        var request = new AIChatRequest { Messages = [new ChatMessage(ChatRole.User, "hi")] };
+
+        var taken = (await chat.CompleteAsync(request with { Tools = ["echoes_create"], ExtraTools = [echo] }, CancellationToken.None)).Error!;
+        Assert.Equal((AIErrors.RequestInvalid, AIMessages.ToolDuplicate), (taken.Code, taken.MessageKey));
+        Assert.Equal(("echoes_create", "echoes.create", echo.GetType().FullName), (taken.Details!["name"], taken.Details["first"], taken.Details["second"]));
+        Assert.Equal(AIErrors.RequestInvalid, (await chat.CompleteAsync(request with { ExtraTools = [echo, echo] }, CancellationToken.None)).Error?.Code);
+        // 没点名目录里的那个就不算重名
+        Assert.True((await chat.CompleteAsync(request with { ExtraTools = [echo] }, CancellationToken.None)).IsSuccess);
+        Assert.Single(factory.Created);
+    }
+
     /// <summary>
     /// 启动：工具目录 + 回显操作，fake 聊天工厂
     /// </summary>

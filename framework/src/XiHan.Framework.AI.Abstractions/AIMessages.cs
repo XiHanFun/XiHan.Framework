@@ -170,6 +170,43 @@ public static class AIMessages
     public const string RequestInvalid = "ai.request.invalid";
 
     /// <summary>
+    /// 外部 MCP 服务在时限内没有应答
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>seconds</c>；读取工具清单超时的原因
+    /// </remarks>
+    public const string McpTimeout = "ai.mcp.timeout";
+
+    /// <summary>
+    /// 外部 MCP 工具没有调成
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>name</c>（对方的工具名）
+    /// </remarks>
+    public const string McpCallFailed = "ai.mcp.call_failed";
+
+    /// <summary>
+    /// 外部 MCP 工具在时限内没有应答
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>name</c>（对方的工具名）、<c>seconds</c>
+    /// </remarks>
+    public const string McpCallTimeout = "ai.mcp.call_timeout";
+
+    /// <summary>
+    /// 外部 MCP 工具的返回过长，后面的截掉了
+    /// </summary>
+    /// <remarks>
+    /// 不带参数；接在截断处后面
+    /// </remarks>
+    public const string McpResultTruncated = "ai.mcp.result_truncated";
+
+    /// <summary>
+    /// 外部 MCP 工具没有返回文字
+    /// </summary>
+    public const string McpResultEmpty = "ai.mcp.result_empty";
+
+    /// <summary>
     /// 本包的消息目录
     /// </summary>
     public static MessageCatalog Catalog => MessageCatalog.FromEmbeddedResources(CatalogName, typeof(AIMessages));

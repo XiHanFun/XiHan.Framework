@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>XiHan.Framework.AI.Mcp</PackageId>
+    <RootNamespace>XiHan.Framework.AI.Mcp</RootNamespace>
+    <Description>曦寒框架 AI 的外部 MCP 工具</Description>
+    <PackageTags>xihan;framework;ai;mcp;tools;modelcontextprotocol</PackageTags>
+    <!-- 5.4.1 之后新增的包，还没有可比的已发布版本（ADR-0131） -->
+    <XiHanPackageBaselineVersion />
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../XiHan.Framework.AI.Abstractions/XiHan.Framework.AI.Abstractions.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Http" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+</Project>

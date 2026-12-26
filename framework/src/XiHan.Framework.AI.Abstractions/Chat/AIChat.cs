@@ -228,24 +228,15 @@ internal sealed partial class AIChat : IAIChat
 
         messages.AddRange(request.Messages);
 
-        // 第二步：请求点名了工具才带上
+        // 第二步：请求点名了工具或附带了工具才写进选项
         var options = request.Options;
-        if (request.Tools.Count > 0)
+        if (request.Tools.Count > 0 || request.ExtraTools.Count > 0)
         {
-            // 工具绑定到当前调用：没有环境调用时用本作用域新建一个，取消令牌为本次调用的令牌
-            var caller = _invocation.Current.ValueOr(App.CreateContext(_services, cancellationToken));
-            var bound = _tools.Bind(caller);
-            var selected = new List<AITool>(request.Tools.Count);
-            foreach (var name in request.Tools)
+            var picked = SelectTools(request, cancellationToken);
+            // 点名的工具不存在，或附带的工具重名：原样返回错误
+            if (!picked.TryGetValue(out var selected))
             {
-                var tool = bound.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal));
-                // 点名的工具不在目录里：整个请求失败，不悄悄少带一个
-                if (tool is null)
-                {
-                    return Error.NotFound(AIErrors.ToolNotFound, AIMessages.ToolNotFound, MessageArguments.Of(("name", name)));
-                }
-
-                selected.Add(tool);
+                return picked.Error!;
             }
 
             // 在选项的副本上写入工具，不改调用方传入的对象
@@ -279,6 +270,56 @@ internal sealed partial class AIChat : IAIChat
             ? new PreparedCall(resolved, messages, options, provider, settings.Timeout)
             : AIProviderCatalog.NotFound(provider);
     }
+
+    /// <summary>
+    /// 选出这次请求的工具：先是点名的目录工具，再是附带的工具
+    /// </summary>
+    /// <param name="request">聊天请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>要交给模型的工具；点名的不在目录里为 <c>AI_NOTFOUND_003</c>，附带的重名为 <c>AI_VALIDATION_001</c></returns>
+    private Result<List<AITool>> SelectTools(AIChatRequest request, CancellationToken cancellationToken)
+    {
+        var selected = new List<AITool>(request.Tools.Count + request.ExtraTools.Count);
+        // 只附带了工具时不用碰目录
+        if (request.Tools.Count > 0)
+        {
+            // 工具绑定到当前调用：没有环境调用时用本作用域新建一个，取消令牌为本次调用的令牌
+            var caller = _invocation.Current.ValueOr(App.CreateContext(_services, cancellationToken));
+            var bound = _tools.Bind(caller);
+            foreach (var name in request.Tools)
+            {
+                var tool = bound.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal));
+                // 点名的工具不在目录里：整个请求失败，不悄悄少带一个
+                if (tool is null)
+                {
+                    return Error.NotFound(AIErrors.ToolNotFound, AIMessages.ToolNotFound, MessageArguments.Of(("name", name)));
+                }
+
+                selected.Add(tool);
+            }
+        }
+
+        foreach (var extra in request.ExtraTools)
+        {
+            // 模型按名字发起调用，重名就分不清该执行哪一个：整个请求失败，参数带出撞名的两方
+            if (selected.Find(tool => string.Equals(tool.Name, extra.Name, StringComparison.Ordinal)) is { } existing)
+            {
+                return Error.Validation(AIErrors.RequestInvalid, AIMessages.ToolDuplicate, MessageArguments.Of(("name", extra.Name), ("first", OwnerOf(existing)), ("second", OwnerOf(extra))));
+            }
+
+            selected.Add(extra);
+        }
+
+        return selected;
+    }
+
+    /// <summary>
+    /// 工具的来源，撞名时写进错误
+    /// </summary>
+    /// <param name="tool">工具</param>
+    /// <returns>操作工具为操作 ID，其余为类型名</returns>
+    private static string OwnerOf(AITool tool)
+        => tool is OperationAIFunction operation ? operation.OperationId : tool.GetType().FullName ?? tool.Name;
 
     /// <summary>
     /// 超时

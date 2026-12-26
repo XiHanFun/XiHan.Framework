@@ -79,6 +79,7 @@
     <ProjectReference Include="../../src/XiHan.Framework.Workflow.Database/XiHan.Framework.Workflow.Database.csproj" />
     <ProjectReference Include="../../src/XiHan.Framework.Workflow.Conformance/XiHan.Framework.Workflow.Conformance.csproj" />
     <ProjectReference Include="../../src/XiHan.Framework.AI.Abstractions/XiHan.Framework.AI.Abstractions.csproj" />
+    <ProjectReference Include="../../src/XiHan.Framework.AI.Mcp/XiHan.Framework.AI.Mcp.csproj" />
     <ProjectReference Include="../../src/XiHan.Framework.AI.OpenAI/XiHan.Framework.AI.OpenAI.csproj" />
     <ProjectReference Include="../../src/XiHan.Framework.AI.VectorData/XiHan.Framework.AI.VectorData.csproj" />
     <ProjectReference Include="../../src/XiHan.Framework.AI.Conformance/XiHan.Framework.AI.Conformance.csproj" />

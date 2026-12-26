@@ -1,1 +1,11 @@
 #nullable enable
+XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.ExtraTools.get -> System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AITool!>!
+XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.ExtraTools.init -> void
+const XiHan.Framework.AI.Abstractions.AICapabilities.Mcp = "ai.mcp" -> string!
+const XiHan.Framework.AI.Abstractions.AIErrors.McpToolFailed = "AI_UNAVAILABLE_003" -> string!
+const XiHan.Framework.AI.Abstractions.AIErrors.McpToolTimeout = "AI_TIMEOUT_002" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpCallFailed = "ai.mcp.call_failed" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpCallTimeout = "ai.mcp.call_timeout" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpResultEmpty = "ai.mcp.result_empty" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpResultTruncated = "ai.mcp.result_truncated" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpTimeout = "ai.mcp.timeout" -> string!

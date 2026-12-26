@@ -139,11 +139,7 @@ public sealed partial class CredentialRedactionTests
                 return false;
             }
 
-            object? value = field.FieldType == typeof(string) ? Sentinel
-                : field.FieldType == typeof(ReadOnlyMemory<byte>) ? new ReadOnlyMemory<byte>(Encoding.UTF8.GetBytes(Sentinel))
-                : field.FieldType == typeof(byte[]) ? Encoding.UTF8.GetBytes(Sentinel)
-                : null;
-            if (value is null)
+            if (CreateCredential(field.FieldType) is not { } value)
             {
                 failures.Add($"'{type.FullName}.{credential.Name}' has the unsupported credential type '{field.FieldType}'; extend {nameof(CredentialRedactionTests)} to populate it.");
                 return false;
@@ -153,6 +149,45 @@ public sealed partial class CredentialRedactionTests
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 造一个带哨兵的凭据值
+    /// </summary>
+    /// <remarks>
+    /// 凭据可以是文本、字节，或正式包里包着密钥的类型（如 <c>McpCredential</c>）：后者的字符串字段全部写入哨兵
+    /// </remarks>
+    private static object? CreateCredential(Type type)
+    {
+        if (type == typeof(string))
+        {
+            return Sentinel;
+        }
+
+        if (type == typeof(byte[]))
+        {
+            return Encoding.UTF8.GetBytes(Sentinel);
+        }
+
+        if (type == typeof(ReadOnlyMemory<byte>))
+        {
+            return new ReadOnlyMemory<byte>(Encoding.UTF8.GetBytes(Sentinel));
+        }
+
+        var secrets = type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).Where(static f => f.FieldType == typeof(string)).ToList();
+        // 不是正式包的类型，或里面没有文本可写：不认识，由调用方报出来
+        if (!type.IsClass || type.IsAbstract || type.Namespace?.StartsWith("XiHan.Framework.", StringComparison.Ordinal) is not true || secrets.Count == 0)
+        {
+            return null;
+        }
+
+        var credential = RuntimeHelpers.GetUninitializedObject(type);
+        foreach (var secret in secrets)
+        {
+            secret.SetValue(credential, Sentinel);
+        }
+
+        return credential;
     }
 
     /// <summary>

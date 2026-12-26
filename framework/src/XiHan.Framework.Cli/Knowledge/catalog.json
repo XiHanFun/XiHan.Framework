@@ -54,6 +54,26 @@
       "frameworkReferences": []
     },
     {
+      "id": "XiHan.Framework.AI.Mcp",
+      "ring": "3",
+      "summary": "`ai.mcp@1` Provider：以 MCP 客户端的身份连接外部 MCP 服务，把应用选定的工具经 `AIChatRequest.ExtraTools` 交给模型",
+      "description": "曦寒框架 AI 的外部 MCP 工具",
+      "references": [
+        "XiHan.Framework.AI.Abstractions"
+      ],
+      "dependencies": [
+        {
+          "id": "Microsoft.Extensions.Http",
+          "version": "10.0.16"
+        },
+        {
+          "id": "ModelContextProtocol.Core",
+          "version": "2.4.1"
+        }
+      ],
+      "frameworkReferences": []
+    },
+    {
       "id": "XiHan.Framework.AI.OpenAI",
       "ring": "3",
       "summary": "OpenAI 兼容端点的 `ai.chat@1` / `ai.embedding@1` Provider：按配置创建客户端，工具调用在客户端循环里自动执行",
@@ -1510,6 +1530,29 @@
       ],
       "bindings": [],
       "config": "XiHan:AI",
+      "pipeline": [],
+      "operations": [],
+      "permissions": [],
+      "health": []
+    },
+    {
+      "type": "XiHan.Framework.AI.Mcp.McpClientFeature",
+      "package": "XiHan.Framework.AI.Mcp",
+      "id": "xihan.ai.mcp",
+      "kind": "provider",
+      "role": "provider",
+      "stability": "preview",
+      "provides": [
+        "ai.mcp@1"
+      ],
+      "requires": [
+        {
+          "id": "kernel.hosting",
+          "version": 1,
+          "optional": false
+        }
+      ],
+      "bindings": [],
       "pipeline": [],
       "operations": [],
       "permissions": [],

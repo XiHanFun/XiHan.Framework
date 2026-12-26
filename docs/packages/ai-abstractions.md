@@ -6,7 +6,7 @@ AI 的抽象包：以 Microsoft.Extensions.AI 为线格式的 Provider 目录、
 | --- | --- |
 | 包 ID | `XiHan.Framework.AI.Abstractions` |
 | 环层 | Ring 2（抽象） |
-| 能力 | 提供 `ai.tools@1`（`AIToolsFeature`，`role: default`）；定义 `ai.chat@1`、`ai.embedding@1`、`ai.knowledge@1`；`AIToolsFeature` 依赖 `kernel.hosting@1` |
+| 能力 | 提供 `ai.tools@1`（`AIToolsFeature`，`role: default`）；定义 `ai.chat@1`、`ai.embedding@1`、`ai.knowledge@1`、`ai.mcp@1`；`AIToolsFeature` 依赖 `kernel.hosting@1` |
 | 特性入口 | `AIToolsFeature`（清单 `xihan.ai.tools`，`kind: capability`，`IHostedFeature`） |
 | 配置节 | `XiHan:AI` |
 | 依赖 | `XiHan.Framework.Kernel`、`XiHan.Framework.Localization.Abstractions`；`Microsoft.Extensions.AI.Abstractions`、`Microsoft.Extensions.Configuration.Abstractions`、`Microsoft.Extensions.DependencyInjection.Abstractions`、`Microsoft.Extensions.Logging.Abstractions` |
@@ -37,6 +37,7 @@ AI 的抽象包：以 Microsoft.Extensions.AI 为线格式的 Provider 目录、
 | 业务代码调用模型、做问答与检索 | 只依赖本包的接口：`IAIChat`、`IKnowledgeIngestor`、`IKnowledgeRetriever` |
 | 接 OpenAI 或 OpenAI 兼容端点（Ollama、vLLM 等） | [AI.OpenAI](./ai-openai) |
 | 知识库存储 | [AI.VectorData](./ai-vectordata) 加应用选的向量库连接器 |
+| 让模型用别人的 MCP 服务里的工具 | [AI.Mcp](./ai-mcp) |
 | 接不兼容 OpenAI 接口的模型服务 | 自己实现 `IChatClientFactory` / `IEmbeddingGeneratorFactory`，或把 Microsoft.Extensions.AI 生态里已有的 `IChatClient` 实现包一层工厂 |
 | 只要工具目录，不调用模型（例如把工具声明交给别处） | 本包的 `AIToolsFeature` 即可 |
 
@@ -102,13 +103,13 @@ dotnet add package XiHan.Framework.AI.Abstractions
 
 | 类型 | 说明 |
 | --- | --- |
-| `AICapabilities` | `Chat`、`Embedding`、`Tools`、`Knowledge` 与版本 1 |
+| `AICapabilities` | `Chat`、`Embedding`、`Tools`、`Knowledge`、`Mcp` 与版本 1 |
 | `AIOptions`、`Providers.AIProviderOptions` | 选项；`ResolveDefaultProvider()`、`ResolveDefaultEmbeddingProvider()` 按配置推出框架自带目录的默认名；`AIProviderOptions.DefaultTimeout` 为 100 秒 |
 | `AIServiceCollectionExtensions` | `AddAI(IConfiguration)`、`AddAI(AIOptions)`、`AddAIChatClientFactory<T>`、`AddAIEmbeddingGeneratorFactory<T>`、`AddAIGuardrail<T>`、`AddAIPrompt`、`AddAITool` |
 | `AIToolsFeature` | `ai.tools@1` 的特性入口；启动时构建工具目录、解析提示增强器 |
 | `Providers.IAIProviderCatalog` | `Providers`、`DefaultProvider`、`DefaultEmbeddingProvider`、`Find`、`ResolveChatClient`、`ResolveEmbeddingGenerator`、`Invalidate`、`InvalidateAll`；框架的实现不公开，经接口从容器取用 |
 | `Providers.IChatClientFactory`、`IEmbeddingGeneratorFactory` | Provider 包实现：`Kind` 与 `Create(AIProviderOptions)` |
-| `Chat.IAIChat`、`Chat.AIChatRequest` | 聊天入口；`CompleteAsync`、`StreamAsync` |
+| `Chat.IAIChat`、`Chat.AIChatRequest` | 聊天入口；`CompleteAsync`、`StreamAsync`；`Tools` 点名目录里的工具，`ExtraTools` 附带目录之外的 |
 | `Prompts.IAIPromptCatalog`、`Prompts.AIPromptTemplate` | 提示词目录与模板；`Render`、`Placeholders` |
 | `Guardrails.IAIGuardrail`、`GuardrailInspection`、`GuardrailDirection`、`GuardrailVerdict`、`KeywordBlocklistGuardrail`、`AIGuardrailOptions` | 护栏：输入方向在调用模型前，输出方向在非流式调用拿到响应后 |
 | `Tools.IAIToolCatalog`、`Tools.OperationAIFunction`、`Tools.AIToolNameConvention` | 工具目录、操作工具（`OperationId`）、命名约定（`Derive`、`DescriptionKeyOf`，`MaxLength` 为 64） |
@@ -172,6 +173,7 @@ public sealed class EmbeddingService(IAIProviderCatalog catalog)
 - `IAIChat` 是作用域服务；没有当前调用时工具绑定到本作用域新建的调用上下文。
 - 护栏按登记顺序执行，只作用于 `IAIChat`；直接从目录取客户端的调用不经护栏。
 - 工具目录在 `AIToolsFeature` 或 `OpenAIFeature` 启动时构建；稳定性为 `Internal` 的操作不进目录。操作推导或覆盖出的工具名按工具名文法校验，显式 `AddAITool` 的工具名不校验文法；任何两个工具重名都启动失败。
+- 聊天请求的 `ExtraTools` 接在 `Tools` 选出的工具后面；与已选的或彼此重名时整个请求返回 `AI_VALIDATION_001`（`ai.tool.duplicate`），不悄悄丢掉一个。
 - 操作工具在新作用域、新调用上下文里经完整管道执行，trace-id、截止时间、Baggage 与安全上下文（主体与租户）复制自调用方，以调用方身份按契约授权；凭据不复制、不重新认证；失败以 `{"error","message"}` JSON 交给模型。
 - 同一文档再摄入先写新块、写入成功后再删多余的块：嵌入、维度校验或写入失败时原有内容照常可检索；存储没有事务，写入中途失败可能留下新旧混合的块，重试摄入即恢复一致；嵌入维度必须等于 `Knowledge:Dimensions`。
 - 批量删除时任何一个文档 ID 有孤立的代理项，整批返回 `AI_VALIDATION_001`，不访问存储。
@@ -191,8 +193,10 @@ public sealed class EmbeddingService(IAIProviderCatalog catalog)
 | `AI_NOTFOUND_003` | `ToolNotFound` | 请求里的工具名不在目录里（`ai.tool.not_found`） |
 | `AI_DENIED_001` | `GuardrailBlocked` | 被护栏拦截（`ai.guardrail.blocked`），细节带 `guardrail` 与 `reason` |
 | `AI_TIMEOUT_001` | `ModelTimeout` | 模型调用超时（`ai.model.timeout`）：Provider 的超时令牌已触发（`TimeoutSeconds` 到了，调用方同时取消也一样），或 Provider 报告了自己的超时 |
+| `AI_TIMEOUT_002` | `McpToolTimeout` | 外部 MCP 工具在时限内没有应答（`ai.mcp.call_timeout`）；只交给模型，不作为调用的错误返回 |
 | `AI_UNAVAILABLE_001` | `ModelUnavailable` | 模型端点不可达或返回错误（`ai.model.unavailable`），`reason` 只写异常类型的全名 |
 | `AI_UNAVAILABLE_002` | `KnowledgeUnavailable` | 没有知识库 Provider，或向量存储不可达（`ai.knowledge.unavailable`） |
+| `AI_UNAVAILABLE_003` | `McpToolFailed` | 外部 MCP 工具没有调成（`ai.mcp.call_failed`，对方给了原因时是它的原因）；只交给模型，不作为调用的错误返回 |
 | `AI_UNEXPECTED_001` | `Unexpected` | 护栏抛出异常或返回失败（`ai.guardrail.failed`） |
 
 ## 进阶与大型项目
@@ -232,6 +236,6 @@ public sealed class EmbeddingService(IAIProviderCatalog catalog)
 ## 延伸阅读
 
 - [模型与对话](/ai/chat)、[工具与知识库](/ai/tools)
-- [AI.OpenAI](./ai-openai)、[AI.VectorData](./ai-vectordata)、[Protocols.Mcp](./protocols-mcp)、[Conformance](./conformance)
+- [AI.OpenAI](./ai-openai)、[AI.VectorData](./ai-vectordata)、[AI.Mcp](./ai-mcp)、[Protocols.Mcp](./protocols-mcp)、[Conformance](./conformance)
 - 规范：RFC-0022《AI：聊天、嵌入、工具与知识》
 - 官方文档：[Microsoft.Extensions.AI 库](https://learn.microsoft.com/zh-cn/dotnet/ai/microsoft-extensions-ai)

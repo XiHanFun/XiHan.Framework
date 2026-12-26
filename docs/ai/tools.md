@@ -130,6 +130,29 @@ public sealed class AssistantsFeature : IFeature
 
 工具调用沿用调用方此刻的主体与租户：调用方已在自己的管道里认证过，凭据不复制，Authenticate 阶段没有凭据可认证即保留这个主体。Authorize 阶段以调用方主体按契约判定，契约声明了 `Permission` 的操作，调用方持有该权限才放行；没有权限得到 `SECURITY_DENIED_004`、匿名调用得到 `SECURITY_DENIED_001`，错误以 JSON 交给模型。模型能做的事不超过发起聊天的用户本人能做的事。
 
+### 外部 MCP 工具
+
+别人的 MCP 服务里的工具，由 [AI.Mcp](/packages/ai-mcp) 连接并交给模型。它们不进工具目录：每次回复开一个会话，登记这次要用的工具，经聊天请求的 `ExtraTools` 附带上：
+
+```csharp
+await using var session = connector.OpenSession(context);
+session.Add(endpoint, tools);
+
+var reply = await chat.CompleteAsync(new AIChatRequest
+{
+    Messages = messages,
+    Tools = ["orders_list"],
+    ExtraTools = session.Tools,
+}, context.CancellationToken);
+```
+
+- `Tools` 与 `ExtraTools` 可以同时用，外部工具接在后面；重名时请求返回 `AI_VALIDATION_001`。
+- 模型真的调用了才去连，同一个服务在一次回复里只连一次；连不上、超时、对方报错都以 `{"error","message"}` 交给模型，回复照常。
+- 外部工具不经操作管道，权限由应用在 `Add` 之前判断：不该给这个用户用的就不登记。
+- `ExtraTools` 收任何 `AITool`，只给这一次请求用的工具都可以这样带。
+
+连接配置、密钥与出站限制见 [AI.Mcp](/packages/ai-mcp)。
+
 ### 知识库
 
 | 服务 | 作用 |
@@ -246,7 +269,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 
 ## 与 MCP 的关系
 
-`Expose.Ai` 面向进程内的模型调用：工具在本进程的聊天里被模型发起、在本进程的管道里执行。要让外部的 Agent 或 IDE 通过 Model Context Protocol 调用同一份操作契约，由 `Protocols.Mcp` 把 `Expose.Mcp` 的操作暴露成 MCP tool，见 [MCP](/protocols/mcp)。两者共用操作契约与管道，一个操作可以同时标 `Expose.Ai | Expose.Mcp`（`Expose.All` 包含两者），分别服务于「我的应用里的模型」与「别人的 Agent」。框架不提供 Agent 工厂，多步规划由应用自己基于 `IAIChat` 与工具组合。
+`Expose.Ai` 面向进程内的模型调用：工具在本进程的聊天里被模型发起、在本进程的管道里执行。要让外部的 Agent 或 IDE 通过 Model Context Protocol 调用同一份操作契约，由 `Protocols.Mcp` 把 `Expose.Mcp` 的操作暴露成 MCP tool，见 [MCP](/protocols/mcp)；反过来让自己的模型用别人的 MCP 服务，见上面的[外部 MCP 工具](#外部-mcp-工具)。`Expose.Ai` 与 `Expose.Mcp` 共用操作契约与管道，一个操作可以同时标 `Expose.Ai | Expose.Mcp`（`Expose.All` 包含两者），分别服务于「我的应用里的模型」与「别人的 Agent」。框架不提供 Agent 工厂，多步规划由应用自己基于 `IAIChat` 与工具组合。
 
 ## 常见问题
 
@@ -276,6 +299,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 - [AI.Abstractions](/packages/ai-abstractions)：工具目录、知识库流水线、契约与[错误码](/packages/ai-abstractions#错误码)
 - [AI.OpenAI](/packages/ai-openai)：带函数调用循环的聊天客户端与嵌入生成器
 - [AI.VectorData](/packages/ai-vectordata)：`IKnowledgeStore` 的向量库适配与健康项
+- [AI.Mcp](/packages/ai-mcp)：连接外部 MCP 服务
 - [MCP](/protocols/mcp)：把操作暴露成 MCP tool
 - 官方文档：[检索增强生成](https://learn.microsoft.com/zh-cn/dotnet/ai/conceptual/rag)、[嵌入](https://learn.microsoft.com/zh-cn/dotnet/ai/conceptual/embeddings)、[向量数据库](https://learn.microsoft.com/zh-cn/dotnet/ai/conceptual/vector-databases)
 - 维基百科：[检索增强生成](https://zh.wikipedia.org/wiki/检索增强生成)

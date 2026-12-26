@@ -14,8 +14,9 @@
 | `ai.embedding@1` | 按名字解析 `IEmbeddingGenerator<string, Embedding<float>>` | [AI.OpenAI](/packages/ai-openai) |
 | `ai.tools@1` | 工具目录：显式登记的 `AITool` 与 `Expose.Ai` 的操作 | `AI.Abstractions` 的 `AIToolsFeature`（`role: default`，`Profiles.Full` 已包含） |
 | `ai.knowledge@1` | 知识库存储 `IKnowledgeStore` | [AI.VectorData](/packages/ai-vectordata) |
+| `ai.mcp@1` | 连接外部 MCP 服务，把它的工具交给模型 | [AI.Mcp](/packages/ai-mcp) |
 
-模型端点与向量存储都是外部资源，`ai.chat`、`ai.embedding`、`ai.knowledge` 没有默认实现，框架不伪造；只有进程内的工具目录有默认实现。
+模型端点、向量存储与 MCP 服务都是外部资源，`ai.chat`、`ai.embedding`、`ai.knowledge`、`ai.mcp` 没有默认实现，框架不伪造；只有进程内的工具目录有默认实现。
 
 一次 `CompleteAsync` 依次经过下面几层，任何一层失败都以 `Result` 返回，不抛到调用方：
 
@@ -154,7 +155,7 @@ builder.AddXiHan(xihan => xihan
 `IAIChat` 是作用域服务，`CompleteAsync` 返回 `Result<ChatResponse>`，`StreamAsync` 返回 `Result<IAsyncEnumerable<ChatResponseUpdate>>`。一次请求按以下顺序准备：
 
 1. 提示词：`Prompt` 不为空时按 `PromptArguments` 渲染模板，结果作为第一条 `System` 消息；模板不存在为 `AI_NOTFOUND_002`。
-2. 工具：`Tools` 不为空时，列出的名字从工具目录绑定到当前调用（调用方的上下文；不在调用里时新建一个），绑定结果覆盖 `Options.Tools`；目录里没有的名字为 `AI_NOTFOUND_003`。`Tools` 为空时 `Options.Tools` 原样传给模型。
+2. 工具：`Tools` 不为空时，列出的名字从工具目录绑定到当前调用（调用方的上下文；不在调用里时新建一个），绑定结果覆盖 `Options.Tools`；目录里没有的名字为 `AI_NOTFOUND_003`。`Tools` 为空时 `Options.Tools` 原样传给模型。`ExtraTools` 接在这些工具后面，与已选的或彼此重名为 `AI_VALIDATION_001`。
 3. 护栏：`SkipGuardrails` 为假时按登记顺序以输入方向检查全部消息，任一拦截即返回。
 4. Provider：`Provider` 为空取目录的 `DefaultProvider`（没有即 `AI_NOTFOUND_001`），解析客户端。
 5. 调用模型；`CompleteAsync` 拿到响应后再以输出方向检查一次，被拦下就返回错误、不交出响应。
@@ -165,6 +166,7 @@ builder.AddXiHan(xihan => xihan
 | `Provider` | Provider 名，空取目录的默认聊天 Provider |
 | `Prompt`、`PromptArguments` | 提示词模板名与参数 |
 | `Tools` | 要带上的工具名（目录里的名字）；空表示不从目录绑定，`Options.Tools` 里自己放的工具照常带上，见[工具与知识库](/ai/tools) |
+| `ExtraTools` | 工具目录之外、只给这次请求用的工具，如[外部 MCP 工具](/ai/tools#外部-mcp-工具)；可以与 `Tools` 一起用 |
 | `Options` | `ChatOptions`：温度、`MaxOutputTokens` 等原样传给模型 |
 | `SkipGuardrails` | 跳过护栏，缺省 `false` |
 
@@ -284,7 +286,7 @@ AI 配置不热更新：`XiHan:AI` 下的全部键在装配时读一次，改了
 | `AI_NOTFOUND_001` | Provider 名未配置、种类没有工厂、没有默认 Provider |
 | `AI_NOTFOUND_002` | 请求的提示词模板不存在 |
 | `AI_NOTFOUND_003` | `Tools` 里的工具名不在目录里 |
-| `AI_VALIDATION_001` | 提示词缺参数、Provider 配置不足以创建客户端（如缺 `ChatModel`） |
+| `AI_VALIDATION_001` | 提示词缺参数、`ExtraTools` 与已选的工具重名、Provider 配置不足以创建客户端（如缺 `ChatModel`） |
 | `AI_DENIED_001` | 护栏拦截，细节带 `guardrail` 与 `reason` |
 | `AI_TIMEOUT_001` | Provider 调用超时 |
 | `AI_UNAVAILABLE_001` | 模型端点不可达或返回错误 |
