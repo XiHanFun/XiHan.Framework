@@ -190,7 +190,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 - 记录 ID 是 `<documentId>#<chunkIndex>`，元数据是请求的 `Metadata`，同一篇文档的每块相同。
 - 同一文档再摄入先写后删：新块全部嵌入、校验维度并写入成功后，才删掉多出来的块（块序号不小于新块数的），同 ID 的块由写入覆盖。嵌入、维度校验或写入失败时不删任何块，原有内容照常可检索；写入中途失败最多留下新旧混合的块，按返回的错误重试摄入即恢复一致。删多余块这一步失败时返回该错误，新块已经在库里。
 - 新文本切不出块时整篇删除，返回 0。
-- 一篇文档的全部块一次批量嵌入。每个嵌入向量的长度必须等于 `XiHan:AI:Knowledge:Dimensions`，不一致返回 `AI_VALIDATION_002`。换嵌入模型时一并改维度、换一个集合，并重新摄入全部文档。
+- 一篇文档的块按嵌入 Provider 的 `EmbeddingBatchSize`（缺省 10 条）分批依次嵌入，`TimeoutSeconds` 按批计，有一批失败整篇就算失败。厂商限制一次的条数，超过即拒绝；上限更高的可以调大，减少请求次数。每个嵌入向量的长度必须等于 `XiHan:AI:Knowledge:Dimensions`，不一致返回 `AI_VALIDATION_002`。换嵌入模型时一并改维度、换一个集合，并重新摄入全部文档。
 - `DocumentId` 为空或只有空白、带孤立的代理项时，这一篇返回 `AI_VALIDATION_001`，其余照常摄入。
 - 嵌入 Provider 依次取请求的 `Provider`、`XiHan:AI:Knowledge:EmbeddingProvider`、目录的 `DefaultEmbeddingProvider`，都没有时返回 `AI_NOTFOUND_001`（`ai.provider.embedding_default_missing`）。
 

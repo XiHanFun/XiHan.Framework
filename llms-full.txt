@@ -10,8 +10,9 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
-## 未发布
+## v5.4.1（2026-12-26）
 
+- **修复** 知识库摄入长文档时，文本块超过嵌入模型的单次上限（如阿里云百炼的 10 条）就整篇失败；现在分批嵌入，缺省每批 10 条，用 `XiHan:AI:Providers:<name>:EmbeddingBatchSize` 调整，见[知识库](/ai/tools#知识库)（ADR-0399）
 - **修复** 应用跑在 .NET 11 上时，授权条件拿 `double` / `float` 属性与小数比较会判错，如 `0.1` 不等于 `0.1`
 
 ## v5.4.0（2026-12-19）
@@ -11515,6 +11516,7 @@ builder.AddXiHan(xihan => xihan
 | `Providers:<Provider 名>:ChatModel` | 文本 | — | 聊天模型 |
 | `Providers:<Provider 名>:EmbeddingModel` | 文本 | — | 嵌入模型 |
 | `Providers:<Provider 名>:EmbeddingDimensions` | 整数 ≥ 1 | — | 嵌入维度；不写用模型默认维度 |
+| `Providers:<Provider 名>:EmbeddingBatchSize` | 整数 ≥ 1 | `10` | 知识库流水线一次最多交给嵌入模型的文本条数，超过的分批依次调用；厂商的单次上限更高时可以调大 |
 | `Providers:<Provider 名>:TimeoutSeconds` | 秒 > 0 | — | Provider 调用的时限（秒），须为有限正数；不写为 100 秒。IAIChat 与知识库流水线按它落成超时令牌：完整应答覆盖整次调用（含函数调用循环），流式按等每个更新计时，与调用方取消同时触发时报超时 |
 | `Tools:<操作 ID>` | 文本 | — | 操作工具名覆盖：键为操作 ID，值为工具名 |
 | `Prompts:<提示词名>:Template` | 文本 | — | 提示词模板，每个提示词必填；也可直接写成 Prompts:{prompt} 的值 |
@@ -31582,7 +31584,7 @@ public sealed class FaqKnowledge(IKnowledgeIngestor ingestor, IKnowledgeRetrieve
 - 记录 ID 是 `<documentId>#<chunkIndex>`，元数据是请求的 `Metadata`，同一篇文档的每块相同。
 - 同一文档再摄入先写后删：新块全部嵌入、校验维度并写入成功后，才删掉多出来的块（块序号不小于新块数的），同 ID 的块由写入覆盖。嵌入、维度校验或写入失败时不删任何块，原有内容照常可检索；写入中途失败最多留下新旧混合的块，按返回的错误重试摄入即恢复一致。删多余块这一步失败时返回该错误，新块已经在库里。
 - 新文本切不出块时整篇删除，返回 0。
-- 一篇文档的全部块一次批量嵌入。每个嵌入向量的长度必须等于 `XiHan:AI:Knowledge:Dimensions`，不一致返回 `AI_VALIDATION_002`。换嵌入模型时一并改维度、换一个集合，并重新摄入全部文档。
+- 一篇文档的块按嵌入 Provider 的 `EmbeddingBatchSize`（缺省 10 条）分批依次嵌入，`TimeoutSeconds` 按批计，有一批失败整篇就算失败。厂商限制一次的条数，超过即拒绝；上限更高的可以调大，减少请求次数。每个嵌入向量的长度必须等于 `XiHan:AI:Knowledge:Dimensions`，不一致返回 `AI_VALIDATION_002`。换嵌入模型时一并改维度、换一个集合，并重新摄入全部文档。
 - `DocumentId` 为空或只有空白、带孤立的代理项时，这一篇返回 `AI_VALIDATION_001`，其余照常摄入。
 - 嵌入 Provider 依次取请求的 `Provider`、`XiHan:AI:Knowledge:EmbeddingProvider`、目录的 `DefaultEmbeddingProvider`，都没有时返回 `AI_NOTFOUND_001`（`ai.provider.embedding_default_missing`）。
 
@@ -37852,6 +37854,7 @@ dotnet add package XiHan.Framework.AI.Abstractions
 | `Providers:<name>:ChatModel` | string | — | 聊天模型，解析聊天客户端时必填 |
 | `Providers:<name>:EmbeddingModel` | string | — | 嵌入模型，解析嵌入生成器时必填 |
 | `Providers:<name>:EmbeddingDimensions` | int，至少 1 | 模型缺省维度 | 请求的嵌入维度 |
+| `Providers:<name>:EmbeddingBatchSize` | int，至少 1 | 10 | 知识库流水线一次最多交给嵌入模型的文本条数，超过的分批依次调用；厂商的单次上限更高时可以调大 |
 | `Providers:<name>:TimeoutSeconds` | 数值，大于 0 | 100 | Provider 调用的时限；`IAIChat` 与知识库流水线按它落成超时令牌，范围与归因见[超时与取消](/ai/chat#超时与取消) |
 | `Providers:<name>:Properties:<key>` | string | — | 原样透传给工厂 |
 | `Tools:<操作 ID>` | string | 按约定推导 | 覆盖操作工具名 |

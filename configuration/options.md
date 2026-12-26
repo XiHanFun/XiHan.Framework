@@ -923,6 +923,7 @@ builder.AddXiHan(xihan => xihan
 | `Providers:<Provider 名>:ChatModel` | 文本 | — | 聊天模型 |
 | `Providers:<Provider 名>:EmbeddingModel` | 文本 | — | 嵌入模型 |
 | `Providers:<Provider 名>:EmbeddingDimensions` | 整数 ≥ 1 | — | 嵌入维度；不写用模型默认维度 |
+| `Providers:<Provider 名>:EmbeddingBatchSize` | 整数 ≥ 1 | `10` | 知识库流水线一次最多交给嵌入模型的文本条数，超过的分批依次调用；厂商的单次上限更高时可以调大 |
 | `Providers:<Provider 名>:TimeoutSeconds` | 秒 > 0 | — | Provider 调用的时限（秒），须为有限正数；不写为 100 秒。IAIChat 与知识库流水线按它落成超时令牌：完整应答覆盖整次调用（含函数调用循环），流式按等每个更新计时，与调用方取消同时触发时报超时 |
 | `Tools:<操作 ID>` | 文本 | — | 操作工具名覆盖：键为操作 ID，值为工具名 |
 | `Prompts:<提示词名>:Template` | 文本 | — | 提示词模板，每个提示词必填；也可直接写成 Prompts:{prompt} 的值 |

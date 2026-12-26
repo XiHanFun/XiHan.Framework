@@ -70,6 +70,7 @@ dotnet add package XiHan.Framework.AI.Abstractions
 | `Providers:<name>:ChatModel` | string | — | 聊天模型，解析聊天客户端时必填 |
 | `Providers:<name>:EmbeddingModel` | string | — | 嵌入模型，解析嵌入生成器时必填 |
 | `Providers:<name>:EmbeddingDimensions` | int，至少 1 | 模型缺省维度 | 请求的嵌入维度 |
+| `Providers:<name>:EmbeddingBatchSize` | int，至少 1 | 10 | 知识库流水线一次最多交给嵌入模型的文本条数，超过的分批依次调用；厂商的单次上限更高时可以调大 |
 | `Providers:<name>:TimeoutSeconds` | 数值，大于 0 | 100 | Provider 调用的时限；`IAIChat` 与知识库流水线按它落成超时令牌，范围与归因见[超时与取消](/ai/chat#超时与取消) |
 | `Providers:<name>:Properties:<key>` | string | — | 原样透传给工厂 |
 | `Tools:<操作 ID>` | string | 按约定推导 | 覆盖操作工具名 |
