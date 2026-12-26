@@ -158,6 +158,7 @@ public sealed record AIOptions
             ChatModel = section["ChatModel"],
             EmbeddingModel = section["EmbeddingModel"],
             EmbeddingDimensions = ConfigurationValues.ReadInt32(section, "EmbeddingDimensions", 1),
+            EmbeddingBatchSize = ConfigurationValues.ReadInt32(section, "EmbeddingBatchSize", 1) ?? AIProviderOptions.DefaultEmbeddingBatchSize,
             Properties = properties,
         };
         // 写了时限才覆盖默认值

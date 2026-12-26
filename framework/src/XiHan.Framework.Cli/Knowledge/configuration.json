@@ -53,6 +53,14 @@
           "summary": "嵌入维度；不写用模型默认维度"
         },
         {
+          "key": "Providers:{provider}:EmbeddingBatchSize",
+          "type": "integer",
+          "minimum": 1,
+          "default": "10",
+          "sample": "10",
+          "summary": "知识库流水线一次最多交给嵌入模型的文本条数，超过的分批依次调用；厂商的单次上限更高时可以调大"
+        },
+        {
           "key": "Providers:{provider}:TimeoutSeconds",
           "type": "number",
           "exclusiveMinimum": 0,

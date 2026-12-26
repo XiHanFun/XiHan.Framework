@@ -28,6 +28,7 @@ public sealed class AIOptionsTests
             ["XiHan:AI:Providers:cloud:ChatModel"] = "gpt",
             ["XiHan:AI:Providers:cloud:EmbeddingModel"] = "emb",
             ["XiHan:AI:Providers:cloud:EmbeddingDimensions"] = "256",
+            ["XiHan:AI:Providers:cloud:EmbeddingBatchSize"] = "64",
             ["XiHan:AI:Providers:cloud:TimeoutSeconds"] = "12.5",
             ["XiHan:AI:Providers:cloud:Properties:organization"] = "org-1",
             ["XiHan:AI:Providers:local:Kind"] = "openai",
@@ -51,8 +52,9 @@ public sealed class AIOptionsTests
         Assert.Equal(("cloud", "local"), (options.ResolveDefaultProvider(), options.ResolveDefaultEmbeddingProvider()));
         var cloud = options.Providers["cloud"];
         Assert.Equal(("cloud", "openai", "https://api.example.com/v1", "sk-test", "gpt", "emb", 256, TimeSpan.FromSeconds(12.5), "org-1"), (cloud.Name, cloud.Kind, cloud.Endpoint!.ToString(), cloud.ApiKey, cloud.ChatModel, cloud.EmbeddingModel, cloud.EmbeddingDimensions, cloud.Timeout, cloud.Properties["organization"]));
+        Assert.Equal(64, cloud.EmbeddingBatchSize);
         var local = options.Providers["local"];
-        Assert.Equal(("openai", null, AIProviderOptions.DefaultTimeout), (local.Kind, local.Endpoint, local.Timeout));
+        Assert.Equal(("openai", null, AIProviderOptions.DefaultTimeout, 10), (local.Kind, local.Endpoint, local.Timeout, local.EmbeddingBatchSize));
         Assert.Equal("place_order", options.Tools["orders.create"]);
         Assert.Equal((true, 2, false), (options.Guardrails.Enabled, options.Guardrails.BlockedKeywords.Count, options.Guardrails.UseBuiltInInjectionHeuristics));
         Assert.Equal(("docs", 128, 500, 50, 3, "local", "rag"), (options.Knowledge.Collection, options.Knowledge.Dimensions, options.Knowledge.ChunkSize, options.Knowledge.ChunkOverlap, options.Knowledge.Top, options.Knowledge.EmbeddingProvider, options.Knowledge.PromptName));
@@ -74,6 +76,7 @@ public sealed class AIOptionsTests
         Assert.ThrowsAny<ArgumentException>(() => new AIProviderOptions("Bad Name", "openai"));
         Assert.ThrowsAny<ArgumentException>(() => new AIProviderOptions("ok", " "));
         Assert.Throws<ArgumentOutOfRangeException>(() => new AIProviderOptions("ok", "openai") { EmbeddingDimensions = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AIProviderOptions("ok", "openai") { EmbeddingBatchSize = 0 });
         Assert.Throws<ArgumentOutOfRangeException>(() => new AIProviderOptions("ok", "openai") { Timeout = TimeSpan.Zero });
         Assert.Throws<ArgumentOutOfRangeException>(() => new KnowledgeOptions { Dimensions = 0 });
         Assert.ThrowsAny<ArgumentException>(() => new KnowledgeOptions { Collection = "Bad Name" });
@@ -88,6 +91,8 @@ public sealed class AIOptionsTests
     [InlineData("XiHan:AI:Providers:cloud:Endpoint", "localhost:11434/v1", "XiHan:AI:Providers:cloud:Endpoint")]
     [InlineData("XiHan:AI:Providers:cloud:EmbeddingDimensions", "large", "XiHan:AI:Providers:cloud:EmbeddingDimensions")]
     [InlineData("XiHan:AI:Providers:cloud:EmbeddingDimensions", "0", "XiHan:AI:Providers:cloud:EmbeddingDimensions")]
+    [InlineData("XiHan:AI:Providers:cloud:EmbeddingBatchSize", "0", "XiHan:AI:Providers:cloud:EmbeddingBatchSize")]
+    [InlineData("XiHan:AI:Providers:cloud:EmbeddingBatchSize", "all", "XiHan:AI:Providers:cloud:EmbeddingBatchSize")]
     [InlineData("XiHan:AI:Providers:cloud:TimeoutSeconds", "5m", "XiHan:AI:Providers:cloud:TimeoutSeconds")]
     [InlineData("XiHan:AI:Providers:cloud:TimeoutSeconds", "-1", "XiHan:AI:Providers:cloud:TimeoutSeconds")]
     // 有限但装不进 TimeSpan 的秒数：带着配置键拒绝，不是 TimeSpan.FromSeconds 的 OverflowException

@@ -396,3 +396,4 @@
 | [0396](0396-内核释放它装配过的特性.md) | 内核按装配的相反顺序释放实现了 `IAsyncDisposable` / `IDisposable` 的特性：构建失败时当场释放，其余随 `App` 释放，启动失败的也一样；两个插件特性据此停掉配置阶段启动的插件，以前应用启动失败时插件进程要等宿主进程退出才结束；新增 `App.DisposeAsync()` | 已采纳 |
 | [0397](0397-Aspire的数据库资源有自己的名字.md) | `xihan pack` 生成的 Aspire 代码里数据库资源叫 `<绑定名>-database`、库名仍是应用名，资源名重复时加 `-2`，Aspire 不接受的名字改写成合法的；以前数据库与应用项目同名，有 `connection:relational` 绑定的 AppHost 一启动就抛异常；规范算 MINOR | 已采纳 |
 | [0398](0398-Kubernetes不接受的值在产物里改写.md) | `xihan pack` 生成的 Kustomize 文件里，Kubernetes 不接受的卷名、缺省 Secret 名、版本标签与 ConfigMap 键换成合法的，挂载目录、镜像与容器里的文件名不变；以前原样写出，`kubectl apply` 拒绝；原来就合法的不变，规范算 MINOR | 已采纳 |
+| [0399](0399-知识库按批生成嵌入.md) | 知识库摄入按 Provider 的 `EmbeddingBatchSize`（默认 10）分批依次生成嵌入，时限按批计，一批失败整篇失败、旧文档不动；以前整篇的块一次发出，超过厂商的单次上限就失败；规范算 MINOR | 已采纳 |

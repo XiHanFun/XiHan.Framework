@@ -60,6 +60,7 @@ internal static class KnowledgeErrors
     /// 解析嵌入 Provider 并生成嵌入，把传输异常映射成 <see cref="AIErrors.ModelUnavailable"/> / <see cref="AIErrors.ModelTimeout"/>
     /// </summary>
     /// <remarks>
+    /// 输入按 <see cref="AIProviderOptions.EmbeddingBatchSize"/> 分批依次调用，一批失败即返回、后面的不再发（ADR-0399）
     /// 一次嵌入批调用一个 Provider 超时令牌（<see cref="AIProviderOptions.Timeout"/>，按注入的时间源计时），超时与取消按令牌归因（RFC-0022「超时与取消」）：
     /// 超时令牌已触发即 <see cref="AIErrors.ModelTimeout"/>，不论调用方是否也取消、生成器是抛出还是正常返回；只有调用方取消时抛出 <see cref="OperationCanceledException"/>
     /// </remarks>
@@ -85,7 +86,38 @@ internal static class KnowledgeErrors
             return AIProviderCatalog.NotFound(provider);
         }
 
-        using var timeout = new ProviderTimeout(settings.Timeout, timeProvider, cancellationToken);
+        var all = new GeneratedEmbeddings<Embedding<float>>(inputs.Count);
+        // 厂商限制一次的条数：按 Provider 的批大小依次发，各批的向量按输入次序接起来
+        foreach (var batch in inputs.Chunk(settings.EmbeddingBatchSize))
+        {
+            var generated = await EmbedBatchAsync(embeddings, provider, settings.Timeout, batch, timeProvider, logger, cancellationToken).ConfigureAwait(false);
+            // 有一批失败：这次嵌入整个失败，已生成的丢弃，后面的不再发
+            if (!generated.TryGetValue(out var vectors))
+            {
+                return generated.Error!;
+            }
+
+            all.AddRange(vectors);
+        }
+
+        return all;
+    }
+
+    /// <summary>
+    /// 生成一批嵌入
+    /// </summary>
+    /// <param name="embeddings">嵌入生成器</param>
+    /// <param name="provider">Provider 名，写进错误与日志</param>
+    /// <param name="limit">这一批的时限</param>
+    /// <param name="inputs">这一批的输入文本，不超过 Provider 的批大小</param>
+    /// <param name="timeProvider">时间源</param>
+    /// <param name="logger">日志（调用失败时记下完整异常）</param>
+    /// <param name="cancellationToken">调用方令牌</param>
+    /// <returns>与这一批输入一一对应的嵌入；调用失败、条数对不上或超时时为对应的错误</returns>
+    private static async ValueTask<Result<GeneratedEmbeddings<Embedding<float>>>> EmbedBatchAsync(IEmbeddingGenerator<string, Embedding<float>> embeddings, string provider, TimeSpan limit, string[] inputs, TimeProvider timeProvider, ILogger logger, CancellationToken cancellationToken)
+    {
+        // 时限按批计：块多的文档不会因为批数多而超时
+        using var timeout = new ProviderTimeout(limit, timeProvider, cancellationToken);
         GeneratedEmbeddings<Embedding<float>> generated;
         try
         {
@@ -109,9 +141,9 @@ internal static class KnowledgeErrors
         }
 
         // 向量按下标对应输入：条数对不上就不知道哪条是谁的，按模型不可用报告，条数只进日志
-        return generated.Count == inputs.Count
+        return generated.Count == inputs.Length
             ? generated
-            : ModelErrors.Unavailable(logger, provider, new InvalidOperationException($"The embedding generator returned {generated.Count} embeddings for {inputs.Count} inputs."));
+            : ModelErrors.Unavailable(logger, provider, new InvalidOperationException($"The embedding generator returned {generated.Count} embeddings for {inputs.Length} inputs."));
     }
 
     /// <summary>

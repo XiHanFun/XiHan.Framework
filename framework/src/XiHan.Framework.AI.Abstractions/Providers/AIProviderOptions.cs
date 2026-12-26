@@ -21,6 +21,14 @@ public sealed record AIProviderOptions
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(100);
 
     /// <summary>
+    /// 默认的嵌入批大小
+    /// </summary>
+    /// <remarks>
+    /// 按单次上限低的厂商取，不配置也能用（ADR-0399）
+    /// </remarks>
+    public const int DefaultEmbeddingBatchSize = 10;
+
+    /// <summary>
     /// 创建
     /// </summary>
     /// <param name="name">Provider 名，须合乎 AI 名字文法</param>
@@ -85,6 +93,18 @@ public sealed record AIProviderOptions
     }
 
     /// <summary>
+    /// 嵌入批大小：知识库流水线一次最多交给嵌入模型的文本条数
+    /// </summary>
+    /// <remarks>
+    /// 默认 10，至少 1；超过的分几次依次调用。厂商的单次上限更高时调大，请求次数随之变少
+    /// </remarks>
+    public int EmbeddingBatchSize
+    {
+        get => field;
+        init => field = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "The embedding batch size must be at least 1.");
+    } = DefaultEmbeddingBatchSize;
+
+    /// <summary>
     /// 单次调用超时
     /// </summary>
     /// <remarks>
@@ -126,6 +146,7 @@ public sealed record AIProviderOptions
             .Append(", ChatModel = ").Append(ChatModel)
             .Append(", EmbeddingModel = ").Append(EmbeddingModel)
             .Append(", EmbeddingDimensions = ").Append(EmbeddingDimensions)
+            .Append(", EmbeddingBatchSize = ").Append(EmbeddingBatchSize)
             .Append(", Timeout = ").Append(Timeout)
             .Append(", Properties = ").Append(Properties);
         return true;

@@ -12,7 +12,7 @@ namespace XiHan.Framework.AI.Abstractions.Knowledge;
 /// <see cref="IKnowledgeIngestor"/> 的实现（单例）
 /// </summary>
 /// <remarks>
-/// 每篇文档一次嵌入批调用，受嵌入 Provider 的超时令牌约束（RFC-0022「超时与取消」）。重新摄入先写后删：新块写入成功之后才裁掉旧版本多出来的块，嵌入或写入失败时旧文档照常可检索
+/// 每篇文档的块按嵌入 Provider 的批大小分几次生成嵌入，每批各受它的超时令牌约束（RFC-0022「超时与取消」）。重新摄入先写后删：新块写入成功之后才裁掉旧版本多出来的块，嵌入或写入失败时旧文档照常可检索
 /// </remarks>
 internal sealed class KnowledgeIngestor : IKnowledgeIngestor
 {
@@ -158,7 +158,7 @@ internal sealed class KnowledgeIngestor : IKnowledgeIngestor
             return removed.IsSuccess ? 0 : removed.Error!;
         }
 
-        // 第三步：定下嵌入 Provider，整篇的块一次生成嵌入
+        // 第三步：定下嵌入 Provider，生成整篇的嵌入，按它的批大小分批
         // 请求 → 知识库配置 → 目录的默认嵌入名；默认名问目录而不是读 AI 配置，应用替换的目录有自己的默认名
         var provider = request.Provider ?? _options.EmbeddingProvider ?? _providers.DefaultEmbeddingProvider;
         if (provider is null)
