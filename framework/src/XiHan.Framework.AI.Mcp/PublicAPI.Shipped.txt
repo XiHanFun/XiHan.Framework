@@ -1,1 +1,83 @@
 #nullable enable
+XiHan.Framework.AI.Mcp.McpClientFeature
+XiHan.Framework.AI.Mcp.McpClientFeature.Configure(XiHan.Framework.Kernel.Hosting.FeatureContext! context) -> void
+XiHan.Framework.AI.Mcp.McpClientFeature.Manifest.get -> XiHan.Framework.Primitives.Manifests.Manifest!
+XiHan.Framework.AI.Mcp.McpClientFeature.McpClientFeature() -> void
+XiHan.Framework.AI.Mcp.McpConnector
+XiHan.Framework.AI.Mcp.McpConnector.ListToolsAsync(XiHan.Framework.AI.Mcp.McpEndpoint! endpoint, XiHan.Framework.Primitives.InvocationContext! caller) -> System.Threading.Tasks.Task<XiHan.Framework.AI.Mcp.McpToolListing!>!
+XiHan.Framework.AI.Mcp.McpConnector.OpenSession(XiHan.Framework.Primitives.InvocationContext! caller) -> XiHan.Framework.AI.Mcp.McpToolSession!
+XiHan.Framework.AI.Mcp.McpCredential
+XiHan.Framework.AI.Mcp.McpEndpoint
+XiHan.Framework.AI.Mcp.McpEndpoint.<Clone>$() -> XiHan.Framework.AI.Mcp.McpEndpoint!
+XiHan.Framework.AI.Mcp.McpEndpoint.Address.get -> System.Uri!
+XiHan.Framework.AI.Mcp.McpEndpoint.Credential.get -> XiHan.Framework.AI.Mcp.McpCredential?
+XiHan.Framework.AI.Mcp.McpEndpoint.Credential.init -> void
+XiHan.Framework.AI.Mcp.McpEndpoint.Equals(XiHan.Framework.AI.Mcp.McpEndpoint? other) -> bool
+XiHan.Framework.AI.Mcp.McpEndpoint.McpEndpoint(string! name, System.Uri! address) -> void
+XiHan.Framework.AI.Mcp.McpEndpoint.Name.get -> string!
+XiHan.Framework.AI.Mcp.McpEndpoint.Timeout.get -> System.TimeSpan
+XiHan.Framework.AI.Mcp.McpEndpoint.Timeout.init -> void
+XiHan.Framework.AI.Mcp.McpRemoteTool
+XiHan.Framework.AI.Mcp.McpRemoteTool.<Clone>$() -> XiHan.Framework.AI.Mcp.McpRemoteTool!
+XiHan.Framework.AI.Mcp.McpRemoteTool.Deconstruct(out string! Name, out string? Description, out System.Text.Json.JsonElement InputSchema, out bool IsReadOnly) -> void
+XiHan.Framework.AI.Mcp.McpRemoteTool.Description.get -> string?
+XiHan.Framework.AI.Mcp.McpRemoteTool.Description.init -> void
+XiHan.Framework.AI.Mcp.McpRemoteTool.Equals(XiHan.Framework.AI.Mcp.McpRemoteTool? other) -> bool
+XiHan.Framework.AI.Mcp.McpRemoteTool.InputSchema.get -> System.Text.Json.JsonElement
+XiHan.Framework.AI.Mcp.McpRemoteTool.InputSchema.init -> void
+XiHan.Framework.AI.Mcp.McpRemoteTool.IsReadOnly.get -> bool
+XiHan.Framework.AI.Mcp.McpRemoteTool.IsReadOnly.init -> void
+XiHan.Framework.AI.Mcp.McpRemoteTool.McpRemoteTool(string! Name, string? Description, System.Text.Json.JsonElement InputSchema, bool IsReadOnly) -> void
+XiHan.Framework.AI.Mcp.McpRemoteTool.Name.get -> string!
+XiHan.Framework.AI.Mcp.McpRemoteTool.Name.init -> void
+XiHan.Framework.AI.Mcp.McpToolBinding
+XiHan.Framework.AI.Mcp.McpToolBinding.<Clone>$() -> XiHan.Framework.AI.Mcp.McpToolBinding!
+XiHan.Framework.AI.Mcp.McpToolBinding.Deconstruct(out string! Name, out string! RemoteName, out string? Description, out System.Text.Json.JsonElement InputSchema) -> void
+XiHan.Framework.AI.Mcp.McpToolBinding.Description.get -> string?
+XiHan.Framework.AI.Mcp.McpToolBinding.Description.init -> void
+XiHan.Framework.AI.Mcp.McpToolBinding.Equals(XiHan.Framework.AI.Mcp.McpToolBinding? other) -> bool
+XiHan.Framework.AI.Mcp.McpToolBinding.InputSchema.get -> System.Text.Json.JsonElement
+XiHan.Framework.AI.Mcp.McpToolBinding.InputSchema.init -> void
+XiHan.Framework.AI.Mcp.McpToolBinding.McpToolBinding(string! Name, string! RemoteName, string? Description, System.Text.Json.JsonElement InputSchema) -> void
+XiHan.Framework.AI.Mcp.McpToolBinding.Name.get -> string!
+XiHan.Framework.AI.Mcp.McpToolBinding.Name.init -> void
+XiHan.Framework.AI.Mcp.McpToolBinding.RemoteName.get -> string!
+XiHan.Framework.AI.Mcp.McpToolBinding.RemoteName.init -> void
+XiHan.Framework.AI.Mcp.McpToolListing
+XiHan.Framework.AI.Mcp.McpToolListing.<Clone>$() -> XiHan.Framework.AI.Mcp.McpToolListing!
+XiHan.Framework.AI.Mcp.McpToolListing.Elapsed.get -> System.TimeSpan
+XiHan.Framework.AI.Mcp.McpToolListing.Equals(XiHan.Framework.AI.Mcp.McpToolListing? other) -> bool
+XiHan.Framework.AI.Mcp.McpToolListing.FailureReason.get -> string?
+XiHan.Framework.AI.Mcp.McpToolListing.ServerName.get -> string?
+XiHan.Framework.AI.Mcp.McpToolListing.ServerVersion.get -> string?
+XiHan.Framework.AI.Mcp.McpToolListing.Tools.get -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.AI.Mcp.McpRemoteTool!>?
+XiHan.Framework.AI.Mcp.McpToolSession
+XiHan.Framework.AI.Mcp.McpToolSession.Add(XiHan.Framework.AI.Mcp.McpEndpoint! endpoint, System.Collections.Generic.IReadOnlyList<XiHan.Framework.AI.Mcp.McpToolBinding!>! tools) -> void
+XiHan.Framework.AI.Mcp.McpToolSession.DisposeAsync() -> System.Threading.Tasks.ValueTask
+XiHan.Framework.AI.Mcp.McpToolSession.Tools.get -> System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AITool!>!
+const XiHan.Framework.AI.Mcp.McpClientFeature.HttpClientName = "xihan.ai.mcp" -> string!
+const XiHan.Framework.AI.Mcp.McpToolSession.MaxResultLength = 32768 -> int
+override XiHan.Framework.AI.Mcp.McpCredential.ToString() -> string!
+override XiHan.Framework.AI.Mcp.McpEndpoint.Equals(object? obj) -> bool
+override XiHan.Framework.AI.Mcp.McpEndpoint.GetHashCode() -> int
+override XiHan.Framework.AI.Mcp.McpEndpoint.ToString() -> string!
+override XiHan.Framework.AI.Mcp.McpRemoteTool.Equals(object? obj) -> bool
+override XiHan.Framework.AI.Mcp.McpRemoteTool.GetHashCode() -> int
+override XiHan.Framework.AI.Mcp.McpRemoteTool.ToString() -> string!
+override XiHan.Framework.AI.Mcp.McpToolBinding.Equals(object? obj) -> bool
+override XiHan.Framework.AI.Mcp.McpToolBinding.GetHashCode() -> int
+override XiHan.Framework.AI.Mcp.McpToolBinding.ToString() -> string!
+override XiHan.Framework.AI.Mcp.McpToolListing.Equals(object? obj) -> bool
+override XiHan.Framework.AI.Mcp.McpToolListing.GetHashCode() -> int
+override XiHan.Framework.AI.Mcp.McpToolListing.ToString() -> string!
+static XiHan.Framework.AI.Mcp.McpCredential.Bearer(string! secret) -> XiHan.Framework.AI.Mcp.McpCredential!
+static XiHan.Framework.AI.Mcp.McpCredential.Header(string! name, string! secret) -> XiHan.Framework.AI.Mcp.McpCredential!
+static XiHan.Framework.AI.Mcp.McpCredential.Query(string! name, string! secret) -> XiHan.Framework.AI.Mcp.McpCredential!
+static XiHan.Framework.AI.Mcp.McpEndpoint.operator !=(XiHan.Framework.AI.Mcp.McpEndpoint? left, XiHan.Framework.AI.Mcp.McpEndpoint? right) -> bool
+static XiHan.Framework.AI.Mcp.McpEndpoint.operator ==(XiHan.Framework.AI.Mcp.McpEndpoint? left, XiHan.Framework.AI.Mcp.McpEndpoint? right) -> bool
+static XiHan.Framework.AI.Mcp.McpRemoteTool.operator !=(XiHan.Framework.AI.Mcp.McpRemoteTool? left, XiHan.Framework.AI.Mcp.McpRemoteTool? right) -> bool
+static XiHan.Framework.AI.Mcp.McpRemoteTool.operator ==(XiHan.Framework.AI.Mcp.McpRemoteTool? left, XiHan.Framework.AI.Mcp.McpRemoteTool? right) -> bool
+static XiHan.Framework.AI.Mcp.McpToolBinding.operator !=(XiHan.Framework.AI.Mcp.McpToolBinding? left, XiHan.Framework.AI.Mcp.McpToolBinding? right) -> bool
+static XiHan.Framework.AI.Mcp.McpToolBinding.operator ==(XiHan.Framework.AI.Mcp.McpToolBinding? left, XiHan.Framework.AI.Mcp.McpToolBinding? right) -> bool
+static XiHan.Framework.AI.Mcp.McpToolListing.operator !=(XiHan.Framework.AI.Mcp.McpToolListing? left, XiHan.Framework.AI.Mcp.McpToolListing? right) -> bool
+static XiHan.Framework.AI.Mcp.McpToolListing.operator ==(XiHan.Framework.AI.Mcp.McpToolListing? left, XiHan.Framework.AI.Mcp.McpToolListing? right) -> bool

@@ -34,6 +34,8 @@ XiHan.Framework.AI.Abstractions.Chat.AIChatRequest
 XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.<Clone>$() -> XiHan.Framework.AI.Abstractions.Chat.AIChatRequest!
 XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.AIChatRequest() -> void
 XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.Equals(XiHan.Framework.AI.Abstractions.Chat.AIChatRequest? other) -> bool
+XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.ExtraTools.get -> System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AITool!>!
+XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.ExtraTools.init -> void
 XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.Messages.get -> System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.ChatMessage!>!
 XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.Messages.init -> void
 XiHan.Framework.AI.Abstractions.Chat.AIChatRequest.Options.get -> Microsoft.Extensions.AI.ChatOptions?
@@ -286,11 +288,14 @@ XiHan.Framework.AI.Abstractions.Tools.OperationAIFunction.OperationId.get -> str
 const XiHan.Framework.AI.Abstractions.AICapabilities.Chat = "ai.chat" -> string!
 const XiHan.Framework.AI.Abstractions.AICapabilities.Embedding = "ai.embedding" -> string!
 const XiHan.Framework.AI.Abstractions.AICapabilities.Knowledge = "ai.knowledge" -> string!
+const XiHan.Framework.AI.Abstractions.AICapabilities.Mcp = "ai.mcp" -> string!
 const XiHan.Framework.AI.Abstractions.AICapabilities.Tools = "ai.tools" -> string!
 const XiHan.Framework.AI.Abstractions.AICapabilities.Version = 1 -> int
 const XiHan.Framework.AI.Abstractions.AIErrors.DimensionsMismatch = "AI_VALIDATION_002" -> string!
 const XiHan.Framework.AI.Abstractions.AIErrors.GuardrailBlocked = "AI_DENIED_001" -> string!
 const XiHan.Framework.AI.Abstractions.AIErrors.KnowledgeUnavailable = "AI_UNAVAILABLE_002" -> string!
+const XiHan.Framework.AI.Abstractions.AIErrors.McpToolFailed = "AI_UNAVAILABLE_003" -> string!
+const XiHan.Framework.AI.Abstractions.AIErrors.McpToolTimeout = "AI_TIMEOUT_002" -> string!
 const XiHan.Framework.AI.Abstractions.AIErrors.ModelTimeout = "AI_TIMEOUT_001" -> string!
 const XiHan.Framework.AI.Abstractions.AIErrors.ModelUnavailable = "AI_UNAVAILABLE_001" -> string!
 const XiHan.Framework.AI.Abstractions.AIErrors.PromptNotFound = "AI_NOTFOUND_002" -> string!
@@ -308,6 +313,11 @@ const XiHan.Framework.AI.Abstractions.AIMessages.GuardrailInjection = "ai.guardr
 const XiHan.Framework.AI.Abstractions.AIMessages.GuardrailKeyword = "ai.guardrail.keyword" -> string!
 const XiHan.Framework.AI.Abstractions.AIMessages.KnowledgeDimensions = "ai.knowledge.dimensions" -> string!
 const XiHan.Framework.AI.Abstractions.AIMessages.KnowledgeUnavailable = "ai.knowledge.unavailable" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpCallFailed = "ai.mcp.call_failed" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpCallTimeout = "ai.mcp.call_timeout" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpResultEmpty = "ai.mcp.result_empty" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpResultTruncated = "ai.mcp.result_truncated" -> string!
+const XiHan.Framework.AI.Abstractions.AIMessages.McpTimeout = "ai.mcp.timeout" -> string!
 const XiHan.Framework.AI.Abstractions.AIMessages.ModelTimeout = "ai.model.timeout" -> string!
 const XiHan.Framework.AI.Abstractions.AIMessages.ModelUnavailable = "ai.model.unavailable" -> string!
 const XiHan.Framework.AI.Abstractions.AIMessages.PromptArgumentMissing = "ai.prompt.argument_missing" -> string!
