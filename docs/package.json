@@ -1,6 +1,6 @@
 {
   "name": "xihan-framework-docs",
-  "version": "5.4.0",
+  "version": "5.4.1",
   "type": "module",
   "description": "XiHan.Framework document site. A microkernel .NET framework: write an operation once, serve it over HTTP, gRPC, MCP and CLI.",
   "author": {

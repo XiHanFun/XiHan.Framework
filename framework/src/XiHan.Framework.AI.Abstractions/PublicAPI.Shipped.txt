@@ -246,6 +246,8 @@ XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.ApiKey.get -> string
 XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.ApiKey.init -> void
 XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.ChatModel.get -> string?
 XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.ChatModel.init -> void
+XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.EmbeddingBatchSize.get -> int
+XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.EmbeddingBatchSize.init -> void
 XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.EmbeddingDimensions.get -> int?
 XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.EmbeddingDimensions.init -> void
 XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.EmbeddingModel.get -> string?
@@ -325,6 +327,7 @@ const XiHan.Framework.AI.Abstractions.Knowledge.KnowledgeOptions.DefaultCollecti
 const XiHan.Framework.AI.Abstractions.Knowledge.KnowledgeSearch.MaxTop = 1000 -> int
 const XiHan.Framework.AI.Abstractions.Knowledge.KnowledgeSearch.Revision = 1 -> int
 const XiHan.Framework.AI.Abstractions.Knowledge.RetrievalFilter.MaxDocumentIds = 1000 -> int
+const XiHan.Framework.AI.Abstractions.Providers.AIProviderOptions.DefaultEmbeddingBatchSize = 10 -> int
 const XiHan.Framework.AI.Abstractions.Tools.AIToolNameConvention.MaxLength = 64 -> int
 override XiHan.Framework.AI.Abstractions.AIOptions.Equals(object? obj) -> bool
 override XiHan.Framework.AI.Abstractions.AIOptions.GetHashCode() -> int
