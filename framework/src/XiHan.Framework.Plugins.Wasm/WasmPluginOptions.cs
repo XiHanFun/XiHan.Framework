@@ -94,7 +94,7 @@ public sealed record WasmPluginOptions
     /// 生命周期调用（握手、配置、启动、停止、健康）与没有截止时间的调用的时限
     /// </summary>
     /// <remarks>
-    /// 默认 30 秒
+    /// 默认 30 秒。排队等实例的时间计入
     /// </remarks>
     public TimeSpan CallTimeout
     {
@@ -106,7 +106,7 @@ public sealed record WasmPluginOptions
     /// 中间件钩子每次调用的时限
     /// </summary>
     /// <remarks>
-    /// 默认 100 毫秒
+    /// 默认 100 毫秒。排队等实例的时间计入：排队超过它的钩子不再执行，调用以超时失败，并发高时要调大
     /// </remarks>
     public TimeSpan MiddlewareTimeout
     {

@@ -36,11 +36,11 @@ public sealed class WasmActivationCancellationTests
         var plugins = EchoWasmPluginHost.PluginHost(host);
         Assert.Equal(LifecycleState.Resolved, plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow().Status.State);
 
-        // 实例建好之后，每次导出调用进入时读一次时钟算截止时间：数到第 step 次取消，正好落在握手（1）、配置（2）或启动（3）的调用之前
+        // 实例建好之后，每次导出调用读两次时钟：进入时算截止时间，开始执行时算还剩多少。在第 step 次调用进入时取消，正好落在握手（1）、配置（2）或启动（3）之前
         var reads = 0;
         clock.Read = () =>
         {
-            if (plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow().AbiVersion is not null && ++reads == step)
+            if (plugins.FindStatus(WatPlugin.PluginId).ValueOrThrow().AbiVersion is not null && ++reads == (2 * step) - 1)
             {
                 cancellation.Cancel();
             }

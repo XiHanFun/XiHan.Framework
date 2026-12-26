@@ -270,6 +270,8 @@ Wasm 插件清单 `contributes.pipeline` 的每一项在对应阶段插入一个
 
 CPU 按 epoch 中断强制截止：操作与事件用调用上下文的剩余时间（没有时取 `CallTimeoutSeconds`），中间件用 `MiddlewareTimeoutMilliseconds`，生命周期调用用 `CallTimeoutSeconds`。
 
+还没轮到就到了截止时间的调用不进插件，以 `KERNEL_TIMEOUT_001` 结束，实例不重建。轮到时扣掉已经等过的时间，但至少给 1 秒（不超过原来的时限），免得正常的调用刚开始就被中断。中间件钩子同样计：并发高时排队容易超过缺省的 100 毫秒，调用随之失败，这时调大 `MiddlewareTimeoutMilliseconds`。
+
 - **网络**：没有。`net.outbound:` 永不授予，声明了即加载失败；需要访问外部服务的逻辑经 `xihan.invoke` 回调宿主操作完成。
 - **文件系统**：只有预开放目录。`Mounts:<清单 ID>:<客体路径>` 把客体路径映射到宿主目录，清单的 `fs.read:` / `fs.write:` 只有映射了才算授予，没有映射时加载以 `PLUGINS_DENIED_001` 拒绝。
 - **配置与绑定**：清单声明并授予的配置节与资源绑定随 `xihan_configure` 下发，核对规则与进程外插件相同，见[配置节](/plugins/out-of-process#配置节)与[资源绑定](/configuration/bindings#下发给插件的绑定)。
@@ -281,7 +283,8 @@ CPU 按 epoch 中断强制截止：操作与事件用调用上下文的剩余时
 | 情形 | 结果 |
 | --- | --- |
 | 陷阱、导出返回 `0` | 插件 `Failed`（`PLUGINS_UNEXPECTED_002`，细节只写陷阱种类，原文进日志），按 1 秒起翻倍、上限 60 秒退避重建实例，重建后的握手声明必须与首次一致 |
-| 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 调用执行中超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 排队时就到了截止时间 | 不进插件，调用方得到 `KERNEL_TIMEOUT_001`，实例不重建（ADR-0401） |
 | 内存超过上限 | `memory.grow` 失败或陷阱，按崩溃重建 |
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002`，实例不变 |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入重启次数；运行期加载的失败照样返回给调用方（ADR-0337） |

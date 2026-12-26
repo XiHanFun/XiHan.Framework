@@ -51,6 +51,22 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     private readonly CancellationTokenSource _lifetime = new();
 
     /// <summary>
+    /// 定时取消能表示的最长时长
+    /// </summary>
+    /// <remarks>
+    /// <see cref="CancellationTokenSource"/> 的延迟上限是 <see cref="uint.MaxValue"/> 减一毫秒（约 49.7 天）
+    /// </remarks>
+    private static readonly TimeSpan _maxTimerDuration = TimeSpan.FromMilliseconds(uint.MaxValue - 1.0);
+
+    /// <summary>
+    /// 排过队的调用轮到之后至少能执行多久
+    /// </summary>
+    /// <remarks>
+    /// 中断之后实例要重建。繁忙时轮到的调用往往只剩一点时间，照剩余时间中断会把正常的插件一次次打断，直到用完重建次数（ADR-0401）
+    /// </remarks>
+    private static readonly TimeSpan _minimumRun = TimeSpan.FromSeconds(1);
+
+    /// <summary>
     /// 宿主导入函数
     /// </summary>
     private readonly WasmHostFunctions _functions;
@@ -920,13 +936,14 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
     /// 串行地做一次调用并解码响应
     /// </summary>
     /// <remarks>
-    /// 陷阱、超时与无响应都让实例失效（在途的崩溃处理由 <see cref="HandleCrashAsync"/> 负责）。<paramref name="tenant"/> 是宿主随这次调用交给插件的租户，期间的回调与发布只能带它（ADR-0195）
+    /// 陷阱、超时与无响应都让实例失效（在途的崩溃处理由 <see cref="HandleCrashAsync"/> 负责）。排队时间计入时限（<c>wasm.md</c> §5）：还没轮到就到截止时间的不进客体、实例留着，轮到时扣掉已经用去的时间（ADR-0401）。
+    /// <paramref name="tenant"/> 是宿主随这次调用交给插件的租户，期间的回调与发布只能带它（ADR-0195）
     /// </remarks>
     /// <typeparam name="TResponse">响应的类型</typeparam>
     /// <param name="instance">要调用的实例</param>
     /// <param name="export">导出函数名</param>
     /// <param name="request">请求</param>
-    /// <param name="timeout">这次调用的时限</param>
+    /// <param name="timeout">这次调用的时限，从进入这里算起</param>
     /// <param name="deadline">调用上下文的截止时间；没有时为 <see langword="null"/></param>
     /// <param name="tenant">随这次调用交给插件的租户；没有时为 <see langword="null"/></param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -935,7 +952,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         where TResponse : IMessage<TResponse>, new()
     {
         var encoded = PluginJsonCodec.Encode(request);
-        // 当前调用的截止时间：调用上下文的截止时间（操作与事件），或从进入这里算起的时限（排队时间计入），期间的导入回调都受它与取消约束（wasm.md §4）
+        // 当前调用的截止时间：调用上下文的截止时间（操作与事件），或从进入这里算起的时限；排队、客体的执行与期间的导入回调都受它约束（wasm.md §4、§5）
         var budget = _host.Clock.GetUtcNow() + timeout;
         if (deadline is { } limit && limit < budget)
         {
@@ -954,7 +971,12 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
         // 等它会死锁，所以回到执行线程上、在导入函数返回前同步完成，受外层调用的截止时间约束；外层已结束时走普通路径
         if (!reentrant || !_functions.Pump.TryRunNested(() => instance.CallNested(export, encoded), out outcome))
         {
-            await _calls.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // 前面的调用占着实例，到截止时间还没轮到：不再等
+            if (!await WaitForTurnAsync(budget, cancellationToken).ConfigureAwait(false))
+            {
+                return ExpiredBeforeStart();
+            }
+
             try
             {
                 // 等锁期间实例已经丢弃或换掉：不能再调用
@@ -964,7 +986,7 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
                 }
 
                 // Wasm 执行是同步的 CPU 工作：放到线程池，不占用调用方的异步链
-                outcome = await Task.Run(() => _functions.RunCall(() => instance.Call(export, encoded, timeout), budget, tenant, cancellationToken), cancellationToken).ConfigureAwait(false);
+                outcome = await Task.Run(() => RunOuterCall(instance, export, encoded, timeout, budget, tenant, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -989,6 +1011,9 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
             case WasmCallStatus.Exhausted:
                 // 内存给不出来，或响应越界：只让这次调用失败，实例留着
                 return Error.Unavailable(PluginErrors.ResourceExhausted, PluginMessages.SandboxExhausted, MessageArguments.Of(("id", Manifest.Id), ("reason", outcome.Detail)));
+            case WasmCallStatus.Expired:
+                // 客体没有运行过，状态没有问题：只让这次调用失败，实例留着
+                return ExpiredBeforeStart();
             case WasmCallStatus.Timeout:
                 // 中断后客体状态不可信：按崩溃重建，调用方得到超时
                 Background(() => HandleCrashAsync(instance, new Error(PluginErrors.Timeout, PluginMessages.ProcessTimeout, MessageArguments.Of(("id", Manifest.Id), ("phase", export)))));
@@ -1002,6 +1027,81 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
                 return crashed;
         }
     }
+
+    /// <summary>
+    /// 排队等实例，最多等到这次调用的截止时间
+    /// </summary>
+    /// <remarks>
+    /// 等到了就持有调用锁，由调用方释放；调用方先取消时抛出 <see cref="OperationCanceledException"/>
+    /// </remarks>
+    /// <param name="budget">这次调用的截止时间</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>轮到了为真；截止时间先到为假</returns>
+    private async ValueTask<bool> WaitForTurnAsync(DateTimeOffset budget, CancellationToken cancellationToken)
+    {
+        // 没有别的调用占着实例：直接拿到，不必起计时器
+        if (_calls.Wait(TimeSpan.Zero, cancellationToken))
+        {
+            return true;
+        }
+
+        var remaining = budget - _host.Clock.GetUtcNow();
+        // 进来时就已经过了截止时间：不排队
+        if (remaining <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        // 时限长过计时器能表示的范围：不会等那么久，不起计时器（ADR-0203）
+        using var timer = new CancellationTokenSource(remaining > _maxTimerDuration ? System.Threading.Timeout.InfiniteTimeSpan : remaining, _host.Clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
+        try
+        {
+            await _calls.WaitAsync(linked.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) when (timer.IsCancellationRequested)
+        {
+            // 截止时间到了：不论调用方是否也取消了，都算超时（RFC-0003 第 1 条）
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 在执行线程上做一次外层调用，排队用掉的时间不再给它
+    /// </summary>
+    /// <remarks>
+    /// 剩余不足 <see cref="_minimumRun"/> 时给到这么多，但不超过原来的时限
+    /// </remarks>
+    /// <param name="instance">要调用的实例</param>
+    /// <param name="export">导出函数名</param>
+    /// <param name="request">请求的 UTF-8 JSON 字节</param>
+    /// <param name="timeout">这次调用原来的时限</param>
+    /// <param name="budget">这次调用的截止时间</param>
+    /// <param name="tenant">随这次调用交给插件的租户；没有时为 <see langword="null"/></param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>调用的结果；开始之前就到了截止时间时是 <see cref="WasmCallStatus.Expired"/></returns>
+    private WasmCallOutcome RunOuterCall(WasmInstance instance, string export, byte[] request, TimeSpan timeout, DateTimeOffset budget, string? tenant, CancellationToken cancellationToken)
+    {
+        // 等调用锁与等线程都用掉了时间：开始执行时再算还剩多少
+        var remaining = budget - _host.Clock.GetUtcNow();
+        // 已经没有时间：不进客体，免得刚开始就被中断、白白重建实例
+        if (remaining <= TimeSpan.Zero)
+        {
+            return WasmCallOutcome.Failed(WasmCallStatus.Expired, $"the deadline passed before '{export}' started");
+        }
+
+        // 剩得太少时放宽到最短执行时间，正常的调用来得及做完；写坏的最多晚这么久被中断
+        var limit = remaining > _minimumRun ? remaining : _minimumRun;
+        // 不超过原来的时限：时限本来就短的照旧，系统时间往回调过、剩余变长时也不会多给
+        return _functions.RunCall(() => instance.Call(export, request, limit < timeout ? limit : timeout), budget, tenant, cancellationToken);
+    }
+
+    /// <summary>
+    /// 还没进入客体就过了截止时间的错误
+    /// </summary>
+    /// <returns>超时的错误，消息说明调用没有开始</returns>
+    private static Error ExpiredBeforeStart() => new(KernelErrors.DeadlineExceeded, KernelMessages.DeadlineBeforeStart);
 
     /// <summary>
     /// 启动后台工作
@@ -1145,6 +1245,11 @@ internal sealed partial class WasmPluginRuntime : IPluginRuntime, IPluginCarrier
                 {
                     return;
                 }
+            }
+            else if (health.Error!.MessageKey == KernelMessages.DeadlineBeforeStart)
+            {
+                // 实例一直忙着别的调用，探测没有轮到：说明不了它坏没坏，失败次数不变
+                continue;
             }
             else if (++failures >= _host.Options.HealthFailures)
             {

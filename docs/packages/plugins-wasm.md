@@ -80,7 +80,7 @@ Windows 上宿主可执行项目要关闭 CET 兼容，原因见 [Wasm 插件](/
 | `StackLimitBytes` | 正整数 | 1048576（1 MiB） | Wasm 栈上限 |
 | `EpochIntervalMilliseconds` | 正数 | 10 | epoch 递增间隔，即 CPU 截止的粒度 |
 | `CallTimeoutSeconds` | 正数 | 30 | 生命周期调用（握手、配置、启动、停止、健康）与没有截止时间的调用的时限 |
-| `MiddlewareTimeoutMilliseconds` | 正数 | 100 | 中间件钩子每次调用的时限 |
+| `MiddlewareTimeoutMilliseconds` | 正数 | 100 | 中间件钩子每次调用的时限，排队时间计入；并发高时调大 |
 | `HealthIntervalSeconds` | 正数 | 10 | 健康轮询间隔 |
 | `HealthFailures` | 正整数 | 3 | 连续多少次健康探测失败视为实例失效 |
 | `RestartLimit` | 非负整数 | 5 | `RestartWindowSeconds` 内最多自动重建多少次；用完后插件停在 `Failed`，后台不再重试，调用也不再重建实例，直到卸载再加载 |
@@ -172,7 +172,8 @@ static string Describe(WasmPluginHost host, string manifestId)
 | 声明了流式操作 | 握手失败 `PLUGINS_VALIDATION_004` |
 | 未声明的操作 | 插件返回 `KERNEL_NOTFOUND_001` 的失败状态 |
 | 陷阱、导出返回 `0` | 插件 `Failed`（`PLUGINS_UNEXPECTED_002`，细节 `trap` 只写陷阱种类或异常类型，陷阱原文进日志），按 1 秒起翻倍、上限 60 秒退避重建实例 |
-| 调用超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 调用执行中超过截止时间 | 调用方得到 `KERNEL_TIMEOUT_001`，实例按崩溃重建 |
+| 排队时就到了截止时间 | 不进插件，调用方得到 `KERNEL_TIMEOUT_001`，实例不重建（ADR-0401） |
 | 启动阶段失败（组装 `Configure` 请求、`xihan_configure`、`xihan_start`） | 插件 `Failed`，按退避重建实例、计入 `RestartLimit`，运行期加载的失败照样返回给调用方；退避期间的调用与投递是 `PLUGINS_UNAVAILABLE_001`（ADR-0337） |
 | 重建次数在 `RestartWindowSeconds` 内达到 `RestartLimit` | 停在 `Failed`，后台不再重试；之后的调用与投递是 `PLUGINS_UNAVAILABLE_001`、不再重建实例，直到卸载再加载 |
 | 导出的响应不是合法的 JSON 消息（严格的 UTF-8，非法字节序列也算），或整条没过 JSON 文本的共同检查（孤立代理项的转义、任何一层的重复成员、超过 64 层，未知字段里的也算，ADR-0345） | 调用以 `PLUGINS_UNEXPECTED_001` 失败（`reason` 为 `the response is not a valid JSON message`），实例按崩溃重建；中间件钩子的响应同此，失败即关闭 |
@@ -180,7 +181,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 | 导入 `invoke`、`publish` 的请求不是合法的 JSON 消息 | 以 `PLUGINS_VALIDATION_005`（`plugins.module.invalid`）应答，回调不陷阱，实例不变 |
 | 上下文的已登记 Baggage（只有幂等键可能）有孤立的代理项 | 这次调用、投递或中间件钩子不交给插件，以 `PLUGINS_UNEXPECTED_001` 结束（`phase` 为操作 ID、`event` 或中间件名），不取实例，中间件随之关闭调用（ADR-0334） |
 | 回调嵌套超过 8 层、客体内存分配失败 | `PLUGINS_UNAVAILABLE_002` |
-| 中间件钩子陷阱、返回 `0` 或超时 | 失败即关闭，码与操作调用相同：陷阱与返回 `0` 是 `PLUGINS_UNEXPECTED_002`（`plugins.module.trapped`），超时是 `KERNEL_TIMEOUT_001`；插件按崩溃重建（ADR-0355） |
+| 中间件钩子陷阱、返回 `0` 或超时 | 失败即关闭，码与操作调用相同：陷阱与返回 `0` 是 `PLUGINS_UNEXPECTED_002`（`plugins.module.trapped`），超时是 `KERNEL_TIMEOUT_001`；插件按崩溃重建（ADR-0355），排队时就超时的不重建 |
 | 清单声明的权限码与已登记的重复、声明的操作与已有操作重名、`permission` 无从解析或 `policy` 不存在 | 配置阶段发现的启动失败（`KERNEL_SECURITY_001` / `KERNEL_OPERATION_001` / `KERNEL_VALIDATION_005`；`policy` 不存在在授权能力启动时报 `SECURITY_VALIDATION_004`）；运行期 `LoadAsync` 返回失败，一个权限码与代理操作都不留下 |
 | 清单 `contributes.permissions` 不合权限码文法或有重复 | 清单读不出，按发现时被拒（`PLUGINS_VALIDATION_001`） |
 | 发现时清单不合法、权限未授予或映射、模块文件不存在 | 不实例化，插件以 `Failed` 登记（可 `FindStatus`、健康条目 `plugins.<清单 ID>`，清单读不出来时为 `plugins.<目录名>`），宿主启动时记错误日志，不重试 |
@@ -201,7 +202,7 @@ static string Describe(WasmPluginHost host, string manifestId)
 ## 进阶与大型项目
 
 - **资源配额**：沙箱上限是整个宿主的设置，对所有 Wasm 插件生效。按最重的插件定 `MemoryLimitBytes`，`CallTimeoutSeconds` 只是没有截止时间的调用的兜底，业务调用的截止时间由调用方给出；`EpochIntervalMilliseconds` 越小截止越准、开销越大，一般不用改。
-- **中间件的代价**：每个 Wasm 中间件在它所在阶段对每次调用都执行两次（before、after），并与这个插件的操作共用一个串行实例。只把轻量的元数据判断放进中间件，`MiddlewareTimeoutMilliseconds` 保持在百毫秒以内。
+- **中间件的代价**：每个 Wasm 中间件在它所在阶段对每次调用都执行两次（before、after），并与这个插件的操作共用一个串行实例。只把轻量的元数据判断放进中间件；`MiddlewareTimeoutMilliseconds` 把排队时间也算在内，按「并发调用数 × 单次耗时」留足余量。
 - **最小权限**：`Mounts` 只映射专用目录，能只读就让清单写 `fs.read:`；`config:` 只授予插件专用的配置节。不可信插件的 `capability:` 授予要逐项审批。
 - **版本治理**：模块与清单一起发布、一起换；换版本走 `UnloadAsync` 再 `LoadAsync`，有别的中间件以次序约束引用它时先撤回引用方。
 - **观测**：`FindStatus` 的 `Restarts` 持续增长说明插件反复陷阱或超时，陷阱原文在日志里（来源 `plugins.<清单 ID>`）。

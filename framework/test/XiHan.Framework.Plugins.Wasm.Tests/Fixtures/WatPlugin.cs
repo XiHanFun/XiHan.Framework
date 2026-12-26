@@ -203,15 +203,16 @@ internal sealed class WatPlugin : IDisposable
     /// 生成一个 <c>xihan_invoke</c> 由用例给出的插件
     /// </summary>
     /// <remarks>
-    /// 用来核对沙箱的资源上限。<paramref name="body"/> 里的 <c>{ok}</c> 换成回成功应答的表达式；<c>60000</c> 起到第一页末尾是没有数据段的空白，可作暂存；全局变量 <c>$forged</c> 不为 0 时 <c>xihan_alloc</c> 直接返回它
+    /// 用来核对沙箱的资源上限与调用的时限。<paramref name="body"/> 里的 <c>{ok}</c> 换成回成功应答的表达式，<c>{callback}</c> 换成经 <c>xihan.invoke</c> 调用宿主操作 <c>pings.create</c>、得到应答的表达式；<c>60000</c> 起到第一页末尾是没有数据段的空白，可作暂存；全局变量 <c>$forged</c> 不为 0 时 <c>xihan_alloc</c> 直接返回它
     /// </remarks>
     /// <param name="imports">额外的导入（WAT 文本）</param>
     /// <param name="body"><c>xihan_invoke</c> 的函数体</param>
     /// <param name="pages">线性内存页数</param>
     /// <param name="fields">额外的模块字段（表等）</param>
     /// <param name="permissions">清单声明的权限；为空时不声明</param>
-    public static WatPlugin Custom(string imports, string body, int pages = Pages, string fields = "", IReadOnlyList<string>? permissions = null)
-        => Create("invoke", new JsonObject { ["operation"] = "pings.create", ["payload"] = Convert.ToBase64String("{}"u8) }, permissions ?? [], null, customImports: imports, customBody: body, pages: pages, fields: fields);
+    /// <param name="pipeline">清单的 <c>contributes.pipeline</c>，钩子总是回 <c>CONTINUE</c>；为空时不贡献中间件</param>
+    public static WatPlugin Custom(string imports, string body, int pages = Pages, string fields = "", IReadOnlyList<string>? permissions = null, JsonArray? pipeline = null)
+        => Create("invoke", new JsonObject { ["operation"] = "pings.create", ["payload"] = Convert.ToBase64String("{}"u8) }, permissions ?? [], pipeline, customImports: imports, customBody: body, pages: pages, fields: fields);
 
     /// <summary>
     /// 生成一个首次调用 <see cref="Operation"/> 时才启动、调用回成功的插件
@@ -360,11 +361,10 @@ internal sealed class WatPlugin : IDisposable
 
         // invoke：宿主的 InvokeResponse 原样作为自己的应答；publish：丢弃宿主的 PublishResponse，回成功；用例给了函数体时用它
         var ok = $"(call $pack (i32.const {okData.Offset}) (i32.const {okData.Length}))";
+        var callback = $"(call $callback (i32.const {requestData.Offset}) (i32.const {requestData.Length}))";
         var call = customBody is not null
-            ? customBody.Replace("{ok}", ok, StringComparison.Ordinal)
-            : import == "invoke"
-                ? $"(call $callback (i32.const {requestData.Offset}) (i32.const {requestData.Length}))"
-                : $"(drop (call $callback (i32.const {requestData.Offset}) (i32.const {requestData.Length}))) {ok}";
+            ? customBody.Replace("{ok}", ok, StringComparison.Ordinal).Replace("{callback}", callback, StringComparison.Ordinal)
+            : import == "invoke" ? callback : $"(drop {callback}) {ok}";
         // 贡献了中间件才导出 xihan_middleware：用例给了函数体时用它，否则总是回 CONTINUE
         var proceed = $"(call $pack (i32.const {continueData.Offset}) (i32.const {continueData.Length}))";
         var middleware = pipeline is null

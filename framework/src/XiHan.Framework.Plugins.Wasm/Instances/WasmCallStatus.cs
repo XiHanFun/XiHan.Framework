@@ -37,4 +37,9 @@ internal enum WasmCallStatus
     /// wasmtime 报告的其他错误
     /// </summary>
     Faulted = 5,
+
+    /// <summary>
+    /// 开始之前就到了截止时间：客体没有运行过
+    /// </summary>
+    Expired = 6,
 }
