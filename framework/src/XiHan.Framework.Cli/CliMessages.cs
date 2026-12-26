@@ -76,6 +76,72 @@ public static class CliMessages
     public const string PipelineDescription = "cli.pipeline.description";
 
     /// <summary>
+    /// <c>plugin</c> 命令说明
+    /// </summary>
+    public const string PluginDescription = "cli.plugin.description";
+
+    /// <summary>
+    /// <c>plugin</c> 的子命令没写或不认识
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>verb</c>
+    /// </remarks>
+    public const string PluginVerbUnknown = "cli.plugin.verb_unknown";
+
+    /// <summary>
+    /// <c>plugin verify</c> 没有给 <c>--dir</c>
+    /// </summary>
+    public const string PluginDirRequired = "cli.plugin.dir_required";
+
+    /// <summary>
+    /// <c>--timeout</c> 不是允许范围内的秒数
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>max</c>、<c>timeout</c>
+    /// </remarks>
+    public const string PluginTimeoutInvalid = "cli.plugin.timeout_invalid";
+
+    /// <summary>
+    /// <c>--config</c> 不是 JSON 对象
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>reason</c>
+    /// </remarks>
+    public const string PluginConfigInvalid = "cli.plugin.config_invalid";
+
+    /// <summary>
+    /// <c>--sample</c> 没有写成 <c>&lt;操作&gt;=&lt;json&gt;</c>
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>sample</c>
+    /// </remarks>
+    public const string PluginSampleInvalid = "cli.plugin.sample_invalid";
+
+    /// <summary>
+    /// <c>--sample</c> 等号后面不是 JSON
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>operation</c>、<c>reason</c>
+    /// </remarks>
+    public const string PluginSampleJsonInvalid = "cli.plugin.sample_json_invalid";
+
+    /// <summary>
+    /// <c>--case</c> 不认识
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>case</c>、<c>known</c>
+    /// </remarks>
+    public const string PluginCaseUnknown = "cli.plugin.case_unknown";
+
+    /// <summary>
+    /// <c>plugin verify</c> 的汇总行
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>passed</c>、<c>failed</c>、<c>skipped</c>
+    /// </remarks>
+    public const string PluginSummary = "cli.plugin.summary";
+
+    /// <summary>
     /// <c>operations</c> 命令说明
     /// </summary>
     public const string OperationsDescription = "cli.operations.description";

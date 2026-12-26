@@ -4,7 +4,7 @@
 using System.Text;
 using Google.Protobuf;
 
-namespace XiHan.Framework.Plugins.Conformance;
+namespace XiHan.Framework.Plugins.Conformance.Verification;
 
 /// <summary>
 /// 一致性用例发给插件的示例请求

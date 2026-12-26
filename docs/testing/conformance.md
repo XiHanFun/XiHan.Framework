@@ -1,6 +1,6 @@
 # 一致性套件与门禁
 
-这一页讲每个子系统的 `<领域>.Conformance` 包怎么用（继承抽象套件类、给出实现），插件协议的两份黑盒套件 `Plugins.Conformance` 与 `xihan-conformance`，规范向量的回放，以及框架仓库的架构测试与 CI 门禁。读完你能让自己写的 Provider 或插件跑完框架同一套用例，并知道向框架仓库提交代码要过哪些关。前置知识是[单元与集成测试](/testing/basics)。
+这一页讲每个子系统的 `<领域>.Conformance` 包怎么用（继承抽象套件类、给出实现），插件协议的黑盒套件 `Plugins.Conformance` 与命令 `xihan plugin verify`，规范向量的回放，以及框架仓库的架构测试与 CI 门禁。读完你能让自己写的 Provider 或插件跑完框架同一套用例，并知道向框架仓库提交代码要过哪些关。前置知识是[单元与集成测试](/testing/basics)。
 
 ## 概念
 
@@ -13,7 +13,7 @@
 | 你在做什么 | 要过的关 |
 | --- | --- |
 | 给某个抽象写 Provider（.NET） | 对应的 `<领域>.Conformance` 套件，见[快速开始](#快速开始) |
-| 写插件（任何语言） | `Plugins.Conformance`（.NET 测试项目）或 `xihan-conformance`（不需要 .NET），见[黑盒套件](#plugins-conformance-与-xihan-conformance) |
+| 写插件（任何语言） | `xihan plugin verify`（不需要 .NET 测试项目）或 `Plugins.Conformance`（.NET 测试项目），见[黑盒套件](#plugins-conformance-与-xihan-plugin-verify) |
 | 写另一种语言的 SDK | 规范向量（`xihan-conformance vectors` 与各语言单元测试直接读向量文件），见[规范与多语言](/appendix/spec#一致性测试) |
 | 向框架仓库提交代码 | 以上全部，加上[架构测试与门禁](#架构测试与门禁) |
 
@@ -101,9 +101,16 @@ CI 以服务容器提供 Redis、RabbitMQ、Qdrant、S3（RustFS）与 PostgreSQ
 
 自己的 Provider 照这个做法：工厂方法里读环境变量，没有就跳过，这样本机没有服务也能跑其余用例，CI 再接真实服务。给不可达的存储做用例时只让被测存储的连接不可达，不要让整个宿主的库不可达：宿主里别的子系统的后台循环会如实报不可用，那是真实的故障信号而不是测试噪音。
 
-### Plugins.Conformance 与 xihan-conformance
+### Plugins.Conformance 与 xihan plugin verify
 
-插件协议有两份黑盒套件：.NET 的 `XiHan.Framework.Plugins.Conformance`，和规范仓库 [framework-spec](https://github.com/XiHanFun/framework-spec) 里语言中立的 Go 运行器 `xihan-conformance`。进程外插件两者都能验，都以宿主身份启动插件、按规范核对，用例相同；Wasm 模块只由 .NET 的 `WasmPluginConformance` 验证。
+核对插件有两种方式，都以宿主身份启动插件、按规范核对：
+
+| 方式 | 适合 | 能核对 |
+| --- | --- | --- |
+| 命令 `xihan plugin verify` | 任何语言写的插件，不需要 .NET 测试项目 | 进程外插件 |
+| 测试包 `XiHan.Framework.Plugins.Conformance` | 用 .NET 写测试的项目，用例混在自己的测试里跑 | 进程外插件与 Wasm 模块 |
+
+两者对进程外插件用的是同一份核对逻辑。规范仓库 [framework-spec](https://github.com/XiHanFun/framework-spec) 里的 Go 运行器 `xihan-conformance` 用例相同，仍可以用。
 
 .NET 测试项目以插件的构建产物目录继承 `PluginProtocolConformance`（进程外）或 `WasmPluginConformance`（Wasm）：
 
@@ -143,7 +150,17 @@ public sealed class EchoWasmPluginConformanceTests : WasmPluginConformance
 
 跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`：套件会故意触发陷阱，影子栈强制时整个测试进程 fail-fast（[Wasm 插件](/plugins/wasm)）。
 
-非 .NET 的插件用 Go 运行器，不需要 .NET 环境；`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，不要写 `@latest`：
+非 .NET 的插件用 `xihan plugin verify`，机器上要有 .NET SDK：
+
+```bash
+dotnet tool install --global XiHan.Framework.Cli
+xihan plugin verify --dir ./bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
+xihan plugin verify --dir ./bin --json --quiet
+```
+
+全部通过（含跳过）时退出码为 0，有用例没过为 1。选项、输出与错误码见 [Cli 包](/packages/cli#plugin-verify)。
+
+不想装 .NET 时用 Go 运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，不要写 `@latest`：
 
 ```bash
 go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
@@ -160,7 +177,7 @@ xihan-conformance version
 | `version`（`--version`、`-v`） | 打印 `xihan-conformance <版本>` | `0` |
 | `help`（`--help`、`-h`） | 打印用法与全部用例名；不带子命令时同样打印用法 | 不带子命令或子命令未知时 `2` |
 
-`plugin` 的选项：
+`plugin` 的选项（与 `xihan plugin verify` 同名同义，只有 `--timeout` 的写法不同）：
 
 | 选项 | 含义 |
 | --- | --- |
@@ -174,8 +191,8 @@ xihan-conformance version
 | `--json` | 结果输出为 JSON |
 | `--quiet` | 不转发插件的 stderr |
 
-::: details 运行器的用例
-按执行顺序：
+::: details 用例
+三种方式的用例相同，按执行顺序：
 
 - `handshake`：握手行、版本协商、原语层版本、清单一致、声明在清单范围内、目录至少一种区域；`primitives` 取自清单、清单不以 BOM 开头、只声明一元操作、订阅方式总是写出。
 - `refusal`：没有共同版本时以 `FailedPrecondition` 拒绝。
@@ -196,7 +213,7 @@ xihan-conformance version
 .NET 套件的用例说明里写着它对应的运行器用例名。每个用例单独启动一次插件进程，`XIHAN_PLUGIN_HOST_ADDRESS` 与 .NET 宿主一样是两项的列表（首选端点加回环 TCP，都没人监听）。
 :::
 
-`xihan-conformance vectors` 的向量（错误码、Baggage 键、握手行、版本协商等的合法与非法样例）就是规范仓库 `conformance/vectors/` 下的文件，各语言 SDK 的单元测试也直接读这些文件。两份黑盒套件都不提供宿主回调服务，`Host.Invoke` / `Host.Publish` 的令牌与权限、崩溃重启由宿主实现的测试覆盖。
+`xihan-conformance vectors` 的向量（错误码、Baggage 键、握手行、版本协商等的合法与非法样例）就是规范仓库 `conformance/vectors/` 下的文件，各语言 SDK 的单元测试也直接读这些文件。几种黑盒核对都不提供宿主回调服务，`Host.Invoke` / `Host.Publish` 的令牌与权限、崩溃重启由宿主实现的测试覆盖。
 
 ### 回放规范向量
 
@@ -309,7 +326,7 @@ CI 把测试拆成几个并行作业，每个作业只起自己那一片要的�
 
 - **自己的 Provider**：按[写一个 Provider](/extending/provider#通过一致性套件)继承套件；需要验证故障与多实例时覆写 `CreateUnavailable…`、`StartPeerAsync()` 这类虚成员。
 - **自己的抽象**：照 [Conformance 包](/packages/conformance#扩展与二次开发)的形状写抽象基类，让默认实现与每个 Provider 都继承它。
-- **自己的插件 SDK**：用 `xihan-conformance plugin` 验证 SDK 产出的插件，用 `xihan-conformance vectors` 与直接读向量文件的单元测试验证 SDK 的文法与判定（[规范与多语言](/appendix/spec#写另一种语言的-sdk)）。
+- **自己的插件 SDK**：用 `xihan plugin verify` 验证 SDK 产出的插件，用 `xihan-conformance vectors` 与直接读向量文件的单元测试验证 SDK 的文法与判定（[规范与多语言](/appendix/spec#写另一种语言的-sdk)）。
 - **让编译器执行命名规则**：启用 [Kernel.Analyzers](/packages/kernel-analyzers)；清单 ID、能力 ID、错误码与健康项的文法由内核在运行期校验。
 
 ## 常见问题

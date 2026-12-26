@@ -17,6 +17,8 @@
   <ItemGroup>
     <!-- 一致性套件复用进程启动 -->
     <InternalsVisibleTo Include="XiHan.Framework.Plugins.Conformance" />
+    <!-- 命令行工具编入同一份核对逻辑（ADR-0403） -->
+    <InternalsVisibleTo Include="XiHan.Framework.Cli" />
   </ItemGroup>
 
   <ItemGroup>

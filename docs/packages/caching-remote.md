@@ -123,10 +123,10 @@ builder.AddXiHan(xihan => xihan
 }
 ```
 
-协议层可以用规范仓库的黑盒运行器单独验证插件，不需要启动宿主：
+协议层可以用命令 [`xihan plugin verify`](/packages/cli#plugin-verify) 单独核对插件，不需要启动宿主：
 
 ```bash
-xihan-conformance plugin --dir bin --sample 'cache-entries.set={"key":"k","value":"aGk="}'
+xihan plugin verify --dir bin --sample 'cache-entries.set={"key":"k","value":"aGk="}'
 ```
 
 ### 主要类型
@@ -180,7 +180,7 @@ cd framework/samples/CacheGoPlugin
 - **插件的重启**：插件崩溃后宿主按退避重启，退避期间缓存调用都是 `CACHING_UNAVAILABLE_001`；锁拿不到就不执行，幂等中间件让请求失败，不会重复执行。插件的健康条目 `plugins.<清单 ID>` 进入宿主的健康检查，见 [Plugins.OutOfProcess](/packages/plugins-outofprocess)。
 - **最小授予**：`Grants` 只列插件需要的配置节，给插件一个专用节（如示例的 `XiHan:Cache`），不要把含密钥的宿主配置节交给它。
 - **多实例**：每个宿主实例各起一个插件进程。共享缓存要在实例之间共享，插件的后端就必须是共享的；示例插件的 `MemoryStore` 只在本进程内，仅适合演示与测试。
-- **验证**：插件的 CI 跑 `xihan-conformance`；宿主侧用继承 `CacheStoreConformance` 的测试把适配器与插件一起验证，网络后端覆写 `ExpirationGrace` 留出余量（框架自己的测试用 500 毫秒）。
+- **验证**：插件的 CI 跑 `xihan plugin verify`；宿主侧用继承 `CacheStoreConformance` 的测试把适配器与插件一起验证，网络后端覆写 `ExpirationGrace` 留出余量（框架自己的测试用 500 毫秒）。
 
 ## 扩展与二次开发
 

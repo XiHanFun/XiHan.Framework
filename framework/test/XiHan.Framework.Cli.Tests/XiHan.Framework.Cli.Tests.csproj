@@ -5,6 +5,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/XiHan.Framework.Cli/XiHan.Framework.Cli.csproj" />
+    <!-- 只保证示例插件先构建，不引用其程序集：plugin verify 的测试以其输出目录作为插件目录启动进程 -->
+    <ProjectReference Include="../../samples/EchoPlugin/EchoPlugin.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <!-- 知识库索引的防漂移测试要读到全部正式包的特性清单与 Options：与架构测试一样引用全部正式包 -->

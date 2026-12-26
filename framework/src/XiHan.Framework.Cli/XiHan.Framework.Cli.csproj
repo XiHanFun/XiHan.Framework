@@ -17,6 +17,9 @@
     <ProjectReference Include="../XiHan.Framework.Localization.InMemory/XiHan.Framework.Localization.InMemory.csproj" />
     <!-- xihan mcp 内嵌一个最小的 XiHan 应用，由 MCP 协议适配器处理 JSON-RPC 与 stdio 传输 -->
     <ProjectReference Include="../XiHan.Framework.Protocols.Mcp/XiHan.Framework.Protocols.Mcp.csproj" />
+    <!-- plugin verify 以宿主身份启动插件：用两个包的 internal（进程启动、协议桩、握手核对），所以按确切版本依赖（ADR-0134、ADR-0403） -->
+    <ProjectReference Include="../XiHan.Framework.Plugins.Protocol/XiHan.Framework.Plugins.Protocol.csproj" XiHanExactVersion="true" />
+    <ProjectReference Include="../XiHan.Framework.Plugins.OutOfProcess/XiHan.Framework.Plugins.OutOfProcess.csproj" XiHanExactVersion="true" />
     <!-- migrate 做语法级重写：只用语法树，不加载 MSBuild 工作区 -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
   </ItemGroup>
@@ -28,6 +31,16 @@
   <ItemGroup>
     <!-- 消息模板的译文：一种语言一个文件（RFC-0010） -->
     <EmbeddedResource Include="Localization/*.json" LogicalName="Localization/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!--
+    插件核对（ADR-0403）：核对逻辑与 Plugins.Conformance 是同一份源码，链接编入。不引用那个包：它带着 Wasmtime 的原生库与 xUnit。
+    内嵌的两份规范向量同样照它的写法
+  -->
+  <ItemGroup>
+    <Compile Include="../XiHan.Framework.Plugins.Conformance/Verification/*.cs" LinkBase="Verification" Visible="false" />
+    <EmbeddedResource Include="../../spec/conformance/vectors/plugin/envelope-times.json" LogicalName="Vectors/plugin/envelope-times.json" WithCulture="false" Visible="false" />
+    <EmbeddedResource Include="../../spec/conformance/vectors/plugin/sdk-envelope-times.json" LogicalName="Vectors/plugin/sdk-envelope-times.json" WithCulture="false" Visible="false" />
   </ItemGroup>
 
   <!-- 离线知识库（ADR-0076）：包与特性清单、配置节索引，以及构建时的文档站、规范与各包 README，随工具一起发布 -->

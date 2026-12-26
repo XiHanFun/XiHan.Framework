@@ -30,6 +30,11 @@ import XdFigure from "../components/XdFigure.vue";
               <span class="xd-sub">Dockerfile · Kustomize · Compose · Aspire</span>
             </div>
             <div class="xd-box is-left">
+              <span class="xd-title">plugin verify</span>
+              <span class="xd-sub">以宿主身份启动插件进程</span>
+              <span class="xd-sub">逐个用例核对插件协议</span>
+            </div>
+            <div class="xd-box is-left">
               <span class="xd-title">mcp</span>
               <span class="xd-sub">内嵌最小 XiHan 应用：</span>
               <span class="xd-sub">Protocols.Mcp + 知识库特性</span>

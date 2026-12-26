@@ -9,6 +9,7 @@ using Wasmtime;
 using XiHan.Framework.Kernel;
 using XiHan.Framework.Kernel.Capabilities;
 using XiHan.Framework.Kernel.Plugins;
+using XiHan.Framework.Plugins.Conformance.Verification;
 using XiHan.Framework.Plugins.Protocol;
 using XiHan.Framework.Plugins.Protocol.Handshake;
 using XiHan.Framework.Plugins.Protocol.Mapping;

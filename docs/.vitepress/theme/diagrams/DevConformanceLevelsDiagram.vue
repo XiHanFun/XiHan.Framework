@@ -33,7 +33,7 @@ import XdFigure from "../components/XdFigure.vue";
         <span class="xd-group-label">插件黑盒套件</span>
         <div class="xd-col">
           <div class="xd-box is-left">
-            <span class="xd-title">Plugins.Conformance · xihan-conformance</span>
+            <span class="xd-title">Plugins.Conformance · xihan plugin verify</span>
             <span class="xd-sub">以宿主身份启动插件，按协议核对，用例相同</span>
           </div>
           <span class="xd-tag">.NET 插件</span>

@@ -145,7 +145,7 @@ static bool IsTransient(Error error)
 ## 扩展与二次开发
 
 - 本包没有可替换的服务：协议的映射与核对是 `internal`，由两个宿主共用，保证载体之间行为一致。
-- 新的载体或新的宿主语言按规范仓库的 `plugin/*.md` 与共同向量实现，用 `Plugins.Conformance` 或 `xihan-conformance plugin` 核对，见[一致性套件与门禁](/testing/conformance)。
+- 新的载体或新的宿主语言按规范仓库的 `plugin/*.md` 与共同向量实现，用 `Plugins.Conformance` 或 `xihan plugin verify` 核对，见[一致性套件与门禁](/testing/conformance)。
 - 各语言插件 SDK 见 [Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php)。
 
 ## 常见问题

@@ -6,7 +6,7 @@ using XiHan.Framework.Plugins.Protocol.Handshake;
 using XiHan.Framework.Plugins.Protocol.V1;
 using XiHan.Framework.Primitives.Manifests;
 
-namespace XiHan.Framework.Plugins.Conformance;
+namespace XiHan.Framework.Plugins.Conformance.Verification;
 
 /// <summary>
 /// 一个已握手的被测插件进程

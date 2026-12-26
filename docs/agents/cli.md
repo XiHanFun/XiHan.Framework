@@ -17,7 +17,7 @@ AI 编程工具写完代码，最怕「看起来对」：特性忘了装配、Pr
 
 <ToolCliForwardDiagram />
 
-`xihan` 是 .NET 工具包 `XiHan.Framework.Cli` 的命令名。除了转发，它还负责生成部署产物（`pack`）与提供框架知识库（`mcp`、`setup`），见下文[xihan 的其他命令](#xihan-的其他命令)。
+`xihan` 是 .NET 工具包 `XiHan.Framework.Cli` 的命令名。除了转发，它还负责生成部署产物（`pack`）、核对进程外插件（`plugin verify`）与提供框架知识库（`mcp`、`setup`），见下文[xihan 的其他命令](#xihan-的其他命令)。
 
 ## 快速开始
 
@@ -77,7 +77,7 @@ xihan orders create --name widget --amount 3 --tenant acme --locale zh-CN --time
 | 输出 | 应用的 stdout、stderr 逐行转发 |
 | 退出码 | 应用进程的退出码；`dotnet` 启动不了时为 `CLI_UNAVAILABLE_001`、退出码 6；Ctrl+C 结束应用进程树、退出码 8 |
 
-简写只在命令名不是 `xihan` 已登记的命令时生效，资源段叫 `pack`、`mcp`、`setup`、`migrate`、`version`、`help` 的操作要写完整的 `xihan invoke <操作 ID>`。`xihan <命令> --help` 显示的是 `xihan` 自己的帮助；要看应用的帮助，运行 `dotnet run --project <项目> -- help`。
+简写只在命令名不是 `xihan` 已登记的命令时生效，资源段叫 `pack`、`plugin`、`mcp`、`setup`、`migrate`、`version`、`help` 的操作要写完整的 `xihan invoke <操作 ID>`。`xihan <命令> --help` 显示的是 `xihan` 自己的帮助；要看应用的帮助，运行 `dotnet run --project <项目> -- help`。
 
 ### 输出与退出码
 
@@ -94,6 +94,7 @@ AI 编程工具据此不必解析文案：看退出码判断成败，看 `code` 
 | 命令 | 作用 | 详见 |
 | --- | --- | --- |
 | `xihan pack` | 从 `xihan.app.json` 生成 Dockerfile、Kustomize、Compose 与 Aspire 产物 | [应用清单与 xihan pack](/deployment/pack) |
+| `xihan plugin verify --dir <插件目录>` | 以宿主身份核对任何语言写的进程外插件 | [Cli 包](/packages/cli#plugin-verify) |
 | `xihan mcp` | 以 stdio 提供框架知识库的 MCP 服务 | [MCP Server](/agents/mcp) |
 | `xihan setup --client <claude\|cursor\|vscode\|codex>` | 把知识库服务与使用技能写进编码助手的项目配置 | [MCP Server](/agents/mcp#用-setup-一步配好) |
 | `xihan migrate <来源版本>` | 按来源版本的规则集改写源码；这一版没有登记任何规则集，任何版本都以 `CLI_VALIDATION_002` 失败 | [Cli 包](/packages/cli#migrate) |

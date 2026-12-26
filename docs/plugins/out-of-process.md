@@ -113,13 +113,13 @@ func main() {
 
 ### 构建并验证
 
-构建、把清单放进产物目录，再用规范仓库的黑盒运行器验证协议一致性（[一致性套件与门禁](/testing/conformance)），`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)：
+构建、把清单放进产物目录，再用 `xihan` 工具核对它是否符合协议（选项见 [Cli 包](/packages/cli#plugin-verify)）：
 
 ```bash
 go build -o bin/echo .
 cp xihan.manifest.json bin/
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
+dotnet tool install --global XiHan.Framework.Cli
+xihan plugin verify --dir bin --sample 'echoes.create={"text":"hi"}'
 ```
 
 ### 接进宿主
@@ -325,14 +325,14 @@ builder.AddXiHan(xihan => xihan
 
 - **多语言 SDK**：[Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php)，都实现了上面「插件一侧的规则」，并内置会话令牌校验。规范、SDK 与 .NET 宿主的关系见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 - **用 .NET 写**：不引用任何 XiHan 包，只需 protobuf 与 gRPC 从 `plugin.proto` 生成桩，自己实现上面的规则，见 `samples/EchoPlugin`（含会话令牌校验 `SessionGuard.cs`）。
-- **没有 SDK 的语言**：照规范仓库的 `plugin/handshake.md`、`plugin/lifecycle.md`、`plugin/invocation.md` 实现服务端，用 `xihan-conformance plugin` 逐条核对。
+- **没有 SDK 的语言**：照规范仓库的 `plugin/handshake.md`、`plugin/lifecycle.md`、`plugin/invocation.md` 实现服务端，用 `xihan plugin verify` 逐条核对。
 - **.NET 里的一致性测试**：测试项目继承 `Plugins.Conformance` 的 `PluginProtocolConformance`，指向插件目录，按需给出 `SampleRequests`、`ExcludedOperations`，见[一致性套件与门禁](/testing/conformance)。
 
 ## 常见问题
 
 ### 插件进程起来了，宿主却报握手超时
 
-宿主要在 `HandshakeTimeoutSeconds` 内读到 stdout 的握手行并完成 `Handshake`。stdout 与 stderr 的一行最多 16384 个字符，超过的部分被丢弃，握手行超过即握手失败（ADR-0185）。常见原因：日志写到了 stdout（只能走 stderr）、`tcp` 地址不是回环地址、握手发回的清单与目录里的文件不一致。`xihan-conformance plugin --dir <目录>` 的 `handshake` 用例能直接定位。
+宿主要在 `HandshakeTimeoutSeconds` 内读到 stdout 的握手行并完成 `Handshake`。stdout 与 stderr 的一行最多 16384 个字符，超过的部分被丢弃，握手行超过即握手失败（ADR-0185）。常见原因：日志写到了 stdout（只能走 stderr）、`tcp` 地址不是回环地址、握手发回的清单与目录里的文件不一致。`xihan plugin verify --dir <目录> --case handshake` 能直接定位。
 
 ### 重启后握手报 `PLUGINS_VALIDATION_004`
 

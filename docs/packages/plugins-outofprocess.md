@@ -201,7 +201,7 @@ static IEnumerable<string> UnapprovedTopics(IPluginHost plugins, IReadOnlySet<st
 
 - **写插件**：[Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php) 的 SDK 都内置了协议运行时，规范与 SDK 的关系见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 - **远程 Provider**：子系统的 `<领域>.Remote` 适配器把插件实现的规范操作集接成子系统契约，见[进程外插件](/plugins/out-of-process#远程-provider)与[写一个 Provider](/extending/provider)。
-- **一致性**：插件用 `Plugins.Conformance` 的 `PluginProtocolConformance` 或 `xihan-conformance plugin` 核对，见 [Conformance](./conformance#plugins)。
+- **一致性**：插件用 `xihan plugin verify` 或 `Plugins.Conformance` 的 `PluginProtocolConformance` 核对，见 [Cli](./cli#plugin-verify) 与 [Conformance](./conformance#plugins)。
 
 ## 常见问题
 

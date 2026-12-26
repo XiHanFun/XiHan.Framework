@@ -2,7 +2,7 @@
 
 ## 关于
 
-`XiHan.Framework.Plugins.Conformance` 插件协议 `xihan.plugin.v1` 的黑盒一致性套件，给写插件的人用：以插件的构建产物目录为输入，任何语言写的插件都可以用它验证。
+`XiHan.Framework.Plugins.Conformance` 插件协议 `xihan.plugin.v1` 的黑盒一致性套件，给写插件的人用：以插件的构建产物目录为输入，任何语言写的插件都可以用它验证。不想写 .NET 测试项目时，用命令 `xihan plugin verify` 核对进程外插件，用的是同一份核对逻辑。
 
 ## 主要特性
 
@@ -48,6 +48,7 @@ public sealed class EchoPluginConformanceTests : PluginProtocolConformance
 
 * 进程外插件宿主：[XiHan.Framework.Plugins.OutOfProcess](https://www.nuget.org/packages/XiHan.Framework.Plugins.OutOfProcess)
 * Wasm 插件宿主：[XiHan.Framework.Plugins.Wasm](https://www.nuget.org/packages/XiHan.Framework.Plugins.Wasm)
+* 命令行工具：[XiHan.Framework.Cli](https://www.nuget.org/packages/XiHan.Framework.Cli)
 * 协议类型：[XiHan.Framework.Plugins.Protocol](https://www.nuget.org/packages/XiHan.Framework.Plugins.Protocol)
 
 ## 反馈与贡献

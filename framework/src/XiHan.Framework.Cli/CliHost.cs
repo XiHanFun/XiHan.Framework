@@ -12,6 +12,7 @@ using XiHan.Framework.Hosting.CommandLine.Runtime;
 using XiHan.Framework.Localization.Abstractions;
 using XiHan.Framework.Localization.Abstractions.Messages;
 using XiHan.Framework.Localization.InMemory;
+using XiHan.Framework.Plugins.Protocol;
 using XiHan.Framework.Primitives;
 
 namespace XiHan.Framework.Cli;
@@ -80,12 +81,12 @@ internal static class CliHost
         ArgumentNullException.ThrowIfNull(launcher);
         ArgumentNullException.ThrowIfNull(migrationRuleSets);
         var services = new ServiceCollection();
-        // 文案按 --locale 或当前 UI 文化协商；工具自己的目录加上命令行宿主与内核的目录，失败文案才能翻译
+        // 文案按 --locale 或当前 UI 文化协商；工具自己的目录加上命令行宿主、插件协议与内核的目录，失败文案才能翻译
         var localization = new LocalizationOptions();
         var requested = CommandLineParser.Parse(args).Option("locale").TryGetValue(out var locale) ? locale : CultureInfo.CurrentUICulture.Name;
         localization = localization with { DefaultLocale = localization.Negotiate([requested]) };
         var localizer = new InMemoryMessageLocalizer(
-            [CliMessages.Catalog, CommandLineMessages.Catalog, MessageCatalog.FromEmbeddedResources("primitives", typeof(Error)), MessageCatalog.FromEmbeddedResources("kernel", typeof(Kernel.Hosting.App))],
+            [CliMessages.Catalog, CommandLineMessages.Catalog, PluginMessages.Catalog, MessageCatalog.FromEmbeddedResources("primitives", typeof(Error)), MessageCatalog.FromEmbeddedResources("kernel", typeof(Kernel.Hosting.App))],
             localization);
         // 同一个本地化器以两个接口登记：一个翻译失败，一个供消息键直接取文案
         services.AddSingleton<IMessageLocalizer>(localizer);
@@ -98,6 +99,7 @@ internal static class CliHost
         services.AddSingleton<ICommand>(new MigrateCommand(migrationRuleSets));
         services.AddSingleton<ICommand>(new McpCommand(input));
         services.AddXiHanCommand<SetupCommand>();
+        services.AddXiHanCommand<PluginCommand>();
         // 这四个命令要看应用自己装配出的结果，转发给应用的命令行宿主执行
         foreach (var (name, description) in new[] { ("graph", CliMessages.GraphDescription), ("pipeline", CliMessages.PipelineDescription), ("operations", CliMessages.OperationsDescription), ("invoke", CliMessages.InvokeDescription) })
         {

@@ -4,7 +4,7 @@
 using System.Text.Json;
 using XiHan.Framework.Kernel.Json;
 
-namespace XiHan.Framework.Plugins.Conformance;
+namespace XiHan.Framework.Plugins.Conformance.Verification;
 
 /// <summary>
 /// 回显信封的操作交回的载荷

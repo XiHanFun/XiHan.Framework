@@ -4,7 +4,7 @@
 using System.Text.Json;
 using XiHan.Framework.Kernel.Json;
 
-namespace XiHan.Framework.Plugins.Conformance;
+namespace XiHan.Framework.Plugins.Conformance.Verification;
 
 /// <summary>
 /// 一致性用例投递的信封 <c>time</c> 文本

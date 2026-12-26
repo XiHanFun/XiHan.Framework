@@ -270,12 +270,14 @@
     {
       "id": "XiHan.Framework.Cli",
       "ring": "工具链",
-      "summary": "`xihan` 工具：`pack` 从 `xihan.app.json` 生成 Dockerfile / Kustomize / Compose / Aspire 产物，`graph` / `pipeline` / `operations` / `invoke` 转发给应用，`mcp` 以 stdio 提供框架离线知识库（包与特性清单、配置键、文档）的 MCP 服务",
+      "summary": "`xihan` 工具：`pack` 从 `xihan.app.json` 生成 Dockerfile / Kustomize / Compose / Aspire 产物，`graph` / `pipeline` / `operations` / `invoke` 转发给应用，`plugin verify` 核对任何语言写的进程外插件，`mcp` 以 stdio 提供框架离线知识库（包与特性清单、配置键、文档）的 MCP 服务",
       "description": "曦寒框架命令行工具",
       "references": [
         "XiHan.Framework.Hosting.CommandLine",
         "XiHan.Framework.Localization.InMemory",
-        "XiHan.Framework.Protocols.Mcp"
+        "XiHan.Framework.Protocols.Mcp",
+        "XiHan.Framework.Plugins.Protocol",
+        "XiHan.Framework.Plugins.OutOfProcess"
       ],
       "dependencies": [
         {
