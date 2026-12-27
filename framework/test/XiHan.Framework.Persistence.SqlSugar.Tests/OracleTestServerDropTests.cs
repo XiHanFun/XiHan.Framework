@@ -2,19 +2,34 @@
 // See the LICENSE file in the project root for full license text.
 
 using Oracle.ManagedDataAccess.Client;
+using SqlSugar;
 
 namespace XiHan.Framework.Persistence.SqlSugar.Tests;
 
 /// <summary>
-/// Oracle 夹具删用户时还有会话连着，报错带上这些会话
+/// Oracle 夹具删用户时还有会话连着：结束它们再删，等满仍删不掉时报错带上这些会话
 /// </summary>
 /// <remarks>
-/// 环境变量 <c>XIHAN_TEST_ORACLE</c>，未设置即跳过。以临时用户开着一个连接、不结束会话就删用户，DROP USER 确定地报 ORA-01940（ADR-0386）
+/// 环境变量 <c>XIHAN_TEST_ORACLE</c>，未设置即跳过。以临时用户开着一个连接就删用户，第一次 DROP USER 确定地报 ORA-01940（ADR-0386、ADR-0405）
 /// </remarks>
 public sealed class OracleTestServerDropTests
 {
     [Fact]
-    public void DroppingAUserWithAConnectedSession_ReportsThatSession()
+    public void DroppingAUserWithAConnectedSession_EndsTheSessionAndDropsTheUser()
+    {
+        // 不经夹具的 Dispose：要核对的正是删用户这一步，删成之后用户已经不在
+        var schema = OracleTestServer.CreateSchema();
+        using var connection = new OracleConnection(schema.ConnectionString);
+        connection.Open();
+        using var maintenance = OracleTestServer.Maintenance(Environment.GetEnvironmentVariable(OracleTestServer.EnvironmentVariable)!);
+
+        OracleTestServer.DropUser(maintenance, schema.User);
+
+        Assert.Equal(0, maintenance.Ado.GetInt("SELECT COUNT(*) FROM all_users WHERE username = :u", new SugarParameter(":u", schema.User)));
+    }
+
+    [Fact]
+    public void DroppingAUserWithAConnectedSession_ReportsThatSession_WhenTheWaitIsOver()
     {
         var schema = OracleTestServer.CreateSchema();
         try
@@ -26,7 +41,8 @@ public sealed class OracleTestServerDropTests
             var sid = Convert.ToString(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
             using var maintenance = OracleTestServer.Maintenance(Environment.GetEnvironmentVariable(OracleTestServer.EnvironmentVariable)!);
 
-            var failure = Assert.Throws<InvalidOperationException>(() => OracleTestServer.DropUser(maintenance, schema.User));
+            // 等待为零：第一次删不掉就报错，不结束会话
+            var failure = Assert.Throws<InvalidOperationException>(() => OracleTestServer.DropUser(maintenance, schema.User, TimeSpan.Zero));
 
             Assert.Equal(1940, Assert.IsType<OracleException>(failure.InnerException).Number);
             Assert.Contains($"'{schema.User}'", failure.Message, StringComparison.Ordinal);

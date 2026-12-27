@@ -17,7 +17,7 @@ namespace XiHan.Framework.Workflow.Database.Tests;
 /// 每个测试一个临时 Oracle 用户，宿主装配 SqlSugar 持久化与数据库工作流特性
 /// </summary>
 /// <remarks>
-/// 服务器来自环境变量 <see cref="EnvironmentVariable"/>（有建用户权限的连接串，如 <c>User Id=system;Password=…;Data Source=127.0.0.1:1521/FREEPDB1</c>），未设置即跳过，由 CI 的 oracle 分片运行。Oracle 没有「建库」，每个用例建一个随机名的用户，表建在它自己的 schema 里；缺省的 <c>NLS_COMP</c> 与 <c>NLS_SORT</c> 是 <c>BINARY</c>，<c>LIKE</c> 按码元比较，不必另定排序规则。空串存成 <c>NULL</c>，回填按 RFC-0021 把两者当作相同。行级锁，租约表不必放到另一个库。临时用户的连接串用连接池：不用池时每次操作都新开一个专用服务器进程，监听程序把交出去的连接都算作负载，没到 <c>PROCESSES</c> 上限就拒绝新连接（<c>ORA-12516</c>，ADR-0350）。释放时停止宿主、锁账户、清池、结束它的会话并删用户
+/// 服务器来自环境变量 <see cref="EnvironmentVariable"/>（有建用户权限的连接串，如 <c>User Id=system;Password=…;Data Source=127.0.0.1:1521/FREEPDB1</c>），未设置即跳过，由 CI 的 oracle 分片运行。Oracle 没有「建库」，每个用例建一个随机名的用户，表建在它自己的 schema 里；缺省的 <c>NLS_COMP</c> 与 <c>NLS_SORT</c> 是 <c>BINARY</c>，<c>LIKE</c> 按码元比较，不必另定排序规则。空串存成 <c>NULL</c>，回填按 RFC-0021 把两者当作相同。行级锁，租约表不必放到另一个库。临时用户的连接串用连接池：不用池时每次操作都新开一个专用服务器进程，监听程序把交出去的连接都算作负载，没到 <c>PROCESSES</c> 上限就拒绝新连接（<c>ORA-12516</c>，ADR-0350）。释放时停止宿主、锁账户、清池并删用户
 /// </remarks>
 internal sealed class OracleSchema : IGatedDatabase
 {
@@ -53,7 +53,7 @@ internal sealed class OracleSchema : IGatedDatabase
     private static readonly TimeSpan _retryDelay = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// 删用户前最多等它的会话结束多久
+    /// 用户还有会话连着时，最多再删多久
     /// </summary>
     /// <remarks>
     /// 账户已经锁住，不再有新会话登录：剩下的是一批固定的会话，等的是 Oracle 清掉它们的时间，有上界。CI 上 Oracle 与两个测试进程抢 4 个 vCPU，10 秒等满过（ADR-0386）
@@ -61,7 +61,7 @@ internal sealed class OracleSchema : IGatedDatabase
     private static readonly TimeSpan _sessionWait = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// 等会话结束时查询的间隔
+    /// 两次删用户之间等多久
     /// </summary>
     private static readonly TimeSpan _sessionPoll = TimeSpan.FromMilliseconds(100);
 
@@ -196,7 +196,7 @@ internal sealed class OracleSchema : IGatedDatabase
 
     /// <inheritdoc />
     /// <remarks>
-    /// 停止宿主之后先锁账户再清池：清池之后 ODP.NET 会给这个用户补建连接，锁住之后就建不进来（ADR-0352）。清池关掉闲着的连接，剩下的再以管理账号结束并等它们消失，DROP USER 才不会因 ORA-01940 失败；等满之后仍连着时，报错带上剩下的会话（<see cref="DropUser"/>，ADR-0386）
+    /// 停止宿主之后先锁账户再清池：清池之后 ODP.NET 会给这个用户补建连接，锁住之后就建不进来（ADR-0352）。清池关掉闲着的连接，剩下的由 <see cref="DropUserAsync"/> 结束并等到删得掉为止（ADR-0386、ADR-0405）
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
@@ -210,77 +210,82 @@ internal sealed class OracleSchema : IGatedDatabase
         // 不先锁：清池后补建的连接正在登录时被杀，回 ORA-00031、要过几秒才从 v$session 消失，CI 上超过等待上限（ADR-0352）
         maintenance.Ado.ExecuteCommand($"ALTER USER {User} ACCOUNT LOCK");
         OracleConnection.ClearAllPools();
-        await EndSessionsAsync(maintenance);
-        DropUser(maintenance);
+        await DropUserAsync(maintenance);
     }
 
     /// <summary>
-    /// 结束临时用户的全部会话，等它们从 <c>v$session</c> 里消失
+    /// 删临时用户连同它的表，还有会话连着时结束它们再删
     /// </summary>
     /// <remarks>
-    /// 清池断开的连接与 <c>KILL SESSION … IMMEDIATE</c> 都不等会话真正结束；在那之前 DROP USER 报 ORA-01940（ADR-0350）。最多等 <see cref="_sessionWait"/>，到时仍有会话就交给 <see cref="DropUser"/> 带上这些会话报错；结束时回 ORA-00030（已经没了）或 ORA-00031（只标成了 KILLED）不算失败
+    /// 与 <c>Persistence.SqlSugar.Tests</c> 的 <c>OracleTestServer.DropUser</c> 同一处理（那边有用例覆盖）：删不删得掉只看 DROP USER 自己的结果，不先按 <c>v$session</c> 判断。锁账户之前就开始登录、还没通过认证的连接在 <c>v$session</c> 里没有用户名，按用户名查不到，DROP USER 却当它连着、报 ORA-01940；它随后被拒，再删就成（ADR-0405）。清池断开的连接与 <c>KILL SESSION … IMMEDIATE</c> 也都不等会话真正结束（ADR-0350）
     /// </remarks>
-    private async Task EndSessionsAsync(SqlSugarClient maintenance)
+    /// <param name="maintenance">有建用户权限的管理客户端，由调用方释放；账户要先由它锁住</param>
+    /// <returns>用户删掉时完成的任务</returns>
+    /// <exception cref="InvalidOperationException">等满 <see cref="_sessionWait"/> 之后用户仍有会话连着，消息列出剩下的会话；内部异常是 ORA-01940</exception>
+    private async Task DropUserAsync(SqlSugarClient maintenance)
     {
         var started = Stopwatch.GetTimestamp();
         while (true)
         {
-            // 已标成 KILLED 的不再杀一次，只等它消失；期间新出现的会话（锁账户之前已在登录的）照样结束
-            foreach (var session in maintenance.Ado.SqlQuery<string>("SELECT sid || ',' || serial# FROM v$session WHERE username = :u AND status <> 'KILLED'", new SugarParameter(":u", User)))
+            try
             {
-                try
-                {
-                    maintenance.Ado.ExecuteCommand($"ALTER SYSTEM KILL SESSION '{session}' IMMEDIATE");
-                }
-                catch (OracleException e) when (e.Number is SessionMissing or SessionMarkedForKill)
-                {
-                    // 查完到结束之间会话自己没了，或一时结束不了、已标成 KILLED：都不是失败，下面照常等它从 v$session 里消失
-                }
-            }
-
-            if (maintenance.Ado.GetInt("SELECT COUNT(*) FROM v$session WHERE username = :u", new SugarParameter(":u", User)) == 0
-                || Stopwatch.GetElapsedTime(started) >= _sessionWait)
-            {
+                maintenance.Ado.ExecuteCommand($"DROP USER {User} CASCADE");
                 return;
             }
+            catch (OracleException e) when (e.Number == UserConnected)
+            {
+                // 等满仍连着才算失败：把剩下的会话写进异常，CI 上偶发时看得出在等哪个（ADR-0386）
+                if (Stopwatch.GetElapsedTime(started) >= _sessionWait)
+                {
+                    throw new InvalidOperationException($"Dropping the Oracle test user '{User}' failed because sessions were still connected after waiting up to {_sessionWait.TotalSeconds:F0} seconds: {DescribeSessions(maintenance)}.", e);
+                }
+            }
 
+            // 查得到的会话主动结束；登录到一半的查不到也不用管，账户锁住后它自己会被拒
+            EndSessions(maintenance);
             await Task.Delay(_sessionPoll);
         }
     }
 
     /// <summary>
-    /// 删临时用户连同它的表，还有会话连着时带上这些会话报错
+    /// 结束临时用户此刻在 <c>v$session</c> 里的会话，不等它们消失
     /// </summary>
     /// <remarks>
-    /// 与 <c>Persistence.SqlSugar.Tests</c> 的 <c>OracleTestServer.DropUser</c> 同一处理（那边有用例覆盖）：等满之后仍连着，DROP USER 报 ORA-01940，另查一次 <c>v$session</c>，把剩下会话的状态、登录时间、等待事件与最后执行的语句写进异常（ADR-0386）
+    /// 结束时回 ORA-00030（已经没了）或 ORA-00031（只标成了 KILLED）不算失败，会话还在不在由下一次 DROP USER 说了算
     /// </remarks>
-    /// <exception cref="InvalidOperationException">用户还有会话连着；内部异常是 ORA-01940</exception>
-    private void DropUser(SqlSugarClient maintenance)
+    /// <param name="maintenance">有结束会话权限的管理客户端，由调用方释放</param>
+    private void EndSessions(SqlSugarClient maintenance)
     {
-        try
+        // 已标成 KILLED 的不再杀一次，只等它消失
+        foreach (var session in maintenance.Ado.SqlQuery<string>("SELECT sid || ',' || serial# FROM v$session WHERE username = :u AND status <> 'KILLED'", new SugarParameter(":u", User)))
         {
-            maintenance.Ado.ExecuteCommand($"DROP USER {User} CASCADE");
-        }
-        catch (OracleException e) when (e.Number == UserConnected)
-        {
-            throw new InvalidOperationException($"Dropping the Oracle test user '{User}' failed because sessions were still connected after waiting up to {_sessionWait.TotalSeconds:F0} seconds: {DescribeSessions(maintenance)}.", e);
+            try
+            {
+                maintenance.Ado.ExecuteCommand($"ALTER SYSTEM KILL SESSION '{session}' IMMEDIATE");
+            }
+            catch (OracleException e) when (e.Number is SessionMissing or SessionMarkedForKill)
+            {
+                // 查完到结束之间会话自己没了，或一时结束不了、已标成 KILLED：都不是失败
+            }
         }
     }
 
     /// <summary>
-    /// 描述临时用户在 <c>v$session</c> 里剩下的会话
+    /// 描述临时用户在 <c>v$session</c> 里剩下的会话，连同还没有用户名的
     /// </summary>
     /// <remarks>
-    /// 每个会话一段：<c>sid,serial#</c>、状态、服务器类型、登录时刻、等待事件、客户端程序与最后执行的语句（前 60 个字符）
+    /// 没有用户名的前台会话是登录到一半的，看不出属于哪个用户，标成 <c>LOGGING IN</c> 一并列出（ADR-0405）。每个会话一段：<c>sid,serial#</c>、状态、服务器类型、登录时刻、等待事件、客户端程序与最后执行的语句（前 60 个字符）
     /// </remarks>
+    /// <param name="maintenance">能查 <c>v$session</c> 的管理客户端，由调用方释放</param>
+    /// <returns>以分号隔开的会话；一个都没有时是说明这一点的一句话</returns>
     private string DescribeSessions(SqlSugarClient maintenance)
     {
         var sessions = maintenance.Ado.SqlQuery<string>(
             """
-            SELECT s.sid || ',' || s.serial# || ' ' || s.status || ' ' || s.server || ' logon ' || TO_CHAR(s.logon_time, 'HH24:MI:SS')
+            SELECT s.sid || ',' || s.serial# || CASE WHEN s.username IS NULL THEN ' LOGGING IN' END || ' ' || s.status || ' ' || s.server || ' logon ' || TO_CHAR(s.logon_time, 'HH24:MI:SS')
                 || ' event ''' || s.event || ''' program ''' || s.program || ''' last ''' || SUBSTR(q.sql_text, 1, 60) || ''''
             FROM v$session s LEFT JOIN v$sql q ON q.sql_id = s.prev_sql_id AND q.child_number = s.prev_child_number
-            WHERE s.username = :u
+            WHERE s.username = :u OR (s.username IS NULL AND s.type = 'USER')
             """,
             new SugarParameter(":u", User));
         return sessions.Count == 0 ? "none were left when queried again" : string.Join("; ", sessions);
