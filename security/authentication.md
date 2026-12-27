@@ -71,6 +71,7 @@
 ```json
 {
   "XiHan": {
+    "MultiTenancy": { "Tenants": { "acme": { "DisplayName": "Acme Corp" } } },
     "Security": {
       "InMemory": {
         "Principals": {
@@ -84,7 +85,7 @@
 }
 ```
 
-节名是主体 ID；`ApiKey` 必填，至少 8 个字符，不能有孤立的代理项；`Roles` 逗号分隔；`Claims:*` 下的键值作为附加声明。各键的完整说明见 [Security.InMemory](/packages/security-inmemory#配置)。
+节名是主体 ID；`ApiKey` 必填，至少 8 个字符，不能有孤立的代理项；`Roles` 逗号分隔；`Claims:*` 下的键值作为附加声明。主体的 `Tenant` 要在 `XiHan:MultiTenancy:Tenants` 里登记：带没登记的租户的请求以 404 `MULTITENANCY_NOTFOUND_001` 结束，见[租户解析](/multi-tenancy/resolution)。各键的完整说明见 [Security.InMemory](/packages/security-inmemory#配置)。
 
 Standard 组合包已含 `Security.InMemory`，不用再装配特性。接在[第一个应用](/getting-started/first-app)换成 Standard 组合后的 `Program.cs` 上，在 `app.UseXiHan()` 之后多一个端点：
 

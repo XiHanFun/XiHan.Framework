@@ -19,7 +19,7 @@
 | 中 | 实时通信与网关的专门包（目前实时通信直接用 ASP.NET Core SignalR，见[实时通信](/web/realtime)） |
 | 中 | `Actors.*` 子系统；Kubernetes Operator |
 | 中 | 管道阶段内的并行分支（计算图形态） |
-| 低 | `Persistence.MongoDB`、`Messaging.Nats`、`Scheduling.Quartz` 等更多 Provider |
+| 低 | `Persistence.MongoDB`、`Messaging.Nats` 等更多 Provider |
 
 每一项进入实现前先写规范的 RFC，公开契约定下来再写代码与一致性向量。想参与其中某一项，先看[贡献指南](/appendix/contributing)。
 

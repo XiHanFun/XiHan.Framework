@@ -172,7 +172,7 @@ ENTRYPOINT ["dotnet", "KubernetesApp.dll"]
 | `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键，键就是文件名（见下文） |
 | `hpa.yaml` | 写了 `scaling` | `autoscaling/v2`，按 CPU 平均利用率 `cpuPercent` 在 `min`–`max` 之间伸缩 |
 | `pdb.yaml` | 副本数大于 1（有 `scaling` 时看 `min`） | PodDisruptionBudget，`minAvailable: 1` |
-| `rbac.yaml` | 写了 `leader` | ServiceAccount `<name>`；Role `<name>-leader`：`coordination.k8s.io` 的 `leases`，对 `leader.lease` 这个名字 `get`、`update`、`patch`，另加不限名字的 `create`；RoleBinding |
+| `rbac.yaml` | 写了 `leader` | ServiceAccount `<name>`；Role `<name>-leader`：`coordination.k8s.io` 的 `leases`，对 `leader.lease` 这个名字 `get`、`update`，另加不限名字的 `create`；RoleBinding |
 | `bindings.example.yaml` | 写了 `bindings` | 每个绑定一个 Secret 样板，不进 `kustomization.yaml` |
 | `kustomization.yaml` | 总是 | 上面除样板外的文件，加 `images`（`name` 为镜像仓库，`newTag` 为 `image.tag`）；不设命名空间 |
 
@@ -305,9 +305,9 @@ ConfigMap 不加密、能读它的人多。选了 Kustomize 产物时，`pack` �
 
 ### 消息代理
 
-多副本部署接 RabbitMQ 或 Kafka 时，部署时要定下两件事（[发布与订阅](/messaging/pubsub)、[队列与流](/messaging/streams)）：
+多副本部署接 RabbitMQ、Kafka 或 Redis 时要定下实例标识，用 Kafka 的还要定下主题（[发布与订阅](/messaging/pubsub)、[队列与流](/messaging/streams)）：
 
-- **实例标识**：广播订阅给每个实例一个独占的队列（RabbitMQ）或消费组（Kafka），名字里带实例标识，缺省每次启动生成。要在代理的管理界面里认出实例，可以配 `XiHan:Messaging:InstanceId`，但每个同时在线的副本必须不同；Kubernetes 里用下行 API 把 Pod 名设进去，不要写在副本共用的配置文件里：
+- **实例标识**：广播订阅给每个实例一个独占的队列（RabbitMQ）或消费组（Kafka、Redis），名字里带实例标识，缺省每次启动生成。要在代理的管理界面里认出实例，可以配 `XiHan:Messaging:InstanceId`，但每个同时在线的副本必须不同；Kubernetes 里用下行 API 把 Pod 名设进去，不要写在副本共用的配置文件里：
 
   ```yaml
   env:

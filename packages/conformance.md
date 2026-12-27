@@ -33,7 +33,7 @@
 | [AI](#ai) | `KnowledgeStoreConformance`、`AIProviderConformance` | `AI.VectorData`（知识库）、`AI.OpenAI`（聊天与嵌入） |
 | [Auditing](#auditing) | `AuditTrailConformance` | `Auditing.InMemory`、`Auditing.Database` |
 | [Caching](#caching) | `CacheStoreConformance`、`RateLimitStoreConformance` | `Caching.InMemory`、`Caching.Redis`、`Caching.Remote` |
-| [Configuration](#configuration) | `RemoteConfigurationClientConformance`、`SecretStoreConformance` | `Configuration.Abstractions` 的内存实现、`Configuration.Nacos` |
+| [Configuration](#configuration) | `RemoteConfigurationClientConformance`、`SecretStoreConformance` | `Configuration.Nacos`（远程配置）；框架没有密钥库 Provider |
 | [Localization](#localization) | `MessageLocalizerConformance` | `Localization.InMemory`、`Localization.Database` |
 | [Messaging](#messaging) | `MessageBrokerConformance`、`MessageStreamConformance`、`MessageSchedulerConformance`、`OutboxConformance` | `Messaging.InMemory`、`Messaging.Redis`、`Messaging.RabbitMQ`、`Messaging.Kafka`；发件箱另有持久化 Provider |
 | [MultiTenancy](#multitenancy) | `TenantStoreConformance`、`TenantShardResolverConformance`、`TenantAdministrationConformance` | `MultiTenancy.InMemory`、`MultiTenancy.Database` |
@@ -67,7 +67,7 @@ public sealed class InMemoryCacheStoreConformanceTests : CacheStoreConformance
 }
 ```
 
-`dotnet test` 之后，测试资源管理器里出现基类的全部用例。测试项目的建法、依赖真实服务时的跳过约定与插件协议的黑盒运行器，见[一致性套件与门禁](/testing/conformance)；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+`dotnet test` 之后，测试资源管理器里出现基类的全部用例。测试项目的建法、依赖真实服务时的跳过约定与插件协议的黑盒核对，见[一致性套件与门禁](/testing/conformance)；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ## 详细用法
 
@@ -121,7 +121,7 @@ public sealed class InMemoryCacheStoreConformanceTests : CacheStoreConformance
 | `RemoteConfigurationClientConformance` | `IRemoteConfigurationClient` | `CreateFixtureAsync()` 返回 `RemoteConfigurationFixture`：抽象属性 `Client` 与向远端发布文档的 `PublishAsync(namespaceName, values, cancellationToken)` | 取整份文档与版本、已知版本未变化返回无值（长轮询实现须在 `UnchangedWait` 内返回，缺省 3 秒）、再次发布后版本变化、未知命名空间 NOTFOUND |
 | `SecretStoreConformance` | `ISecretStore` | `CreateFixtureAsync()` 返回 `SecretStoreFixture`：抽象属性 `Store` 与写入密钥的 `PutAsync(name, value, cancellationToken)` | 批量逐项按序返回、重复项、缺失 NOTFOUND、空集合、遮蔽的文本表示、覆盖后读新值 |
 
-`Configuration.Abstractions` 自带的 `InMemoryRemoteConfiguration` 与 `Configuration.Nacos` 通过远程配置套件，`InMemorySecretStore` 通过密钥套件。
+`Configuration.Nacos` 通过远程配置套件。框架没有密钥库 Provider，密钥套件由框架测试项目里的进程内实现验证；应用自己写的 `ISecretStore` 用它核对。
 
 ### Localization
 
@@ -332,7 +332,7 @@ public sealed class InMemoryJobSchedulerConformanceTests : JobSchedulerConforman
 | --- | --- | --- |
 | `WorkflowStoreConformance` | `StartAsync()` 返回 `WorkflowStoreHost(services, host)`；存储是作用域服务，用例在 `InPartitionAsync(tenantId, …)` 开的调用里使用它们 | 定义、实例、书签与待办的读写、查询、排序、分页与分区隔离，实例锁的互斥与超时（见下方详情） |
 | `WorkflowEngineConformance` | `StartAsync(configure, configuration)` 返回 `WorkflowEngineHost(services, poll, host)`，`poll` 轮询一次到期书签；可覆写 `WaitTimeout`（缺省 10 秒）、`JoinsCallerTransaction` | 各类活动与流程控制、事务与并发、查询与排序、本地化的错误（见下方详情） |
-| `WorkflowTaskConformance` | 同 `WorkflowEngineConformance` 的 `StartAsync` | 会签阈值（按人数或百分比）、认领与释放、退回与历史、催办事件、条件查询的分页结果与总数（越界是校验错误、挂起的实例的任务不出现）、任务元数据（优先级、到期、表单键）与周期提醒、外部任务的领取 / 完成 / 失败 / 锁、按创建先后限量领取与条数上限 |
+| `WorkflowTaskConformance` | 同 `WorkflowEngineConformance` 的 `StartAsync` | 会签阈值（按人数或百分比）、认领与释放、减签、撤销、退回与历史、退回发起人与重新提交、催办事件、推演不建实例、条件查询的分页结果与总数（越界是校验错误、挂起的实例的任务不出现）、任务元数据（优先级、到期、表单键）与周期提醒、外部任务的领取 / 完成 / 失败 / 锁、按创建先后限量领取与条数上限 |
 
 ::: details WorkflowStoreConformance 的用例覆盖
 定义按 ID / 名字 / 版本 / 最新已发布查找、列表排序与过滤、批量写与删、级联、快照语义、书签按到期 / 种类与键 / 信号查询、可领取书签按到期时刻限量查询、待办查询的过滤 / 升降序 / 分页 / 计数且随实例状态进出、定义查询的过滤 / 分页 / 计数与关键字按字面且不跨字段匹配、实例列表的关联 ID 集合 / 只取顶层 / 关键字（标题或关联 ID）、定义查询的创建时间区间与每个排序字段的升降序、实例列表每个排序字段的升降序（次序键补成全序、标题按前 256 个字符、可空时间只比较有值的行，ADR-0102；状态按生命周期、状态变了位置随之变化，ADR-0103）、多字段排序（主次字段的组合、升降混合、含状态、分页稳定、空列表等于缺省，ADR-0104）、待办的关键字（任务标题、实例标题、定义名或关联 ID）、按分区的名字空间、分区互不可见、写入别的分区的记录即抛出、实例锁的互斥与超时（锁等待上限配置在 1 秒以内）。
@@ -352,7 +352,7 @@ public sealed class InMemoryJobSchedulerConformanceTests : JobSchedulerConforman
 
 租户相关的用例经 `ITenantStore` 取租户：套件以 `TryAdd` 登记一份固定的租户目录（`t1`、`t2`、`t-other` 启用，`t-off` 停用），夹具不必装配多租户。`WorkflowEngineHost` 的 `AsTenantAsync` 以租户开一次调用（可选回滚），`PublishManyAsync` 在一个分区里批量发布。延时启动、外部任务的锁到期与重试时刻由用例推进时钟判定：`configure` 里登记手动推进的 `TimeProvider`，Provider 的引擎、存储与轮询器须从容器取时钟，不读墙钟。只读调用的用例两种 Provider 同一断言：写入在执行活动之前以 `PERSISTENCE_UNEXPECTED_001` 拒绝，调用本身成功（ADR-0099）。
 
-事件在代理一侧记录（ADR-0096）：`Register` 把 `ConformanceLog` 登记成 `IMessageBroker`——消息 Provider 以 `TryAdd` 登记代理与直接发布者（框架的内存、RabbitMQ、Kafka 都是），先登记的记录器不被顶替；没装消息 Provider 的宿主由套件补上 `DirectPublisher`。宿主装了发件箱（`OutboxFeature`）也照常：事件随事务写进发件箱，夹具的 `InScopeAsync`、`AsTenantAsync` 在操作结束之后、`PollAsync` 在轮询之后调 `WorkflowEngineHost.DrainOutboxAsync`，把已提交的事件立即投递给记录器，回滚的不送达；同一信封按 ID 只记一次。所以应用可以在自己装着发件箱的真实宿主上跑这两个套件，不用另起不装发件箱的宿主。记录器只把工作流事件（信封来源是 `WorkflowTopics.Source`，即 `/workflow`）解析进 `Events`；宿主里别的发布端（调度的作业事件、应用自己的消息）送来的照常确认成功、不解析，主题按送达顺序记进 `OtherTopics`——调度等发布端不会因套件记告警，发件箱的投递轮次也不会因别的主题失败。记录器只记录、不消费：套件运行时宿主别的消息订阅仍收不到消息。在夹具之外操作引擎后要读事件，先调 `DrainOutboxAsync`。
+事件在代理一侧记录（ADR-0096）：`Register` 把 `ConformanceLog` 登记成 `IMessageBroker`——消息 Provider 以 `TryAdd` 登记代理与直接发布者（框架的内存、RabbitMQ、Kafka、Redis 都是），先登记的记录器不被顶替；没装消息 Provider 的宿主由套件补上 `DirectPublisher`。宿主装了发件箱（`OutboxFeature`）也照常：事件随事务写进发件箱，夹具的 `InScopeAsync`、`AsTenantAsync` 在操作结束之后、`PollAsync` 在轮询之后调 `WorkflowEngineHost.DrainOutboxAsync`，把已提交的事件立即投递给记录器，回滚的不送达；同一信封按 ID 只记一次。所以应用可以在自己装着发件箱的真实宿主上跑这两个套件，不用另起不装发件箱的宿主。记录器只把工作流事件（信封来源是 `WorkflowTopics.Source`，即 `/workflow`）解析进 `Events`；宿主里别的发布端（调度的作业事件、应用自己的消息）送来的照常确认成功、不解析，主题按送达顺序记进 `OtherTopics`——调度等发布端不会因套件记告警，发件箱的投递轮次也不会因别的主题失败。记录器只记录、不消费：套件运行时宿主别的消息订阅仍收不到消息。在夹具之外操作引擎后要读事件，先调 `DrainOutboxAsync`。
 
 ## 进阶与大型项目
 

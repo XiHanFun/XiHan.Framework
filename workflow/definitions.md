@@ -29,9 +29,11 @@
 | 服务 | 用途 |
 | --- | --- |
 | `IWorkflowDefinitionCatalog` | 定义的生命周期：草稿、发布、新版本、停用、归档、删除、列表 |
-| `IWorkflowEngine` | 启动、恢复书签、信号，以及挂起、恢复、取消、终止、重试、改变量、跳转、迁移、清理 |
-| `IWorkflowTaskService` | 用户任务：待办查询、完成、转办、加签、认领与释放、退回、催办 |
+| `IWorkflowEngine` | 启动、恢复书签、信号，以及挂起、恢复、取消、终止、重试、改变量、跳转、迁移、清理与查询实例 |
+| `IWorkflowTaskService` | 用户任务：待办查询、完成、转办、加签与减签、认领与释放、退回、撤销、重新提交、催办 |
 | `IWorkflowExternalTaskService` | 外部任务：外部工作者按主题领取、完成、失败、延长锁 |
+
+发布之前想看流程会怎么走，另有只读的 `IWorkflowSimulator`，见[推演](#推演)。
 
 ### 写定义的三种方式
 

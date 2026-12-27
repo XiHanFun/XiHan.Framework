@@ -2,11 +2,11 @@
 
 # PHP SDK
 
-用 PHP 写由 .NET 宿主启动的进程外插件，或在 PHP 应用里按同一套原语、清单、管道与操作契约执行操作。读完这一页你能写出一个通过黑盒运行器的 PHP 插件，并知道它与宿主共用哪些规则、PHP 的写法差在哪里。
+用 PHP 写由 .NET 宿主启动的进程外插件，或在 PHP 应用里按同一套原语、清单、管道与操作契约执行操作。读完这一页你能写出一个通过黑盒核对的 PHP 插件，并知道它与宿主共用哪些规则、PHP 的写法差在哪里。
 
 ## 概念
 
-[framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) 是 [XiHan Spec](/appendix/spec) 的 PHP 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过规范的黑盒运行器，语义、错误码、消息键与线上编码与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 PHP 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
+[framework-sdk-php](https://github.com/XiHanFun/framework-sdk-php) 是 [XiHan Spec](/appendix/spec) 的 PHP 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过黑盒核对 `xihan plugin verify`，语义、错误码、消息键与线上编码与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 PHP 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 
 > 图：PHP SDK 的模块自上而下分层，每层标出它实现的 RFC；插件运行时经 xihan.plugin.v1 与 .NET 宿主通信
 
@@ -179,14 +179,13 @@ exit(Runtime::serve(new Options(
 7. 处理函数会阻塞事件循环：运行时每个调用一个 Fiber，处理函数仍是同步签名，阻塞的处理函数会挡住同一进程里的其他调用，耗时的 I/O 用 amphp 的非阻塞接口。
 8. 日志与退出：stdout 只有握手行，日志写 stderr 的 JSON 行，`Logger` 也可以给插件自己用。`Stop`、stdin 关闭与 SIGTERM 按规范的时限收尾后以退出码 0 退出。SIGTERM 要 pcntl 扩展（只在 Unix 上有），没有时按系统缺省终止进程；Windows 上宿主以关闭 stdin 作为终止信号。
 
-用规范仓库的黑盒运行器验证（需要 Go，参数见规范仓库的 [`conformance/README.md`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/README.md)）：
+用框架的命令 `xihan plugin verify` 核对（NuGet 上的 .NET 工具，要 .NET SDK；选项见 [plugin verify](/packages/cli#plugin-verify)）：
 
 ```bash
-cd spec/conformance
-go run ./cmd/xihan-conformance plugin --dir <插件目录> --sample 'greetings.create={"name":"hi"}'
+xihan plugin verify --dir <插件目录> --sample 'greetings.create={"name":"hi"}'
 ```
 
-完整的示例在 [`examples/echo`](https://github.com/XiHanFun/framework-sdk-php/tree/main/examples/echo)：五个操作（`echoes.create`、故意崩溃的 `echoes.crash`、经宿主回调转发的 `echoes.relay`、回显收到信封的 `events.list` 与经宿主发布事件的 `events.publish`）、两种订阅方式、健康项、配置节与宿主回调；入口 `bin/echo.php` 经仓库的自动加载运行，只在 SDK 仓库的检出里能用。[`tests/Plugin/ConformanceTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/Plugin/ConformanceTest.php) 把它放进临时目录、生成启动脚本，并用黑盒运行器跑全部用例。
+完整的示例在 [`examples/echo`](https://github.com/XiHanFun/framework-sdk-php/tree/main/examples/echo)：五个操作（`echoes.create`、故意崩溃的 `echoes.crash`、经宿主回调转发的 `echoes.relay`、回显收到信封的 `events.list` 与经宿主发布事件的 `events.publish`）、两种订阅方式、健康项、配置节与宿主回调；入口 `bin/echo.php` 经仓库的自动加载运行，只在 SDK 仓库的检出里能用。[`tests/Plugin/ConformanceTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/Plugin/ConformanceTest.php) 把它放进临时目录、生成启动脚本，并用 `xihan plugin verify` 跑全部用例。
 
 ## 与宿主共用的行为
 
@@ -244,13 +243,13 @@ PHP 的写法与差异：
 
 ## 一致性
 
-- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 `examples/echo` 通过规范黑盒运行器的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
+- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 `examples/echo` 通过黑盒核对的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
 - 成熟度：Stable，发布版钉在规范正式版标签上。
 - 范围外：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）；管道运行期的成组登记与按归属撤回是宿主能力，不提供。
-- 怎样验证：测试直接回放 `spec/conformance/vectors`；[`tests/VectorCoverageTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/VectorCoverageTest.php) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；`tests/Plugin/ConformanceTest.php` 用黑盒运行器对示例插件跑全部用例，要求全部通过、没有跳过。CI 在 ubuntu 与 windows 上都跑，并核对插件协议的生成代码与 `plugin.proto` 一致。
+- 怎样验证：测试直接回放 `spec/conformance/vectors`；[`tests/VectorCoverageTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/VectorCoverageTest.php) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；`tests/Plugin/ConformanceTest.php` 用 `xihan plugin verify` 对示例插件跑全部用例，要求全部通过、没有跳过。CI 在 ubuntu 与 windows 上都跑，并核对插件协议的生成代码与 `plugin.proto` 一致。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的微秒一列（ADR-0310）。写出的文本与 `text.microseconds` 逐字相同，读出的时刻与 `utc.microseconds` 相等（比微秒更细的小数截断），`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 同在 `plugin` 档。
 - Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`，按 WTF-8 组成字节回放：前一组（成对的代理项合成平面以外的一个字符）照收，后一组（编成 UTF-8 的孤立代理项）`isAcceptableValue` 为假（ADR-0321）。
 - 错误文案：回放 `plugin/error-text-writing.json` 的 `bytes` 一组（ADR-0346）。每例的原始字节作为自由文本错误的文案经 `Protocol::toProtoError` 写出，编码成字节再解回来，顶层与内部错误的 `text` 都等于期望值；`utf16` 与 `codePoints` 两组由以 UTF-16 与码点存放字符串的实现回放。
@@ -260,21 +259,21 @@ PHP 的写法与差异：
 SDK 仓库自己怎样验证：
 
 - 测试直接回放 `spec/conformance/vectors`；[`tests/VectorCoverageTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/VectorCoverageTest.php) 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么被测试回放、要么列为缺口。
-- [`tests/Plugin/ConformanceTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/Plugin/ConformanceTest.php) 把示例 echo 放进临时目录、生成启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin` 以 `--config '{"greeting":"hello"}' --exclude echoes.crash --envelopes events.list` 跑全部用例，要求全部通过、没有跳过。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
+- [`tests/Plugin/ConformanceTest.php`](https://github.com/XiHanFun/framework-sdk-php/blob/main/tests/Plugin/ConformanceTest.php) 把示例 echo 放进临时目录、生成启动脚本，用 `xihan plugin verify` 以 `--config '{"greeting":"hello"}' --exclude echoes.crash --envelopes events.list` 跑全部用例，要求全部通过、没有跳过。跑之前先 `dotnet tool restore`；机器上没有 .NET 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
 - CI 用 PHP 8.3 与 8.4 跑 `composer validate --strict`、`composer lint` 与 `composer analyse`（PHPStan），在 Linux 与 Windows 上跑 `composer test -- --all`，并核对插件协议的生成代码与 `plugin.proto` 一致。
 
-你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，运行器用你钉的规范标签，退出码不为 0 即失败。
+你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，命令的版本记在本地工具清单里（`dotnet new tool-manifest` 后 `dotnet tool install XiHan.Framework.Cli`，把 `.config/dotnet-tools.json` 提交进仓库），退出码不为 0 即失败。
 
 ```bash
 composer install --no-dev
 mkdir -p out && cp xihan.manifest.json out/
 printf '#!/bin/sh\nexec "%s" "%s"\n' "$(command -v php)" "$PWD/plugin.php" > out/greeting
 chmod +x out/greeting
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir ./out --json --sample 'greetings.create={"name":"hi"}'
+dotnet tool restore
+dotnet tool run xihan plugin verify --dir ./out --json --sample 'greetings.create={"name":"hi"}'
 ```
 
-入口脚本按 `getcwd()` 读清单时，清单要在插件目录（运行器的 `--dir`）里。Windows 上的启动脚本是 `.cmd`，清单的 `entry` 跟着写 `greeting.cmd`。
+入口脚本按 `getcwd()` 读清单时，清单要在插件目录（`--dir` 指的那个）里。Windows 上的启动脚本是 `.cmd`，清单的 `entry` 跟着写 `greeting.cmd`。
 
 ## 大型项目建议
 
@@ -304,7 +303,7 @@ xihan-conformance plugin --dir ./out --json --sample 'greetings.create={"name":"
 
 ### 直接 php plugin.php 启动插件，进程一启动就退出
 
-插件要由宿主或运行器启动：`Runtime::serve()` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动，在 stderr 记一条 `error` 后返回 `Runtime::EXIT_REFUSED`。本地调试用 `xihan-conformance plugin --dir <插件目录>`，或把插件目录交给 .NET 宿主。
+插件要由宿主或 `xihan plugin verify` 启动：`Runtime::serve()` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动，在 stderr 记一条 `error` 后返回 `Runtime::EXIT_REFUSED`。本地调试用 `xihan plugin verify --dir <插件目录>`，或把插件目录交给 .NET 宿主。
 
 ### serve() 报缺依赖、拒绝启动
 

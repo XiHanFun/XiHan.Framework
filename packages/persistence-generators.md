@@ -33,7 +33,7 @@
 | --- | --- | --- | --- |
 | `GeneratedEntities.AddGeneratedRepositories(this IServiceCollection)` | 至少有一个合格的实体 | 项目的根命名空间，`public` | 为每个实体调用一次 `AddRepository<TEntity, TKey>()`，返回 `services` |
 | `GeneratedEntities.ApplyGeneratedEntities(this ModelBuilder)` | 编译能看到 EF Core 的 `Microsoft.EntityFrameworkCore.ModelBuilder` | 同上 | 为每个实体 `modelBuilder.Entity<T>()`，返回 `modelBuilder` |
-| `GeneratedEntities.ApplyGeneratedEntities(this ModelBuilder, DatabaseFacade database)` | 还能看到 `Persistence.EntityFrameworkCore` 的 `ModelBuilderExtensions`（取代上一行的无参版本） | 同上 | 登记全部实体后调用 `ApplyPersistenceConventions(modelBuilder, database)`：并发戳设为并发令牌，租户与软删除列建索引，软删除实体的唯一索引按数据库加条件 |
+| `GeneratedEntities.ApplyGeneratedEntities(this ModelBuilder, DatabaseFacade database)` | 还能看到 `Persistence.EntityFrameworkCore` 的 `ModelBuilderExtensions`（取代上一行的无参版本） | 同上 | 登记全部实体后调用 `ApplyPersistenceConventions(modelBuilder, database)`：并发戳设为并发令牌，租户与软删除列建索引，`[EntityIndex]` 声明的索引照建，软删除实体的唯一索引按数据库加条件，多租户实体加租户查询过滤器，SQLite 上的时刻存成 UTC ticks 整数 |
 | `<实体>Filters` 静态类 | 实体实现 `ISoftDeletable` 或 `IMultiTenant`，且实体所在命名空间里没有同名类型 | 实体所在命名空间；实体是 `public` 时为 `public`，否则 `internal` | `NotDeleted`（属性，软删除实体）、`ForTenant(tenantId)`（多租户实体）、两者都实现时还有 `ActiveFor(tenantId)`，都是 `Specification<T>` |
 
 生成的类带 `[GeneratedCode]` 与 `[ExcludeFromCodeCoverage]`。生成的登记与手写的 `AddRepository` 完全等价，仍是逐个闭合泛型的显式注册。

@@ -221,7 +221,7 @@ SIGTERM 与摘除端点同时开始，各节点的转发规则更新有先后，
 | 产物 | 内容 |
 | --- | --- |
 | ServiceAccount `<name>` | Deployment 以 `serviceAccountName` 引用 |
-| Role `<name>-leader` 与 RoleBinding | `coordination.k8s.io` 的 `leases`：对 `leader.lease` 这一个名字 `get`、`update`、`patch`，另加不限名字的 `create`（Kubernetes 的 RBAC 不能按名字限制 `create`） |
+| Role `<name>-leader` 与 RoleBinding | `coordination.k8s.io` 的 `leases`：对 `leader.lease` 这一个名字 `get`、`update`，另加不限名字的 `create`（Kubernetes 的 RBAC 不能按名字限制 `create`） |
 | 环境变量 `XiHan__Scheduling__Kubernetes__Lease` | `leader.lease` |
 | 环境变量 `XIHAN_POD_NAME` | Pod 的 `metadata.name`，作为持有者标识 |
 | 环境变量 `POD_NAMESPACE` | Pod 的 `metadata.namespace` |
