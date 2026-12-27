@@ -1,10 +1,1 @@
 #nullable enable
-const XiHan.Framework.Cli.CliMessages.PluginCaseUnknown = "cli.plugin.case_unknown" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginConfigInvalid = "cli.plugin.config_invalid" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginDescription = "cli.plugin.description" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginDirRequired = "cli.plugin.dir_required" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginSampleInvalid = "cli.plugin.sample_invalid" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginSampleJsonInvalid = "cli.plugin.sample_json_invalid" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginSummary = "cli.plugin.summary" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginTimeoutInvalid = "cli.plugin.timeout_invalid" -> string!
-const XiHan.Framework.Cli.CliMessages.PluginVerbUnknown = "cli.plugin.verb_unknown" -> string!

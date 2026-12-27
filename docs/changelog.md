@@ -2,10 +2,13 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
-## 未发布
+## v5.6.0（2026-12-27）
+
+::: tip 升级须知
+- 有资源段叫 `plugin` 的操作、又在命令行里简写成 `xihan plugin <动词>` 的，改成 `xihan invoke plugin.<动词>`：`plugin` 现在是命令名
+:::
 
 - **新增** `xihan plugin verify`：不写 .NET 测试项目，就能核对任何语言写的进程外插件是否符合协议，见 [plugin verify](/packages/cli#plugin-verify)（ADR-0403）
-- **调整** `plugin` 成为 `xihan` 的命令名，资源段叫 `plugin` 的操作要写完整的 `xihan invoke plugin.<动词>`
 
 ## v5.5.0（2026-12-27）
 
