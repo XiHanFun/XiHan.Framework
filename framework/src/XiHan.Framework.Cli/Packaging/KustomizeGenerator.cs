@@ -531,6 +531,9 @@ internal static partial class KustomizeGenerator
     /// <summary>
     /// Lease 的 ServiceAccount、Role 与 RoleBinding
     /// </summary>
+    /// <remarks>
+    /// 只授予领导选举用到的动作：读取、整体替换与创建；<c>create</c> 不能按资源名限定，单独一条
+    /// </remarks>
     /// <param name="manifest">设置了选主的应用清单</param>
     /// <returns>文件全文</returns>
     private static string Rbac(AppManifest manifest)
@@ -548,7 +551,7 @@ internal static partial class KustomizeGenerator
             .Line(2, "- apiGroups: [\"coordination.k8s.io\"]")
             .Line(4, "resources: [\"leases\"]")
             .Line(4, "resourceNames: [" + YamlText.Scalar(manifest.Leader!.Lease) + "]")
-            .Line(4, "verbs: [\"get\", \"update\", \"patch\"]")
+            .Line(4, "verbs: [\"get\", \"update\"]")
             .Line(2, "- apiGroups: [\"coordination.k8s.io\"]")
             .Line(4, "resources: [\"leases\"]")
             .Line(4, "verbs: [\"create\"]")

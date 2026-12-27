@@ -170,7 +170,7 @@ ENTRYPOINT ["dotnet", "KubernetesApp.dll"]
 | `configmap.yaml` | `config.files` 非空 | ConfigMap `<name>-config`，每个文件一个键，键就是文件名（见下文） |
 | `hpa.yaml` | 写了 `scaling` | `autoscaling/v2`，按 CPU 平均利用率 `cpuPercent` 在 `min`–`max` 之间伸缩 |
 | `pdb.yaml` | 副本数大于 1（有 `scaling` 时看 `min`） | PodDisruptionBudget，`minAvailable: 1` |
-| `rbac.yaml` | 写了 `leader` | ServiceAccount `<name>`；Role `<name>-leader`：`coordination.k8s.io` 的 `leases`，对 `leader.lease` 这个名字 `get`、`update`、`patch`，另加不限名字的 `create`；RoleBinding |
+| `rbac.yaml` | 写了 `leader` | ServiceAccount `<name>`；Role `<name>-leader`：`coordination.k8s.io` 的 `leases`，对 `leader.lease` 这个名字 `get`、`update`，另加不限名字的 `create`；RoleBinding |
 | `bindings.example.yaml` | 写了 `bindings` | 每个绑定一个 Secret 样板，不进 `kustomization.yaml` |
 | `kustomization.yaml` | 总是 | 上面除样板外的文件，加 `images`（`name` 为镜像仓库，`newTag` 为 `image.tag`）；不设命名空间 |
 

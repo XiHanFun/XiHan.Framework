@@ -135,7 +135,9 @@ public sealed partial class PackagerTests
         Assert.Contains("minReplicas: 2\n  maxReplicas: 6", files["kustomize/hpa.yaml"], StringComparison.Ordinal);
         Assert.Contains("averageUtilization: 60", files["kustomize/hpa.yaml"], StringComparison.Ordinal);
         Assert.Contains("minAvailable: 1", files["kustomize/pdb.yaml"], StringComparison.Ordinal);
-        Assert.Contains("resourceNames: [orders-scheduler]", files["kustomize/rbac.yaml"], StringComparison.Ordinal);
+        // 只授予选举真正用到的动作：读（GET）、整体替换（PUT）与创建（POST），多一个都不给
+        Assert.Contains("resourceNames: [orders-scheduler]\n    verbs: [\"get\", \"update\"]\n", files["kustomize/rbac.yaml"], StringComparison.Ordinal);
+        Assert.Contains("resources: [\"leases\"]\n    verbs: [\"create\"]\n", files["kustomize/rbac.yaml"], StringComparison.Ordinal);
         Assert.Contains("kind: RoleBinding", files["kustomize/rbac.yaml"], StringComparison.Ordinal);
         Assert.Contains("type: connection:relational", files["kustomize/bindings.example.yaml"], StringComparison.Ordinal);
         // 凭据属性以注释列出，与 Provider 读取的绑定属性一致；关系型数据库的凭据在连接串里，没有单独的键
