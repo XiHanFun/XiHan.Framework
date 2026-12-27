@@ -47,7 +47,7 @@ app.MapXiHanOpenApi();   // /openapi.json
 此库提供的主要类型：
 
 * `HttpProtocolFeature`：特性入口
-* `HttpProtocolOptions`：`RoutePrefix`、`Routes`
+* `HttpProtocolOptions`：`RoutePrefix`、`Routes`、`MaxRequestBodyBytes`（操作请求体的上限，缺省 4 MiB）
 * `OperationEndpointRouteBuilderExtensions`：`MapXiHanOperations`，端点跟随操作登记表，运行期登记的操作立即有路由
 * `OpenApiEndpointRouteBuilderExtensions`、`OpenApiOptions`：`MapXiHanOpenApi` 与文档标题、版本、分组；`IOpenApiGroupSource` 给运行期的分组
 

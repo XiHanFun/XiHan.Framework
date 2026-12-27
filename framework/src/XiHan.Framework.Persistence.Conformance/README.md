@@ -2,12 +2,12 @@
 
 ## 关于
 
-`XiHan.Framework.Persistence.Conformance` 持久化的一致性套件，给写 Provider 的人用：任何提供关系型持久化的 Provider 都应继承 `RepositoryConformance` 并通过全部用例，这是「换 Provider 只改配置与包引用」的保证。
+`XiHan.Framework.Persistence.Conformance` 持久化的一致性套件，给写 Provider 的人用：任何提供关系型持久化的 Provider 都应继承 `RepositoryConformance`、`DataSourceConformance` 与 `SchemaConformance` 并通过全部用例，这是「换 Provider 只改配置与包引用」的保证。
 
 ## 主要特性
 
 * `RepositoryConformance`：仓储与工作单元语义，含事务、并发、软删除、租户、查询与只读操作
-* `DataSourceConformance`、`SchemaConformance`：运行时数据源与库结构读取
+* `DataSourceConformance`、`SchemaConformance`：运行时数据源与库结构读取；不支持的 Provider 也继承，用例核对它返回不支持的错误
 * `IdGeneratorConformance<TKey>`：标识生成器，自定义的 `IIdGenerator<TKey>` 也应继承它
 
 ## 如何使用

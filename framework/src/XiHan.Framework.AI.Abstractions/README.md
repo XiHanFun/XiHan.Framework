@@ -42,7 +42,7 @@ var reply = await chat.CompleteAsync(new AIChatRequest
 
 此库提供的主要类型：
 
-* `IAIChat`、`AIChatRequest`：聊天入口，`CompleteAsync` / `StreamAsync`
+* `IAIChat`、`AIChatRequest`：聊天入口，`CompleteAsync` / `StreamAsync`；目录里的工具按名字写进 `Tools`，目录之外、只给这次请求用的放进 `ExtraTools`
 * `IAIProviderCatalog`：按名字解析聊天与嵌入客户端
 * `IAIPromptCatalog`、`AIPromptTemplate`：提示词模板
 * `IAIGuardrail`、`KeywordBlocklistGuardrail`：输入与输出护栏
@@ -59,6 +59,7 @@ var reply = await chat.CompleteAsync(new AIChatRequest
 
 * OpenAI 兼容模型：[XiHan.Framework.AI.OpenAI](https://www.nuget.org/packages/XiHan.Framework.AI.OpenAI)
 * 向量知识库：[XiHan.Framework.AI.VectorData](https://www.nuget.org/packages/XiHan.Framework.AI.VectorData)
+* 外部 MCP 工具：[XiHan.Framework.AI.Mcp](https://www.nuget.org/packages/XiHan.Framework.AI.Mcp)
 * 一致性套件：[XiHan.Framework.AI.Conformance](https://www.nuget.org/packages/XiHan.Framework.AI.Conformance)
 
 ## 反馈与贡献

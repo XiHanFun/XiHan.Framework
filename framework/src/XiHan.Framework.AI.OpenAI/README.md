@@ -42,6 +42,8 @@ builder.AddXiHan(xihan => xihan
 }
 ```
 
+知识库摄入分批调用嵌入模型，每批条数是 `XiHan:AI:Providers:<name>:EmbeddingBatchSize`（缺省 10）；厂商的单次上限更高时调大，请求次数随之变少。
+
 ## 主要类型
 
 此库提供的主要类型：

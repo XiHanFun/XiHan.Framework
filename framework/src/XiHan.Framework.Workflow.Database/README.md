@@ -34,11 +34,13 @@ builder.AddXiHan(xihan => xihan
     .UseFeature<DatabaseWorkflowFeature>());
 ```
 
-每个节点的 `HolderId` 需要唯一，空白视为没配，有孤立的代理项时读取选项抛出 `ArgumentException`、应用启动失败（ADR-0334）：
+`HolderId` 可以不配，缺省由机器名、进程 ID 与随机串组成；配置时每个节点需要唯一，空白视为没配，有孤立的代理项时读取选项抛出 `ArgumentException`、应用启动失败（ADR-0334）：
 
 ```json
 { "XiHan": { "Workflow": { "Database": { "PollIntervalSeconds": 1, "BatchSize": 100, "HolderId": "node-1" } } } }
 ```
+
+SQLite 只有一个写者，租约表要用 `LockConnection` 放到另一个库文件，否则推进流程时以 `WORKFLOW_TIMEOUT_001` 失败；写法见概念文档。
 
 ### 升级之后回填查询列
 
@@ -57,7 +59,7 @@ var results = await backfill.RunAsync(partitions, batchSize: 500, cancellationTo
 此库提供的主要类型：
 
 * `DatabaseWorkflowFeature`：启用数据库工作流的特性
-* `DatabaseWorkflowOptions`：轮询周期、批量、租约时长与持有者，对应 `XiHan:Workflow:Database`
+* `DatabaseWorkflowOptions`：轮询周期、批量、租约时长、持有者与租约表的命名连接，对应 `XiHan:Workflow:Database`
 * `DatabaseWorkflowBackfill`：升级之后按分区、分批回填已有行的查询列
 * `WorkflowLockRecord` 与四张租户表、四张平台表的实体：需要建表的九个实体
 

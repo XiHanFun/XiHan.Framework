@@ -96,7 +96,7 @@ Assert.Single(metrics.Entries, m => m.Instrument == "xihan.invocations");
 * `StubFeature`：可注入行为并记录事件的特性桩
 * `TestManifests`：用能力 ID 文本构造清单
 * `TestInvocationContext`：不依赖宿主的调用上下文
-* `WebAuthnTestAuthenticator`：测试用的通行密钥认证器，生成注册与认证响应
+* `WebAuthnTestAuthenticator`、`WebAuthnTestCeremony`：测试用的通行密钥认证器，按一次仪式的参数（挑战、源、依赖方 ID 等）生成注册与认证响应
 * `FaultyCache`：可切换成缓存后端不可达的 `ICache` 包装
 * `ScriptedUnitOfWork`：按脚本失败并记录调用顺序的工作单元替身
 * `ScriptedRepository<TEntity, TKey>`：按脚本返回或抛出的仓储替身
@@ -108,6 +108,10 @@ Assert.Single(metrics.Entries, m => m.Instrument == "xihan.invocations");
 
 * [概念文档](https://framework.docs.xihanfun.com/packages/testing)
 
+## 相关包
+
+* 内核：[XiHan.Framework.Kernel](https://www.nuget.org/packages/XiHan.Framework.Kernel)
+* 通行密钥：[XiHan.Framework.Security.WebAuthn](https://www.nuget.org/packages/XiHan.Framework.Security.WebAuthn)
 
 ## 反馈与贡献
 

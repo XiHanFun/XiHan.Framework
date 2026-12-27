@@ -69,8 +69,10 @@ public sealed class PaymentNotifyReceiver(IPaymentKeys keys) : IWebhookReceiver
 此库提供的主要类型：
 
 * `WebhooksProtocolFeature`：特性入口
+* `WebhooksProtocolOptions`：`StoreCapacity`（内存存储的条数，缺省 1000）、`DeferredCapacity`（后台队列的条数，缺省 1000）、`MaxReplayBatchSize`（一次重放的标识数，缺省 100），配置节 `XiHan:Protocols:Webhooks`
 * `WebhooksServiceCollectionExtensions`：`AddWebhookReceiver<T>(kind)`、`AddWebhookSourceFilter<T>()`
 * `IWebhookReceiver`、`InboundWebhook`、`WebhookDispatch`、`WebhookAck`、`WebhookProcessing`
+* `IWebhookSourceFilter`：来源地址钩子
 * `IInboundWebhookStore`、`InMemoryInboundWebhookStore`
 * `WebhooksEndpointRouteBuilderExtensions`：`MapXiHanWebhooks`
 * `WebhookReplayer`：按标识批量重放
@@ -78,3 +80,13 @@ public sealed class PaymentNotifyReceiver(IPaymentKeys keys) : IWebhookReceiver
 ## 更多文档
 
 * [概念文档](https://framework.docs.xihanfun.com/packages/protocols-webhooks)
+
+## 相关包
+
+* ASP.NET Core 宿主：[XiHan.Framework.Hosting.AspNetCore](https://www.nuget.org/packages/XiHan.Framework.Hosting.AspNetCore)
+* HTTP 协议适配器：[XiHan.Framework.Protocols.Http](https://www.nuget.org/packages/XiHan.Framework.Protocols.Http)
+* CloudEvents 协议适配器：[XiHan.Framework.Protocols.CloudEvents](https://www.nuget.org/packages/XiHan.Framework.Protocols.CloudEvents)
+
+## 反馈与贡献
+
+`XiHan.Framework.Protocols.Webhooks` 以 [MIT 许可证](https://licenses.nuget.org/MIT) 开源。欢迎到 [GitHub 仓库](https://github.com/XiHanFun/XiHan.Framework) 提交问题和贡献。

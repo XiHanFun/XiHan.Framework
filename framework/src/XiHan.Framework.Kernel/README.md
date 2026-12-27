@@ -43,6 +43,8 @@ await builder.Build().RunAsync();
 * `KernelOptions`、`StartupBannerOptions`：内核选项与启动 Banner 的选项
 * `NodeRoles`：本节点角色（Preview）。框架认识 `http`（映射协议适配器的端点）与 `worker`（消费消息、运行调度引擎），其余由应用定义；`Has(role)`、`Admits(manifest)`，没有配置时对任何角色都为真。容器里登记为单例，另有 `App.NodeRoles`、`FeatureContext.NodeRoles` 与 `AppBuilder.UseNodeRoles`；角色不相交的 `IHostedFeature` 照常装配、不启动不停止（`FeatureStatus.IsDormant`）。配置写错即构建失败（`KERNEL_HOSTING_006`）
 * `IFeature`、`IHostedFeature`、`FeatureContext`：特性与它的装配入口。实现了 `IAsyncDisposable` 或 `IDisposable` 的特性由内核释放：装配失败时当场释放，否则随 `App` 释放，启动失败的也一样
+* `IHealthContributor`、`PeriodicHealthContributor`：健康条目；后者在后台按间隔探测，读取时只返回最近一次结果
+* `BackgroundLoop`：特性里的后台循环，按间隔执行或常驻，随停止信号收尾
 * `BindingResolver`、`BindingValue`：资源绑定的解析与结果（主值与其余属性；打印时主值遮蔽、属性只列名字）；`FeatureContext.Bindings` 是装配时解析好的一份，`FeatureContext.ServiceBindingRoot` 是应用指定的绑定根目录，装配之后还要按同样的来源解析时用它；进程内插件经 `PluginContext.ServiceBindingRoot` 拿到它的宿主所用的同一个根目录。绑定目录里一个文件最多 `MaxFileBytes`（524288）字节、一个绑定的文件合计最多 `MaxBindingBytes`（1048576）字节，读的时候到上限就停；一个绑定目录最多 `MaxBindingFiles`（128）个文件、根目录下最多 `MaxBindings`（128）个绑定（以 `.` 开头的文件不计，只解析点了名的绑定时不数绑定），先数、后读；超过即启动失败（`KERNEL_HOSTING_005`，消息只带绑定名、文件名与上限）。根目录下以 `.` 开头的子目录不是绑定，不读、不计；目录项可以是符号链接，名字取目录项自己的、内容取链接最终指向的，Kubernetes 把 projected volume 直接挂到根目录（`..data` 与带时间戳的目录）或把 Secret 卷挂到一个绑定目录都读得出卷里当前的内容
 * `BindingRules`：清单声明的绑定的核对（必需的绑定没有能用的内容、来源声明的类型与清单不同，可选的也核对类型），内核装配特性时（不合即启动失败，`KERNEL_HOSTING_001`）与进程外、Wasm、进程内三种插件宿主共用
 * `PipelineBuilder`、`IPipelineMiddleware`、`PipelineStage`：执行管道
@@ -50,6 +52,7 @@ await builder.Build().RunAsync();
 * `FrameworkDiagnostics`：内核的 ActivitySource 与 Meter（名字都是 `XiHan.Framework`）。Span `xihan.invoke` 与指标 `xihan.invocations`、`xihan.invocation.duration` 带 `xihan.outcome`；操作调用另带 `xihan.operation`（操作 ID），不是操作调用时没有这个标签。XGI 入口经完整管道的调用在 Observe 阶段定结果之前编码响应，写不出时 Span 状态为 Error、说明 `KERNEL_UNEXPECTED_001`，`xihan.outcome` 与两个指标记 `failure`，与调用方拿到的一致（ADR-0341）
 * `UnreadableDeadlineLog`：调用方给的截止时间读不出时的限频告警，内核登记为单例。请求头（`xihan-deadline`、`grpc-timeout`）与插件回调各算一类，每类 1 分钟最多一条 Warning，不带原值，下一条带上被压掉的条数
 * `SecurityContext`、`Principal`、`PermissionRegistry`：安全上下文与权限登记；`ResourceName` 是统一资源名 `xrn:<partition>:<service>:<tenant>:<type>/<id>`，ID 段不含 `/`、空白、控制字符（U+0000–U+001F 与 U+007F–U+009F，ADR-0330）与孤立的代理项（ADR-0321），不合即构造抛出 `ArgumentException`、`TryParse` 为假
+* `IPolicy`、`OutboundAddressPolicy`：自定义授权策略；向用户给的地址发请求时能连哪些 IP，缺省只有公网地址
 * `ResultJson`：Result 与 Error 的线上 JSON 编码，与各语言 SDK 逐字一致。写出严格（RFC-0001「写出与转交」，ADR-0320）：文案、细节或值里的字符串有孤立的代理项，或整段文本没过 JSON 文本的共同检查（层数从结果的根算起、重复成员），`Write`、`WriteMaybe` 与 `WriteError` 抛出 `ArgumentException`，不写成 U+FFFD
 * `JsonText`、`JsonTextProblem`、`JsonTextProblemKind`：读取 JSON 文本的共同检查，操作载荷、清单与消息信封都先过它，XGI 入口写出的响应也过它（ADR-0319）。`JsonText.FindProblem(utf8)` 核对语法、嵌套不超过 `MaxDepth`（64）层、合法的 Unicode 与任何一层都没有重复的成员，通过时返回无值的 `Maybe`，否则是第一个问题：`Kind` 是 `Syntax`、`NestingTooDeep`、`InvalidUtf8`、`LoneSurrogate` 或 `DuplicateMember`，`Path` 在重复成员时是第二次出现的路径（如 `$.data.lines[0].sku`），其余都是语法错误、一律是 `$`。语法错误不论出现在哪里都优先于重复成员，几种语法错误之间报文本里第一处
 

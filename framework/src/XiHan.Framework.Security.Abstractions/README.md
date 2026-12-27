@@ -42,7 +42,9 @@ services.AddSingleton<ICredentialHandler, ServiceTokenHandler>();
 * `ICredentialHandler`、`AuthenticationCredential`：认证处理器与凭据
 * `AuthorizationRequirement`、`PolicyCatalog`：授权要求与策略目录
 * `IPermissionGrantStore`、`IPermissionChecker`：授予存储与权限检查器
+* `IPermissionGrantAdministration`：授予管理，批量授予、撤销与分页列出
 * `IPermissionFilter`、`IPermissionGrantSource`：收窄与额外授予的扩展点
+* `IConditionCompiler`、`IConditionEvaluator`：条件编译器与求值器，可用的属性经 `AddConditionAttributes` 登记
 * `IIpRegionResolver`：IP 归属地解析
 * `SecurityOptions`：`XiHan:Security` 配置项
 

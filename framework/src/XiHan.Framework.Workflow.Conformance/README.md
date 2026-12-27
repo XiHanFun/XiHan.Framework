@@ -34,6 +34,8 @@ public sealed class MyWorkflowEngineConformanceTests : WorkflowEngineConformance
 }
 ```
 
+到期书签由用例逐次轮询并核对恢复的条数，把提供程序自己的轮询周期配得很长（如一小时），后台循环才不会抢先恢复。
+
 ## 主要类型
 
 此库提供的主要类型：

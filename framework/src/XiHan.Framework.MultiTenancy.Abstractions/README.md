@@ -26,8 +26,8 @@ dotnet add package XiHan.Framework.MultiTenancy.Abstractions
 ```csharp
 var tenant = context.GetSecurity().Tenant;
 
-// 管道外（如后台任务）绑定租户的分库
-await shardScope.BindTenantAsync("acme", cancellationToken);
+// 管道外（如后台任务）绑定租户的分库；解析失败时没有绑定，不能接着用默认连接
+(await shardScope.BindTenantAsync("acme", cancellationToken)).ValueOrThrow();
 ```
 
 ```json
@@ -40,6 +40,7 @@ await shardScope.BindTenantAsync("acme", cancellationToken);
 
 * `TenantInfo`：租户 ID、显示名、启用标记与属性
 * `ITenantStore`：按 ID 查找与分页列出租户（`TenantQuery`、`TenantPage`）
+* `ITenantAdministration`：批量新增或替换、批量删除租户
 * `ITenantResolver`：从调用上下文解析租户 ID
 * `MultiTenancyOptions`：默认租户、是否必须有租户、是否核对存储
 * `ITenantShardResolver`、`TenantShardScope`：租户分片

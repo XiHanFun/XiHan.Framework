@@ -39,6 +39,10 @@ builder.AddXiHan(x => x.UseFeature<NacosConfigurationFeature>());
 { "XiHan": { "Configuration": { "Nacos": { "ServerAddresses": "http://nacos-a:8848,http://nacos-b:8848", "Group": "DEFAULT_GROUP", "Format": "Json" } } } }
 ```
 
+首次加载失败或超时（`LoadTimeout`，缺省 10 秒）时启动失败，允许缺失的配置源在 `RemoteConfigurationOptions` 里设 `Optional = true`。
+
+配置了用户名或密码时，非本机的 `http` 地址会让建客户端时抛出；改用 `https`，链路另有保护时才设 `AllowInsecureHttp = true`。
+
 `Group` 与 `Tenant` 有孤立的代理项时启动失败；命名空间（即 `dataId`）的同一条在 `RemoteConfigurationOptions` 的构造里核对（ADR-0321）。
 
 ## 主要类型
@@ -48,6 +52,8 @@ builder.AddXiHan(x => x.UseFeature<NacosConfigurationFeature>());
 * `AddXiHanNacos`：配置源扩展方法
 * `NacosOptions`：服务地址、分组、命名空间、格式、接口版本、凭据与超时
 * `NacosApiVersion`：`Auto`、`V1`、`V3`
+* `NacosConfigFormat`：`Json`、`Properties`
+* `NacosConfigurationClient`：`IRemoteConfigurationClient` 的实现，没有容器时用 `Create` 自建
 * `NacosConfigurationFeature`：登记 `IRemoteConfigurationClient`
 
 ## 更多文档

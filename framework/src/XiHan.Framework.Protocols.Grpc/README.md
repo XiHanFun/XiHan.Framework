@@ -20,7 +20,7 @@ dotnet add package XiHan.Framework.Protocols.Grpc
 
 ### 使用
 
-注册特性并映射端点；gRPC 需要 Kestrel 的 HTTP/2 端点。
+注册特性并映射端点；gRPC 需要 Kestrel 的 HTTP/2 端点，明文时要单独开一个，与普通的 HTTP 端点一并配置。
 
 ```csharp
 builder.AddXiHan(xihan => xihan
@@ -33,7 +33,10 @@ app.MapXiHanProto();   // GET /operations.proto
 ```
 
 ```json
-{ "Kestrel": { "Endpoints": { "Grpc": { "Url": "http://localhost:5001", "Protocols": "Http2" } } } }
+{ "Kestrel": { "Endpoints": {
+  "Http": { "Url": "http://localhost:5000" },
+  "Grpc": { "Url": "http://localhost:5001", "Protocols": "Http2" }
+} } }
 ```
 
 ## 主要类型

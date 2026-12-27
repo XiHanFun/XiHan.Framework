@@ -25,8 +25,8 @@ dotnet add package XiHan.Framework.Profiles.Standard
 ```csharp
 builder.AddXiHan(xihan => xihan
     .UseStandardProfile()
-    .UseFeature<HttpProtocolFeature>()
-    .UseFeature<OutboxFeature>());   // 可选：事务性发件箱
+    .UseFeature<HttpProtocolFeature>()   // 另装 XiHan.Framework.Protocols.Http
+    .UseFeature<OutboxFeature>());       // 可选：事务性发件箱
 
 var app = builder.Build();
 app.UseXiHan();

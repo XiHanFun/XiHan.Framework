@@ -42,8 +42,10 @@ public sealed class CleanupJob : IJob
 此库提供的主要类型：
 
 * `IJob`：作业，每次运行在新的作用域里执行
-* `JobDefinition`、`JobTriggerDefinition`、`JobSchedule`：作业、触发器与计划
-* `IJobScheduler`：运行时登记、暂停、恢复、触发与查询运行历史
+* `JobDefinition`、`JobTriggerDefinition`、`JobSchedule`、`JobRetryPolicy`：作业、触发器、计划与失败重试
+* `IJobCalendar`：排除日历，用 `AddJobCalendar` 按名登记，计划以名字引用
+* `IJobScheduler`：运行时登记、暂停、恢复、触发与查询运行历史；运行时登记的作业，类型须先由 `AddJob` 或 `AddJobType` 登记
+* `SchedulerOptions`：引擎选项，对应 `XiHan:Scheduling`
 * `IJobStore`、`ILeaderElection`：写自定义提供程序时实现的契约
 
 ## 更多文档
@@ -54,6 +56,7 @@ public sealed class CleanupJob : IJob
 
 * 内存实现：[XiHan.Framework.Scheduling.InMemory](https://www.nuget.org/packages/XiHan.Framework.Scheduling.InMemory)
 * 数据库实现：[XiHan.Framework.Scheduling.Database](https://www.nuget.org/packages/XiHan.Framework.Scheduling.Database)
+* Kubernetes 领导选举：[XiHan.Framework.Scheduling.Kubernetes](https://www.nuget.org/packages/XiHan.Framework.Scheduling.Kubernetes)
 * 一致性套件：[XiHan.Framework.Scheduling.Conformance](https://www.nuget.org/packages/XiHan.Framework.Scheduling.Conformance)
 
 ## 反馈与贡献

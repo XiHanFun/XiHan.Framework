@@ -22,12 +22,10 @@ dotnet add package XiHan.Framework.Caching.InMemory
 
 ### 使用
 
-启用特性（`Profiles.Full` 已包含）：
+`Profiles.Standard` 与 `Profiles.Full` 已包含本包；单独装配时：
 
 ```csharp
-builder.AddXiHan(xihan => xihan
-    .UseStandardProfile()
-    .UseFeature<InMemoryCachingFeature>());
+builder.AddXiHan(xihan => xihan.UseFeature<InMemoryCachingFeature>());
 ```
 
 ```json
@@ -41,8 +39,10 @@ builder.AddXiHan(xihan => xihan
 此库提供的主要类型：
 
 * `InMemoryCachingFeature`：启用入口
+* `InMemoryCachingOptions`：条目上限、缺省存活时间与限流分区上限
 * `InMemoryCacheStore`：字节存储
 * `InMemoryObjectCache`：类型化缓存
+* `InMemoryRateLimitStore`：限流存储
 
 ## 更多文档
 

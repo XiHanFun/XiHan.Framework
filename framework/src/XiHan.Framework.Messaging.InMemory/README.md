@@ -2,7 +2,7 @@
 
 ## 关于
 
-`XiHan.Framework.Messaging.InMemory` 是消息的默认实现：每个主题一条有界通道的内存代理。只在单进程内有效，进程退出即丢失，适合开发、测试与单实例；多实例部署换 RabbitMQ 或 Kafka。
+`XiHan.Framework.Messaging.InMemory` 是消息的默认实现：每个主题一条有界通道的内存代理。只在单进程内有效，进程退出即丢失，适合开发、测试与单实例；多实例部署换 RabbitMQ、Kafka 或 Redis。
 
 ## 主要特性
 
@@ -52,6 +52,7 @@ builder.AddXiHan(xihan => xihan.UseFeature<InMemoryMessagingFeature>());
 * 消息契约：[XiHan.Framework.Messaging.Abstractions](https://www.nuget.org/packages/XiHan.Framework.Messaging.Abstractions)
 * RabbitMQ 实现：[XiHan.Framework.Messaging.RabbitMQ](https://www.nuget.org/packages/XiHan.Framework.Messaging.RabbitMQ)
 * Kafka 实现：[XiHan.Framework.Messaging.Kafka](https://www.nuget.org/packages/XiHan.Framework.Messaging.Kafka)
+* Redis 实现：[XiHan.Framework.Messaging.Redis](https://www.nuget.org/packages/XiHan.Framework.Messaging.Redis)
 
 ## 反馈与贡献
 

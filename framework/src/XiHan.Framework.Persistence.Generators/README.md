@@ -40,7 +40,7 @@ var active = await repository.ListAsync(EntityQuery.All<Order>().Where(OrderFilt
 
 * `GeneratedEntities`：生成的静态类，含 `AddGeneratedRepositories`、`ApplyGeneratedEntities`
 * `<实体>Filters`：生成的过滤规约，可传给 `EntityQuery<T>.Where`
-* `XHP001` 到 `XHP004`：实体声明不合法时的编译诊断
+* `XHP001` 到 `XHP004`：实体声明不合法（错误）、生成的过滤规约类与已有类型同名（`XHP003`，警告）时的编译诊断
 
 ## 更多文档
 

@@ -28,6 +28,9 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 {
     protected override IFeature CreateFeature() => new InMemoryMessagingFeature();
 
+    // 内存代理每个宿主各有一个，两个宿主共用一个代理的用例跳过
+    protected override bool SupportsMultipleInstances => false;
+
     protected override ValueTask<IReadOnlyList<MessageEnvelope>> ReadDeadLettersAsync(TestHost host, string topic, CancellationToken cancellationToken)
     {
         var broker = host.Services.GetRequiredService<InMemoryMessageBroker>();
@@ -38,7 +41,7 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 
 `ReadDeadLettersAsync` 不取走死信、可以反复调用，还没有死信时返回空列表。没有确认的消息要等超时才重新可见的代理，覆写 `RedeliveryTimeout` 或在 `Configuration` 里把那个超时调小。
 
-提供流能力的提供程序继承 `MessageStreamConformance`，不必再继承队列套件；提供延迟投递的提供程序另继承 `MessageSchedulerConformance`；持久化提供程序继承 `OutboxConformance`。
+提供流能力的提供程序继承 `MessageStreamConformance`，不必再继承队列套件；提供延迟投递的提供程序另继承 `MessageSchedulerConformance`，其中重启不丢、容量满与宿主时钟的用例要覆写 `IsDurable`、`Capacity`（连同 `CapacityConfiguration`）、`UsesHostClock` 才会执行；持久化提供程序继承 `OutboxConformance`。
 
 ## 主要类型
 

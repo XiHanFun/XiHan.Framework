@@ -20,7 +20,7 @@ dotnet add package XiHan.Framework.AI.VectorData
 
 ### 使用
 
-向量库连接器由应用选择并自行引用其包；还需要一个提供嵌入的模型（如 `AI.OpenAI`）。下例用内存连接器，只适合开发：
+向量库连接器由应用选择并自行引用其包（`CommunityToolkit.VectorData.*`）；还需要一个提供嵌入的模型（如 `AI.OpenAI`）。下例用内存连接器 `CommunityToolkit.VectorData.InMemory`，只适合开发：
 
 ```csharp
 builder.Services.AddSingleton<VectorStore>(new InMemoryVectorStore());
@@ -34,6 +34,8 @@ builder.AddXiHan(xihan => xihan
 { "XiHan": { "AI": { "Knowledge": { "Collection": "faq", "Dimensions": 768 } } } }
 ```
 
+`Dimensions` 必须等于嵌入模型输出的维度（缺省 1536），不等时摄入以 `AI_VALIDATION_002` 失败。
+
 摄入与检索走 `AI.Abstractions` 的 `IKnowledgeIngestor` 与 `IKnowledgeRetriever`，不直接调用本包。
 
 ## 主要类型
@@ -42,7 +44,7 @@ builder.AddXiHan(xihan => xihan
 
 * `VectorDataKnowledgeFeature`：启用入口
 * `VectorDataKnowledgeStore`：`IKnowledgeStore` 的实现
-* `VectorDataKnowledgeOptions`：健康探测间隔等选项
+* `VectorDataKnowledgeOptions`：健康探测间隔，对应 `XiHan:AI:VectorData`
 * `KnowledgeVectorRecord`：向量记录
 
 ## 更多文档

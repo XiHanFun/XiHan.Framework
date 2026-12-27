@@ -433,7 +433,7 @@
     {
       "id": "XiHan.Framework.Kernel.Analyzers",
       "ring": "工具链",
-      "summary": "Roslyn 分析器 XH0001–XH0005：ApiLevel、命名、Internal 引用、零反射",
+      "summary": "Roslyn 分析器 XH0001–XH0008：ApiLevel 与成员级别、命名、Internal 引用、零反射、Stable 签名",
       "description": "曦寒框架 Roslyn 分析器",
       "references": [],
       "dependencies": [],
@@ -442,7 +442,7 @@
     {
       "id": "XiHan.Framework.Kernel.Generators",
       "ring": "工具链",
-      "summary": "源生成器：`[Operation]` → 登记代码与请求/响应 JSON Schema（XHG001–XHG006）",
+      "summary": "源生成器：`[Operation]` → 登记代码与请求/响应 JSON Schema（XHG001–XHG009）",
       "description": "曦寒框架操作契约源生成器",
       "references": [],
       "dependencies": [],
@@ -866,7 +866,7 @@
     {
       "id": "XiHan.Framework.Persistence.Generators",
       "ring": "工具链",
-      "summary": "源生成器：实体类 → 仓储登记、EF Core 实体登记、软删除 / 租户过滤规约（XHP001–XHP003）",
+      "summary": "源生成器：实体类 → 仓储登记、EF Core 实体登记、软删除 / 租户过滤规约（XHP001–XHP004）",
       "description": "曦寒框架持久化源生成器",
       "references": [],
       "dependencies": [],

@@ -36,7 +36,7 @@ public sealed class CapacityCheck(IHostMonitor monitor)
 
 此库提供的主要类型：
 
-* `IHostMonitor`：`ReadRuntime`、`ReadProcessor`、`ReadMemory`、`ReadDisks`、`ReadNetworkInterfaces`、`ReadGpus`、`ReadBoard`
+* `IHostMonitor`：`ReadRuntimeAsync`、`ReadProcessorAsync`、`ReadMemoryAsync`、`ReadDisksAsync`、`ReadNetworkInterfacesAsync`、`ReadGpusAsync`、`ReadBoardAsync`
 * `RuntimeInfo`：操作系统、.NET、进程与系统运行时长、内存与 GC、CPU 使用率
 * `ProcessorInfo`、`MemoryInfo`、`DiskInfo`：处理器、内存、磁盘信息
 * `NetworkInterfaceInfo`、`GpuInfo`、`BoardInfo`：网卡、显卡、主板信息

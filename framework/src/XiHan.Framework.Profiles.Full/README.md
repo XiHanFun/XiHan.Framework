@@ -9,6 +9,7 @@
 * `UseFullProfile()` 一次装配以上全部能力
 * 默认实现都可被显式 Provider 顶替
 * 协议适配器只登记能力，端点仍要在宿主上映射
+* 远程配置与密钥只带来抽象 `XiHan.Framework.Configuration.Abstractions`，没有默认实现，按需接 Provider
 
 ## 如何使用
 

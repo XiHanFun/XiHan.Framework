@@ -29,11 +29,13 @@ builder.AddXiHan(xihan => xihan.UseFeature<InMemorySecurityFeature>());
 ```json
 {
   "XiHan": { "Security": { "InMemory": {
-    "Principals": { "alice": { "ApiKey": "dev-alice-key", "Roles": "admin,editor", "Tenant": "acme" } },
+    "Principals": { "alice": { "ApiKey": "dev-alice-key", "Roles": "admin,editor" } },
     "Grants": { "role": { "admin": "*", "editor": "orders.read,orders.write" }, "user": { "alice": "reports.read" } }
   } } }
 }
 ```
+
+`Grants` 是平台授予，只对不带租户的调用生效。装配了多租户、主体写了 `Tenant` 时，授予写在同形的 `AnyTenantGrants`（对每个租户生效）；只给某个租户的授予在运行时添加。
 
 调用时带 `Authorization: ApiKey dev-alice-key`。API Key 至少 8 个字符，不能有孤立的代理项（按严格的 UTF-8 字节做常量时间比较），不合要求的在装载配置时报错。
 

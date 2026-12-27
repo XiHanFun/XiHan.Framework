@@ -9,7 +9,7 @@
 * 跨实例共享的缓存、分布式锁与限流额度（Lua 脚本原子判定，时间取服务端）
 * 绝对与滑动过期，键前缀隔离
 * 支持按前缀列键与删除，并向其他实例广播变更
-* 健康项定期 PING，Redis 不可达时降级而不中断应用
+* 健康项定期 PING：运行中 Redis 不可达时降级而不中断应用；启动时连不上则启动失败
 
 ## 如何使用
 
@@ -42,6 +42,7 @@ builder.AddXiHan(x => x
 * `RedisCachingFeature`：启用入口
 * `RedisCachingOptions`：连接、`KeyPrefix`、缺省存活时间等选项；`KeyPrefix` 有孤立的代理项时启动失败（ADR-0321）
 * `RedisCacheStore`：`ICacheStore` 的 Redis 实现
+* `RedisRateLimitStore`：`IRateLimitStore` 的 Redis 实现
 
 ## 更多文档
 

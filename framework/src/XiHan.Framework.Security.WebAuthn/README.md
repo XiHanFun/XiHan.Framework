@@ -52,6 +52,7 @@ var verified = ceremonies.VerifyAuthentication(response, savedChallenge, new Web
 * `WebAuthnSecurityFeature`：启用通行密钥的特性
 * `WebAuthnOptions`：配置项，对应 `XiHan:Security:WebAuthn`
 * `WebAuthnCeremonies`：选项生成与响应核对
+* `WebAuthnUserEntity` / `WebAuthnCredentialDescriptor`：注册的用户，以及注册时排除、认证时允许的凭据
 * `WebAuthnCreationOptions` / `WebAuthnRequestOptions`：交给浏览器的选项
 * `WebAuthnRegistrationResponse` / `WebAuthnAuthenticationResponse`：浏览器交回的响应
 * `WebAuthnRegisteredCredential` / `WebAuthnStoredCredential` / `WebAuthnVerifiedAssertion`：核对结果与存储的凭据

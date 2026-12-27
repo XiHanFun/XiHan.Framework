@@ -41,7 +41,6 @@ public sealed class MyAuditTrailConformanceTests : AuditTrailConformance
 ## 更多文档
 
 * [概念文档](https://framework.docs.xihanfun.com/packages/conformance)
-* [一致性套件文档](https://framework.docs.xihanfun.com/packages/conformance)
 
 ## 相关包
 

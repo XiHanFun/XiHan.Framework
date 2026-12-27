@@ -53,6 +53,7 @@ builder.AddXiHan(xihan => xihan
 * 消息契约：[XiHan.Framework.Messaging.Abstractions](https://www.nuget.org/packages/XiHan.Framework.Messaging.Abstractions)
 * 内存实现：[XiHan.Framework.Messaging.InMemory](https://www.nuget.org/packages/XiHan.Framework.Messaging.InMemory)
 * Kafka 实现：[XiHan.Framework.Messaging.Kafka](https://www.nuget.org/packages/XiHan.Framework.Messaging.Kafka)
+* Redis 实现：[XiHan.Framework.Messaging.Redis](https://www.nuget.org/packages/XiHan.Framework.Messaging.Redis)
 
 ## 反馈与贡献
 

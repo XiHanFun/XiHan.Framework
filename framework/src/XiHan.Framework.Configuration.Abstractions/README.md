@@ -8,7 +8,7 @@
 
 * `AddXiHanRemoteConfiguration`：首次同步加载，之后轮询，变化时整体替换并触发重载
 * `AddXiHanSecrets`：把配置键映射到密钥名，批量读取并可定时重读
-* 失败时保留最后一份成功的数据，并回调 `OnError`
+* 首次加载失败或超时（缺省 10 秒）让启动失败，允许缺失的源设 `Optional = true`；之后失败时保留最后一份成功的数据。失败都回调 `OnError`
 
 ## 如何使用
 
@@ -29,7 +29,7 @@ builder.Configuration
         new RemoteConfigurationOptions("orders") { Prefix = "Orders", PollInterval = TimeSpan.FromSeconds(15) })
     .AddXiHanSecrets(vault, new SecretsConfigurationOptions(new Dictionary<string, SecretName>
     {
-        ["ConnectionStrings:Orders"] = "orders/db-connection",
+        ["ConnectionStrings:Orders"] = new SecretName("orders/db-connection"),
     }));
 ```
 
@@ -37,8 +37,8 @@ builder.Configuration
 
 此库提供的主要类型：
 
-* `IRemoteConfigurationClient`：远程配置客户端契约
-* `ISecretStore`、`SecretValue`：密钥库契约，文本表示固定遮蔽
+* `IRemoteConfigurationClient`、`ConfigurationDocument`：远程配置客户端契约与它返回的带版本文档
+* `ISecretStore`、`SecretName`、`SecretValue`：密钥库契约、密钥名与密钥值，密钥值的文本表示固定遮蔽
 * `RemoteConfigurationOptions`、`SecretsConfigurationOptions`：配置源选项；命名空间只有空白或有孤立的代理项时构造抛出（ADR-0321）
 
 ## 更多文档

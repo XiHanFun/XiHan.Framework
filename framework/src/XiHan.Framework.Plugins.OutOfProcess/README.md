@@ -9,7 +9,7 @@
 * 任意语言写插件，独立进程与独立依赖
 * 崩溃按退避自动重启，每个插件是一个健康条目；时间窗内的重启次数用完后插件停在 `Failed`，调用是 `PLUGINS_UNAVAILABLE_001`、不再拉起进程，直到卸载再加载
 * 插件交回的操作应答（`payload`）不为空时先过 JSON 文本的共同检查（语法、64 层、合法的 UTF-8 与 Unicode、重复成员），没过时这次调用是 `PLUGINS_UNEXPECTED_001`，载荷不交给调用方；不按崩溃处理、进程不重启。空的载荷表示没有响应体，不做这道检查，开了幂等的调用照常记录、回放出同样的空载荷
-* 清单声明的配置节写成 JSON 下发；键或值里有孤立的代理项时不发 `Configure`，插件配置失败，按退避重试。下发的绑定的主值或属性值有孤立的代理项时同样不发（ADR-0321）
+* 清单声明并授予（`config:<配置节>`）的配置节写成 JSON 下发；键或值里有孤立的代理项时不发 `Configure`，插件配置失败，按退避重试。下发的绑定的主值或属性值有孤立的代理项时同样不发（ADR-0321）
 * 宿主写给插件的元数据不经宽松编码：已登记 Baggage 的值有孤立的代理项（只有幂等键可能带着，没有 Idempotency 阶段的宿主不核对它）时这次调用或投递不交给插件，以 `PLUGINS_UNEXPECTED_001` 结束、不启动进程，`reason` 写明是哪个键（ADR-0334）
 * 宿主写给插件的错误（回调与发布的结果）带的细节严格写出：细节里的字符串有孤立的代理项，或写出的文本没过 JSON 文本的共同检查，这个错误不带细节、其余照写，与读插件写来的不合法细节当作没有相同（ADR-0320）；文案（`text`，含内部错误的）里的孤立代理项各换成一个 U+FFFD 写出（ADR-0339）
 * 插件可回调宿主的操作调用与消息发布，需在清单声明并授予权限；发布在按元数据建的回调上下文里进行，信封缺的租户、主体与关联 ID 由发布器补齐；信封的 `time` 是空串或合 RFC 3339 的那一条文法（与截止时间相同，读成 UTC），不合的那一项以 `MESSAGING_VALIDATION_002` 不发布，其余照常；`data_schema` 是信封的 `dataschema`，两个方向都原样传递，空串表示没有
@@ -40,10 +40,12 @@ builder.AddXiHan(x => x
 {
   "XiHan": { "Plugins": { "OutOfProcess": {
     "Directories": ["plugins/echo"],
-    "Grants": { "xihan.samples.echo": ["capability:kernel.pipeline"] }
+    "Grants": { "xihan.samples.echo": ["capability:kernel.pipeline", "config:XiHan:Echo"] }
   } } }
 }
 ```
+
+清单声明的权限、要读的配置节（`config:<配置节>`）与绑定（`binding:<绑定名>`）都要在 `Grants` 里授予，缺一项即以 `PLUGINS_DENIED_001` 拒绝加载。
 
 ## 主要类型
 
@@ -51,7 +53,9 @@ builder.AddXiHan(x => x
 
 * `OutOfProcessPluginsFeature`：特性入口
 * `OutOfProcessPluginHost`：实现 `IPluginHost`，`FindStatus` 查找诊断快照（未加载时无值），`HostEndpoints` 是按偏好排序的回调端点
+* `OutOfProcessPluginStatus`：诊断快照，含状态、进程号、协议版本与重启次数
 * `OutOfProcessPluginOptions`：目录、授予、超时、重启策略
+* `OutOfProcessPluginSubscriptions`：`AddOutOfProcessPluginSubscription` 在配置阶段预先订阅主题，运行期才加载的插件靠它收到消息
 
 ## 更多文档
 

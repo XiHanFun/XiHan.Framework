@@ -40,11 +40,12 @@ app.Run();
 
 此库提供的主要类型：
 
-* `UseXiHan`、`MapXiHanHealth`：中间件与探针端点
+* `UseXiHan`、`MapXiHanHealth`、`MapXiHanHealthDetails`：中间件、探针端点与各特性的健康详情
 * `HttpInvocation`：`FindXiHanContext()` 取当前调用上下文
 * `ProblemResponse`：Problem Details 响应体
 * `RequireXiHanPermission`、`RequireXiHanAuthentication`、`RequireXiHanPolicy`：端点授权要求
-* `HostedBlobUrlFeature`、`MapXiHanBlobs`：文件系统存储的预签名地址
+* `AddAuthentication().AddXiHan()`、`InvocationAuthenticationOptions`、`IInvocationAuthenticationFilter`：认证方案 `XiHan` 的登记、选项与应用自己的核对
+* `HostedBlobUrlFeature`、`MapXiHanBlobs`：文件系统存储的预签名地址；签名密钥 `XiHan:ObjectStorage:SignedUrls:Secret` 必填，至少 32 字节
 
 ## 更多文档
 

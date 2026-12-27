@@ -6,8 +6,8 @@
 
 ## 主要特性
 
-* 仓储与工作单元基于你自己的 `DbContext`，软删除与租户过滤在仓储查询里显式施加
-* `ApplyPersistenceConventions` 一行配好并发令牌、租户与软删除索引、`[EntityIndex]`
+* 仓储与工作单元基于你自己的 `DbContext`，软删除与租户过滤在仓储查询里显式施加；在工作单元里直接查 `DbContext` 时只带租户过滤，软删除条件要自己写
+* `ApplyPersistenceConventions` 一行配好并发令牌、租户与软删除索引、租户查询过滤器、`[EntityIndex]`
 * 支持租户分库、命名连接与健康项
 * 不支持运行时数据源与库结构读取，需要时用 SqlSugar 实现
 

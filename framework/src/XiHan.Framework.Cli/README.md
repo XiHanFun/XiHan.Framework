@@ -41,8 +41,9 @@ xihan version
 | `graph` / `pipeline` / `operations` / `invoke` | 转发给应用 |
 | `plugin verify --dir <插件目录>` | 核对进程外插件，有用例没过时退出码为 1 |
 | `mcp` | 以 stdio 提供离线知识库 MCP 服务 |
-| `setup --client <claude\|cursor\|vscode\|codex>` | 把 `mcp` 服务写进编码助手配置 |
+| `setup --client <claude\|cursor\|vscode\|codex>` | 把 `mcp` 服务与使用技能写进编码助手的项目配置；`codex` 的服务配置在家目录，只打印要加的片段 |
 | `migrate <来源版本>` | 源码迁移 |
+| `version` / `help` | 工具版本 / 命令列表 |
 
 ## 主要类型
 

@@ -37,11 +37,11 @@ public sealed class RedisCacheStoreConformanceTests : CacheStoreConformance
 此库提供的主要类型：
 
 * `CacheStoreConformance`：测试基类，实现 `CreateStore()`
+* `RateLimitStoreConformance`：限流存储的测试基类，实现返回 `IRateLimitStore` 的 `CreateStore()`
 
 ## 更多文档
 
 * [概念文档](https://framework.docs.xihanfun.com/packages/conformance)
-* [一致性套件文档](https://framework.docs.xihanfun.com/packages/conformance)
 
 ## 相关包
 

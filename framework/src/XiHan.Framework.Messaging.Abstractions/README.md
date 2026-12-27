@@ -2,16 +2,16 @@
 
 ## 关于
 
-`XiHan.Framework.Messaging.Abstractions` 定义消息契约：CloudEvents 信封、发布者与代理接口、处理器订阅、经内核管道的派发、领域事件与事务性发件箱。不含代理实现，由内存、RabbitMQ、Kafka 提供程序提供。
+`XiHan.Framework.Messaging.Abstractions` 定义消息契约：CloudEvents 信封、发布者与代理接口、处理器订阅、经内核管道的派发、领域事件与事务性发件箱。不含代理实现，由内存、RabbitMQ、Kafka、Redis 提供程序提供。
 
 ## 主要特性
 
 * CloudEvents 1.0 信封，租户、主体、关联、区域与追踪自动补齐
 * 竞争订阅与广播订阅，失败重试后进死信；没有 `worker` 角色的节点（`XiHan:Hosting:Roles`）不消费，发布照常
-* 领域事件按主题批量发布
+* 领域事件用 `AddDomainEvent` 登记主题与 CloudEvents `type`，在工作单元提交前按主题批量发布；没有登记的是 `MESSAGING_VALIDATION_003`
 * 按 CloudEvents `type` 登记数据模式（`AddMessageDataSchema`，或配置节 `XiHan:Messaging:DataSchemas` 的数组，每项 `Type` 与 `DataSchema`），领域事件、调度与工作流发布的信封带上 `dataschema`
 * 事务性发件箱，与业务写入同事务；积压与死信有健康项，死信可以批量重投
-* 延迟投递 `IMessageScheduler`：不早于给定时刻投递，工作单元内经发件箱随事务提交；没有提供 `messaging.delayed@1` 的提供程序时启动失败，不退化成立即投递
+* 延迟投递 `IMessageScheduler`：不早于给定时刻投递，工作单元内经发件箱随事务提交；提供程序不提供 `messaging.delayed@1` 时容器里没有它，清单里依赖这个能力的特性启动失败，不退化成立即投递
 
 ## 如何使用
 
@@ -36,7 +36,7 @@ builder.AddXiHan(xihan => xihan
 
 处理器返回失败或抛出异常都算投递失败，重试到 `XiHan:Messaging:MaxAttempts`（默认 3）后竞争订阅进死信、广播订阅丢弃。宿主停止打断的处理器不算一次失败，消息之后重新投递；应用开始排空的那一刻被管道拒绝的派发（处理器没有执行）同样不算。消息派发不写幂等键，去重由处理器按消息 ID 自理。
 
-发件箱特性带健康项 `messaging.outbox.backlog`：每 `XiHan:Messaging:Outbox:HealthProbeIntervalSeconds`（默认 15）秒在默认库与各分片库上数一遍发件箱行，未投递的行数超过 `HealthMaxPending`（默认 1000）、最老的一条等过 `HealthMaxPendingAgeSeconds`（默认 300）或死信行数超过 `HealthMaxDeadLettered`（默认 0，即有死信就降级）时条目降级，读不出时同样降级；条目的数据里有 `pending`、`oldestPendingSeconds`、`deadLettered` 与 `databases`。
+发件箱特性带健康项 `messaging.outbox.backlog`：每 `XiHan:Messaging:Outbox:HealthProbeIntervalSeconds`（默认 15）秒在默认库与各分片库上数一遍发件箱行，未投递的行数（没到期的延迟消息不算）超过 `HealthMaxPending`（默认 1000）、最老的一条等过 `HealthMaxPendingAgeSeconds`（默认 300）或死信行数超过 `HealthMaxDeadLettered`（默认 0，即有死信就降级）时条目降级，读不出时同样降级；条目的数据里有 `pending`、`oldestPendingSeconds`、`deadLettered` 与 `databases`。
 
 死信行（尝试次数用尽或载荷无法解码）不再投递。排除了原因之后用 `OutboxDeadLetters` 重投，行回到待投递、尝试次数从头算，由投递循环在下一轮发出：
 
@@ -71,10 +71,11 @@ switch (outcome.Disposition)
 * `MessageDataSchemas`：按 `type` 登记的数据模式，由 `services.AddMessageDataSchema(type, dataSchema)` 与配置节 `XiHan:Messaging:DataSchemas`（`MessagingOptions.DataSchemas`，消息 Provider 装配时登记；环境变量写成 `XiHan__Messaging__DataSchemas__0__Type`）填充；取值照 `MessageEnvelope.DataSchema`，另拒孤立的代理项，同一个 `type` 登记另一个值抛出（配置与代码之间也一样，不论谁先登记），配置项缺 `Type` 或 `DataSchema` 时启动失败，最多 10000 个 `type`；只作用于框架构造的信封
 * `IMessagePublisher`：发布入口，支持批量
 * `IMessageScheduler`、`ScheduledMessage`：延迟投递的排期入口，批量优先；`IDelayedMessageBroker` 由提供程序实现，`MessageDelayTiers` 是 RabbitMQ 与 Kafka 共用的档位
+* `IMessageReplayer`：按时刻重放一个主题的消息，由提供流能力的提供程序（Kafka）实现
 * `IMessageHandler`、`SubscriptionMode`：处理器与订阅方式
 * `IMessageBroker`：代理接口，提供程序实现它
 * `MessageDeliveryAttempt`、`MessageDeliveryOutcome`、`DeliveryDisposition`：代理一侧的一次投递尝试与它的了结方式
-* `OutboxFeature`、`OutboxOptions`：事务性发件箱
+* `OutboxFeature`、`OutboxOptions`、`OutboxMessage`：事务性发件箱的特性、选项与需要建表的实体
 * `OutboxDeadLetters`：发件箱死信的批量重投
 
 ## 更多文档
@@ -86,6 +87,7 @@ switch (outcome.Disposition)
 * 内存实现：[XiHan.Framework.Messaging.InMemory](https://www.nuget.org/packages/XiHan.Framework.Messaging.InMemory)
 * RabbitMQ 实现：[XiHan.Framework.Messaging.RabbitMQ](https://www.nuget.org/packages/XiHan.Framework.Messaging.RabbitMQ)
 * Kafka 实现：[XiHan.Framework.Messaging.Kafka](https://www.nuget.org/packages/XiHan.Framework.Messaging.Kafka)
+* Redis 实现：[XiHan.Framework.Messaging.Redis](https://www.nuget.org/packages/XiHan.Framework.Messaging.Redis)
 * 一致性套件：[XiHan.Framework.Messaging.Conformance](https://www.nuget.org/packages/XiHan.Framework.Messaging.Conformance)
 
 ## 反馈与贡献

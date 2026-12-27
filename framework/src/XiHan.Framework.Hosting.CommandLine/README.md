@@ -12,6 +12,7 @@
 * 弃用的操作（`Stability.Deprecated`）照常调用，stdout 与退出码不变；每次调用在 stderr 按 `--locale` 写一行提示。`operations` 的稳定性一列是 `Deprecated`，`<resource> <verb> --help` 在帮助之后写同一句提示
 * stdout 只承载命令输出：日志只写 stderr，启动 Banner 缺省不打印，`XiHan:Kernel:Banner:Enabled=true` 打开时也只写 stderr
 * 可实现 `ICommand` 扩展自定义命令
+* 可挂载配置目录 `XIHAN_CONFIG_PATH`
 
 ## 如何使用
 
@@ -46,6 +47,7 @@ app greetings create --name Ada            # <resource> <verb> 是 invoke 的简
 
 * `AddXiHanCommandLine`、`RunXiHanCommandLineAsync`：启用与运行入口
 * `ICommand`、`AddXiHanCommand<T>`：自定义命令
+* `CommandContext`、`CommandLineExitCodes`：命令执行时拿到的环境（解析后的命令行、服务、输出）与退出码
 
 ## 更多文档
 

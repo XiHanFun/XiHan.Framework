@@ -7,8 +7,8 @@
 ## 主要特性
 
 * 多个节点共用一个库，每条到期触发器只由先抢到的节点运行
-* 运行时登记的作业与运行历史跨重启保留
-* 节点宕机后由领导者自动恢复其运行中的作业
+* 运行时登记的作业与运行历史跨重启保留，运行历史缺省保留 7 天（`XiHan:Scheduling:HistoryRetentionDays`，0 为不清理）
+* 节点失联后由领导者把它运行中的记录标为丢失，`RequestsRecovery` 为真的作业（缺省为假）重新入队一次
 * 不引用数据库驱动，数据库由所装配的持久化提供程序决定
 
 ## 如何使用
@@ -34,7 +34,7 @@ builder.AddXiHan(xihan => xihan
     .UseFeature<DatabaseSchedulingFeature>());
 ```
 
-每个节点的 `XiHan:Scheduling:NodeId` 需要唯一，空白视为没配，有孤立的代理项时读取选项抛出 `ArgumentException`、应用启动失败（ADR-0348）；表结构由应用管理：
+`XiHan:Scheduling:NodeId` 可以不配，缺省由机器名、进程 ID 与随机串组成；配置时每个节点需要唯一，空白视为没配，有孤立的代理项时读取选项抛出 `ArgumentException`、应用启动失败（ADR-0348）；表结构由应用管理：
 
 ```json
 { "XiHan": { "Bindings": { "db": "Host=localhost;Database=app;Username=app" }, "Scheduling": { "NodeId": "node-1" } } }

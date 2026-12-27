@@ -34,7 +34,7 @@ builder.AddXiHan(x => x.UseStandardProfile()
     })));
 ```
 
-连接串写在 `XiHan:Bindings:db`；`XiHan:Persistence:SqlSugar:InitTables` 设为 `true` 可在开发与测试时启动建表。应用自己注册 `ISqlSugarClient` 时，对每个连接配置先调用 `SqlSugarConventions.Apply`，再用无参的 `new SqlSugarPersistenceFeature()`。
+连接串写在 `XiHan:Bindings:db`；`XiHan:Persistence:SqlSugar:InitTables` 设为 `true` 可在开发与测试时启动建表。应用自己注册 `ISqlSugarClient` 时，对每个连接配置先调用 `SqlSugarConventions.Apply`，再用无参的 `new SqlSugarPersistenceFeature()`；各作用域的客户端各用一份连接配置，不要共用。
 
 ## 主要类型
 
@@ -44,6 +44,8 @@ builder.AddXiHan(x => x.UseStandardProfile()
 * `SqlSugarPersistenceOptions`：建表、健康探测、命名连接、命令超时、读写分离选项
 * `SqlSugarConventions`：`Apply`、`InitTables` 等约定入口
 * `IEntityConnectionSelector`：决定实体落在哪个连接
+* `SqlSugarVisibility`：直查入口 `VisibleAsync<TEntity>`，`SqlSugarUnitOfWork` 的扩展方法
+* `SqlSugarDataSourceExtensions`：`GetSqlSugarClient` 从运行时数据源取 `ISqlSugarClient`
 * `SqlSugarUnitOfWork`：工作单元实现；仓储实现不公开，经 `IRepository<TEntity, TKey>` 使用
 
 ## 更多文档

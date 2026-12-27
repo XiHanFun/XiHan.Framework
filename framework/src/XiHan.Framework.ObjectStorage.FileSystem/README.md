@@ -7,7 +7,7 @@
 ## 主要特性
 
 * 原子替换写入，读取方要么看到旧对象要么看到完整的新对象
-* 正在读的对象照样能覆盖与删除，读取方读完打开时的那一版
+* 正在读的对象照样能覆盖与删除，读取方读完打开时的那一版（Windows 上要求卷支持 POSIX 语义的改名，SMB 共享与 FAT 不支持）
 * 不覆盖写入原子，多进程共享目录也只有一个成功
 * 总量与单对象配额，达到上限健康项 Degraded
 * 支持分片上传与命名实例
@@ -41,6 +41,7 @@ builder.AddXiHan(xihan => xihan.UseFeature<FileSystemObjectStorageFeature>());
 * `FileSystemObjectStorageFeature`：特性入口
 * `FileSystemObjectStorageOptions`：根目录与配额
 * `FileSystemBlobStore`：`IBlobStore` 与 `IBlobMultipartStore` 的实现
+* `FileSystemBlobStoreProvider`：命名实例的提供程序（名 `filesystem`）
 
 ## 更多文档
 

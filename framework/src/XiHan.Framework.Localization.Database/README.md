@@ -48,6 +48,7 @@ modelBuilder.ApplyPersistenceConventions(Database);
 * `DatabaseLocalizationOptions`：版本核对间隔、刷新间隔与条数上限
 * `MessageTranslation`：翻译实体
 * `MessageTranslationStore`：作用域内的写入、删除、列举，提交后换版本戳
+* `MessageTranslationEntry`、`MessageTranslationKey`：批量写入与删除的入参
 * `MessageTranslationLoader`：加载与重载快照，`PublishChangeAsync` 通知所有实例
 
 ## 更多文档

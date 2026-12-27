@@ -9,6 +9,7 @@
 * 回退链与按命中区域的文化格式化
 * 缺模板或缺参数时退回描述
 * 错误按键与细节翻译、按调用上下文的区域
+* 查找先按区域、再按目录，同一区域里先注册的目录优先；调用方区域协商成启用的区域
 
 ## 如何使用
 
@@ -26,7 +27,7 @@ dotnet add package XiHan.Framework.Localization.Conformance
 public sealed class MyLocalizerConformanceTests : MessageLocalizerConformance
 {
     protected override IMessageLocalizer CreateLocalizer(
-        IReadOnlyList<MessageCatalog> catalogs, LocalizationOptions options)
+        IEnumerable<MessageCatalog> catalogs, LocalizationOptions options)
         => new MyMessageLocalizer(catalogs, options);
 }
 ```
