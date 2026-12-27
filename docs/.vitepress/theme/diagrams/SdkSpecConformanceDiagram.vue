@@ -6,7 +6,7 @@ const sdks = ["Go", "TypeScript", "Rust", "Java", "Python", "PHP"];
 </script>
 
 <template>
-  <XdFigure caption="规范写下语义，一致性档与向量把语义变成可执行的检查；.NET 参考实现与六个 SDK 回放同一份向量、插件经同一个黑盒运行器验收" :min-width="820">
+  <XdFigure caption="规范写下语义，一致性档与向量把语义变成可执行的检查；.NET 参考实现与六个 SDK 回放同一份向量、插件经同一套黑盒核对验收" :min-width="820">
     <div class="xd-row is-top">
       <div class="xd-group spec">
         <span class="xd-group-label">XiHan Spec（framework-spec）</span>
@@ -25,21 +25,18 @@ const sdks = ["Go", "TypeScript", "Rust", "Java", "Python", "PHP"];
         <div class="xd-col">
           <div class="xd-box is-brand is-left">
             <span class="xd-title"><code>profiles.json</code></span>
-            <span class="xd-sub">一致性档：每档要回放的向量与运行器子命令</span>
+            <span class="xd-sub">一致性档：每档要回放的向量与要通过的黑盒核对</span>
           </div>
           <div class="xd-box is-left">
             <span class="xd-title"><code>vectors/</code></span>
             <span class="xd-sub">数据驱动的 JSON 向量，期望值由程序算出、不手算</span>
           </div>
-          <div class="xd-box is-left">
-            <span class="xd-title"><code>xihan-conformance</code></span>
-            <span class="xd-sub">黑盒运行器，以宿主身份启动任意语言的插件</span>
-          </div>
         </div>
       </div>
 
       <div class="xd-col is-center link">
-        <span class="xd-arrow-label">回放与验收</span>
+        <span class="xd-arrow-label">回放向量</span>
+        <span class="xd-arrow-label">xihan plugin verify</span>
         <span class="xd-arrow" />
       </div>
 

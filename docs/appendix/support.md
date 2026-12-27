@@ -53,7 +53,7 @@ XiHan Framework 与整个曦寒懿生态自发布以来一直采用 MIT 协议�
 | XiHan.UI | 框架无关的 headless 视图组件库，生态的前端基座 | [ui.docs.xihanfun.com](https://ui.docs.xihanfun.com) |
 | XiHan.BasicApp | 基于本框架与 XiHan.UI 的通用管理内核 | [basicapp.docs.xihanfun.com](https://basicapp.docs.xihanfun.com) |
 | 打印、流程、表单、报表设计器 | 框架无关的 Web Components 设计器，可嵌入任意前端；流程设计器自带本框架工作流引擎的节点预设 | [打印](https://print.docs.xihanfun.com) · [流程](https://flow.docs.xihanfun.com) · [表单](https://form.docs.xihanfun.com) · [报表](https://report.docs.xihanfun.com) |
-| framework-spec | XiHan Spec：RFC、术语表、一致性向量与黑盒运行器 | [GitHub](https://github.com/XiHanFun/framework-spec) |
+| framework-spec | XiHan Spec：RFC、术语表与一致性向量 | [GitHub](https://github.com/XiHanFun/framework-spec) |
 | framework-sdk-go | Go SDK，用于编写进程外插件与远程 Provider | [GitHub](https://github.com/XiHanFun/framework-sdk-go) |
 | framework-sdk-typescript | TypeScript SDK（npm `xihan-framework`），用于编写进程外插件 | [GitHub](https://github.com/XiHanFun/framework-sdk-typescript) |
 | framework-sdk-rust | Rust SDK（crate `xihan-framework`），用于编写进程外插件 | [GitHub](https://github.com/XiHanFun/framework-sdk-rust) |

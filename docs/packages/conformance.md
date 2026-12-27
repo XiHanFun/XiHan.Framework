@@ -65,7 +65,7 @@ public sealed class InMemoryCacheStoreConformanceTests : CacheStoreConformance
 }
 ```
 
-`dotnet test` 之后，测试资源管理器里出现基类的全部用例。测试项目的建法、依赖真实服务时的跳过约定与插件协议的黑盒运行器，见[一致性套件与门禁](/testing/conformance)；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
+`dotnet test` 之后，测试资源管理器里出现基类的全部用例。测试项目的建法、依赖真实服务时的跳过约定与插件协议的黑盒核对，见[一致性套件与门禁](/testing/conformance)；从源码或本地包源引用见[环境与安装](/getting-started/installation)。
 
 ## 详细用法
 

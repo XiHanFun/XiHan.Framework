@@ -1,10 +1,10 @@
 # Rust SDK
 
-用 Rust 写由 .NET 宿主启动的进程外插件，或在 Rust 服务里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒运行器的 Rust 插件，并知道它与宿主共用哪些规则、Rust 的写法差在哪里。
+用 Rust 写由 .NET 宿主启动的进程外插件，或在 Rust 服务里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒核对的 Rust 插件，并知道它与宿主共用哪些规则、Rust 的写法差在哪里。
 
 ## 概念
 
-[framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) 是 [XiHan Spec](/appendix/spec) 的 Rust 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过规范的黑盒运行器，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 Rust 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
+[framework-sdk-rust](https://github.com/XiHanFun/framework-sdk-rust) 是 [XiHan Spec](/appendix/spec) 的 Rust 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过黑盒核对 `xihan plugin verify`，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 Rust 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 
 <SdkRustModulesDiagram />
 
@@ -180,12 +180,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 6. 日志与退出：stdout 只有握手行，日志用 `Logger` 写 stderr 的 JSON 行（`with_logger` 换成自己的）。`Stop`、stdin 关闭与 SIGTERM（Unix）按规范的时限收尾，`serve` 返回 `Ok`，进程以退出码 0 退出。测试里用 `Plugin::start(launch)` 取 `Running`，它的 `shutdown` 按同样的步骤收尾但不结束进程。
 7. 消息目录：插件自己的目录用 `MessageCatalog`（`from_json` 从各区域的 JSON 文本建，至少要有 `en-US`），`with_catalog` 交给运行时随握手发送。运行时自己的消息键由宿主的目录翻译，SDK 自带同样的 10 种区域文案（`plugin::runtime_catalog()`）供本地渲染。
 
-用规范仓库的黑盒运行器验证（需要 Go）：
+用框架的命令 `xihan plugin verify` 核对（NuGet 上的 .NET 工具，要 .NET SDK；选项见 [plugin verify](/packages/cli#plugin-verify)）：
 
 ```bash
 cargo build --release --example echo --features plugin
-cd spec/conformance
-go run ./cmd/xihan-conformance plugin --dir <插件目录> --config '{"greeting":"hello"}' \
+xihan plugin verify --dir <插件目录> --config '{"greeting":"hello"}' \
   --sample 'echoes.create={"text":"hi"}' --exclude echoes.crash --envelopes events.list
 ```
 
@@ -293,13 +292,13 @@ RFC-0010「模板」。模板参数与错误细节是 `serde_json::Value`：
 
 ## 一致性
 
-- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例 echo 通过规范黑盒运行器的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
+- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例 echo 通过黑盒核对的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的规范标签。
 - 成熟度：Stable，发布版钉在规范正式版标签上。
 - 范围外（不在认领的档里）：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 插件（RFC-0018，见 [Wasm 插件](/plugins/wasm)）与远程 Provider 的操作集（RFC-0019，首个是 `caching.distributed@1`）。
-- 怎样验证：测试直接读取 `spec/conformance/vectors/`；[`tests/conformance_vectors.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/conformance_vectors.rs) 按档表核对认领的档要求的每个向量要么被回放、要么列为缺口；[`tests/plugin_conformance.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/plugin_conformance.rs) 构建示例 echo，用黑盒运行器跑全部用例。CI 在 ubuntu 与 windows 上跑这些测试，另以最低 Rust 版本编译库、测试与示例。
+- 怎样验证：测试直接读取 `spec/conformance/vectors/`；[`tests/conformance_vectors.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/conformance_vectors.rs) 按档表核对认领的档要求的每个向量要么被回放、要么列为缺口；[`tests/plugin_conformance.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/plugin_conformance.rs) 构建示例 echo，用 `xihan plugin verify` 跑全部用例。CI 在 ubuntu 与 windows 上跑这些测试，另以最低 Rust 版本编译库、测试与示例。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 里本平台 `SystemTime` 精度的一列（ADR-0310）：Windows 取 `hundredNanoseconds`，其余平台取 `nanoseconds`。写出的文本与 `text` 逐字相同，读出的时刻与 `utc` 相等，`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。Windows 的 `SystemTime` 从 1601 年起，表示不了更早的时刻：换算成 UTC 早于 1601 年的两条写出用例（0001 年）跳过，读入里「最早的时刻之后 100 纳秒」按读不出核对，投递以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 同在 `plugin` 档，回放其中的 `valid` 与 `invalid` 两组。
 - Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`：前一组（成对的代理项）组成字符串后 `is_baggage_value_acceptable` 照收，后一组组不成 Rust 的字符串，测试核对组字符串失败（ADR-0321）。
 - 错误文案：回放 `plugin/error-text-writing.json` 的 `bytes` 与 `utf16` 两组（ADR-0346）。替换发生在外来的字节或码元变成 `String` 的那一步：`bytes` 经 `String::from_utf8_lossy`、`utf16` 经 `String::from_utf16_lossy` 组成字符串（两者都按最大子部分换成 U+FFFD），再经 `to_proto_error` 原样写出，顶层与内部错误的 `text` 都等于期望值。`codePoints` 是 Python 的 `str` 的写法，Rust 的 `char` 放不进代理项码点，不回放。
@@ -309,16 +308,16 @@ RFC-0010「模板」。模板参数与错误细节是 `serde_json::Value`：
 SDK 仓库自己怎样验证：
 
 - [`tests/conformance_vectors.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/conformance_vectors.rs) 直接读 `spec/conformance/vectors/`，列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么被回放、要么列为缺口，回放的文件都存在。
-- [`tests/plugin_conformance.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/plugin_conformance.rs) 用 cargo 构建示例 echo（可执行文件的路径取自 cargo 的构建消息），在 `spec/conformance` 里以 `go run ./cmd/xihan-conformance plugin` 跑全部用例。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
+- [`tests/plugin_conformance.rs`](https://github.com/XiHanFun/framework-sdk-rust/blob/main/tests/plugin_conformance.rs) 用 cargo 构建示例 echo（可执行文件的路径取自 cargo 的构建消息），用 `xihan plugin verify` 跑全部用例。跑之前先 `dotnet tool restore`；机器上没有 .NET 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
 - CI 在 Linux 与 Windows 上跑格式与 clippy、文档、`cargo test` 与 `cargo test --features plugin`、`cargo publish --dry-run`；另有一个任务用 Rust 1.85 编译库、测试与示例，一个任务重新生成协议代码并核对与提交的一致。
 
-你自己的插件仓库照同样的思路接进 CI：构建产物与清单放进同一个目录，运行器用你钉的规范标签，退出码不为 0 即失败。
+你自己的插件仓库照同样的思路接进 CI：构建产物与清单放进同一个目录，命令的版本记在本地工具清单里（`dotnet new tool-manifest` 后 `dotnet tool install XiHan.Framework.Cli`，把 `.config/dotnet-tools.json` 提交进仓库），退出码不为 0 即失败。
 
 ```bash
 cargo build --release --bin ping
 mkdir -p out && cp target/release/ping xihan.manifest.json out/   # Windows 上产物名带 .exe，清单的 entry 仍写 ping
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir ./out --json --sample 'pings.create={"text":"hi"}'
+dotnet tool restore
+dotnet tool run xihan plugin verify --dir ./out --json --sample 'pings.create={"text":"hi"}'
 ```
 
 ## 大型项目建议
@@ -349,7 +348,7 @@ xihan-conformance plugin --dir ./out --json --sample 'pings.create={"text":"hi"}
 
 ### 直接 cargo run 插件，进程一启动就报错退出
 
-插件要由宿主或运行器启动：`serve` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动并在 stderr 写明原因。本地调试用 `xihan-conformance plugin --dir <插件目录>`，或把插件目录交给 .NET 宿主。
+插件要由宿主或 `xihan plugin verify` 启动：`serve` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动并在 stderr 写明原因。本地调试用 `xihan plugin verify --dir <插件目录>`，或把插件目录交给 .NET 宿主。
 
 ### 宿主报握手超时，或进程在握手之前退出
 

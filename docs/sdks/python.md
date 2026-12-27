@@ -1,10 +1,10 @@
 # Python SDK
 
-用 Python 写由 .NET 宿主启动的进程外插件，或在 Python 应用与脚本里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒运行器的 Python 插件，并知道它与宿主共用哪些规则、Python 的写法差在哪里。
+用 Python 写由 .NET 宿主启动的进程外插件，或在 Python 应用与脚本里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒核对的 Python 插件，并知道它与宿主共用哪些规则、Python 的写法差在哪里。
 
 ## 概念
 
-[framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) 是 [XiHan Spec](/appendix/spec) 的 Python 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过规范的黑盒运行器，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 Python 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
+[framework-sdk-python](https://github.com/XiHanFun/framework-sdk-python) 是 [XiHan Spec](/appendix/spec) 的 Python 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过黑盒核对 `xihan plugin verify`，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 Python 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 
 <SdkPythonModulesDiagram />
 
@@ -187,11 +187,10 @@ sys.exit(run(build))
 7. 取消与退出：调用方取消或截止时间到了只触发信号，不取消处理器的任务。`Stop`、stdin 关闭与 SIGTERM 按规范的时限收尾，`run` 以退出码 0 结束进程。
 8. 日志与消息键：`run` 与 `Plugin.run()` 在根日志没有处理器时接上 `JsonLogHandler`，stderr 一行一个 JSON 对象；写 `extra` 时，`Binding.properties` 在任何一层都只写按升序排列的属性名。运行时与宿主共用的消息键由宿主的目录翻译，SDK 不随握手发送它们；`plugin.CATALOG`（目录名 `plugins.protocol`，10 种区域）供本地渲染。插件自己的目录用 `load_catalog(目录)` 从 `<区域>.json` 读，以 `Plugin(catalogs={名字: 目录})` 交给运行时，名字不能是 `plugins.protocol`。
 
-用黑盒运行器验证（在 SDK 仓库检出的 `spec/conformance` 里运行，需要 Go）：
+用框架的命令 `xihan plugin verify` 核对（NuGet 上的 .NET 工具，要 .NET SDK；选项见 [plugin verify](/packages/cli#plugin-verify)）：
 
 ```bash
-cd spec/conformance
-go run ./cmd/xihan-conformance plugin --dir <插件目录> --config '{"greeting":"hello"}' \
+xihan plugin verify --dir <插件目录> --config '{"greeting":"hello"}' \
   --sample 'echoes.create={"text":"hi"}' --exclude echoes.crash --envelopes events.list
 ```
 
@@ -250,13 +249,13 @@ Python 的写法与差异：
 
 ## 一致性
 
-- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 echo 通过规范黑盒运行器的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
+- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 echo 通过黑盒核对的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交。
 - 成熟度：Stable，发布版钉在规范正式版标签上。
 - 范围外：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
-- 怎样验证：单元测试直接读取 `spec/conformance/vectors/` 下的向量回放；`tests/test_vectors.py` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；示例插件 echo 由规范的黑盒运行器跑全部用例。CI 在 Linux 与 Windows 上都跑。
+- 怎样验证：单元测试直接读取 `spec/conformance/vectors/` 下的向量回放；`tests/test_vectors.py` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；示例插件 echo 由 `xihan plugin verify` 跑全部用例。CI 在 Linux 与 Windows 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的微秒一列（ADR-0310）。写出的文本与 `text.microseconds` 逐字相同，读出的时刻与 `utc.microseconds` 相等（比微秒更细的小数截断），`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 同在 `plugin` 档。
 - Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`，按 RFC-0012「一致性」组成字符串回放（成对的代理项合成一个码点，孤立的留作代理项码点）：前一组照收，后一组 `is_baggage_value_acceptable` 为假（ADR-0321）。
 - 错误文案：回放 `plugin/error-text-writing.json` 的 `codePoints` 与 `utf16` 两组（ADR-0346）。`codePoints` 逐个码点组成 `str`（成对出现的两个代理项码点各算一个），`utf16` 按 RFC-0012「一致性」组成 `str`（成对的代理项合成一个码点），作为自由文本错误经 `to_proto_error` 写出，编码成字节再解回来，顶层与内部错误的 `text` 都等于期望值；`bytes` 一组由以字节存放字符串的实现回放。
@@ -266,18 +265,18 @@ Python 的写法与差异：
 SDK 仓库自己怎样验证：
 
 - 单元测试直接读取 `spec/conformance/vectors/` 下的向量回放；[`tests/test_vectors.py`](https://github.com/XiHanFun/framework-sdk-python/blob/main/tests/test_vectors.py) 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么有测试回放、要么列为缺口。
-- [`tests/test_plugin_conformance.py`](https://github.com/XiHanFun/framework-sdk-python/blob/main/tests/test_plugin_conformance.py) 把示例 echo 放进临时目录、按平台写出 sh 或 `.cmd` 启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin` 跑全部用例。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
+- [`tests/test_plugin_conformance.py`](https://github.com/XiHanFun/framework-sdk-python/blob/main/tests/test_plugin_conformance.py) 把示例 echo 放进临时目录、按平台写出 sh 或 `.cmd` 启动脚本，用 `xihan plugin verify` 跑全部用例。跑之前先 `dotnet tool restore`；机器上没有 .NET 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
 - CI 在 Linux 与 Windows 上用 Python 3.12 与 3.13 跑 `ruff check`、`ruff format --check`、`mypy` 与 `pytest`，另核对生成的协议代码与 `.proto` 一致，并构建分发包。
 
-你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，运行器用你钉的规范标签，退出码不为 0 即失败。
+你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，命令的版本记在本地工具清单里（`dotnet new tool-manifest` 后 `dotnet tool install XiHan.Framework.Cli`，把 `.config/dotnet-tools.json` 提交进仓库），退出码不为 0 即失败。
 
 ```bash
 python -m venv .venv && .venv/bin/pip install "xihan-framework[plugin]"
 mkdir -p out && cp echo.py xihan.manifest.json out/
 printf '#!/bin/sh\nexec "%s" "%s"\n' "$PWD/.venv/bin/python" "$PWD/out/echo.py" > out/echo
 chmod +x out/echo
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir ./out --json --sample 'echoes.create={"text":"hi"}'
+dotnet tool restore
+dotnet tool run xihan plugin verify --dir ./out --json --sample 'echoes.create={"text":"hi"}'
 ```
 
 Windows 上的启动脚本是 `.cmd`，清单的 `entry` 跟着写 `echo.cmd`。
@@ -310,7 +309,7 @@ Windows 上的启动脚本是 `.cmd`，清单的 `entry` 跟着写 `echo.cmd`。
 
 ### 直接 python echo.py 启动插件，进程一启动就退出
 
-插件要由宿主或运行器启动：`run` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动，在 stderr 记一条 `error` 后以退出码 1 结束。本地调试用 `xihan-conformance plugin --dir <插件目录>`，或把插件目录交给 .NET 宿主。
+插件要由宿主或 `xihan plugin verify` 启动：`run` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动，在 stderr 记一条 `error` 后以退出码 1 结束。本地调试用 `xihan plugin verify --dir <插件目录>`，或把插件目录交给 .NET 宿主。
 
 ### 导入 xihan_framework.plugin 报找不到 grpc
 

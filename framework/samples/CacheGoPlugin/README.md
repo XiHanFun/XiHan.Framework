@@ -17,8 +17,8 @@
 
 ## 测试
 
-`XiHan.Framework.Caching.Remote.Tests` 的 `RemoteCacheStoreConformanceTests` 让"适配器 + 本插件"跑完整套 `Caching.Conformance`，`RemoteCachingTests` 验证它胜过内存默认实现并服务共享缓存与分布式锁；测试运行时用本机的 `go` 构建本目录，没有 `go` 时跳过。协议层可以直接用规范仓库的运行器：
+`XiHan.Framework.Caching.Remote.Tests` 的 `RemoteCacheStoreConformanceTests` 让"适配器 + 本插件"跑完整套 `Caching.Conformance`，`RemoteCachingTests` 验证它胜过内存默认实现并服务共享缓存与分布式锁；测试运行时用本机的 `go` 构建本目录，没有 `go` 时跳过。协议层可以直接用 `xihan plugin verify`（.NET 工具 `XiHan.Framework.Cli`）：
 
 ```bash
-xihan-conformance plugin --dir bin --sample 'cache-entries.set={"key":"k","value":"aGk="}'
+xihan plugin verify --dir bin --sample 'cache-entries.set={"key":"k","value":"aGk="}'
 ```

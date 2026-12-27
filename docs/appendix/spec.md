@@ -4,7 +4,7 @@
 
 ## 规范是什么
 
-XiHan Framework 的本体是一份语言中立的规范：原语的语义与线上编码、清单 Schema、调用上下文与传播、管道阶段与排序、进程外插件协议 `xihan.plugin.v1`、协议映射、应用清单与打包，以及把这些写成可执行检查的一致性向量和黑盒运行器。.NET 的 XiHan.Framework 是参考实现，Go、TypeScript、Rust、Java、Python、PHP 六个 SDK 按同一份规范实现，并通过同一套一致性测试。
+XiHan Framework 的本体是一份语言中立的规范：原语的语义与线上编码、清单 Schema、调用上下文与传播、管道阶段与排序、进程外插件协议 `xihan.plugin.v1`、协议映射、应用清单与打包，以及把这些写成可执行检查的一致性向量。.NET 的 XiHan.Framework 是参考实现，Go、TypeScript、Rust、Java、Python、PHP 六个 SDK 按同一份规范实现，并通过同一套一致性测试。
 
 <SdkSpecConformanceDiagram />
 
@@ -34,8 +34,7 @@ spec/
 ├─ packaging/      规范性：应用清单 xihan.app.json 与 xihan pack 的产物映射
 ├─ provider/       规范性：远程 Provider 的通用规则与各能力的操作集（caching.distributed）
 ├─ migration/      规范性：xihan migrate 的通用约定（命令、标记、报告格式）与各来源版本的规则集
-├─ conformance/    一致性档表（profiles.json）、向量（vectors/）与黑盒运行器（Go 模块）
-└─ tools/          规范自身的门禁（speccheck）
+└─ conformance/    一致性档表（profiles.json）与向量（vectors/）
 ```
 
 ### 引用规范
@@ -80,12 +79,12 @@ XiHan.Framework 放在 `framework/spec`，各语言 SDK 放在 `spec`。`plugin/
 
 ## 一致性档
 
-规范性内容按一致性档划分（RFC-0024）。一个实现认领若干档，只对认领的档负责。档表 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json) 是唯一事实源：每个档列出规范文件、必须回放的向量与必须通过的运行器子命令；每个 RFC 的状态行写着它属于哪些档，`tools/speccheck` 核对两边一致。
+规范性内容按一致性档划分（RFC-0024）。一个实现认领若干档，只对认领的档负责。档表 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json) 是唯一事实源：每个档列出规范文件、必须回放的向量与必须通过的黑盒核对；每个 RFC 的状态行写着它属于哪些档，XiHan.Framework 的架构测试 `SpecProfileTests` 核对两边一致。
 
 | 档 | 内容 | 谁认领 |
 | --- | --- | --- |
 | `core` | 原语与线上编码、清单读写、调用上下文、管道阶段与排序、消息模板、操作契约与载荷、命名约定 | 所有实现 |
-| `plugin` | 用本实现写进程外插件：握手、生命周期、调用与回调的插件一侧，并通过黑盒运行器的 `plugin` 子命令 | 六个 SDK |
+| `plugin` | 用本实现写进程外插件：握手、生命周期、调用与回调的插件一侧，并通过黑盒核对 | 六个 SDK |
 | `host` | 宿主：能力求解、进程外插件宿主、协议映射、应用清单与打包、`xihan migrate` | .NET |
 | `wasm` | Wasm 插件 ABI，档的稳定性是 `experimental` | .NET |
 | 子系统档 | 一个子系统 RFC 一档，按能力 ID 前缀命名：`persistence`、`caching`、`multitenancy`、`security`、`messaging`、`localization`、`objectstorage`、`scheduling`、`configuration`、`auditing`、`workflow`、`ai`、`observability` | .NET |
@@ -101,48 +100,21 @@ XiHan.Framework 放在 `framework/spec`，各语言 SDK 放在 `spec`。`plugin/
 
 | 层 | 位置 | 形式 | 谁用 |
 | --- | --- | --- | --- |
-| 数据驱动向量 | `conformance/vectors/` | JSON 文件，按主题分目录（`primitives/`、`manifest/`、`context/`、`pipeline/`、`operations/`、`plugin/`、`caching/`、`provider/`，以及各子系统的目录），收文法、换算、编码与判定表这类输入输出确定的规则 | 各实现的单元测试直接读取；Go 可以 `go get` 规范模块后经内嵌的文件读取 |
-| 黑盒运行器 | `conformance/cmd/xihan-conformance` | 用 Go 写成、语言中立，以宿主身份启动任意语言写的进程外插件 | 插件作者、远程 Provider 作者、SDK 作者 |
+| 数据驱动向量 | `conformance/vectors/` | JSON 文件，按主题分目录（`primitives/`、`manifest/`、`context/`、`pipeline/`、`operations/`、`plugin/`、`caching/`、`provider/`，以及各子系统的目录），收文法、换算、编码与判定表这类输入输出确定的规则 | 各实现的单元测试直接读取 |
+| 黑盒核对 | 框架的命令 `xihan plugin verify`，用例表在 `conformance/README.md` | 以宿主身份启动任意语言写的进程外插件，不看实现语言 | 插件作者、远程 Provider 作者、SDK 作者 |
 
 要有运行中的存储或代理才能核对的行为（缓存一致性、消息的投递与死信、对象存储的往返等）不在向量里，由 .NET 侧每个子系统的 `<领域>.Conformance` 套件覆盖：默认实现与 Provider 都要通过，远程 Provider 跑同一套，用法见[一致性套件与门禁](/testing/conformance)。
 
-### 跑黑盒运行器
+### 黑盒核对
 
-机器上有 .NET SDK 时，用框架的命令 `xihan plugin verify` 更省事，用例相同，见 [Cli 包](/packages/cli#plugin-verify)。下面是规范仓库自带的 Go 运行器。
-
-安装运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，或你的 SDK 钉住的那个规范标签：
+`xihan plugin verify` 以宿主身份启动任意语言写的进程外插件，按 `plugin/handshake.md`、`lifecycle.md`、`invocation.md` 逐个用例核对：握手与版本协商、会话令牌、调用次序、未知操作、声明的操作、未就绪时的调用与投递、订阅投递、没人订阅的投递、`InvokeStream` 的第一帧、配置节不是 JSON 对象、`Start` 之前的 `Stop`、stdin 关闭即退出。它是 NuGet 上的 .NET 工具，要 .NET SDK：
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir ./bin/echo --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
-xihan-conformance vectors
+dotnet tool install --global XiHan.Framework.Cli
+xihan plugin verify --dir ./bin/echo --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
 ```
 
-::: warning 不要写 @latest
-Go 按「提供这个包的最长模块路径」解析，`@latest` 会装到已停用的子目录模块 `github.com/xihanfun/framework-spec/conformance` 的旧版本。总是写明标签。
-:::
-
-| 命令 | 作用 |
-| --- | --- |
-| `xihan-conformance plugin --dir <插件目录>` | 按 `plugin/handshake.md`、`lifecycle.md`、`invocation.md` 逐个用例核对插件：握手与版本协商、会话令牌、调用次序、未知操作、声明的操作、未就绪时的调用与投递、订阅投递、没人订阅的投递、`InvokeStream` 的第一帧、配置节不是 JSON 对象、`Start` 之前的 `Stop`、stdin 关闭即退出 |
-| `xihan-conformance vectors` | 校验向量文件本身 |
-| `xihan-conformance version` | 打印运行器的版本，握手时它也作为宿主 SDK 版本上报 |
-
-`plugin` 子命令的选项：
-
-| 选项 | 含义 |
-| --- | --- |
-| `--dir` | 插件目录（含 `xihan.manifest.json` 与 `entry` 指向的可执行文件） |
-| `--timeout` | 每一步的截止时间，默认 `15s` |
-| `--config` | `Configure` 下发的配置节 JSON，默认 `{}` |
-| `--sample op=json` | 某个操作的请求样例；没给样例的操作用 `{}` |
-| `--exclude op` | 不调用的操作（如会故意崩溃的操作） |
-| `--envelopes op` | 回显交给作者的信封的操作，用例 `event-envelope` 用它；不给时这个用例跳过 |
-| `--case name` | 只跑指定用例，可重复 |
-| `--json` | 结果输出为 JSON |
-| `--quiet` | 不转发插件的 stderr |
-
-退出码：`0` 全部通过（含跳过），`1` 有用例失败，`2` 参数或目录错误。每个用例单独启动一次插件进程；运行器给插件的 `XIHAN_PLUGIN_HOST_ADDRESS` 与 .NET 宿主一样是两项的列表、回环 TCP 在最后，但两项都没人监听：运行器不提供宿主回调服务，回调的令牌、权限、本地核对与状态映射由各实现回放 `plugin/callback-status.json` 覆盖。各用例的核对内容见规范仓库的 [conformance/README.md](https://github.com/XiHanFun/framework-spec/blob/main/conformance/README.md)。
+选项、输出与退出码见 [plugin verify](/packages/cli#plugin-verify)，每个用例核对什么见[一致性套件与门禁](/testing/conformance#plugins-conformance-与-xihan-plugin-verify)。命令不提供宿主回调服务，回调的令牌、权限、本地核对与状态映射由各实现回放 `plugin/callback-status.json` 覆盖。
 
 ### 回放向量
 
@@ -151,25 +123,24 @@ Go 按「提供这个包的最长模块路径」解析，`@latest` 会装到已�
 | 实现 | 读向量 | 覆盖测试 |
 | --- | --- | --- |
 | .NET | `XiHan.Framework.Testing.Workspace` 的 `SpecVectors` 严格读取，见[回放规范向量](/testing/conformance#回放规范向量) | 架构测试 `SpecVectorCoverageTests` |
-| Go | `go get github.com/xihanfun/framework-spec@<规范标签>`，经 `conformance.Vectors` 或类型化入口读内嵌的文件，`conformance.Profiles().RequiredVectors(档…)` 给出必须回放的向量 | 仓库根的 `vectors_test.go` |
-| 其他 SDK | 读 submodule 里的 `spec/conformance/vectors/` 与 `spec/conformance/profiles.json` | 各 SDK 的覆盖测试，见各 SDK 页的「一致性」 |
+| 六个 SDK | 读 submodule 里的 `spec/conformance/vectors/` 与 `spec/conformance/profiles.json`，JSON 的类型由各 SDK 自己定义 | 各 SDK 的覆盖测试，见各 SDK 页的「一致性」 |
 
-向量的期望值由 .NET 参考实现的程序算出，不手算，也不取某个 SDK 的输出。插件一侧（`plugin` 档）没有 .NET 实现的向量，期望值由 Go 一致性模块（`conformance/rules`，不是 Go SDK）的规则函数算出，再用 .NET 能用的部分与各语言的标准库交叉核对；向量顶部的 `$comment` 注明算出期望值的规则函数与核对方。
+向量的期望值由 .NET 参考实现的程序算出，不手算，也不取某个 SDK 的输出。插件一侧（`plugin` 档）没有 .NET 实现的向量，期望值由两种以上语言的程序各算一遍、逐项相同才写入，.NET 能算的部分也用 .NET 核对；向量顶部的 `$comment` 注明由谁算出、由谁核对。
 
 ::: details 含孤立代理项的用例怎样读
 JSON 字符串写不出孤立的代理项（转义出的孤立代理项，System.Text.Json 读到即抛出，Go 的 `encoding/json` 换成 U+FFFD，Python 原样保留），所以 `objectstorage/blob-keys.json`、`objectstorage/download-file-names.json`、`objectstorage/blob-metadata.json`（元数据的值）、`caching/cache-keys.json`、`security/resource-names.json` 里含孤立代理项的用例不写原文，改以 `utf16` 列出四位十六进制的 UTF-16 码元（如 `["0061", "D800"]`），也不标 `utf8Bytes`；`primitives/baggage-keys.json` 的字符串数组照旧，码元写在兄弟数组 `acceptableUtf16` 与 `unacceptableUtf16` 里。
 
-各语言照原样组出文本：以 UTF-16 存放字符串的语言直接组成；以字节存放字符串的语言按 WTF-8 编成字节（成对的代理项合成一个字符编成 4 个字节，孤立的代理项各编成 3 个字节 `ED A0 80`–`ED BF BF`），Go 用一致性模块的 `conformance.CodeUnits` 与用例的 `Input()`；Python 把成对的代理项合成一个码位。
+各语言照原样组出文本：以 UTF-16 存放字符串的语言直接组成；以字节存放字符串的语言按 WTF-8 编成字节（成对的代理项合成一个字符编成 4 个字节，孤立的代理项各编成 3 个字节 `ED A0 80`–`ED BF BF`）；Python 把成对的代理项合成一个码位。
 :::
 
 ## 规范的版本
 
-规范以独立的语义化版本 `vX.Y.Z` 打标签，与框架的版本线分开（RFC-0024）。Go 的一致性模块是规范仓库根的模块 `github.com/xihanfun/framework-spec`（包在 `conformance/` 下），随同一个标签发布。
+规范以独立的语义化版本 `vX.Y.Z` 打标签，与框架的版本线分开（RFC-0024）。规范仓库只有文档、JSON 与 proto，没有代码包要发布；`v1.6.0` 及更早的标签还带着 Go 写的黑盒运行器与一致性模块，照旧可以取用，之后不再提供（ADR-0404）。
 
 | 级别 | 什么改动 | 对实现的影响 |
 | --- | --- | --- |
 | PATCH | 不改任何规范性内容：措辞、示例、理由、非规范性文档，以及不改期望值的工具缺陷修复 | 不用改 |
-| MINOR | 只增（新 RFC 与章节、可选字段与操作、新档、新向量与用例、运行器新用例），或把尚未规定的行为写死；写死不得让按同一大版本里较早 MINOR 实现的对端互通失败；`packaging/` 里依赖服务的镜像升级也算 MINOR | 升规范指针时回放新增的向量或登记为缺口 |
+| MINOR | 只增（新 RFC 与章节、可选字段与操作、新档、新向量与用例、黑盒核对的新用例），或把尚未规定的行为写死；写死不得让按同一大版本里较早 MINOR 实现的对端互通失败；`packaging/` 里依赖服务的镜像升级也算 MINOR | 升规范指针时回放新增的向量或登记为缺口 |
 | MAJOR | 改已经写明的行为、删除内容、线上不兼容；把向量移出档 | 新的大版本与旧的并存 |
 
 - **大版本与线上的数字一致**：MAJOR 等于 .NET 的 `FrameworkInfo.SpecVersion`，也等于清单 `primitives` 的值与 Schema `$id` 里的 `v1`，目前都是 `1`。只有 `v2` 会改这些数字，那时与 `v1` 并存，对应原语层的冻结规则（RFC-0001）。
@@ -180,7 +151,7 @@ JSON 字符串写不出孤立的代理项（转义出的孤立代理项，System
 实现怎样钉规范：
 
 1. 日常分支可以指向规范已推送的任意提交，即先改规范、再改实现。
-2. 实现发版时，规范 submodule 必须正好在某个规范标签上；Go 的 `go.mod` 必须以同一个标签依赖规范模块，不能是伪版本。正式版只钉规范的正式版标签，预发布可以钉 rc 标签。七个实现的发布工作流都核对这一条。
+2. 实现发版时，规范 submodule 必须正好在某个规范标签上。正式版只钉规范的正式版标签，预发布可以钉 rc 标签。七个实现的发布工作流都核对这一条。
 3. 实现在 README 的「状态」一节写明钉的规范版本、认领的档与缺口。
 
 规范的日常提交在 `dev`，`main` 由 `dev` 快进，标签打在 `main` 上，不为每个 MINOR 开维护分支。
@@ -204,7 +175,7 @@ JSON 字符串写不出孤立的代理项（转义出的孤立代理项，System
 | 级别 | 条件 |
 | --- | --- |
 | Reference | XiHan.Framework：认领 `core`、`host`、`wasm`、全部子系统档与它适配的 Provider 档，缺口逐条列出 |
-| Stable | 认领 `core`；认领的每个 `stable` 档的向量都回放并通过；要求的运行器子命令都通过且没有名单外的跳过；没有缺口；已有钉在规范正式版标签上的发布版 |
+| Stable | 认领 `core`；认领的每个 `stable` 档的向量都回放并通过；要求的黑盒核对都通过且没有名单外的跳过；没有缺口；已有钉在规范正式版标签上的发布版 |
 | Experimental | 认领 `core`，但有缺口，或还没有钉在规范标签上的发布版 |
 | Community | 在 XiHanFun 之外维护 |
 
@@ -225,7 +196,7 @@ SDK 仓库按 `framework-sdk-<语言>` 命名。除 .NET 外，每种语言的 S
 | 已有 PHP 业务代码要以操作的形式暴露给宿主 | PHP |
 | 不写插件，只想在本语言的应用里用同一套 `Result` / `Error`、清单与管道 | 任一 SDK 的原语到操作这几块，不必引入插件运行时的依赖 |
 
-Go 是第一个非 .NET 实现：它离 C# 最远，能证明规范不是 .NET 形状的，也适合承载进程外插件与黑盒运行器。XiHan.Framework 的 `framework/samples/EchoGoPlugin` 演示用 Go 写的插件在 .NET 宿主里服务操作、崩溃时宿主降级而不退出；`CacheGoPlugin` 演示用 Go 实现的分布式缓存经远程 Provider 适配器 `Caching.Remote` 接进宿主。写法见[进程外插件](/plugins/out-of-process)。
+Go 是第一个非 .NET 实现：它离 C# 最远，能证明规范不是 .NET 形状的，也适合承载进程外插件。XiHan.Framework 的 `framework/samples/EchoGoPlugin` 演示用 Go 写的插件在 .NET 宿主里服务操作、崩溃时宿主降级而不退出；`CacheGoPlugin` 演示用 Go 实现的分布式缓存经远程 Provider 适配器 `Caching.Remote` 接进宿主。写法见[进程外插件](/plugins/out-of-process)。
 
 ## 大型项目建议
 
@@ -244,15 +215,15 @@ Go 是第一个非 .NET 实现：它离 C# 最远，能证明规范不是 .NET �
 
 ### 在 CI 里跑一致性
 
-- **插件作者**：构建插件后用黑盒运行器跑全部用例，`--exclude` 排除故意崩溃的操作，`--sample` 给需要请求体的操作，`--envelopes` 指明回显信封的操作，`--json` 便于解析；运行器的版本写死成 SDK 钉住的规范标签，不用 `@latest`。退出码不为 0 即让 CI 失败。
-- **SDK 与 Provider 作者**：除运行器外，再加一个覆盖测试按档表核对向量（见[回放向量](#回放向量)），规范升级时漏掉的向量会让它失败。
+- **插件作者**：构建插件后用 `xihan plugin verify` 跑全部用例，`--exclude` 排除故意崩溃的操作，`--sample` 给需要请求体的操作，`--envelopes` 指明回显信封的操作，`--json` 便于解析；命令的版本记在本地工具清单 `.config/dotnet-tools.json` 里。退出码不为 0 即让 CI 失败。
+- **SDK 与 Provider 作者**：除黑盒核对外，再加一个覆盖测试按档表核对向量（见[回放向量](#回放向量)），规范升级时漏掉的向量会让它失败。
 - **.NET 应用**：架构测试与各子系统的一致性套件已在框架的 CI 里跑；应用自己的 Provider 按[一致性套件与门禁](/testing/conformance)接入同一套套件。
 
 ### 写另一种语言的 SDK
 
 1. 新建仓库 `framework-sdk-<语言>`，把规范作为 submodule 放在 `spec/`，用本语言的 protobuf 工具链从 `plugin/plugin.proto` 生成协议代码并提交。
 2. 认领 `core` 与 `plugin`，按两档的规范文件实现原语、清单、调用上下文、管道、操作契约与插件运行时；领域词照术语表，只换大小写风格。
-3. 写覆盖测试读 `spec/conformance/profiles.json`，回放两档要求的全部向量；写一个示例插件，在测试里用黑盒运行器跑全部用例、不许有名单外的跳过。
+3. 写覆盖测试读 `spec/conformance/profiles.json`，回放两档要求的全部向量；写一个示例插件，在测试里用 `xihan plugin verify` 跑全部用例、不许有名单外的跳过。
 4. 在 README 的「状态」一节写明钉的规范版本、认领的档与缺口；发版工作流核对 submodule 正好在规范标签上。XiHanFun 之外维护的实现成熟度是 Community。
 
 ## 变更流程
@@ -313,10 +284,6 @@ Go 是第一个非 .NET 实现：它离 C# 最远，能证明规范不是 .NET �
 ### 能不能不要 .NET 宿主，只用某个 SDK
 
 可以用 SDK 的原语、清单、上下文、管道与操作在本语言的应用里组织代码；但进程外插件需要一个实现了 `host` 档的宿主来启动和调度，目前只有 .NET 的 XiHan.Framework。
-
-### `go install …@latest` 装出来的运行器版本不对
-
-见上文[跑黑盒运行器](#跑黑盒运行器)：`@latest` 会解析到已停用的子目录模块，总是写明规范标签。
 
 ## 延伸阅读
 

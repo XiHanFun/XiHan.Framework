@@ -1,10 +1,10 @@
 # Java SDK
 
-用 Java 写由 .NET 宿主启动的进程外插件，或在 JVM 应用里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒运行器的 Java 插件，并知道它与宿主共用哪些规则、Java 的写法差在哪里。
+用 Java 写由 .NET 宿主启动的进程外插件，或在 JVM 应用里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒核对的 Java 插件，并知道它与宿主共用哪些规则、Java 的写法差在哪里。
 
 ## 概念
 
-[framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) 是 [XiHan Spec](/appendix/spec) 的 Java 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过规范的黑盒运行器，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 Java 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
+[framework-sdk-java](https://github.com/XiHanFun/framework-sdk-java) 是 [XiHan Spec](/appendix/spec) 的 Java 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过黑盒核对 `xihan plugin verify`，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 Java 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 
 <SdkJavaModulesDiagram />
 
@@ -158,16 +158,15 @@ public final class GreetingPlugin {
 7. 日志与退出：stdout 只有握手行，日志用 `PluginLogger` 写 stderr 的 JSON 行，`java.util.logging` 的根日志缺省也改写成这种行（`bridgePlatformLogging(false)` 关掉）。`Stop`、stdin 关闭与 SIGTERM 按规范的时限收尾；收到 SIGTERM 时关闭钩子收尾后以 `Runtime.halt(0)` 结束进程（否则 JVM 以 143 退出），服务期间作者自己调用 `System.exit` 也经过这个钩子，同样以退出码 0 结束。
 8. 模块路径上的应用要把请求与响应类型所在的包 `opens` 给 `com.fasterxml.jackson.databind`。
 
-用规范仓库的黑盒运行器验证（需要 Go，参数见规范仓库的 [`conformance/README.md`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/README.md)）：
+用框架的命令 `xihan plugin verify` 核对（NuGet 上的 .NET 工具，要 .NET SDK；选项见 [plugin verify](/packages/cli#plugin-verify)）：
 
 ```bash
-cd spec/conformance
-go run ./cmd/xihan-conformance plugin --dir <插件目录> --sample 'greetings.create={"name":"hi"}'
+xihan plugin verify --dir <插件目录> --sample 'greetings.create={"name":"hi"}'
 ```
 
 `PluginCatalog.load` 按区域读语言文件，没有 `en-US` 时抛 `IllegalArgumentException`；上面的示例插件要在类路径的 `Localization/` 下放 `en-US.json`。
 
-完整的示例在 [`examples/echo`](https://github.com/XiHanFun/framework-sdk-java/tree/main/examples/echo)：回声、经宿主回调转发、故意崩溃（验证时排除）、列出收到的事件四个操作，一个事件订阅、一个健康项与配置节 `XiHan:Echo`；它作为测试源码随 `mvn verify` 编译。测试 `EchoConformanceTest` 把它放进临时目录、按当前平台生成启动脚本，再用黑盒运行器以 `--config '{"greeting":"hello"}' --exclude echoes.crash --envelopes events.list` 跑全部用例。
+完整的示例在 [`examples/echo`](https://github.com/XiHanFun/framework-sdk-java/tree/main/examples/echo)：回声、经宿主回调转发、故意崩溃（验证时排除）、列出收到的事件四个操作，一个事件订阅、一个健康项与配置节 `XiHan:Echo`；它作为测试源码随 `mvn verify` 编译。测试 `EchoConformanceTest` 把它放进临时目录、按当前平台生成启动脚本，再用 `xihan plugin verify` 以 `--config '{"greeting":"hello"}' --exclude echoes.crash --envelopes events.list` 跑全部用例。
 
 ## 与宿主共用的行为
 
@@ -224,13 +223,13 @@ Java 的写法与差异：
 
 ## 一致性
 
-- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 `examples/echo` 通过规范黑盒运行器的全部 15 个用例（Linux 上经 Unix 域套接字，Windows 上经回环 TCP 与 `.cmd` 启动脚本）；`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
+- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 `examples/echo` 通过黑盒核对的全部 15 个用例（Linux 上经 Unix 域套接字，Windows 上经回环 TCP 与 `.cmd` 启动脚本）；`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
 - 成熟度：Stable，发布版钉在规范正式版标签上。
 - 范围外：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
-- 怎样验证：测试直接读取 `spec/conformance/vectors`，期望值逐字相等；`VectorCoverageTest` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；`EchoConformanceTest` 用 submodule 里的黑盒运行器跑示例插件的全部用例。CI 在 Linux 与 Windows 上都跑。
+- 怎样验证：测试直接读取 `spec/conformance/vectors`，期望值逐字相等；`VectorCoverageTest` 按档表核对认领的档要求的每个向量要么有测试回放、要么列为缺口；`EchoConformanceTest` 用 `xihan plugin verify` 跑示例插件的全部用例。CI 在 Linux 与 Windows 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的纳秒一列（ADR-0310）。写出的文本与 `text.nanoseconds` 逐字相同，读出的时刻与 `utc.nanoseconds` 相等，`unreadable` 的每一条投递都以 `INVALID_ARGUMENT` 拒绝。`Instant` 是纳秒精度，不截断，没有跳过的用例。`plugin/envelope-times.json` 同在 `plugin` 档。
 - Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`，按 UTF-16 码元直接组成字符串回放：前一组照收，后一组 `isAcceptableValue` 为假、`withBaggage` 抛出（ADR-0321）。
 - 错误文案：回放 `plugin/error-text-writing.json` 的 `utf16` 一组（ADR-0346）。按码元组成的文案作为自由文本错误经运行时写出错误的内部入口写出，编码成字节再解回来，顶层与内部错误的 `text` 都等于期望值；`codePoints` 与 `bytes` 两组由以码点与字节存放字符串的实现回放。
@@ -240,18 +239,18 @@ Java 的写法与差异：
 SDK 仓库自己怎样验证：
 
 - 向量测试直接读取 `spec/conformance/vectors`，期望值逐字相等；`VectorCoverageTest` 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么有测试回放、要么列为缺口。
-- `EchoConformanceTest` 把示例 echo 放进临时目录、按平台写出启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin` 跑全部用例。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
+- `EchoConformanceTest` 把示例 echo 放进临时目录、按平台写出启动脚本，用 `xihan plugin verify` 跑全部用例。跑之前先 `dotnet tool restore`；机器上没有 .NET 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
 - CI 在 Linux 与 Windows 上用 Temurin 21 跑 `mvn -B -ntp verify`，向量、插件一致性与协议生成代码的核对都在其中。
 
-你自己的插件仓库照同样的思路接进 CI：打包产物、启动脚本与清单放进同一个目录，运行器用你钉的规范标签，退出码不为 0 即失败。
+你自己的插件仓库照同样的思路接进 CI：打包产物、启动脚本与清单放进同一个目录，命令的版本记在本地工具清单里（`dotnet new tool-manifest` 后 `dotnet tool install XiHan.Framework.Cli`，把 `.config/dotnet-tools.json` 提交进仓库），退出码不为 0 即失败。
 
 ```bash
 mvn -B package
 mkdir -p out/lib && cp target/*.jar target/lib/*.jar out/lib/ && cp xihan.manifest.json out/
 printf '#!/bin/sh\nexec "%s" -cp "%s/lib/*" GreetingPlugin\n' "$(command -v java)" "$PWD/out" > out/greeting
 chmod +x out/greeting
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir ./out --json --sample 'greetings.create={"name":"hi"}'
+dotnet tool restore
+dotnet tool run xihan plugin verify --dir ./out --json --sample 'greetings.create={"name":"hi"}'
 ```
 
 依赖拷进 `target/lib` 的做法取决于你的构建（如 `maven-dependency-plugin` 的 `copy-dependencies`）。Windows 上的启动脚本是 `.cmd`，清单的 `entry` 跟着写 `greeting.cmd`。
@@ -284,7 +283,7 @@ xihan-conformance plugin --dir ./out --json --sample 'greetings.create={"name":"
 
 ### 直接 java 启动插件，进程一启动就报错退出
 
-插件要由宿主或运行器启动：`PluginRuntime.serve` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，会话令牌为空或协议版本读不出即拒绝启动并在 stderr 写明原因。本地调试用 `xihan-conformance plugin --dir <插件目录>`，或把插件目录交给 .NET 宿主。
+插件要由宿主或 `xihan plugin verify` 启动：`PluginRuntime.serve` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，会话令牌为空或协议版本读不出即拒绝启动并在 stderr 写明原因。本地调试用 `xihan plugin verify --dir <插件目录>`，或把插件目录交给 .NET 宿主。
 
 ### 宿主报握手超时，或进程在握手之前退出
 

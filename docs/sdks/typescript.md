@@ -1,10 +1,10 @@
 # TypeScript SDK
 
-用 TypeScript 在 Node.js 上写由 .NET 宿主启动的进程外插件，或在 Node 与浏览器里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒运行器的 TypeScript 插件，并知道它与宿主共用哪些规则、TypeScript 的写法差在哪里。
+用 TypeScript 在 Node.js 上写由 .NET 宿主启动的进程外插件，或在 Node 与浏览器里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒核对的 TypeScript 插件，并知道它与宿主共用哪些规则、TypeScript 的写法差在哪里。
 
 ## 概念
 
-[framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) 是 [XiHan Spec](/appendix/spec) 的 TypeScript 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过规范的黑盒运行器，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 TypeScript 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
+[framework-sdk-typescript](https://github.com/XiHanFun/framework-sdk-typescript) 是 [XiHan Spec](/appendix/spec) 的 TypeScript 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过黑盒核对 `xihan plugin verify`，规范写死的行为与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）相同；API 按 TypeScript 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 
 <SdkTypeScriptModulesDiagram />
 
@@ -155,17 +155,16 @@ await servePlugin({
 6. 监听端点：Windows 之外的系统上是 Unix 域套接字，放在新建的私有目录里（目录 `0700`、套接字 `0600`，临时目录的路径含空白时改放 `/tmp`，仍不行就用回环 TCP）；Windows 上是命名管道 `\\.\pipe\xihan-plugin-<随机>`；`network: 'tcp'` 只绑定 `127.0.0.1`。Node 的 libuv 既不能给命名管道设访问控制表，也不能拒绝远程客户端，管道用 Windows 的缺省安全描述符，隔离与回环 TCP 一样靠会话令牌；只接受本机连接的改用 `network: 'tcp'`。
 7. 日志与退出：握手行之后不要向 stdout 写任何东西，日志用 `PluginLogger` 写 stderr。`Stop`、stdin 关闭与 SIGTERM 按规范的时限收尾后以退出码 0 退出；`signal` 选项中止时同样收尾。运行时收尾之后作者的代码仍让进程活着时，1 秒后退出；在同一个进程里起插件的测试用 `exit` 选项接住。
 
-用规范仓库的黑盒运行器验证（需要 Go，在规范子模块里运行）：
+用框架的命令 `xihan plugin verify` 核对（NuGet 上的 .NET 工具，要 .NET SDK；选项见 [plugin verify](/packages/cli#plugin-verify)）：
 
 ```bash
-cd spec/conformance
-go run ./cmd/xihan-conformance plugin --dir <插件目录> --config '{"greeting":"hello"}' \
+xihan plugin verify --dir <插件目录> --config '{"greeting":"hello"}' \
   --sample 'echoes.create={"text":"hi"}' --exclude echoes.crash --envelopes events.list
 ```
 
 这几个选项是给示例 `examples/echo` 的：它的 `echoes.create` 读配置里的 `greeting`、`echoes.crash` 故意崩溃、`events.list` 回显收到的信封。验证自己的插件时按自己的操作换掉；不给 `--envelopes` 时用例 `event-envelope` 跳过。
 
-完整的示例在 [`examples/echo`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/examples/echo)：四个操作（含故意崩溃、验证时排除的 `echoes.crash`）、一个订阅、健康项、配置与宿主回调。[`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 把它放进临时目录、生成启动脚本，用运行器跑全部用例。
+完整的示例在 [`examples/echo`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/examples/echo)：四个操作（含故意崩溃、验证时排除的 `echoes.crash`）、一个订阅、健康项、配置与宿主回调。[`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 把它放进临时目录、生成启动脚本，用 `xihan plugin verify` 跑全部用例。
 
 ## 与宿主共用的行为
 
@@ -222,13 +221,13 @@ TypeScript 的写法与差异：
 
 ## 一致性
 
-- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 echo 通过规范黑盒运行器的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
+- 现状：原语、清单、调用上下文、管道、操作与进程外插件运行时可用，示例插件 echo 通过黑盒核对的全部用例：`events.list` 回显处理器拿到的信封（`envelopes`），以 `--envelopes events.list` 跑 `event-envelope`（ADR-0327）。
 - 认领的档（RFC-0024）：`core` 与 `plugin`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
 - 钉的规范版本：SDK 仓库 `spec/` 子模块指向的提交；发版时子模块必须正好在规范标签上。
 - 成熟度：Stable，发布版钉在规范正式版标签上。
 - 范围外：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）、Wasm 载体与远程 Provider 的插件侧（如 `caching.distributed@1`）。
-- 怎样验证：[`test/conformance-vectors.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/conformance-vectors.test.ts) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；[`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 用黑盒运行器跑示例插件 echo。CI 在 Windows 与 Linux 上都跑。
+- 怎样验证：[`test/conformance-vectors.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/conformance-vectors.test.ts) 按档表核对认领的档要求的每个向量要么被测试回放、要么列为缺口；[`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 用 `xihan plugin verify` 跑示例插件 echo。CI 在 Windows 与 Linux 上都跑。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的毫秒一列（ADR-0310）。写出的文本与 `text.milliseconds` 逐字相同；读出的时刻与 `utc.milliseconds` 相等，纪元之前的时刻向下截到毫秒；`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`plugin/envelope-times.json` 同在 `plugin` 档。
 - Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`，按 UTF-16 码元直接组成字符串回放：前一组照收，后一组 `isBaggageValueAcceptable` 为假、`InvocationContext` 丢弃（ADR-0321）。
 - 错误文案：回放 `plugin/error-text-writing.json` 的 `utf16` 一组（ADR-0346）。按码元组成的文案作为自由文本错误经 `toProtoError` 写出，顶层与内部错误的 `text` 都等于期望值；`codePoints` 与 `bytes` 两组由以码点与字节存放字符串的实现回放。
@@ -238,17 +237,17 @@ TypeScript 的写法与差异：
 SDK 仓库自己怎样验证：
 
 - [`test/conformance-vectors.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/conformance-vectors.test.ts) 列出认领的档与回放的向量文件，按 `profiles.json` 核对：认领的档要求的每个向量要么被某个测试回放、要么列为缺口，回放的文件都存在。
-- [`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 把 `examples/echo` 放进临时目录、按平台写出启动脚本，在 `spec/conformance` 里用 `go run ./cmd/xihan-conformance plugin --json` 跑全部用例；跑过的用例必须等于运行器的全部用例。机器上没有 Go 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
+- [`test/plugin-conformance.test.ts`](https://github.com/XiHanFun/framework-sdk-typescript/blob/main/test/plugin-conformance.test.ts) 把 `examples/echo` 放进临时目录、按平台写出启动脚本，用 `xihan plugin verify --json` 跑全部用例；跑过的用例必须是全集。跑之前先 `dotnet tool restore`；机器上没有 .NET 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。
 - CI 在 Linux 与 Windows 上依次跑 `pnpm check`（Biome）、`pnpm typecheck`、`pnpm check:pack`（核对发布包的内容）与 `pnpm test --all`，另核对 `buf generate` 生成的协议代码与提交的一致。
 
-你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，运行器用你钉的规范标签，退出码不为 0 即失败。
+你自己的插件仓库照同样的思路接进 CI：插件目录里放清单与启动脚本，命令的版本记在本地工具清单里（`dotnet new tool-manifest` 后 `dotnet tool install XiHan.Framework.Cli`，把 `.config/dotnet-tools.json` 提交进仓库），退出码不为 0 即失败。
 
 ```bash
 mkdir -p out && cp xihan.manifest.json out/
 printf '#!/bin/sh\nexec "%s" "%s"\n' "$(command -v node)" "$PWD/dist/main.js" > out/echo
 chmod +x out/echo
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir ./out --json \
+dotnet tool restore
+dotnet tool run xihan plugin verify --dir ./out --json \
   --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
 ```
 
@@ -282,7 +281,7 @@ Windows 上的启动脚本是 `.cmd`，清单的 `entry` 跟着写 `echo.cmd`。
 
 ### 直接 node main.js 启动插件，进程一启动就报错退出
 
-插件要由宿主或运行器启动：`servePlugin` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动并在 stderr 写明原因。本地调试用 `xihan-conformance plugin --dir <插件目录>`，或把插件目录交给 .NET 宿主。
+插件要由宿主或 `xihan plugin verify` 启动：`servePlugin` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，缺失即拒绝启动并在 stderr 写明原因。本地调试用 `xihan plugin verify --dir <插件目录>`，或把插件目录交给 .NET 宿主。
 
 ### 宿主报握手超时，或进程在握手之前退出
 

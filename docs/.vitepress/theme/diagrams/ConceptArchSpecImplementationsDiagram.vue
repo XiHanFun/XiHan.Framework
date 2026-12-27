@@ -5,7 +5,7 @@ const sdks = ["Go", "TypeScript", "Rust", "Java", "Python", "PHP"];
 </script>
 
 <template>
-  <XdFigure caption="规范先写下语义、线上格式与一致性向量，各语言实现以子模块引用同一份规范，回放向量、跑同一个黑盒运行器来证明自己符合" :min-width="820">
+  <XdFigure caption="规范先写下语义、线上格式与一致性向量，各语言实现以子模块引用同一份规范，回放向量、通过同一套黑盒核对来证明自己符合" :min-width="820">
     <div class="xd-col">
       <div class="xd-group is-brand">
         <span class="xd-group-label">XiHan Spec：独立仓库 XiHanFun/framework-spec</span>
@@ -23,15 +23,15 @@ const sdks = ["Go", "TypeScript", "Rust", "Java", "Python", "PHP"];
             <span class="xd-sub">conformance/vectors/：输入与期望输出的 JSON</span>
           </div>
           <div class="xd-box">
-            <span class="xd-title">黑盒运行器</span>
-            <span class="xd-sub">xihan-conformance：以宿主身份驱动插件</span>
+            <span class="xd-title">一致性档</span>
+            <span class="xd-sub">conformance/profiles.json：每档要回放什么、核对什么</span>
           </div>
         </div>
       </div>
 
       <div class="xd-row">
         <span class="xd-arrow is-down" />
-        <span class="xd-note">以 git 子模块引用同一份规范 · 单元测试回放向量 · 插件跑运行器</span>
+        <span class="xd-note">以 git 子模块引用同一份规范 · 单元测试回放向量 · 插件跑 xihan plugin verify</span>
       </div>
 
       <div class="xd-row is-top">

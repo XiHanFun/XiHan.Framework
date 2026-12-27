@@ -19,8 +19,8 @@
 
 ## 测试
 
-`XiHan.Framework.Plugins.OutOfProcess.Tests` 的 `EchoGoPluginConformanceTests`（协议黑盒套件）与 `EchoGoPluginHostTests`（发现、经管道调用、本地化、回调身份、事件、崩溃重启、停止）在测试运行时用本机的 `go` 构建本目录，没有 `go` 时跳过；CI 用 `actions/setup-go` 安装。也可以直接用规范仓库的运行器：
+`XiHan.Framework.Plugins.OutOfProcess.Tests` 的 `EchoGoPluginConformanceTests`（协议黑盒套件）与 `EchoGoPluginHostTests`（发现、经管道调用、本地化、回调身份、事件、崩溃重启、停止）在测试运行时用本机的 `go` 构建本目录，没有 `go` 时跳过；CI 用 `actions/setup-go` 安装。也可以直接用 `xihan plugin verify`（.NET 工具 `XiHan.Framework.Cli`）：
 
 ```bash
-xihan-conformance plugin --dir bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}'
+xihan plugin verify --dir bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}'
 ```

@@ -13,7 +13,6 @@ import XdFigure from "../components/XdFigure.vue";
             <span class="xd-sub">文法、换算、判定表的合法与非法样例，语言中立</span>
           </div>
           <span class="xd-tag">SpecVectors.Read（框架仓库）</span>
-          <span class="xd-tag">xihan-conformance vectors</span>
           <span class="xd-tag">各语言 SDK 的单元测试</span>
         </div>
       </div>

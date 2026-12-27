@@ -1,10 +1,10 @@
 # Go SDK
 
-用 Go 写由 .NET 宿主启动的进程外插件与远程缓存 Provider，或在 Go 应用里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒运行器的 Go 插件，并知道它与宿主共用哪些规则、Go 的写法差在哪里。
+用 Go 写由 .NET 宿主启动的进程外插件与远程缓存 Provider，或在 Go 应用里用同一套原语、清单、管道与操作契约。读完这一页你能写出一个通过黑盒核对的 Go 插件，并知道它与宿主共用哪些规则、Go 的写法差在哪里。
 
 ## 概念
 
-[framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) 是 [XiHan Spec](/appendix/spec) 的 Go 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过规范的黑盒运行器，所以它在线上的每个字节都与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）一致；API 按 Go 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
+[framework-sdk-go](https://github.com/XiHanFun/framework-sdk-go) 是 [XiHan Spec](/appendix/spec) 的 Go 实现。规范以 submodule 放在 SDK 仓库的 `spec/`，SDK 回放规范的一致性向量、示例插件通过黑盒核对 `xihan plugin verify`，所以它在线上的每个字节都与 .NET 参考实现（[XiHan.Framework](https://github.com/XiHanFun/XiHan.Framework)）一致；API 按 Go 的习惯写。「一份语言中立的规范、多个实现」这件事本身见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 
 <SdkGoModulesDiagram />
 
@@ -23,17 +23,13 @@
 go get github.com/xihanfun/framework-sdk-go
 ```
 
-最低 Go 1.26（SDK 的 `go.mod` 的 `go` 指令），CI 在 Linux 与 Windows 上跑。依赖只有 gRPC 与 protobuf（插件协议）、`github.com/Microsoft/go-winio`（Windows 命名管道）与规范仓库根的模块 `github.com/xihanfun/framework-spec`（文法与映射表的规则）；协议代码 `plugin/v1` 生成后提交，使用者不需要 buf。
+最低 Go 1.26（SDK 的 `go.mod` 的 `go` 指令），CI 在 Linux 与 Windows 上跑。依赖只有 gRPC 与 protobuf（插件协议）与 `github.com/Microsoft/go-winio`（Windows 命名管道）；协议代码 `plugin/v1` 生成后提交，使用者不需要 buf。
 
-验证插件用的黑盒运行器在规范仓库，`<规范标签>` 换成 SDK 的 `go.mod` 里规范模块的版本：
+验证插件用框架的命令 `xihan plugin verify`，是 NuGet 上的 .NET 工具，要 .NET SDK：
 
 ```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
+dotnet tool install --global XiHan.Framework.Cli
 ```
-
-::: warning 不要写 @latest
-`@latest` 会解析到已停用的子目录模块 `github.com/xihanfun/framework-spec/conformance` 的旧版本，装出来的运行器与 SDK 钉的规范对不上。
-:::
 
 ## 模块
 
@@ -86,7 +82,7 @@ func main() {
 }
 ```
 
-构建出的可执行文件与 `xihan.manifest.json` 放在同一个目录，这个目录就是插件目录：宿主按目录发现它，`xihan-conformance plugin --dir <插件目录>` 验证它。清单、订阅、回调、日志与退出的写法见[写一个插件](#写一个插件)。
+构建出的可执行文件与 `xihan.manifest.json` 放在同一个目录，这个目录就是插件目录：宿主按目录发现它，`xihan plugin verify --dir <插件目录>` 验证它。清单、订阅、回调、日志与退出的写法见[写一个插件](#写一个插件)。
 
 ### 在 Go 应用里用原语
 
@@ -190,7 +186,7 @@ func main() {
 8. 日志：stdout 只有握手行，日志写 stderr 的 JSON 行。运行时自己建一个日志器；插件的日志想进同一处，就建 `slog.New(plugin.NewLogHandler(os.Stderr, slog.LevelInfo))` 并交给 `Options.Logger`，操作 panic 的值与堆栈也写进它。不要用 `slog.Default()`，它的文本行宿主读不出级别与字段。
 9. 退出：宿主调用 `Stop`、关闭 stdin、发 SIGTERM，或 `Serve` 的上下文结束后，`Serve` 按规范的时限收尾并返回 nil，进程以退出码 0 退出。
 
-验证：`xihan-conformance plugin --dir <插件目录>`。运行器自带一份协议生成代码，与本 SDK 的 `plugin/v1` 不能链接进同一个二进制，测试里以独立进程运行它（见[在 CI 里跑一致性](#在-ci-里跑一致性)）。
+验证：`xihan plugin verify --dir <插件目录>`，选项见 [plugin verify](/packages/cli#plugin-verify)，接进 CI 见[在 CI 里跑一致性](#在-ci-里跑一致性)。
 
 更完整的写法见 SDK 的 [`examples/echo`](https://github.com/XiHanFun/framework-sdk-go/blob/main/examples/echo)（操作、订阅、健康、配置与宿主回调）与 [`examples/cache`](https://github.com/XiHanFun/framework-sdk-go/blob/main/examples/cache)（远程缓存 Provider）。XiHan.Framework 的 `framework/samples/EchoGoPlugin` 与 `CacheGoPlugin` 是这两个示例在 .NET 宿主里的端到端运行。
 
@@ -281,7 +277,7 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 
 ### 文法与空白
 
-操作 ID、主题、清单的激活事件、缓存键、协议版本协商、端点与回调失败的映射直接调规范一致性模块的 `rules`，SDK 里不另存一份。操作 ID 不超过 128 个字符（`operation.MaxIDLength`），缓存键按 UTF-8 编码后不超过 512 字节（`caching.MaxKeyLength`）。空白指 RFC-0001「空白字符」写死的 25 个码位（`rules.IsWhitespace`），握手行、`Error` 的 `message` 与自由文本共用。缓存键还要是合法的 UTF-8：孤立的代理项在 Go 里只能是非法的字节，`caching.IsKey` / `ValidateKey` 拒收（ADR-0316）。
+操作 ID、主题、清单的激活事件、缓存键、协议版本协商、端点与回调失败的映射由 SDK 的 `internal/rules` 统一实现，回放规范的向量。操作 ID 不超过 128 个字符（`operation.MaxIDLength`），缓存键按 UTF-8 编码后不超过 512 字节（`caching.MaxKeyLength`）。空白指 RFC-0001「空白字符」写死的 25 个码位（`rules.IsWhitespace`），握手行、`Error` 的 `message` 与自由文本共用。缓存键还要是合法的 UTF-8：孤立的代理项在 Go 里只能是非法的字节，`caching.IsKey` / `ValidateKey` 拒收（ADR-0316）。
 
 ## 设计取舍
 
@@ -292,33 +288,32 @@ Go 自己的文本（日期、`Duration`、结构体）不跨语言：插件的�
 
 ## 一致性
 
-- 现状：原语、清单、调用上下文、管道、操作、进程外插件运行时与远程缓存 Provider 的插件侧可用，示例 `examples/echo` 与 `examples/cache` 通过规范黑盒运行器的用例：`examples/echo` 的 `events.list` 回显处理器拿到的信封（`envelopes`，没有 `dataschema` 的写 `null`），以 `--envelopes events.list` 跑，`event-envelope` 通过（ADR-0327）；`examples/cache` 没有订阅与回显操作，`event` 与 `event-envelope` 按规则跳过。
+- 现状：原语、清单、调用上下文、管道、操作、进程外插件运行时与远程缓存 Provider 的插件侧可用，示例 `examples/echo` 与 `examples/cache` 通过黑盒核对的用例：`examples/echo` 的 `events.list` 回显处理器拿到的信封（`envelopes`，没有 `dataschema` 的写 `null`），以 `--envelopes events.list` 跑，`event-envelope` 通过（ADR-0327）；`examples/cache` 没有订阅与回显操作，`event` 与 `event-envelope` 按规则跳过。
 - 认领的档（RFC-0024）：`core`、`plugin` 与 `provider:caching.distributed@1`；档的定义见规范仓库的 [`conformance/profiles.json`](https://github.com/XiHanFun/framework-spec/blob/main/conformance/profiles.json)。
 - 缺口：无。
-- 钉的规范版本：SDK 仓库的 `spec/` 子模块与 `go.mod` 里的规范模块，两者是同一个规范标签；发版工作流核对这一条。
+- 钉的规范版本：SDK 仓库 `spec/` 子模块指向的规范标签；发版工作流核对这一条。
 - 成熟度：Stable，发布版钉在规范正式版标签上。
 - 范围外：流式操作（操作契约还没有流式形态，`InvokeStream` 读第一帧后以 `InvalidArgument` 或 `Unimplemented` 结束）与 Wasm 载体。
 - 信封的 `time`：回放 `plugin/sdk-envelope-times.json` 的纳秒一列（ADR-0310）。作者给的时刻经 `ToProtoEnvelope` 写出的文本与 `text.nanoseconds` 逐字相同，宿主写来的文本经 `FromProtoEnvelope`（返回 `(Envelope, bool)`，读不出时为假）读出的时刻与 `utc.nanoseconds` 相等，`unreadable` 的每一条投递都以 `InvalidArgument` 拒绝。`time.Time` 是纳秒精度，不截断，没有跳过的用例。`plugin/envelope-times.json` 同在 `plugin` 档。
-- 缓存键：`caching/cache-keys.json` 里以 `utf16` 码元给出的键（孤立的代理项，ADR-0316）按 WTF-8 组成字节（一致性模块的 `Input()`），`IsKey` 与 `ValidateKey` 都拒收；它们写不进宿主的 JSON，按码元写成转义的请求在解码时以 `KERNEL_VALIDATION_001`（`reason` 为 `$`）被拒。
-- Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`，按 WTF-8 组成字节回放（一致性模块的 `Input()`）：前一组（成对的代理项）照收，后一组（孤立的代理项）`IsBaggageEntryAcceptable` 拒收、`WithBaggage` 丢弃（ADR-0321）。
+- 缓存键：`caching/cache-keys.json` 里以 `utf16` 码元给出的键（孤立的代理项，ADR-0316）按 WTF-8 组成字节，`IsKey` 与 `ValidateKey` 都拒收；它们写不进宿主的 JSON，按码元写成转义的请求在解码时以 `KERNEL_VALIDATION_001`（`reason` 为 `$`）被拒。
+- Baggage 的值：`primitives/baggage-keys.json` 的 `values` 另有以码元写出的 `acceptableUtf16` 与 `unacceptableUtf16`，按 WTF-8 组成字节回放：前一组（成对的代理项）照收，后一组（孤立的代理项）`IsBaggageEntryAcceptable` 拒收、`WithBaggage` 丢弃（ADR-0321）。
 - 错误文案：回放 `plugin/error-text-writing.json` 的 `bytes` 一组（ADR-0346）。每例的原始字节作为自由文本错误的文案经 `ToProtoError` 写出，顶层与内部错误的 `text` 都等于期望值；`utf16` 与 `codePoints` 两组由以 UTF-16 与码点存放字符串的实现回放，Go 不按 WTF-8 回放 `utf16`。
 
 ### 在 CI 里跑一致性
 
 SDK 仓库自己怎样验证：
 
-- 各包的 `*_test.go` 经一致性模块的类型化入口（如 `conformance.SDKEnvelopeTimes()`）读内嵌的向量并回放，按码元给出的用例用 `Input()` 组成字节。
-- 仓库根的 [`vectors_test.go`](https://github.com/XiHanFun/framework-sdk-go/blob/main/vectors_test.go) 列出认领的档、回放的向量文件（注明回放它的测试）与缺口，用 `conformance.Profiles().RequiredVectors(档…)` 核对：要求的每个向量要么被回放、要么列为缺口，缺口在认领的档里且没有同时被回放，回放的文件都存在。
-- 两个示例的测试构建插件，用 `go list -m` 取 `go.mod` 里规范模块的版本（命令见下面的代码块）、`go install` 同一版本的运行器，以独立进程跑全部用例；跑过的用例必须等于运行器列出的全部用例，名单外的跳过算失败。CI 在 Linux 与 Windows 上跑，另有依赖漏洞扫描。
+- 各包的 `*_test.go` 经 `internal/conformance` 读 `spec/` 子模块里的向量并回放，JSON 的 Go 类型由 SDK 自己定义。
+- 仓库根的 [`vectors_test.go`](https://github.com/XiHanFun/framework-sdk-go/blob/main/vectors_test.go) 列出认领的档、回放的向量文件（注明回放它的测试）与缺口，按 `profiles.json` 核对：要求的每个向量要么被回放、要么列为缺口，缺口在认领的档里且没有同时被回放，回放的文件都存在。
+- 两个示例的测试构建插件，用 `xihan plugin verify` 跑全部用例；跑过的用例必须是全集，名单外的跳过算失败。跑之前先 `dotnet tool restore`；机器上没有 .NET 时这条测试失败，确实要跳过时设 `XIHAN_CONFORMANCE_REQUIRED=0`。CI 在 Linux 与 Windows 上跑，另有依赖漏洞扫描。
 
-你自己的插件仓库照同样的思路接进 CI：构建产物与清单放进同一个目录，运行器的版本取你的模块里规范模块的版本，退出码不为 0 即失败。
+你自己的插件仓库照同样的思路接进 CI：构建产物与清单放进同一个目录，命令的版本记在本地工具清单里（`dotnet new tool-manifest` 后 `dotnet tool install XiHan.Framework.Cli`，把 `.config/dotnet-tools.json` 提交进仓库），退出码不为 0 即失败。
 
 ```bash
 go build -o ./out/echo-go ./cmd/echo-go        # Windows 上产物名带 .exe，清单的 entry 仍写 echo-go
 cp xihan.manifest.json ./out/
-spec=$(go list -m -f '{{.Version}}' github.com/xihanfun/framework-spec)
-go install "github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@${spec}"
-xihan-conformance plugin --dir ./out --json \
+dotnet tool restore
+dotnet tool run xihan plugin verify --dir ./out --json \
   --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
 ```
 
@@ -328,7 +323,7 @@ xihan-conformance plugin --dir ./out --json \
 
 - **一个插件一个目录**：可执行文件、`xihan.manifest.json` 与它要读的文件放在同一个目录，宿主按目录发现。清单用 `//go:embed` 嵌进二进制交给 `Options.Manifest`，再把同一份文件拷进目录：握手时运行时原样发送嵌入的那份，与目录里的文件不一致即握手失败。消息目录同样嵌入（`embed.FS` + `plugin.LoadCatalog`）。
 - **跨语言互通**：错误只带错误码、消息键与参数，由宿主按调用方的语言翻译；参数里不放 Go 自己的文本（`time.Time`、`time.Duration`、结构体），先转成字符串（见[值模型](#值模型)）。操作 ID、主题与错误码按规范的文法命名，宿主与别的语言写的插件都按同一份规则核对。
-- **版本对齐**：SDK 的发布版钉一个规范正式版标签，`go.mod` 里的规范模块就是它；宿主容忍同一大版本里任一 MINOR 的插件，插件不必与宿主同步换版本。清单的 `primitives` 写 `"1"`，与宿主的原语层大版本不同即握手失败。换 SDK 版本之前读它的 [CHANGELOG](https://github.com/XiHanFun/framework-sdk-go/blob/main/CHANGELOG.md)。
+- **版本对齐**：SDK 的发布版钉一个规范正式版标签，就是仓库 `spec/` 子模块所在的标签；宿主容忍同一大版本里任一 MINOR 的插件，插件不必与宿主同步换版本。清单的 `primitives` 写 `"1"`，与宿主的原语层大版本不同即握手失败。换 SDK 版本之前读它的 [CHANGELOG](https://github.com/XiHanFun/framework-sdk-go/blob/main/CHANGELOG.md)。
 - **运维**：日志写 stderr 的 JSON 行（`plugin.NewLogHandler`），宿主按级别与字段转进自己的日志；健康回调在 `Start` 时、每次 `Health` 与 `WatchHealth` 开始时以及之后每 10 秒调用一次，要快、不阻塞；订阅至少一次投递，处理器必须幂等。
 - **安全**：绑定的主值与属性可能是凭据，SDK 的调试输出、`slog` 与 JSON 都不带值，自己也不要写进日志与错误；`permissions` 只声明用得到的回调权限；回环 TCP 的隔离只靠会话令牌，没有必要不改用 `NetworkTCP`。
 
@@ -351,7 +346,7 @@ xihan-conformance plugin --dir ./out --json \
 
 ### 直接 go run 插件，进程一启动就退出了
 
-插件要由宿主或运行器启动：`plugin.Serve` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，`XIHAN_PLUGIN_PROTOCOL_VERSIONS` 或 `XIHAN_PLUGIN_SESSION` 缺失即拒绝启动并在日志里写明原因。本地调试用 `xihan-conformance plugin --dir <插件目录>`，或把插件目录交给 .NET 宿主。
+插件要由宿主或 `xihan plugin verify` 启动：`plugin.Serve` 读宿主下发的 `XIHAN_PLUGIN_*` 环境变量，`XIHAN_PLUGIN_PROTOCOL_VERSIONS` 或 `XIHAN_PLUGIN_SESSION` 缺失即拒绝启动并在日志里写明原因。本地调试用 `xihan plugin verify --dir <插件目录>`，或把插件目录交给 .NET 宿主。
 
 ### 宿主报握手超时，或进程在握手之前退出
 

@@ -14,7 +14,7 @@
 | --- | --- |
 | 给某个抽象写 Provider（.NET） | 对应的 `<领域>.Conformance` 套件，见[快速开始](#快速开始) |
 | 写插件（任何语言） | `xihan plugin verify`（不需要 .NET 测试项目）或 `Plugins.Conformance`（.NET 测试项目），见[黑盒套件](#plugins-conformance-与-xihan-plugin-verify) |
-| 写另一种语言的 SDK | 规范向量（`xihan-conformance vectors` 与各语言单元测试直接读向量文件），见[规范与多语言](/appendix/spec#一致性测试) |
+| 写另一种语言的 SDK | 规范向量（各语言的单元测试直接读向量文件），见[规范与多语言](/appendix/spec#一致性测试) |
 | 向框架仓库提交代码 | 以上全部，加上[架构测试与门禁](#架构测试与门禁) |
 
 每个套件包只引用 xUnit 的核心与断言包，不带运行器；测试项目要自己引用 `xunit.v3`。各子系统套件的基类、要实现与可覆写的成员、用例覆盖面按子系统列在 [Conformance 包参考](/packages/conformance)。
@@ -110,7 +110,7 @@ CI 以服务容器提供 Redis、RabbitMQ、Qdrant、S3（RustFS）与 PostgreSQ
 | 命令 `xihan plugin verify` | 任何语言写的插件，不需要 .NET 测试项目 | 进程外插件 |
 | 测试包 `XiHan.Framework.Plugins.Conformance` | 用 .NET 写测试的项目，用例混在自己的测试里跑 | 进程外插件与 Wasm 模块 |
 
-两者对进程外插件用的是同一份核对逻辑。规范仓库 [framework-spec](https://github.com/XiHanFun/framework-spec) 里的 Go 运行器 `xihan-conformance` 用例相同，仍可以用。
+两者对进程外插件用的是同一份核对逻辑。
 
 .NET 测试项目以插件的构建产物目录继承 `PluginProtocolConformance`（进程外）或 `WasmPluginConformance`（Wasm）：
 
@@ -160,39 +160,8 @@ xihan plugin verify --dir ./bin --json --quiet
 
 全部通过（含跳过）时退出码为 0，有用例没过为 1。选项、输出与错误码见 [Cli 包](/packages/cli#plugin-verify)。
 
-不想装 .NET 时用 Go 运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，不要写 `@latest`：
-
-```bash
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir ./bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
-xihan-conformance plugin --dir ./bin --json
-xihan-conformance vectors
-xihan-conformance version
-```
-
-| 子命令 | 作用 | 退出码 |
-| --- | --- | --- |
-| `plugin` | 以宿主身份启动插件跑黑盒用例；文本输出每条一行 `PASS` / `FAIL` / `SKIP`，末尾一行汇总 | `0` 全部通过（含跳过），`1` 有用例失败，`2` 参数或目录错误 |
-| `vectors [--json]` | 自检运行器内嵌的规范向量：每个向量文件都能按其类型解析，列出向量文件名（`--json` 输出为 JSON 数组） | `0` 全部可解析，`1` 有文件解析失败，`2` 参数错误 |
-| `version`（`--version`、`-v`） | 打印 `xihan-conformance <版本>` | `0` |
-| `help`（`--help`、`-h`） | 打印用法与全部用例名；不带子命令时同样打印用法 | 不带子命令或子命令未知时 `2` |
-
-`plugin` 的选项（与 `xihan plugin verify` 同名同义，只有 `--timeout` 的写法不同）：
-
-| 选项 | 含义 |
-| --- | --- |
-| `--dir` | 插件目录（含 `xihan.manifest.json` 与 `entry` 指向的可执行文件），必填 |
-| `--timeout` | 每一步的截止时间，缺省 `15s` |
-| `--config` | `Configure` 下发的配置节 JSON，缺省 `{}` |
-| `--sample op=json` | 某个操作的请求样例，可重复；没有样例的操作以 `{}` 调用 |
-| `--exclude op` | 不调用的操作，可重复 |
-| `--envelopes op` | 回显交给作者的信封的操作（载荷形态同上文的 `EnvelopeOperation`），用例 `event-envelope` 用它；不给时那个用例跳过 |
-| `--case name` | 只跑指定用例，可重复；缺省全部 |
-| `--json` | 结果输出为 JSON |
-| `--quiet` | 不转发插件的 stderr |
-
 ::: details 用例
-三种方式的用例相同，按执行顺序：
+两种方式的用例相同，按执行顺序：
 
 - `handshake`：握手行、版本协商、原语层版本、清单一致、声明在清单范围内、目录至少一种区域；`primitives` 取自清单、清单不以 BOM 开头、只声明一元操作、订阅方式总是写出。
 - `refusal`：没有共同版本时以 `FailedPrecondition` 拒绝。
@@ -210,10 +179,10 @@ xihan-conformance version
 - `stop-early`：握手后直接 `Stop`，以退出码 0 退出。
 - `stdin`：关闭 stdin 后进程自行退出。
 
-.NET 套件的用例说明里写着它对应的运行器用例名。每个用例单独启动一次插件进程，`XIHAN_PLUGIN_HOST_ADDRESS` 与 .NET 宿主一样是两项的列表（首选端点加回环 TCP，都没人监听）。
+.NET 套件的用例说明里写着它对应的用例名。每个用例单独启动一次插件进程，`XIHAN_PLUGIN_HOST_ADDRESS` 与 .NET 宿主一样是两项的列表（首选端点加回环 TCP，都没人监听）。
 :::
 
-`xihan-conformance vectors` 的向量（错误码、Baggage 键、握手行、版本协商等的合法与非法样例）就是规范仓库 `conformance/vectors/` 下的文件，各语言 SDK 的单元测试也直接读这些文件。几种黑盒核对都不提供宿主回调服务，`Host.Invoke` / `Host.Publish` 的令牌与权限、崩溃重启由宿主实现的测试覆盖。
+文法与判定这类规则（错误码、Baggage 键、握手行、版本协商等）不经黑盒核对，由各语言 SDK 的单元测试直接读规范仓库 `conformance/vectors/` 下的向量回放。两种方式都不提供宿主回调服务，`Host.Invoke` / `Host.Publish` 的令牌与权限、崩溃重启由宿主实现的测试覆盖。
 
 ### 回放规范向量
 
@@ -329,7 +298,7 @@ CI 把测试拆成几个并行作业，每个作业只起自己那一片要的�
 
 - **自己的 Provider**：按[写一个 Provider](/extending/provider#通过一致性套件)继承套件；需要验证故障与多实例时覆写 `CreateUnavailable…`、`StartPeerAsync()` 这类虚成员。
 - **自己的抽象**：照 [Conformance 包](/packages/conformance#扩展与二次开发)的形状写抽象基类，让默认实现与每个 Provider 都继承它。
-- **自己的插件 SDK**：用 `xihan plugin verify` 验证 SDK 产出的插件，用 `xihan-conformance vectors` 与直接读向量文件的单元测试验证 SDK 的文法与判定（[规范与多语言](/appendix/spec#写另一种语言的-sdk)）。
+- **自己的插件 SDK**：用 `xihan plugin verify` 验证 SDK 产出的插件，用直接读向量文件的单元测试验证 SDK 的文法与判定（[规范与多语言](/appendix/spec#写另一种语言的-sdk)）。
 - **让编译器执行命名规则**：启用 [Kernel.Analyzers](/packages/kernel-analyzers)；清单 ID、能力 ID、错误码与健康项的文法由内核在运行期校验。
 
 ## 常见问题
@@ -345,10 +314,6 @@ CI 把测试拆成几个并行作业，每个作业只起自己那一片要的�
 ### 回放向量时报 FileNotFoundException
 
 多半是没有检出规范子模块：在仓库根执行 `git submodule update --init framework/spec`。
-
-### xihan-conformance 退出码是 2
-
-参数或目录有误：没给 `--dir`、`--sample` 不是 `op=json` 形式，或插件目录里找不到 `xihan.manifest.json` 与 `entry` 指向的可执行文件。错误原因写在 stderr。
 
 ## 延伸阅读
 
