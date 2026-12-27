@@ -12,7 +12,7 @@ namespace XiHan.Framework.Plugins.Conformance;
 /// 进程外插件协议 <c>xihan.plugin.v1</c> 的黑盒一致性套件
 /// </summary>
 /// <remarks>
-/// RFC-0017，<c>spec/plugin/invocation.md</c> §7。以宿主身份启动插件目录里的进程，核对握手行、版本协商、清单一致性、生命周期、调用次序、调用、事件（含读不出的信封 <c>time</c> 被拒、<c>dataschema</c> 交给处理器）与退出约定。任何语言的插件实现都应以其构建产物目录继承本类运行。用例与 framework-spec 的运行器 <c>xihan-conformance plugin</c> 一一对应，每个用例的说明里写着它在运行器里的名字；插件都以两项的 <c>XIHAN_PLUGIN_HOST_ADDRESS</c> 启动（<c>handshake.md</c> §4），套件不提供 <c>Host</c> 服务，两项都没人监听。核对逻辑在不依赖 xUnit 的 <c>PluginVerifier</c>，<c>xihan plugin verify</c> 用的是同一份（ADR-0403）
+/// RFC-0017，<c>spec/plugin/invocation.md</c> §7。以宿主身份启动插件目录里的进程，核对握手行、版本协商、清单一致性、生命周期、调用次序、调用、事件（含读不出的信封 <c>time</c> 被拒、<c>dataschema</c> 交给处理器）与退出约定。任何语言的插件实现都应以其构建产物目录继承本类运行。用例与规范 <c>conformance/README.md</c>「黑盒核对」的用例表一一对应，每个用例的说明里写着它在表里的名字；插件都以两项的 <c>XIHAN_PLUGIN_HOST_ADDRESS</c> 启动（<c>handshake.md</c> §4），套件不提供 <c>Host</c> 服务，两项都没人监听。核对逻辑在不依赖 xUnit 的 <c>PluginVerifier</c>，<c>xihan plugin verify</c> 用的是同一份（ADR-0403）
 /// </remarks>
 [ApiLevel(Stability.Preview, "5.0")]
 public abstract class PluginProtocolConformance
@@ -65,7 +65,7 @@ public abstract class PluginProtocolConformance
     /// <remarks>
     /// 用例 event-envelope 用它（<c>spec/plugin/invocation.md</c> §7，ADR-0327）：插件声明的一个操作，以 <c>{}</c> 调用时答 <c>ok</c>，载荷是 JSON 对象，成员 <c>envelopes</c> 是数组，
     /// 每一项是处理器在一次投递里拿到的信封，<c>id</c> 是信封的 <c>id</c>，<c>dataSchema</c> 是拿到的 <c>dataschema</c>（没有时为 <c>null</c>、空串或不写）。
-    /// 缺省 <see langword="null"/>，那个用例跳过；运行器里对应 <c>--envelopes</c>
+    /// 缺省 <see langword="null"/>，那个用例跳过；<c>xihan plugin verify</c> 里对应 <c>--envelopes</c>
     /// </remarks>
     protected virtual string? EnvelopeOperation => null;
 

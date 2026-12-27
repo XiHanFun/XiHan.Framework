@@ -7,7 +7,7 @@ namespace XiHan.Framework.Plugins.Conformance.Verification;
 /// 全部用例，按执行顺序
 /// </summary>
 /// <remarks>
-/// 名字与顺序同 framework-spec 的运行器 <c>xihan-conformance plugin</c>；一致性套件的每个用例方法对应其中一项
+/// 名字与顺序同规范 <c>conformance/README.md</c>「黑盒核对」的用例表；一致性套件的每个用例方法对应其中一项
 /// </remarks>
 internal static class PluginVerificationCases
 {

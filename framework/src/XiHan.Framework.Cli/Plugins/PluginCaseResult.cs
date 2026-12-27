@@ -9,7 +9,7 @@ namespace XiHan.Framework.Cli.Plugins;
 /// 一个用例的结果，<c>--json</c> 输出的一项
 /// </summary>
 /// <remarks>
-/// 成员与 framework-spec 的运行器 <c>xihan-conformance plugin --json</c> 相同（ADR-0403）
+/// 成员沿用规范仓库以前的运行器 <c>xihan-conformance plugin --json</c>，解析过它的脚本不用改（ADR-0403）
 /// </remarks>
 /// <param name="Case">用例名</param>
 /// <param name="Passed">是否通过；跳过也为真</param>
