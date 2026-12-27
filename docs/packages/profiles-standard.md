@@ -30,7 +30,7 @@ Standard 组合包：Minimal 加 `Domain`，以及持久化、缓存、多租户
 | `InMemoryCachingFeature` | `Caching.InMemory` | `caching.local@1`、`caching.distributed@1` | `RedisCachingFeature`（只顶替 `caching.distributed`） |
 | `InMemoryMultiTenancyFeature` | `MultiTenancy.InMemory` | `multitenancy.context@1`、`multitenancy.sharding@1` | `DatabaseMultiTenancyFeature` |
 | `InMemorySecurityFeature` | `Security.InMemory` | `security.authentication@1`、`security.authorization@1` | `JwtSecurityFeature` 或 `OpenIdConnectSecurityFeature`（只顶替认证）、`DatabaseSecurityFeature`（只顶替授权） |
-| `InMemoryMessagingFeature` | `Messaging.InMemory` | `messaging.queue@1`、`messaging.delayed@1` | `RabbitMQMessagingFeature`、`RedisMessagingFeature` |
+| `InMemoryMessagingFeature` | `Messaging.InMemory` | `messaging.queue@1`、`messaging.delayed@1` | `RabbitMQMessagingFeature`、`KafkaMessagingFeature`、`RedisMessagingFeature` |
 
 除了这些特性，Standard 还引用了 `Domain`（实体、聚合与领域事件的契约）与各子系统的 `.Abstractions`，业务代码只依赖抽象。
 
@@ -105,7 +105,7 @@ builder.AddXiHan(xihan => xihan
 | 缓存 | [Caching.Redis](/packages/caching-redis)、[Caching.Hybrid](/packages/caching-hybrid) |
 | 多租户 | [MultiTenancy.Database](/packages/multitenancy-database) |
 | 安全 | [Security.Jwt](/packages/security-jwt)、[Security.OpenIdConnect](/packages/security-openidconnect)、[Security.Database](/packages/security-database) |
-| 消息 | [Messaging.RabbitMQ](/packages/messaging-rabbitmq)、[Messaging.Redis](/packages/messaging-redis) |
+| 消息 | [Messaging.RabbitMQ](/packages/messaging-rabbitmq)、[Messaging.Kafka](/packages/messaging-kafka)、[Messaging.Redis](/packages/messaging-redis) |
 | 本地化 | [Localization.Database](/packages/localization-database) |
 
 ### 同一能力有两个 Provider

@@ -23,7 +23,7 @@ import XdFigure from "../components/XdFigure.vue";
       <div class="xd-group xd-fill">
         <span class="xd-group-label">低优先级</span>
         <div class="xd-col">
-          <div class="xd-box is-muted"><span class="xd-title">更多 Provider</span><span class="xd-sub">MongoDB · NATS · Quartz 等</span></div>
+          <div class="xd-box is-muted"><span class="xd-title">更多 Provider</span><span class="xd-sub">MongoDB · NATS 等</span></div>
         </div>
       </div>
     </div>

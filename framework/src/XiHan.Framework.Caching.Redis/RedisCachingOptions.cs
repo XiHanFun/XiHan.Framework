@@ -95,7 +95,7 @@ public sealed record RedisCachingOptions
     /// 从配置与绑定读取
     /// </summary>
     /// <remarks>
-    /// <c>Configuration</c>（绑定 <c>cache</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖连接字符串里的 <c>user</c> / <c>password</c>）、<c>KeyPrefix</c>、<c>DefaultTimeToLiveSeconds</c>、<c>HealthProbeIntervalSeconds</c>
+    /// <c>Configuration</c>（绑定 <c>cache</c> 的主值优先于配置，RFC-0016；绑定的属性 <c>username</c> / <c>password</c> 各自覆盖连接字符串里的 <c>user</c> / <c>password</c>）、<c>KeyPrefix</c>、<c>PublishChanges</c>、<c>DefaultTimeToLiveSeconds</c>、<c>HealthProbeIntervalSeconds</c>
     /// </remarks>
     /// <param name="configuration">应用配置的根</param>
     /// <param name="binding"><c>cache</c> 绑定；没有绑定时无值</param>

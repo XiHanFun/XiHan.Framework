@@ -23,8 +23,11 @@ public static class CloudEventsErrors
     public const string UnsupportedContentType = "PROTOCOLS_VALIDATION_008";
 
     /// <summary>
-    /// 事件类型没有映射到主题，类型本身也不是合法主题
+    /// 事件类型得不到主题
     /// </summary>
+    /// <remarks>
+    /// 类型没有映射，而 <see cref="CloudEventsProtocolOptions.AcceptUnmappedTypes"/> 关闭（缺省）；或打开了，但类型本身不是合法主题
+    /// </remarks>
     public const string TopicUnresolved = "PROTOCOLS_VALIDATION_009";
 
     /// <summary>

@@ -36,6 +36,7 @@ Standard 组合包已含本包，写配置即可：
 ```json
 {
   "XiHan": {
+    "MultiTenancy": { "Tenants": { "acme": { "DisplayName": "Acme Corp" } } },
     "Security": {
       "InMemory": {
         "Principals": {
@@ -50,6 +51,8 @@ Standard 组合包已含本包，写配置即可：
   }
 }
 ```
+
+主体的 `Tenant` 要在 `XiHan:MultiTenancy:Tenants` 里登记：带没登记的租户的请求以 404 `MULTITENANCY_NOTFOUND_001` 结束，见[租户解析](/multi-tenancy/resolution)。
 
 ```bash
 curl -H "Authorization: ApiKey dev-alice-key" http://localhost:5000/whoami   # alice (ApiKey) @ acme

@@ -1008,7 +1008,7 @@ builder.AddXiHan(xihan => xihan
 
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| `Topics:<事件类型>` | 文本 | — | 事件类型映射到的主题，须是合法主题名；未映射的类型本身合法时直接作主题 |
+| `Topics:<事件类型>` | 文本 | — | 事件类型映射到的主题，须是合法主题名；没有映射的类型以 PROTOCOLS_VALIDATION_009 拒绝，除非打开 `AcceptUnmappedTypes` |
 | `Webhooks:<主题>` | 文本 | — | 主题（键须是合法主题名）对应的出站 Webhook 地址，须是绝对 http(s) URL |
 | `Inbound` | `Dispatch` / `Publish` | `Dispatch` | 入站处理方式：Dispatch 在请求内派发，Publish 发布到代理后立即 202；不区分大小写 |
 | `MaxRequestBodyBytes` | 整数 ≥ 1 | `1048576` | 入站请求体的字节上限，超过为 PROTOCOLS_VALIDATION_013 |

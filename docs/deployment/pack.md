@@ -303,9 +303,9 @@ ConfigMap 不加密、能读它的人多。选了 Kustomize 产物时，`pack` �
 
 ### 消息代理
 
-多副本部署接 RabbitMQ 或 Kafka 时，部署时要定下两件事（[发布与订阅](/messaging/pubsub)、[队列与流](/messaging/streams)）：
+多副本部署接 RabbitMQ、Kafka 或 Redis 时要定下实例标识，用 Kafka 的还要定下主题（[发布与订阅](/messaging/pubsub)、[队列与流](/messaging/streams)）：
 
-- **实例标识**：广播订阅给每个实例一个独占的队列（RabbitMQ）或消费组（Kafka），名字里带实例标识，缺省每次启动生成。要在代理的管理界面里认出实例，可以配 `XiHan:Messaging:InstanceId`，但每个同时在线的副本必须不同；Kubernetes 里用下行 API 把 Pod 名设进去，不要写在副本共用的配置文件里：
+- **实例标识**：广播订阅给每个实例一个独占的队列（RabbitMQ）或消费组（Kafka、Redis），名字里带实例标识，缺省每次启动生成。要在代理的管理界面里认出实例，可以配 `XiHan:Messaging:InstanceId`，但每个同时在线的副本必须不同；Kubernetes 里用下行 API 把 Pod 名设进去，不要写在副本共用的配置文件里：
 
   ```yaml
   env:

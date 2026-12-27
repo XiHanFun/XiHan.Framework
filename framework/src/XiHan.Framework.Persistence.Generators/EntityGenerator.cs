@@ -256,8 +256,16 @@ public sealed class EntityGenerator : IIncrementalGenerator
         {
             builder.AppendLine();
             builder.AppendLine("        /// <summary>");
-            builder.AppendLine(hasConventions ? "        /// 把本程序集全部实体登记进 EF Core 模型，并应用持久化约定（并发戳为并发令牌，租户与软删除建索引，软删除实体的唯一索引按 Provider 加条件）。" : "        /// 把本程序集全部实体登记进 EF Core 模型。");
+            builder.AppendLine(hasConventions ? "        /// 把本程序集全部实体登记进 EF Core 模型，并应用持久化约定。" : "        /// 把本程序集全部实体登记进 EF Core 模型。");
             builder.AppendLine("        /// </summary>");
+            // 会应用约定时列出每一条：租户过滤改变查询结果，时刻的存储格式影响已有的库，调用方要能在提示里看到
+            if (hasConventions)
+            {
+                builder.AppendLine("        /// <remarks>");
+                builder.AppendLine("        /// 约定见 <see cref=\"global::XiHan.Framework.Persistence.EntityFrameworkCore.ModelBuilderExtensions.ApplyPersistenceConventions\"/>：并发戳为并发令牌；租户与软删除标记建索引，<c>[EntityIndex]</c> 声明的索引照建，软删除实体的唯一索引按 Provider 加条件；多租户实体加查询过滤器，在工作单元里只查到它所属租户的行；SQLite 上的时刻存成 UTC ticks 整数。表名、列名与值转换要在调用之前配置。");
+                builder.AppendLine("        /// </remarks>");
+            }
+
             // 约定要按 DbContext 的 Provider 写软删除实体部分唯一索引的条件，所以引用了约定包时多收一个 Database
             builder.AppendLine(hasConventions
                 ? "        public static global::Microsoft.EntityFrameworkCore.ModelBuilder ApplyGeneratedEntities(this global::Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder, global::Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade database)"

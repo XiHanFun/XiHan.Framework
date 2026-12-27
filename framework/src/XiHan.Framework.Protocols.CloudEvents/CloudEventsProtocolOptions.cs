@@ -95,7 +95,7 @@ public sealed record CloudEventsProtocolOptions
     /// 事件类型 → 主题
     /// </summary>
     /// <remarks>
-    /// 没有映射的类型在其本身是合法主题时直接作为主题
+    /// 缺省为空：入站只收这里映射过的类型，没有映射的按 <see cref="AcceptUnmappedTypes"/> 处理
     /// </remarks>
     public IReadOnlyDictionary<string, string> Topics
     {
