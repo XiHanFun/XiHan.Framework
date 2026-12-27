@@ -97,7 +97,8 @@ public sealed class NodeRoleConsumptionTests
         Assert.True((await broker.PublishAsync(Topic, Envelope("1"), CancellationToken.None)).IsSuccess);
 
         await log.WaitAsync(static r => r.Delivery.Envelope.Id == "1", 2, TimeSpan.FromSeconds(10));
-        Assert.Equal(2, broker.DeliveredCount(Topic));
+        // 处理器先记下投递，代理要等派发返回才计数：等计数到位，不能紧接着断言
+        Assert.True(SpinWait.SpinUntil(() => broker.DeliveredCount(Topic) == 2, TimeSpan.FromSeconds(10)), "Both subscription modes must be delivered on a worker node.");
     }
 
     /// <summary>
