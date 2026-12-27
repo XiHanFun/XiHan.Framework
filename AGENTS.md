@@ -25,7 +25,7 @@ XiHan.Framework 是面向 .NET 10 的微内核应用框架。能力按环层拆�
 5. 先确认能力归属哪个环层、哪个子系统，是契约还是实现，再创建代码。
 6. 查找已有接口、默认实现、扩展方法与测试，不重复建设相同能力。
 
-设计问题按顺序读 `plans/框架总体方案.md`、`plans/architecture/01–05`、相关 RFC（`framework/spec/rfcs`）与 ADR（`plans/adr`），只读与任务相关的部分。
+设计问题按顺序读 `plans/框架总体方案.md`、`plans/architecture/01–04`、相关 RFC（`framework/spec/rfcs`）与 ADR（`plans/adr`），只读与任务相关的部分。
 
 ## 目录结构
 

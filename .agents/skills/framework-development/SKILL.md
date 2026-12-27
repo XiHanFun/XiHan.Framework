@@ -17,7 +17,7 @@ ls framework/src framework/spec/rfcs plans/adr
 
 在 worktree 中先按 `AGENTS.md`「分支与 worktree」核对分支分组和基线。
 
-按顺序读：`plans/框架总体方案.md` → `plans/architecture/01–05` → 相关 RFC 与 ADR → 目标包的 README 与 PublicAPI 文件。只读与任务相关的部分。
+按顺序读：`plans/框架总体方案.md` → `plans/architecture/01–04` → 相关 RFC 与 ADR → 目标包的 README 与 PublicAPI 文件。只读与任务相关的部分。
 
 ## 架构边界
 

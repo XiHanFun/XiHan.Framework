@@ -3,7 +3,7 @@
     性能门禁：按预算与对照提交检查基准结果
 
 .DESCRIPTION
-    CI 的「性能门禁」作业执行（开发计划第九节、总体方案 11.2，ADR-0173）。任一检查不过即以非零退出：
+    CI 的「性能门禁」作业执行（总体方案 6.9、11.2，ADR-0173）。任一检查不过即以非零退出：
     1. 绝对预算：framework/benchmarks/budgets.json 里列出的基准都要有结果，带 maxMeanNanoseconds 的平均耗时不超过它；
        列出的程序集合计不超过 assemblies.maxBytes；全新进程里装配空应用并启动（ResidentMemoryProbe，7 次取中位数），
        JIT 下的冷启动不超过 coldStart.jitMaxMilliseconds，框架额外常驻内存（装配之后减去运行时自己）不超过

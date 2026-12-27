@@ -246,4 +246,4 @@ P5 进行中：
 - P5-41 作业重试与执行时限已完成（2026-10-31，ADR-0060）：失败的运行按策略重试为新运行，超过时限取消并记超时。
 - P5-42 操作响应过滤已完成（2026-10-31，ADR-0061）：成功的响应在编码之前可按调用者裁剪。
 
-各阶段退出条件见 [`plans/architecture/05-开发计划.md`](../plans/architecture/05-开发计划.md)。
+各阶段的退出条件与经过见 [`docs/appendix/milestones.md`](../docs/appendix/milestones.md)。

@@ -51,4 +51,4 @@ dotnet run -c Release --project framework/benchmarks/XiHan.Framework.Benchmarks 
 | P4 插件与跨语言 | Go 插件在 .NET 宿主中服务一个操作；Go SDK 通过全部一致性向量；Spec 仓库公开 |
 | P5 GA | BasicApp 全量跑在本框架上 |
 
-详细任务清单在 `plans/architecture/05-开发计划.md`。
+P0～P5 已随 `5.0.0` 结束，经过见 `docs/appendix/milestones.md`；计划中的能力见 `docs/appendix/roadmap.md`。
