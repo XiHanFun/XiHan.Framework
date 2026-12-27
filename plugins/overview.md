@@ -284,7 +284,7 @@ await app.RunAsync();
 
 - **用别的语言写插件**：进程外插件的协议是语言中立的规范，已有 [Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php) 六个 SDK，规范与 SDK 的关系见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 - **用 .NET 写进程外插件**：不引用任何 XiHan 包，从规范的 `plugin.proto` 生成 gRPC 桩即可，见仓库示例 `samples/EchoPlugin` 与 [进程外插件](/plugins/out-of-process)。
-- **验证**：`Plugins.Conformance` 的 `PluginProtocolConformance`、`WasmPluginConformance`，以及规范仓库的黑盒运行器 `xihan-conformance plugin`，见[一致性套件与门禁](/testing/conformance)。
+- **验证**：进程外插件用 `xihan plugin verify`；在 .NET 测试里用 `Plugins.Conformance` 的 `PluginProtocolConformance` 与 `WasmPluginConformance`，见[一致性套件与门禁](/testing/conformance)。
 - **用插件实现子系统能力**：远程 Provider 让进程外插件实现缓存等能力，见[进程外插件](/plugins/out-of-process#远程-provider)与[写一个 Provider](/extending/provider)。
 
 ## 常见问题

@@ -10,6 +10,14 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
+## v5.6.0（2026-12-27）
+
+::: tip 升级须知
+- 有资源段叫 `plugin` 的操作、又在命令行里简写成 `xihan plugin <动词>` 的，改成 `xihan invoke plugin.<动词>`：`plugin` 现在是命令名
+:::
+
+- **新增** `xihan plugin verify`：不写 .NET 测试项目，就能核对任何语言写的进程外插件是否符合协议，见 [plugin verify](/packages/cli#plugin-verify)（ADR-0403）
+
 ## v5.5.0（2026-12-27）
 
 ::: tip 升级须知
@@ -859,6 +867,7 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 | 12 月 14 日 | 5.3.0 | 钉在规范 `v1.3.0` 上；操作可以用 `HttpRoute` 声明自己的 HTTP 路由 |
 | 12 月 19 日 | 5.4.0 | 钉在规范 `v1.4.0` 上；内核释放它装配过的特性，以及一大批修复 |
 | 12 月 27 日 | 5.5.0 | 钉在规范 `v1.6.0` 上；新包 `AI.Mcp`，模型可以调用别人的 MCP 服务里的工具 |
+| 12 月 27 日 | 5.6.0 | 钉在规范 `v1.6.0` 上；`xihan plugin verify` 核对任何语言写的进程外插件 |
 
 ## 现在
 
@@ -1404,6 +1413,8 @@ XiHan.Framework 放在 `framework/spec`，各语言 SDK 放在 `spec`。`plugin/
 要有运行中的存储或代理才能核对的行为（缓存一致性、消息的投递与死信、对象存储的往返等）不在向量里，由 .NET 侧每个子系统的 `<领域>.Conformance` 套件覆盖：默认实现与 Provider 都要通过，远程 Provider 跑同一套，用法见[一致性套件与门禁](/testing/conformance)。
 
 ### 跑黑盒运行器
+
+机器上有 .NET SDK 时，用框架的命令 `xihan plugin verify` 更省事，用例相同，见 [Cli 包](/packages/cli#plugin-verify)。下面是规范仓库自带的 Go 运行器。
 
 安装运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，或你的 SDK 钉住的那个规范标签：
 
@@ -5824,12 +5835,12 @@ HTTP、gRPC、OpenTelemetry、CloudEvents、Model Context Protocol 走的都是�
 
 推导规则在规范的 `conventions/operation-ids.md`，各协议的细节在 `protocol/` 下对应的文件。.NET 一侧怎样声明操作见[操作契约](/web/operations)，各协议本身见 [REST 与 OpenAPI](/concepts/rest-openapi)、[gRPC](/concepts/grpc) 与 [MCP](/concepts/mcp)。
 
-### 一致性：向量与黑盒运行器
+### 一致性：向量与黑盒核对
 
 一致性分两层：
 
 - **向量**：`conformance/vectors/` 下按主题分目录的 JSON 文件。各实现在自己的测试里逐条回放，再用一个覆盖测试按档表 `conformance/profiles.json` 核对：认领的档要求的每个向量，要么被回放，要么逐条写明理由列为缺口。.NET 一侧由 `XiHan.Framework.Testing.Workspace` 的 `SpecVectors` 读取向量，架构测试 `SpecVectorCoverageTests` 做覆盖核对。
-- **黑盒运行器** `xihan-conformance`：用 Go 写成、与被测语言无关，以宿主的身份启动任意语言写的进程外插件，逐个用例核对握手、会话令牌、调用次序、事件投递与停止。插件作者在 CI 里用 `xihan-conformance plugin --dir <插件目录>` 跑它。
+- **黑盒核对** `xihan plugin verify`：与被测语言无关，以宿主的身份启动任意语言写的进程外插件，逐个用例核对握手、会话令牌、调用次序、事件投递与停止。插件作者在 CI 里用 `xihan plugin verify --dir <插件目录>` 跑它。规范仓库的 Go 运行器 `xihan-conformance` 用例相同，六个 SDK 的 CI 现在用的是它。
 
 要有运行中的存储或代理才能核对的行为（缓存的一致性、消息的投递与死信等）不在向量里，由 .NET 各子系统的一致性套件覆盖，见[一致性套件与门禁](/testing/conformance)。
 
@@ -31835,13 +31846,13 @@ func main() {
 
 ### 构建并验证
 
-构建、把清单放进产物目录，再用规范仓库的黑盒运行器验证协议一致性（[一致性套件与门禁](/testing/conformance)），`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)：
+构建、把清单放进产物目录，再用 `xihan` 工具核对它是否符合协议（选项见 [Cli 包](/packages/cli#plugin-verify)）：
 
 ```bash
 go build -o bin/echo .
 cp xihan.manifest.json bin/
-go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
-xihan-conformance plugin --dir bin --sample 'echoes.create={"text":"hi"}'
+dotnet tool install --global XiHan.Framework.Cli
+xihan plugin verify --dir bin --sample 'echoes.create={"text":"hi"}'
 ```
 
 ### 接进宿主
@@ -32047,14 +32058,14 @@ builder.AddXiHan(xihan => xihan
 
 - **多语言 SDK**：[Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php)，都实现了上面「插件一侧的规则」，并内置会话令牌校验。规范、SDK 与 .NET 宿主的关系见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 - **用 .NET 写**：不引用任何 XiHan 包，只需 protobuf 与 gRPC 从 `plugin.proto` 生成桩，自己实现上面的规则，见 `samples/EchoPlugin`（含会话令牌校验 `SessionGuard.cs`）。
-- **没有 SDK 的语言**：照规范仓库的 `plugin/handshake.md`、`plugin/lifecycle.md`、`plugin/invocation.md` 实现服务端，用 `xihan-conformance plugin` 逐条核对。
+- **没有 SDK 的语言**：照规范仓库的 `plugin/handshake.md`、`plugin/lifecycle.md`、`plugin/invocation.md` 实现服务端，用 `xihan plugin verify` 逐条核对。
 - **.NET 里的一致性测试**：测试项目继承 `Plugins.Conformance` 的 `PluginProtocolConformance`，指向插件目录，按需给出 `SampleRequests`、`ExcludedOperations`，见[一致性套件与门禁](/testing/conformance)。
 
 ## 常见问题
 
 ### 插件进程起来了，宿主却报握手超时
 
-宿主要在 `HandshakeTimeoutSeconds` 内读到 stdout 的握手行并完成 `Handshake`。stdout 与 stderr 的一行最多 16384 个字符，超过的部分被丢弃，握手行超过即握手失败（ADR-0185）。常见原因：日志写到了 stdout（只能走 stderr）、`tcp` 地址不是回环地址、握手发回的清单与目录里的文件不一致。`xihan-conformance plugin --dir <目录>` 的 `handshake` 用例能直接定位。
+宿主要在 `HandshakeTimeoutSeconds` 内读到 stdout 的握手行并完成 `Handshake`。stdout 与 stderr 的一行最多 16384 个字符，超过的部分被丢弃，握手行超过即握手失败（ADR-0185）。常见原因：日志写到了 stdout（只能走 stderr）、`tcp` 地址不是回环地址、握手发回的清单与目录里的文件不一致。`xihan plugin verify --dir <目录> --case handshake` 能直接定位。
 
 ### 重启后握手报 `PLUGINS_VALIDATION_004`
 
@@ -32364,7 +32375,7 @@ await app.RunAsync();
 
 - **用别的语言写插件**：进程外插件的协议是语言中立的规范，已有 [Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php) 六个 SDK，规范与 SDK 的关系见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 - **用 .NET 写进程外插件**：不引用任何 XiHan 包，从规范的 `plugin.proto` 生成 gRPC 桩即可，见仓库示例 `samples/EchoPlugin` 与 [进程外插件](/plugins/out-of-process)。
-- **验证**：`Plugins.Conformance` 的 `PluginProtocolConformance`、`WasmPluginConformance`，以及规范仓库的黑盒运行器 `xihan-conformance plugin`，见[一致性套件与门禁](/testing/conformance)。
+- **验证**：进程外插件用 `xihan plugin verify`；在 .NET 测试里用 `Plugins.Conformance` 的 `PluginProtocolConformance` 与 `WasmPluginConformance`，见[一致性套件与门禁](/testing/conformance)。
 - **用插件实现子系统能力**：远程 Provider 让进程外插件实现缓存等能力，见[进程外插件](/plugins/out-of-process#远程-provider)与[写一个 Provider](/extending/provider)。
 
 ## 常见问题
@@ -36037,7 +36048,7 @@ File.Delete(path);
 
 # 一致性套件与门禁
 
-这一页讲每个子系统的 `<领域>.Conformance` 包怎么用（继承抽象套件类、给出实现），插件协议的两份黑盒套件 `Plugins.Conformance` 与 `xihan-conformance`，规范向量的回放，以及框架仓库的架构测试与 CI 门禁。读完你能让自己写的 Provider 或插件跑完框架同一套用例，并知道向框架仓库提交代码要过哪些关。前置知识是[单元与集成测试](/testing/basics)。
+这一页讲每个子系统的 `<领域>.Conformance` 包怎么用（继承抽象套件类、给出实现），插件协议的黑盒套件 `Plugins.Conformance` 与命令 `xihan plugin verify`，规范向量的回放，以及框架仓库的架构测试与 CI 门禁。读完你能让自己写的 Provider 或插件跑完框架同一套用例，并知道向框架仓库提交代码要过哪些关。前置知识是[单元与集成测试](/testing/basics)。
 
 ## 概念
 
@@ -36050,7 +36061,7 @@ File.Delete(path);
 | 你在做什么 | 要过的关 |
 | --- | --- |
 | 给某个抽象写 Provider（.NET） | 对应的 `<领域>.Conformance` 套件，见[快速开始](#快速开始) |
-| 写插件（任何语言） | `Plugins.Conformance`（.NET 测试项目）或 `xihan-conformance`（不需要 .NET），见[黑盒套件](#plugins-conformance-与-xihan-conformance) |
+| 写插件（任何语言） | `xihan plugin verify`（不需要 .NET 测试项目）或 `Plugins.Conformance`（.NET 测试项目），见[黑盒套件](#plugins-conformance-与-xihan-plugin-verify) |
 | 写另一种语言的 SDK | 规范向量（`xihan-conformance vectors` 与各语言单元测试直接读向量文件），见[规范与多语言](/appendix/spec#一致性测试) |
 | 向框架仓库提交代码 | 以上全部，加上[架构测试与门禁](#架构测试与门禁) |
 
@@ -36138,9 +36149,16 @@ CI 以服务容器提供 Redis、RabbitMQ、Qdrant、S3（RustFS）与 PostgreSQ
 
 自己的 Provider 照这个做法：工厂方法里读环境变量，没有就跳过，这样本机没有服务也能跑其余用例，CI 再接真实服务。给不可达的存储做用例时只让被测存储的连接不可达，不要让整个宿主的库不可达：宿主里别的子系统的后台循环会如实报不可用，那是真实的故障信号而不是测试噪音。
 
-### Plugins.Conformance 与 xihan-conformance
+### Plugins.Conformance 与 xihan plugin verify
 
-插件协议有两份黑盒套件：.NET 的 `XiHan.Framework.Plugins.Conformance`，和规范仓库 [framework-spec](https://github.com/XiHanFun/framework-spec) 里语言中立的 Go 运行器 `xihan-conformance`。进程外插件两者都能验，都以宿主身份启动插件、按规范核对，用例相同；Wasm 模块只由 .NET 的 `WasmPluginConformance` 验证。
+核对插件有两种方式，都以宿主身份启动插件、按规范核对：
+
+| 方式 | 适合 | 能核对 |
+| --- | --- | --- |
+| 命令 `xihan plugin verify` | 任何语言写的插件，不需要 .NET 测试项目 | 进程外插件 |
+| 测试包 `XiHan.Framework.Plugins.Conformance` | 用 .NET 写测试的项目，用例混在自己的测试里跑 | 进程外插件与 Wasm 模块 |
+
+两者对进程外插件用的是同一份核对逻辑。规范仓库 [framework-spec](https://github.com/XiHanFun/framework-spec) 里的 Go 运行器 `xihan-conformance` 用例相同，仍可以用。
 
 .NET 测试项目以插件的构建产物目录继承 `PluginProtocolConformance`（进程外）或 `WasmPluginConformance`（Wasm）：
 
@@ -36180,7 +36198,17 @@ public sealed class EchoWasmPluginConformanceTests : WasmPluginConformance
 
 跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`：套件会故意触发陷阱，影子栈强制时整个测试进程 fail-fast（[Wasm 插件](/plugins/wasm)）。
 
-非 .NET 的插件用 Go 运行器，不需要 .NET 环境；`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，不要写 `@latest`：
+非 .NET 的插件用 `xihan plugin verify`，机器上要有 .NET SDK：
+
+```bash
+dotnet tool install --global XiHan.Framework.Cli
+xihan plugin verify --dir ./bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
+xihan plugin verify --dir ./bin --json --quiet
+```
+
+全部通过（含跳过）时退出码为 0，有用例没过为 1。选项、输出与错误码见 [Cli 包](/packages/cli#plugin-verify)。
+
+不想装 .NET 时用 Go 运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，不要写 `@latest`：
 
 ```bash
 go install github.com/xihanfun/framework-spec/conformance/cmd/xihan-conformance@<规范标签>
@@ -36197,7 +36225,7 @@ xihan-conformance version
 | `version`（`--version`、`-v`） | 打印 `xihan-conformance <版本>` | `0` |
 | `help`（`--help`、`-h`） | 打印用法与全部用例名；不带子命令时同样打印用法 | 不带子命令或子命令未知时 `2` |
 
-`plugin` 的选项：
+`plugin` 的选项（与 `xihan plugin verify` 同名同义，只有 `--timeout` 的写法不同）：
 
 | 选项 | 含义 |
 | --- | --- |
@@ -36211,8 +36239,8 @@ xihan-conformance version
 | `--json` | 结果输出为 JSON |
 | `--quiet` | 不转发插件的 stderr |
 
-::: details 运行器的用例
-按执行顺序：
+::: details 用例
+三种方式的用例相同，按执行顺序：
 
 - `handshake`：握手行、版本协商、原语层版本、清单一致、声明在清单范围内、目录至少一种区域；`primitives` 取自清单、清单不以 BOM 开头、只声明一元操作、订阅方式总是写出。
 - `refusal`：没有共同版本时以 `FailedPrecondition` 拒绝。
@@ -36233,7 +36261,7 @@ xihan-conformance version
 .NET 套件的用例说明里写着它对应的运行器用例名。每个用例单独启动一次插件进程，`XIHAN_PLUGIN_HOST_ADDRESS` 与 .NET 宿主一样是两项的列表（首选端点加回环 TCP，都没人监听）。
 :::
 
-`xihan-conformance vectors` 的向量（错误码、Baggage 键、握手行、版本协商等的合法与非法样例）就是规范仓库 `conformance/vectors/` 下的文件，各语言 SDK 的单元测试也直接读这些文件。两份黑盒套件都不提供宿主回调服务，`Host.Invoke` / `Host.Publish` 的令牌与权限、崩溃重启由宿主实现的测试覆盖。
+`xihan-conformance vectors` 的向量（错误码、Baggage 键、握手行、版本协商等的合法与非法样例）就是规范仓库 `conformance/vectors/` 下的文件，各语言 SDK 的单元测试也直接读这些文件。几种黑盒核对都不提供宿主回调服务，`Host.Invoke` / `Host.Publish` 的令牌与权限、崩溃重启由宿主实现的测试覆盖。
 
 ### 回放规范向量
 
@@ -36326,7 +36354,10 @@ public sealed class CacheKeyVectorTests
 | `EverySourceProject_HasReadmeAndPublicApiFiles`、`EverySourceProject_IsReferencedByArchitectureTests` | 每个正式包都有 `README.md` 与两个 PublicAPI 文件，并加进架构测试项目的引用 |
 | `EveryLocalizedPackage_HasOneFilePerLocale_WithConsistentKeys`、`LocaleFiles_AreEmbeddedWithTheConventionalLogicalName`、`MessageConstants_MatchTheEnglishLocaleFile`、`ErrorCallSites_UseMessageKeyConstants` | 本地化：内置各区域的语言文件齐全、占位符一致、按约定嵌入、消息键常量与 `en-US.json` 一一对应、错误调用点只用常量（[全球化和本地化](/common/localization)） |
 | `KernelMessages_MatchConstantsAndEnglishCatalogs`（`KernelMessageVectorTests`） | 规范向量 `kernel-messages.json` 与 .NET 的内核错误码常量、消息键常量和 `en-US.json` 逐项一致，各语言 SDK 的内核错误默认模板以它为准 |
-| `ErrorCodes_AreRegisteredOnce`、`ErrorCodes_InSourcesAreRegistered` | 错误码全仓库唯一；正式包里写成字面量的框架错误码必须已登记 |
+| `ErrorCodes_InSourcesAreRegistered` | 正式包里写成字面量的框架错误码必须已登记 |
+| `SpecRegistryTests` | 规范的错误码与能力 ID 登记表自洽：不重复、域在术语表里、撤销的码不再登记；规范正文与向量里出现的框架错误码都已登记或已撤销 |
+| `SpecProfileTests` | 规范的一致性档表：每个规范文件与向量文件至少属于一档，档名取自术语表，RFC 状态行写的档与档表一致 |
+| `SpecSchemaTests` | 规范的两份 JSON Schema：清单 Schema 与清单向量的判定一致，应用清单 Schema 放行正文允许的写法、拒绝正文禁止的写法 |
 | `DeclaredHealthItems_AreImplementedInTheSamePackage`、`PackagesRegisteringContributors_DeclareHealthItems` | 清单 `contributes.health` 的条目由同一个包实现，登记了 `IHealthContributor` 的包必须声明条目（插件宿主例外）；`samples/` 下的示例项目同样受检 |
 | `SourceProjects_DoNotCallSingleItemMethodsInsideLoops` | 批量优先：不在循环里调用仓储、缓存存储、消息发布的单条方法，改用批量方法 |
 | `DatabaseRecords_DeclareEveryStringColumnLength` | 数据库记录的字符串列都声明 `[StringLength(n)]` 或 `[LongText]` |
@@ -36346,7 +36377,7 @@ CI 把测试拆成几个并行作业，每个作业只起自己那一片要的�
 
 - **自己的 Provider**：按[写一个 Provider](/extending/provider#通过一致性套件)继承套件；需要验证故障与多实例时覆写 `CreateUnavailable…`、`StartPeerAsync()` 这类虚成员。
 - **自己的抽象**：照 [Conformance 包](/packages/conformance#扩展与二次开发)的形状写抽象基类，让默认实现与每个 Provider 都继承它。
-- **自己的插件 SDK**：用 `xihan-conformance plugin` 验证 SDK 产出的插件，用 `xihan-conformance vectors` 与直接读向量文件的单元测试验证 SDK 的文法与判定（[规范与多语言](/appendix/spec#写另一种语言的-sdk)）。
+- **自己的插件 SDK**：用 `xihan plugin verify` 验证 SDK 产出的插件，用 `xihan-conformance vectors` 与直接读向量文件的单元测试验证 SDK 的文法与判定（[规范与多语言](/appendix/spec#写另一种语言的-sdk)）。
 - **让编译器执行命名规则**：启用 [Kernel.Analyzers](/packages/kernel-analyzers)；清单 ID、能力 ID、错误码与健康项的文法由内核在运行期校验。
 
 ## 常见问题
@@ -37180,7 +37211,7 @@ AI 编程工具写完代码，最怕「看起来对」：特性忘了装配、Pr
 
 > 图：转发命令：xihan 只负责找到项目并起 dotnet run，命令由应用自己的命令行宿主在装配好的应用上执行，输出与退出码原样回到调用方
 
-`xihan` 是 .NET 工具包 `XiHan.Framework.Cli` 的命令名。除了转发，它还负责生成部署产物（`pack`）与提供框架知识库（`mcp`、`setup`），见下文[xihan 的其他命令](#xihan-的其他命令)。
+`xihan` 是 .NET 工具包 `XiHan.Framework.Cli` 的命令名。除了转发，它还负责生成部署产物（`pack`）、核对进程外插件（`plugin verify`）与提供框架知识库（`mcp`、`setup`），见下文[xihan 的其他命令](#xihan-的其他命令)。
 
 ## 快速开始
 
@@ -37240,7 +37271,7 @@ xihan orders create --name widget --amount 3 --tenant acme --locale zh-CN --time
 | 输出 | 应用的 stdout、stderr 逐行转发 |
 | 退出码 | 应用进程的退出码；`dotnet` 启动不了时为 `CLI_UNAVAILABLE_001`、退出码 6；Ctrl+C 结束应用进程树、退出码 8 |
 
-简写只在命令名不是 `xihan` 已登记的命令时生效，资源段叫 `pack`、`mcp`、`setup`、`migrate`、`version`、`help` 的操作要写完整的 `xihan invoke <操作 ID>`。`xihan <命令> --help` 显示的是 `xihan` 自己的帮助；要看应用的帮助，运行 `dotnet run --project <项目> -- help`。
+简写只在命令名不是 `xihan` 已登记的命令时生效，资源段叫 `pack`、`plugin`、`mcp`、`setup`、`migrate`、`version`、`help` 的操作要写完整的 `xihan invoke <操作 ID>`。`xihan <命令> --help` 显示的是 `xihan` 自己的帮助；要看应用的帮助，运行 `dotnet run --project <项目> -- help`。
 
 ### 输出与退出码
 
@@ -37257,6 +37288,7 @@ AI 编程工具据此不必解析文案：看退出码判断成败，看 `code` 
 | 命令 | 作用 | 详见 |
 | --- | --- | --- |
 | `xihan pack` | 从 `xihan.app.json` 生成 Dockerfile、Kustomize、Compose 与 Aspire 产物 | [应用清单与 xihan pack](/deployment/pack) |
+| `xihan plugin verify --dir <插件目录>` | 以宿主身份核对任何语言写的进程外插件 | [Cli 包](/packages/cli#plugin-verify) |
 | `xihan mcp` | 以 stdio 提供框架知识库的 MCP 服务 | [MCP Server](/agents/mcp) |
 | `xihan setup --client <claude\|cursor\|vscode\|codex>` | 把知识库服务与使用技能写进编码助手的项目配置 | [MCP Server](/agents/mcp#用-setup-一步配好) |
 | `xihan migrate <来源版本>` | 按来源版本的规则集改写源码；这一版没有登记任何规则集，任何版本都以 `CLI_VALIDATION_002` 失败 | [Cli 包](/packages/cli#migrate) |
@@ -40516,10 +40548,10 @@ builder.AddXiHan(xihan => xihan
 }
 ```
 
-协议层可以用规范仓库的黑盒运行器单独验证插件，不需要启动宿主：
+协议层可以用命令 [`xihan plugin verify`](/packages/cli#plugin-verify) 单独核对插件，不需要启动宿主：
 
 ```bash
-xihan-conformance plugin --dir bin --sample 'cache-entries.set={"key":"k","value":"aGk="}'
+xihan plugin verify --dir bin --sample 'cache-entries.set={"key":"k","value":"aGk="}'
 ```
 
 ### 主要类型
@@ -40573,7 +40605,7 @@ cd framework/samples/CacheGoPlugin
 - **插件的重启**：插件崩溃后宿主按退避重启，退避期间缓存调用都是 `CACHING_UNAVAILABLE_001`；锁拿不到就不执行，幂等中间件让请求失败，不会重复执行。插件的健康条目 `plugins.<清单 ID>` 进入宿主的健康检查，见 [Plugins.OutOfProcess](/packages/plugins-outofprocess)。
 - **最小授予**：`Grants` 只列插件需要的配置节，给插件一个专用节（如示例的 `XiHan:Cache`），不要把含密钥的宿主配置节交给它。
 - **多实例**：每个宿主实例各起一个插件进程。共享缓存要在实例之间共享，插件的后端就必须是共享的；示例插件的 `MemoryStore` 只在本进程内，仅适合演示与测试。
-- **验证**：插件的 CI 跑 `xihan-conformance`；宿主侧用继承 `CacheStoreConformance` 的测试把适配器与插件一起验证，网络后端覆写 `ExpirationGrace` 留出余量（框架自己的测试用 500 毫秒）。
+- **验证**：插件的 CI 跑 `xihan plugin verify`；宿主侧用继承 `CacheStoreConformance` 的测试把适配器与插件一起验证，网络后端覆写 `ExpirationGrace` 留出余量（框架自己的测试用 500 毫秒）。
 
 ## 扩展与二次开发
 
@@ -40622,7 +40654,7 @@ cd framework/samples/CacheGoPlugin
 | 能力 | —（不提供能力，也不作为库引用） |
 | 特性入口 | —（.NET 工具，`PackAsTool`，命令名 `xihan`） |
 | 配置节 | —（不读 appsettings；`mcp` 内嵌应用的配置写在内存里） |
-| 依赖 | `XiHan.Framework.Hosting.CommandLine`（参数解析、帮助、失败输出与退出码）、`XiHan.Framework.Localization.InMemory`（文案）、`XiHan.Framework.Protocols.Mcp`（`mcp` 的协议与 stdio 传输，带入 ASP.NET Core 共享框架）；第三方 `Microsoft.CodeAnalysis.CSharp`（`migrate` 的语法树） |
+| 依赖 | `XiHan.Framework.Hosting.CommandLine`（参数解析、帮助、失败输出与退出码）、`XiHan.Framework.Localization.InMemory`（文案）、`XiHan.Framework.Protocols.Mcp`（`mcp` 的协议与 stdio 传输，带入 ASP.NET Core 共享框架）、`XiHan.Framework.Plugins.OutOfProcess` 与 `XiHan.Framework.Plugins.Protocol`（`plugin verify` 以宿主身份启动插件）；第三方 `Microsoft.CodeAnalysis.CSharp`（`migrate` 的语法树） |
 | AOT | 不适用（以框架依赖的 .NET 工具运行） |
 | 稳定性 | Preview |
 
@@ -40636,7 +40668,7 @@ cd framework/samples/CacheGoPlugin
 
 | 组 | 命令 | 在哪里执行 |
 | --- | --- | --- |
-| 自有命令 | `pack`、`mcp`、`setup`、`migrate`、`version`、`help` | 工具进程本身 |
+| 自有命令 | `pack`、`plugin`、`mcp`、`setup`、`migrate`、`version`、`help` | 工具进程本身 |
 | 转发命令 | `graph`、`pipeline`、`operations`、`invoke`，以及 `<资源> <动词>` 简写 | `dotnet run` 起应用进程，由应用的命令行宿主执行 |
 
 转发命令要求应用装配了 `Hosting.CommandLine`（`AddXiHanCommandLine()`），否则应用不认识这些命令。工具的公开面只有消息键常量 `CliMessages`（消息目录名 `cli`，10 种区域各一个文件）；命令都是内部类型，不能当库引用或扩展。
@@ -40687,10 +40719,10 @@ dnx XiHan.Framework.Cli --yes -- setup --client claude
 参数由 `Hosting.CommandLine` 的解析器处理，规则对所有命令相同：
 
 - 第一个不以 `--` 开头的记号是命令名，其余是位置参数。
-- `--name value` 与 `--name=value` 等价；选项名区分大小写；同一选项写多次时取最后一个值。
+- `--name value` 与 `--name=value` 等价；选项名区分大小写；同一选项写多次时取最后一个值，`plugin verify` 的 `--sample`、`--exclude`、`--case` 除外，它们每次都算。
 - `--flag` 后面紧跟一个不以 `--` 开头的记号时，这个记号会被当成它的值。开关后面还要写位置参数时，写成 `--flag=true` 或把开关放到最后。
 - 单独的 `--` 之后全部按位置参数处理。
-- 开关只看是否出现：`--dry-run`、`--check` 出现即生效，写成 `--dry-run=false` 也算打开。
+- 开关只看是否出现：`--dry-run`、`--check`、`--json`、`--quiet` 出现即生效，写成 `--dry-run=false` 也算打开。
 - `--locale <区域>` 对所有命令有效，决定帮助、失败文案与 `mcp` 的 tool 描述用哪种语言；不给时取当前 UI 区域，协商不到就用 `en-US`。转发命令会把它一并交给应用。
 
 输出约定：正常结果写 stdout；失败写 stderr，格式是一行 JSON `{"code":"<错误码>","detail":"<文案>"}`，非 ASCII 字符以 `\u` 转义。没有命令（只写 `xihan` 或只写选项）时把帮助写到 stderr 并以 64 退出；任何命令带 `--help` 都把帮助写到 stdout 并以 0 退出，转发命令也一样，所以 `xihan graph --help` 显示的是 `xihan` 的帮助，不是应用的。
@@ -40702,6 +40734,7 @@ dnx XiHan.Framework.Cli --yes -- setup --client claude
 | `pack` | 从 `xihan.app.json` 生成 Dockerfile、Kustomize、Compose 与 Aspire 产物 | [pack](#pack) |
 | `graph` / `pipeline` / `operations` / `invoke` | 转发给应用的命令行宿主 | [转发命令](#转发命令) |
 | `<资源> <动词> …` | `invoke <资源>.<动词> …` 的简写 | 同上 |
+| `plugin verify` | 以宿主身份核对任何语言写的进程外插件 | [plugin verify](#plugin-verify) |
 | `mcp` | 以 stdio 提供框架离线知识库的 MCP 服务 | [mcp](#mcp) |
 | `setup` | 把 `mcp` 服务与使用技能写进编码助手的项目配置 | [setup](#setup) |
 | `migrate` | 按来源版本的规则集改写应用源码；当前没有登记规则集 | [migrate](#migrate) |
@@ -40756,7 +40789,43 @@ dotnet run [--project <项目>] --configuration <配置> -- <命令> <位置参�
 - Ctrl+C 会结束整个应用进程树，退出码 8。
 - 每次转发都会经 `dotnet run` 构建一次应用，首次较慢；在 CI 或脚本里频繁调用时，先 `dotnet build -c Release`，或直接运行应用的可执行文件。
 
-简写规则：命令名不是已登记的命令，且「命令名.第一个位置参数」是合法的操作 ID 时，改写成 `invoke <命令名>.<参数> …`。工具自己的命令名优先：资源段恰好叫 `pack`、`mcp`、`setup`、`migrate`、`version` 或 `help` 的操作只能写完整的 `xihan invoke <操作 ID>`。既不是命令、也不构成合法操作 ID 的输入以 `HOSTING_NOTFOUND_002` 失败，退出码 64。
+简写规则：命令名不是已登记的命令，且「命令名.第一个位置参数」是合法的操作 ID 时，改写成 `invoke <命令名>.<参数> …`。工具自己的命令名优先：资源段恰好叫 `pack`、`plugin`、`mcp`、`setup`、`migrate`、`version` 或 `help` 的操作只能写完整的 `xihan invoke <操作 ID>`。既不是命令、也不构成合法操作 ID 的输入以 `HOSTING_NOTFOUND_002` 失败，退出码 64。
+
+### plugin verify
+
+以宿主身份启动一个进程外插件，按插件协议逐个用例核对。插件可以用任何语言写，不需要 .NET 测试项目；用例与 [Plugins.Conformance](/packages/conformance#plugins) 的 `PluginProtocolConformance` 是同一份。Wasm 插件不归它管，用 `WasmPluginConformance`。
+
+```bash
+xihan plugin verify --dir ./bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
+xihan plugin verify --dir ./bin --json --quiet
+```
+
+| 选项 | 含义 |
+| --- | --- |
+| `--dir` | 插件目录（含 `xihan.manifest.json` 与 `entry` 指向的可执行文件），必填 |
+| `--timeout` | 每一步的时限，秒数，大于 0、不超过 3600，缺省 15 |
+| `--config` | `Configure` 下发的配置节，须是 JSON 对象，缺省 `{}` |
+| `--sample <操作>=<json>` | 某个操作的请求样例，可重复；没有样例的操作以 `{}` 调用 |
+| `--exclude <操作>` | 不调用的操作，可重复；用于故意崩溃或依赖宿主回调的操作 |
+| `--envelopes <操作>` | 回显收到的信封的操作，用例 `event-envelope` 用它；不给时那个用例跳过 |
+| `--case <用例>` | 只跑这些用例，可重复；缺省全部，用例名见[一致性套件与门禁](/testing/conformance#plugins-conformance-与-xihan-plugin-verify) |
+| `--json` | 结果输出为 JSON 数组，全部跑完后一次写出 |
+| `--quiet` | 不转发插件自己的输出 |
+
+- 每个用例单独启动一次插件进程，一个没过不影响后面的。命令会执行插件目录里的程序，只对信得过的插件运行。
+- 文本输出每个用例一行：`PASS` 后面是用时，`SKIP` 与 `FAIL` 后面是原因（英文），最后一行汇总。
+- JSON 每项是 `case`、`passed`、`skipped`、`message`（没有时不写）、`durationMs`；跳过的 `passed` 也是 `true`。
+- 插件写到 stderr 的内容（以及握手之后的 stdout）逐行转发到工具的 stderr。
+- 命令不提供宿主回调服务：要回调宿主的操作会以失败应答，这算通过，但可能要等插件重试完，嫌慢就用 `--exclude` 排除。
+
+| 情况 | 退出码 | 错误码 |
+| --- | --- | --- |
+| 全部通过或跳过 | 0 | — |
+| 有用例没过 | 1 | —，原因在结果里，stderr 不写失败 JSON |
+| 子命令或选项不对 | 64 | `HOSTING_VALIDATION_001` |
+| 清单读不出、不是进程外插件或没写入口 | 2 | `PLUGINS_VALIDATION_001` |
+| 入口文件不存在 | 3 | `PLUGINS_NOTFOUND_001` |
+| Ctrl+C | 8 | — |
 
 ### mcp
 
@@ -40836,7 +40905,7 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 | 退出码 | 含义 |
 | --- | --- |
 | 0 | 成功 |
-| 1 | 未预期的异常 |
+| 1 | 未预期的异常；`plugin verify` 有用例没过 |
 | 2 | 校验失败（`VALIDATION`） |
 | 3 | 不存在（`NOTFOUND`） |
 | 4 | 拒绝（`DENIED`） |
@@ -40864,6 +40933,9 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 | `CLI_CONFLICT_001` | `setup --check` | 配置或技能未就绪，`detail` 逐项列出 | 5 |
 | `CLI_NOTFOUND_003` | `mcp` 的 tool | 查不到，文案带最接近的候选 | 以 `isError` 结果返回，不退出 |
 | `CLI_VALIDATION_004` | `mcp` 的 tool | 检索既没给 `query` 也没给 `page` | 以 `isError` 结果返回，不退出 |
+| `HOSTING_VALIDATION_001` | `plugin` | 子命令或选项不对 | 64 |
+| `PLUGINS_VALIDATION_001` | `plugin verify` | 清单读不出、不是进程外插件或没写入口 | 2 |
+| `PLUGINS_NOTFOUND_001` | `plugin verify` | 入口文件不存在 | 3 |
 | `HOSTING_NOTFOUND_002` | 任意 | 未知命令 | 64 |
 
 ## 进阶与大型项目
@@ -40885,6 +40957,7 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 
 - **多个应用**：每个可部署的应用各写一份清单，各自 `--manifest`、各自输出目录；同一个镜像拆成接口与后台两种角色时只需要一份清单，角色差异放在 Kustomize overlay 里（[Kubernetes](/deployment/kubernetes#接口与后台分开部署)）。
 - **核对装配**：CI 里在测试之后运行 `xihan graph`、`xihan pipeline` 并保存输出，评审时能看出一次改动是否换了 Provider 或改了管道顺序。
+- **核对插件**：写进程外插件的仓库在 CI 里构建后运行 `xihan plugin verify --dir <插件目录>`，看退出码即可；要逐条断言时加 `--json`。
 - **知识库与技能**：`setup --check` 在 CI 或提交钩子里检查编码助手配置与当前工具版本是否一致，升级框架后它会提示重新执行 `setup`。
 
 ## 扩展
@@ -41824,7 +41897,7 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 在进程内实例化模块：模块是 reactor、导出与导入表符合 ABI v1、`xihan_abi_version` 返回 1；握手协商出版本 1、清单一致、声明在范围内、没有流式操作，声明了订阅 / 中间件就导出了对应函数；`xihan_configure` / `xihan_start` 成功、`xihan_health` 报可服务状态、`xihan_stop` 成功；未声明的操作以 `KERNEL_NOTFOUND_001` 的失败状态应答；每个声明的操作都返回带 `status` 的应答；订阅投递得到确认；每个贡献的中间件在 before 阶段返回合法动作（短路时带失败结果），在 after 阶段也应答；`TrapOperation` 陷阱之后，从同一个模块重建的实例重走握手、声明与首次相同，配置、启动后报可服务状态并照常应答。
 :::
 
-两个套件都不提供宿主回调服务：Wasm 套件提供的宿主导入只有 `xihan.log`，`xihan.invoke` / `xihan.publish` 返回不可用状态；回调的令牌与权限、崩溃重启由宿主实现的测试覆盖。Wasm 套件会故意触发陷阱，Windows 上影子栈强制时整个进程会 fail-fast，所以跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`，否则套件先以 `PLUGINS_UNAVAILABLE_003` 拒绝。.NET 之外的插件也可以用规范仓库的 Go 运行器 `xihan-conformance`，用例相同（[一致性套件与门禁](/testing/conformance#回放规范向量)）。`samples/EchoPlugin`、`samples/EchoGoPlugin` 通过进程外用例，`samples/EchoWasmPlugin` 通过 Wasm 用例。
+两个套件都不提供宿主回调服务：Wasm 套件提供的宿主导入只有 `xihan.log`，`xihan.invoke` / `xihan.publish` 返回不可用状态；回调的令牌与权限、崩溃重启由宿主实现的测试覆盖。Wasm 套件会故意触发陷阱，Windows 上影子栈强制时整个进程会 fail-fast，所以跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`，否则套件先以 `PLUGINS_UNAVAILABLE_003` 拒绝。不写 .NET 测试项目时用命令 `xihan plugin verify` 核对进程外插件，用的是同一份核对逻辑（[Cli 包](/packages/cli#plugin-verify)）。`samples/EchoPlugin`、`samples/EchoGoPlugin` 通过进程外用例，`samples/EchoWasmPlugin` 通过 Wasm 用例。
 
 ### Scheduling
 
@@ -41925,7 +41998,7 @@ public sealed class InMemoryJobSchedulerConformanceTests : JobSchedulerConforman
 - **给自己的 Provider 跑套件**：继承基类、实现抽象成员，见[写一个 Provider](/extending/provider#通过一致性套件)。
 - **补充 Provider 专属的用例**：在派生类里直接写 `[Fact]`，用套件的辅助方法（`Key()`、`RunAsync(...)`、`Partition()` 等）构造数据；专属用例不改变套件本身的语义。
 - **给自己的抽象写套件**：照这里的形状写抽象基类，工厂方法给出被测对象、故障与多实例场景缺省跳过，放在 `<领域>.Conformance` 包里，引用 `xunit.v3.assert` 与 `xunit.v3.extensibility.core`，不引用元包 `xunit.v3`。
-- **非 .NET 实现**：插件用 `Plugins.Conformance` 或规范仓库的 `xihan-conformance` 运行器；远程 Provider 由宿主侧适配器接入后跑对应子系统的套件（如 `Caching.Remote` 跑 `CacheStoreConformance`）。
+- **非 .NET 实现**：插件用 `xihan plugin verify` 或 `Plugins.Conformance`；远程 Provider 由宿主侧适配器接入后跑对应子系统的套件（如 `Caching.Remote` 跑 `CacheStoreConformance`）。
 
 ## 常见问题
 
@@ -49039,7 +49112,7 @@ static IEnumerable<string> UnapprovedTopics(IPluginHost plugins, IReadOnlySet<st
 
 - **写插件**：[Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php) 的 SDK 都内置了协议运行时，规范与 SDK 的关系见[语言中立规范与多语言 SDK](/concepts/language-neutral)。
 - **远程 Provider**：子系统的 `<领域>.Remote` 适配器把插件实现的规范操作集接成子系统契约，见[进程外插件](/plugins/out-of-process#远程-provider)与[写一个 Provider](/extending/provider)。
-- **一致性**：插件用 `Plugins.Conformance` 的 `PluginProtocolConformance` 或 `xihan-conformance plugin` 核对，见 [Conformance](./conformance#plugins)。
+- **一致性**：插件用 `xihan plugin verify` 或 `Plugins.Conformance` 的 `PluginProtocolConformance` 核对，见 [Cli](./cli#plugin-verify) 与 [Conformance](./conformance#plugins)。
 
 ## 常见问题
 
@@ -49214,7 +49287,7 @@ static bool IsTransient(Error error)
 ## 扩展与二次开发
 
 - 本包没有可替换的服务：协议的映射与核对是 `internal`，由两个宿主共用，保证载体之间行为一致。
-- 新的载体或新的宿主语言按规范仓库的 `plugin/*.md` 与共同向量实现，用 `Plugins.Conformance` 或 `xihan-conformance plugin` 核对，见[一致性套件与门禁](/testing/conformance)。
+- 新的载体或新的宿主语言按规范仓库的 `plugin/*.md` 与共同向量实现，用 `Plugins.Conformance` 或 `xihan plugin verify` 核对，见[一致性套件与门禁](/testing/conformance)。
 - 各语言插件 SDK 见 [Go](/sdks/go)、[TypeScript](/sdks/typescript)、[Rust](/sdks/rust)、[Java](/sdks/java)、[Python](/sdks/python)、[PHP](/sdks/php)。
 
 ## 常见问题

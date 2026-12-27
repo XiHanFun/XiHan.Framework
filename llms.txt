@@ -193,7 +193,7 @@
 ## 测试指南
 
 - [单元与集成测试](https://framework.docs.xihanfun.com/testing/basics): 这一页讲怎样给 XiHan 应用建测试项目，用 `Testing` 包的测试宿主在内存里装配应用、经完整管道调用中间件与操作，以及大型项目怎样分层组织测试。
-- [一致性套件与门禁](https://framework.docs.xihanfun.com/testing/conformance): 这一页讲每个子系统的 `<领域>.Conformance` 包怎么用（继承抽象套件类、给出实现），插件协议的两份黑盒套件 `Plugins.Conformance` 与 `xihan-conformance`，规范向量的回放，以及框架仓库的架构测试与 CI 门禁。
+- [一致性套件与门禁](https://framework.docs.xihanfun.com/testing/conformance): 这一页讲每个子系统的 `<领域>.Conformance` 包怎么用（继承抽象套件类、给出实现），插件协议的黑盒套件 `Plugins.Conformance` 与命令 `xihan plugin verify`，规范向量的回放，以及框架仓库的架构测试与 CI 门禁。
 
 ## 扩展与二次开发
 

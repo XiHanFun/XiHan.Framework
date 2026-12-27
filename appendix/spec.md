@@ -110,6 +110,8 @@ XiHan.Framework 放在 `framework/spec`，各语言 SDK 放在 `spec`。`plugin/
 
 ### 跑黑盒运行器
 
+机器上有 .NET SDK 时，用框架的命令 `xihan plugin verify` 更省事，用例相同，见 [Cli 包](/packages/cli#plugin-verify)。下面是规范仓库自带的 Go 运行器。
+
 安装运行器，`<规范标签>` 换成[规范的标签](https://github.com/XiHanFun/framework-spec/tags)，或你的 SDK 钉住的那个规范标签：
 
 ```bash

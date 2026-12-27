@@ -100,12 +100,12 @@ HTTP、gRPC、OpenTelemetry、CloudEvents、Model Context Protocol 走的都是�
 
 推导规则在规范的 `conventions/operation-ids.md`，各协议的细节在 `protocol/` 下对应的文件。.NET 一侧怎样声明操作见[操作契约](/web/operations)，各协议本身见 [REST 与 OpenAPI](/concepts/rest-openapi)、[gRPC](/concepts/grpc) 与 [MCP](/concepts/mcp)。
 
-### 一致性：向量与黑盒运行器
+### 一致性：向量与黑盒核对
 
 一致性分两层：
 
 - **向量**：`conformance/vectors/` 下按主题分目录的 JSON 文件。各实现在自己的测试里逐条回放，再用一个覆盖测试按档表 `conformance/profiles.json` 核对：认领的档要求的每个向量，要么被回放，要么逐条写明理由列为缺口。.NET 一侧由 `XiHan.Framework.Testing.Workspace` 的 `SpecVectors` 读取向量，架构测试 `SpecVectorCoverageTests` 做覆盖核对。
-- **黑盒运行器** `xihan-conformance`：用 Go 写成、与被测语言无关，以宿主的身份启动任意语言写的进程外插件，逐个用例核对握手、会话令牌、调用次序、事件投递与停止。插件作者在 CI 里用 `xihan-conformance plugin --dir <插件目录>` 跑它。
+- **黑盒核对** `xihan plugin verify`：与被测语言无关，以宿主的身份启动任意语言写的进程外插件，逐个用例核对握手、会话令牌、调用次序、事件投递与停止。插件作者在 CI 里用 `xihan plugin verify --dir <插件目录>` 跑它。规范仓库的 Go 运行器 `xihan-conformance` 用例相同，六个 SDK 的 CI 现在用的是它。
 
 要有运行中的存储或代理才能核对的行为（缓存的一致性、消息的投递与死信等）不在向量里，由 .NET 各子系统的一致性套件覆盖，见[一致性套件与门禁](/testing/conformance)。
 

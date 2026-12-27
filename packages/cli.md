@@ -11,7 +11,7 @@
 | 能力 | —（不提供能力，也不作为库引用） |
 | 特性入口 | —（.NET 工具，`PackAsTool`，命令名 `xihan`） |
 | 配置节 | —（不读 appsettings；`mcp` 内嵌应用的配置写在内存里） |
-| 依赖 | `XiHan.Framework.Hosting.CommandLine`（参数解析、帮助、失败输出与退出码）、`XiHan.Framework.Localization.InMemory`（文案）、`XiHan.Framework.Protocols.Mcp`（`mcp` 的协议与 stdio 传输，带入 ASP.NET Core 共享框架）；第三方 `Microsoft.CodeAnalysis.CSharp`（`migrate` 的语法树） |
+| 依赖 | `XiHan.Framework.Hosting.CommandLine`（参数解析、帮助、失败输出与退出码）、`XiHan.Framework.Localization.InMemory`（文案）、`XiHan.Framework.Protocols.Mcp`（`mcp` 的协议与 stdio 传输，带入 ASP.NET Core 共享框架）、`XiHan.Framework.Plugins.OutOfProcess` 与 `XiHan.Framework.Plugins.Protocol`（`plugin verify` 以宿主身份启动插件）；第三方 `Microsoft.CodeAnalysis.CSharp`（`migrate` 的语法树） |
 | AOT | 不适用（以框架依赖的 .NET 工具运行） |
 | 稳定性 | Preview |
 
@@ -25,7 +25,7 @@
 
 | 组 | 命令 | 在哪里执行 |
 | --- | --- | --- |
-| 自有命令 | `pack`、`mcp`、`setup`、`migrate`、`version`、`help` | 工具进程本身 |
+| 自有命令 | `pack`、`plugin`、`mcp`、`setup`、`migrate`、`version`、`help` | 工具进程本身 |
 | 转发命令 | `graph`、`pipeline`、`operations`、`invoke`，以及 `<资源> <动词>` 简写 | `dotnet run` 起应用进程，由应用的命令行宿主执行 |
 
 转发命令要求应用装配了 `Hosting.CommandLine`（`AddXiHanCommandLine()`），否则应用不认识这些命令。工具的公开面只有消息键常量 `CliMessages`（消息目录名 `cli`，10 种区域各一个文件）；命令都是内部类型，不能当库引用或扩展。
@@ -76,10 +76,10 @@ dnx XiHan.Framework.Cli --yes -- setup --client claude
 参数由 `Hosting.CommandLine` 的解析器处理，规则对所有命令相同：
 
 - 第一个不以 `--` 开头的记号是命令名，其余是位置参数。
-- `--name value` 与 `--name=value` 等价；选项名区分大小写；同一选项写多次时取最后一个值。
+- `--name value` 与 `--name=value` 等价；选项名区分大小写；同一选项写多次时取最后一个值，`plugin verify` 的 `--sample`、`--exclude`、`--case` 除外，它们每次都算。
 - `--flag` 后面紧跟一个不以 `--` 开头的记号时，这个记号会被当成它的值。开关后面还要写位置参数时，写成 `--flag=true` 或把开关放到最后。
 - 单独的 `--` 之后全部按位置参数处理。
-- 开关只看是否出现：`--dry-run`、`--check` 出现即生效，写成 `--dry-run=false` 也算打开。
+- 开关只看是否出现：`--dry-run`、`--check`、`--json`、`--quiet` 出现即生效，写成 `--dry-run=false` 也算打开。
 - `--locale <区域>` 对所有命令有效，决定帮助、失败文案与 `mcp` 的 tool 描述用哪种语言；不给时取当前 UI 区域，协商不到就用 `en-US`。转发命令会把它一并交给应用。
 
 输出约定：正常结果写 stdout；失败写 stderr，格式是一行 JSON `{"code":"<错误码>","detail":"<文案>"}`，非 ASCII 字符以 `\u` 转义。没有命令（只写 `xihan` 或只写选项）时把帮助写到 stderr 并以 64 退出；任何命令带 `--help` 都把帮助写到 stdout 并以 0 退出，转发命令也一样，所以 `xihan graph --help` 显示的是 `xihan` 的帮助，不是应用的。
@@ -91,6 +91,7 @@ dnx XiHan.Framework.Cli --yes -- setup --client claude
 | `pack` | 从 `xihan.app.json` 生成 Dockerfile、Kustomize、Compose 与 Aspire 产物 | [pack](#pack) |
 | `graph` / `pipeline` / `operations` / `invoke` | 转发给应用的命令行宿主 | [转发命令](#转发命令) |
 | `<资源> <动词> …` | `invoke <资源>.<动词> …` 的简写 | 同上 |
+| `plugin verify` | 以宿主身份核对任何语言写的进程外插件 | [plugin verify](#plugin-verify) |
 | `mcp` | 以 stdio 提供框架离线知识库的 MCP 服务 | [mcp](#mcp) |
 | `setup` | 把 `mcp` 服务与使用技能写进编码助手的项目配置 | [setup](#setup) |
 | `migrate` | 按来源版本的规则集改写应用源码；当前没有登记规则集 | [migrate](#migrate) |
@@ -145,7 +146,43 @@ dotnet run [--project <项目>] --configuration <配置> -- <命令> <位置参�
 - Ctrl+C 会结束整个应用进程树，退出码 8。
 - 每次转发都会经 `dotnet run` 构建一次应用，首次较慢；在 CI 或脚本里频繁调用时，先 `dotnet build -c Release`，或直接运行应用的可执行文件。
 
-简写规则：命令名不是已登记的命令，且「命令名.第一个位置参数」是合法的操作 ID 时，改写成 `invoke <命令名>.<参数> …`。工具自己的命令名优先：资源段恰好叫 `pack`、`mcp`、`setup`、`migrate`、`version` 或 `help` 的操作只能写完整的 `xihan invoke <操作 ID>`。既不是命令、也不构成合法操作 ID 的输入以 `HOSTING_NOTFOUND_002` 失败，退出码 64。
+简写规则：命令名不是已登记的命令，且「命令名.第一个位置参数」是合法的操作 ID 时，改写成 `invoke <命令名>.<参数> …`。工具自己的命令名优先：资源段恰好叫 `pack`、`plugin`、`mcp`、`setup`、`migrate`、`version` 或 `help` 的操作只能写完整的 `xihan invoke <操作 ID>`。既不是命令、也不构成合法操作 ID 的输入以 `HOSTING_NOTFOUND_002` 失败，退出码 64。
+
+### plugin verify
+
+以宿主身份启动一个进程外插件，按插件协议逐个用例核对。插件可以用任何语言写，不需要 .NET 测试项目；用例与 [Plugins.Conformance](/packages/conformance#plugins) 的 `PluginProtocolConformance` 是同一份。Wasm 插件不归它管，用 `WasmPluginConformance`。
+
+```bash
+xihan plugin verify --dir ./bin --exclude echoes.crash --sample 'echoes.create={"text":"hi"}' --envelopes events.list
+xihan plugin verify --dir ./bin --json --quiet
+```
+
+| 选项 | 含义 |
+| --- | --- |
+| `--dir` | 插件目录（含 `xihan.manifest.json` 与 `entry` 指向的可执行文件），必填 |
+| `--timeout` | 每一步的时限，秒数，大于 0、不超过 3600，缺省 15 |
+| `--config` | `Configure` 下发的配置节，须是 JSON 对象，缺省 `{}` |
+| `--sample <操作>=<json>` | 某个操作的请求样例，可重复；没有样例的操作以 `{}` 调用 |
+| `--exclude <操作>` | 不调用的操作，可重复；用于故意崩溃或依赖宿主回调的操作 |
+| `--envelopes <操作>` | 回显收到的信封的操作，用例 `event-envelope` 用它；不给时那个用例跳过 |
+| `--case <用例>` | 只跑这些用例，可重复；缺省全部，用例名见[一致性套件与门禁](/testing/conformance#plugins-conformance-与-xihan-plugin-verify) |
+| `--json` | 结果输出为 JSON 数组，全部跑完后一次写出 |
+| `--quiet` | 不转发插件自己的输出 |
+
+- 每个用例单独启动一次插件进程，一个没过不影响后面的。命令会执行插件目录里的程序，只对信得过的插件运行。
+- 文本输出每个用例一行：`PASS` 后面是用时，`SKIP` 与 `FAIL` 后面是原因（英文），最后一行汇总。
+- JSON 每项是 `case`、`passed`、`skipped`、`message`（没有时不写）、`durationMs`；跳过的 `passed` 也是 `true`。
+- 插件写到 stderr 的内容（以及握手之后的 stdout）逐行转发到工具的 stderr。
+- 命令不提供宿主回调服务：要回调宿主的操作会以失败应答，这算通过，但可能要等插件重试完，嫌慢就用 `--exclude` 排除。
+
+| 情况 | 退出码 | 错误码 |
+| --- | --- | --- |
+| 全部通过或跳过 | 0 | — |
+| 有用例没过 | 1 | —，原因在结果里，stderr 不写失败 JSON |
+| 子命令或选项不对 | 64 | `HOSTING_VALIDATION_001` |
+| 清单读不出、不是进程外插件或没写入口 | 2 | `PLUGINS_VALIDATION_001` |
+| 入口文件不存在 | 3 | `PLUGINS_NOTFOUND_001` |
+| Ctrl+C | 8 | — |
 
 ### mcp
 
@@ -225,7 +262,7 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 | 退出码 | 含义 |
 | --- | --- |
 | 0 | 成功 |
-| 1 | 未预期的异常 |
+| 1 | 未预期的异常；`plugin verify` 有用例没过 |
 | 2 | 校验失败（`VALIDATION`） |
 | 3 | 不存在（`NOTFOUND`） |
 | 4 | 拒绝（`DENIED`） |
@@ -253,6 +290,9 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 | `CLI_CONFLICT_001` | `setup --check` | 配置或技能未就绪，`detail` 逐项列出 | 5 |
 | `CLI_NOTFOUND_003` | `mcp` 的 tool | 查不到，文案带最接近的候选 | 以 `isError` 结果返回，不退出 |
 | `CLI_VALIDATION_004` | `mcp` 的 tool | 检索既没给 `query` 也没给 `page` | 以 `isError` 结果返回，不退出 |
+| `HOSTING_VALIDATION_001` | `plugin` | 子命令或选项不对 | 64 |
+| `PLUGINS_VALIDATION_001` | `plugin verify` | 清单读不出、不是进程外插件或没写入口 | 2 |
+| `PLUGINS_NOTFOUND_001` | `plugin verify` | 入口文件不存在 | 3 |
 | `HOSTING_NOTFOUND_002` | 任意 | 未知命令 | 64 |
 
 ## 进阶与大型项目
@@ -274,6 +314,7 @@ xihan migrate <来源版本> [--path <目录|.csproj|.slnx>] [--fixers <规则�
 
 - **多个应用**：每个可部署的应用各写一份清单，各自 `--manifest`、各自输出目录；同一个镜像拆成接口与后台两种角色时只需要一份清单，角色差异放在 Kustomize overlay 里（[Kubernetes](/deployment/kubernetes#接口与后台分开部署)）。
 - **核对装配**：CI 里在测试之后运行 `xihan graph`、`xihan pipeline` 并保存输出，评审时能看出一次改动是否换了 Provider 或改了管道顺序。
+- **核对插件**：写进程外插件的仓库在 CI 里构建后运行 `xihan plugin verify --dir <插件目录>`，看退出码即可；要逐条断言时加 `--json`。
 - **知识库与技能**：`setup --check` 在 CI 或提交钩子里检查编码助手配置与当前工具版本是否一致，升级框架后它会提示重新执行 `setup`。
 
 ## 扩展

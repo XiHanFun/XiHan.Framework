@@ -266,7 +266,7 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 在进程内实例化模块：模块是 reactor、导出与导入表符合 ABI v1、`xihan_abi_version` 返回 1；握手协商出版本 1、清单一致、声明在范围内、没有流式操作，声明了订阅 / 中间件就导出了对应函数；`xihan_configure` / `xihan_start` 成功、`xihan_health` 报可服务状态、`xihan_stop` 成功；未声明的操作以 `KERNEL_NOTFOUND_001` 的失败状态应答；每个声明的操作都返回带 `status` 的应答；订阅投递得到确认；每个贡献的中间件在 before 阶段返回合法动作（短路时带失败结果），在 after 阶段也应答；`TrapOperation` 陷阱之后，从同一个模块重建的实例重走握手、声明与首次相同，配置、启动后报可服务状态并照常应答。
 :::
 
-两个套件都不提供宿主回调服务：Wasm 套件提供的宿主导入只有 `xihan.log`，`xihan.invoke` / `xihan.publish` 返回不可用状态；回调的令牌与权限、崩溃重启由宿主实现的测试覆盖。Wasm 套件会故意触发陷阱，Windows 上影子栈强制时整个进程会 fail-fast，所以跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`，否则套件先以 `PLUGINS_UNAVAILABLE_003` 拒绝。.NET 之外的插件也可以用规范仓库的 Go 运行器 `xihan-conformance`，用例相同（[一致性套件与门禁](/testing/conformance#回放规范向量)）。`samples/EchoPlugin`、`samples/EchoGoPlugin` 通过进程外用例，`samples/EchoWasmPlugin` 通过 Wasm 用例。
+两个套件都不提供宿主回调服务：Wasm 套件提供的宿主导入只有 `xihan.log`，`xihan.invoke` / `xihan.publish` 返回不可用状态；回调的令牌与权限、崩溃重启由宿主实现的测试覆盖。Wasm 套件会故意触发陷阱，Windows 上影子栈强制时整个进程会 fail-fast，所以跑 Wasm 套件的测试项目在 Windows 上要设 `<CETCompat>false</CETCompat>`，否则套件先以 `PLUGINS_UNAVAILABLE_003` 拒绝。不写 .NET 测试项目时用命令 `xihan plugin verify` 核对进程外插件，用的是同一份核对逻辑（[Cli 包](/packages/cli#plugin-verify)）。`samples/EchoPlugin`、`samples/EchoGoPlugin` 通过进程外用例，`samples/EchoWasmPlugin` 通过 Wasm 用例。
 
 ### Scheduling
 
@@ -367,7 +367,7 @@ public sealed class InMemoryJobSchedulerConformanceTests : JobSchedulerConforman
 - **给自己的 Provider 跑套件**：继承基类、实现抽象成员，见[写一个 Provider](/extending/provider#通过一致性套件)。
 - **补充 Provider 专属的用例**：在派生类里直接写 `[Fact]`，用套件的辅助方法（`Key()`、`RunAsync(...)`、`Partition()` 等）构造数据；专属用例不改变套件本身的语义。
 - **给自己的抽象写套件**：照这里的形状写抽象基类，工厂方法给出被测对象、故障与多实例场景缺省跳过，放在 `<领域>.Conformance` 包里，引用 `xunit.v3.assert` 与 `xunit.v3.extensibility.core`，不引用元包 `xunit.v3`。
-- **非 .NET 实现**：插件用 `Plugins.Conformance` 或规范仓库的 `xihan-conformance` 运行器；远程 Provider 由宿主侧适配器接入后跑对应子系统的套件（如 `Caching.Remote` 跑 `CacheStoreConformance`）。
+- **非 .NET 实现**：插件用 `xihan plugin verify` 或 `Plugins.Conformance`；远程 Provider 由宿主侧适配器接入后跑对应子系统的套件（如 `Caching.Remote` 跑 `CacheStoreConformance`）。
 
 ## 常见问题
 
