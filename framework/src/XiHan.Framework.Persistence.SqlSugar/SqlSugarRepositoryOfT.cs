@@ -108,6 +108,14 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// </remarks>
     private int? _rowsPerWrite;
 
+    /// <summary>
+    /// 本实体的主键列
+    /// </summary>
+    /// <remarks>
+    /// 首次用到时按所用连接的映射取出，之后复用
+    /// </remarks>
+    private List<EntityColumnInfo>? _keys;
+
     /// <inheritdoc />
     public async ValueTask<Maybe<TEntity>> FindAsync(TKey id, CancellationToken cancellationToken)
     {
@@ -322,6 +330,8 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             return SplitFieldChanged();
         }
 
+        // 主键里的时间对齐到库里的值；别的主键列改了时一行也更新不到，下面按影响行数报出来
+        _ = AlignKeys(existing, entity);
         // 创建时间、租户与删除标记沿用当前行：调用方实例上的值不写入
         PersistenceConventions.ApplyOnUpdate(entity, existing, _timeProvider.GetUtcNow());
         cancellationToken.ThrowIfCancellationRequested();
@@ -390,6 +400,13 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
             if (LeavesTable(existing, entity))
             {
                 results[index] = SplitFieldChanged();
+                continue;
+            }
+
+            // 主键里别的列改了：同样一行也更新不到，几行一起写时看不出是哪一行
+            if (!AlignKeys(existing, entity))
+            {
+                results[index] = KeyChanged();
                 continue;
             }
 
@@ -690,6 +707,54 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// </summary>
     /// <returns>并发冲突的错误，带实体名与原因</returns>
     private static Error SplitFieldChanged() => Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.ConcurrencyConflict, MessageArguments.Of(("entity", typeof(TEntity).Name), ("reason", "the split field points to another table than the stored row")));
+
+    /// <summary>
+    /// 构造主键里标识以外的列被改动的错误
+    /// </summary>
+    /// <returns>并发冲突的错误，带实体名与原因</returns>
+    private static Error KeyChanged() => Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.ConcurrencyConflict, MessageArguments.Of(("entity", typeof(TEntity).Name), ("reason", "a key column differs from the stored row")));
+
+    /// <summary>
+    /// 本实体的主键列
+    /// </summary>
+    private List<EntityColumnInfo> Keys => _keys ??= Client.EntityMaintenance.GetEntityInfo<TEntity>().Columns.FindAll(static column => column.IsPrimarykey);
+
+    /// <summary>
+    /// 把实例主键里的时间对齐到当前行，并看各列是否都相同
+    /// </summary>
+    /// <remarks>
+    /// 更新按全部主键列找行，有一列不同就一行也更新不到。库里的时间只到微秒（ADR-0231），<see cref="DateTime"/> 到 100 纳秒：差不到一微秒的是同一个值，换成库里的，按它才找得到行
+    /// </remarks>
+    /// <param name="existing">库里的当前行</param>
+    /// <param name="entity">调用方传入的实例</param>
+    /// <returns>各列都相同为真</returns>
+    private bool AlignKeys(TEntity existing, TEntity entity)
+    {
+        foreach (var key in Keys)
+        {
+            var (stored, given) = (key.PropertyInfo.GetValue(existing), key.PropertyInfo.GetValue(entity));
+            if (Equals(stored, given))
+            {
+                continue;
+            }
+
+            var sameTime = (stored, given) switch
+            {
+                (DateTime left, DateTime right) => Math.Abs(left.Ticks - right.Ticks) < TimeSpan.TicksPerMicrosecond,
+                (DateTimeOffset left, DateTimeOffset right) => Math.Abs(left.UtcTicks - right.UtcTicks) < TimeSpan.TicksPerMicrosecond,
+                _ => false,
+            };
+            // 不只是精度的差别：调用方改了主键
+            if (!sameTime)
+            {
+                return false;
+            }
+
+            key.PropertyInfo.SetValue(entity, stored);
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// 同一结果重复给每一项（写入前置条件不满足时整批同一错误）
@@ -1003,7 +1068,7 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// 只取一段主键对应的行
     /// </summary>
     /// <remarks>
-    /// 文本主键自己写条件、一个值一个参数：SqlSugar 的 <c>In(…)</c> 把它们拼成只转义单引号的字面量，MySQL 上带反斜杠的主键能逃出引号改写语句，SQL Server 上汉字主键漏行（ADR-0100）。其余类型拼出来没有歧义，照用 <c>In(…)</c>
+    /// 文本主键自己写条件、一个值一个参数：SqlSugar 的 <c>In(…)</c> 把它们拼成只转义单引号的字面量，MySQL 上带反斜杠的主键能逃出引号改写语句，SQL Server 上汉字主键漏行（ADR-0100）。其余类型拼出来没有歧义，照用 <c>In(…)</c>，但要给出列名：不给时它只认一列主键的实体
     /// </remarks>
     /// <param name="source">其余条件都已加好的查询</param>
     /// <param name="keys">一段主键，不超过 <see cref="CommandBatches.MaxRows"/> 个</param>
@@ -1011,13 +1076,14 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// <returns>加上主键条件的查询</returns>
     private static ISugarQueryable<TEntity> Matching(ISugarQueryable<TEntity> source, List<TKey> keys, bool split = true)
     {
+        var column = source.Context.EntityMaintenance.GetEntityInfo<TEntity>().Columns.Single(static column => string.Equals(column.PropertyName, nameof(IEntity<>.Id), StringComparison.Ordinal));
         // 不是文本主键：交给 SqlSugar
         if (typeof(TKey) != typeof(string))
         {
-            return split ? Split(source.In(keys)) : source.In(keys);
+            var selected = source.In(column.DbColumnName, keys);
+            return split ? Split(selected) : selected;
         }
 
-        var column = source.Context.EntityMaintenance.GetEntityInfo<TEntity>().Columns.Single(static column => string.Equals(column.PropertyName, nameof(IEntity<>.Id), StringComparison.Ordinal));
         var parameters = keys.Select((key, index) => new SugarParameter($"{source.SqlBuilder.SqlParameterKeyWord}{KeyParameter}{index}", key)).ToList();
         var matched = source.Where($"{source.SqlBuilder.GetTranslationColumnName(column.DbColumnName)} IN ({string.Join(",", parameters.Select(static parameter => parameter.ParameterName))})");
         // 参数在切到分表之后才挂上，各张表的查询共用一份：挂早了 SqlSugar 给每张表各复制一份，表一多就超过参数个数上限
@@ -1171,6 +1237,12 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// <returns>影响的行数</returns>
     private Task<int> UpdateAsync(object entityOrList) => TextAsParametersAsync(entityOrList, () =>
     {
+        // 几列主键里有带转换器的（约定的 DateTimeOffset 列等）：SqlSugar 更新单个实体时给每一列主键都找转换器，没有的那列就空引用
+        if (entityOrList is TEntity row && Keys.Count > 1 && Keys.Exists(static key => key.SqlParameterDbType is Type))
+        {
+            return Conditional.UpdateRowAsync(Client, row, _diffLog);
+        }
+
         // 本实体开了差异日志：改走带日志的入口
         if (_diffLog is { } diffLog)
         {
@@ -1194,11 +1266,19 @@ internal sealed class SqlSugarRepository<TEntity, TKey>(SqlSugarUnitOfWork unitO
     /// 按主键物理删除单个实体或实体列表
     /// </summary>
     /// <remarks>
-    /// 分表实体按 <c>[SplitField]</c> 的值定位所在的表；开了差异日志的一并记下
+    /// 分表实体按 <c>[SplitField]</c> 的值定位所在的表；开了差异日志的一并记下。要删的行都已加锁取到，语句却少删了，说明条件没对上或被数据库的触发器拦下，抛出 <see cref="InvalidOperationException"/>，不当成删掉了
     /// </remarks>
     /// <param name="entityOrList">单个实体或实体列表</param>
-    /// <returns>影响的行数</returns>
-    private Task<int> DeleteAsync(object entityOrList) => Conditional.DeleteRowsAsync(Client, entityOrList as List<TEntity> ?? [(TEntity)entityOrList], _diffLog);
+    private async Task DeleteAsync(object entityOrList)
+    {
+        var rows = entityOrList as List<TEntity> ?? [(TEntity)entityOrList];
+        var deleted = await Conditional.DeleteRowsAsync(Client, rows, _diffLog).ConfigureAwait(false);
+        // 负数是数据库没有报行数（SQL Server 开了 NOCOUNT），无从核对
+        if (deleted >= 0 && deleted < rows.Count)
+        {
+            throw new InvalidOperationException($"Deleting {rows.Count} locked row(s) of '{typeof(TEntity).Name}' removed only {deleted}; the rows are still in the database.");
+        }
+    }
 
     /// <summary>
     /// 本实体带差异日志的写入入口

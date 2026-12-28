@@ -114,6 +114,7 @@ builder.AddXiHan(x => x.UseStandardProfile().UseFeature(new SqlSugarPersistenceF
 
 `SqlSugarConventions.Apply` 在连接配置上登记的约定（保留配置里已有的实体服务与表服务回调，先执行它们）：
 
+- 主键可以由几列组成：另外的列标 `[SugarColumn(IsPrimaryKey = true)]`。`Id` 仍要在表内唯一，仓储只按它查找；更新与物理删除按全部主键列写，更新时改了别的主键列返回 `PERSISTENCE_CONFLICT_001`。
 - 名为 `Id` 的属性是主键，缺省不自增；`ConcurrencyStamp` 长度 32；`[StringLength(n)]` 映射为长度 n，`[LongText]` 映射为长文本类型，实体自己的 `[SugarColumn]` 已给长度或类型时不动。
 - `DateTimeOffset` 经转换器按 UTC 时刻往返；可空类型的列可空；没有公开 setter 的属性与集合属性不映射。
 - `[EntityIndex]` 经表服务回调转成 `SugarIndexAttribute`；软删除实体的唯一索引由 `InitTables` 建表后补建成部分唯一索引（MySQL 与 Oracle 上是函数索引）。
@@ -271,7 +272,7 @@ new SqlSugarPersistenceFeature((binding, config) =>
 
 ## 批量写入分段
 
-SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）、`TimeOnly`、`DateOnly` 等列与文本列每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键取行时文本主键一个值一个参数，其余主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
+SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）、`TimeOnly`、`DateOnly` 等列、文本列与主键里的 `DateTime` 列每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键取行时文本主键一个值一个参数，其余主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
 
 所以仓储的批量方法分段执行，对调用方透明：
 

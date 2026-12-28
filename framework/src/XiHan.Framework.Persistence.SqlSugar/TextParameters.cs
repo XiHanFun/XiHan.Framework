@@ -9,11 +9,11 @@ using SqlSugar;
 namespace XiHan.Framework.Persistence.SqlSugar;
 
 /// <summary>
-/// 仓储写入多行时，文本按参数传给数据库
+/// 仓储写入多行时，文本与主键里的时间按参数传给数据库
 /// </summary>
 /// <remarks>
 /// SqlSugar 的多行新增与按列表更新（一行的列表也算，分表更新一律如此）把文本拼成只转义单引号的字面量，有几种文本会被悄悄改掉：同时有单引号、右括号与 <c>\'</c> 的，反斜杠全部加倍；Oracle 上含 <c>@列名</c>、<c>:type</c> 这类字样的（如邮箱、时间）被当成参数名改写；Oracle 新增时含 <c>{SugarSeq:=}</c> 的不加引号就成了语句的一部分。
-/// 这里用 SqlSugar 的两个扩展点（<c>StaticConfig.CompleteInsertableFunc</c>、<c>CompleteUpdateableFunc</c>）给文本列换上写成参数的转换器，仓储按 <see cref="CommandBatches"/> 分段，参数不会超过数据库的上限。只管仓储自己发起的写入：应用直接用客户端时行数不分段，换成参数会超限；对列表再用 <c>IgnoreColumns(true)</c>、<c>WhereColumns(…)</c> 的，SqlSugar 按列名找参数，换了名字就找不到（ADR-0100）
+/// 这里用 SqlSugar 的两个扩展点（<c>StaticConfig.CompleteInsertableFunc</c>、<c>CompleteUpdateableFunc</c>）给文本列换上写成参数的转换器，仓储按 <see cref="CommandBatches"/> 分段，参数不会超过数据库的上限。主键里的 <see cref="DateTime"/> 也这样换：字面量只到毫秒，更新按它找不到带微秒的行，还不报错。只管仓储自己发起的写入：应用直接用客户端时行数不分段，换成参数会超限；对列表再用 <c>IgnoreColumns(true)</c>、<c>WhereColumns(…)</c> 的，SqlSugar 按列名找参数，换了名字就找不到（ADR-0100）
 /// </remarks>
 internal static class TextParameters
 {
@@ -89,7 +89,7 @@ internal static class TextParameters
     }
 
     /// <summary>
-    /// 给刚建出的写入构建器换上文本列的转换器
+    /// 给刚建出的写入构建器换上转换器
     /// </summary>
     /// <param name="builder">SqlSugar 的写入构建器</param>
     /// <param name="marker">对应的处理方法名</param>
@@ -119,7 +119,7 @@ internal static class TextParameters
         // 只有一行时 SqlSugar 本来就逐列按参数传
         if (provider.InsertObjs is { Length: > 1 } rows && IsWriting(rows[0]))
         {
-            Convert(provider.InsertBuilder.DbColumnInfoList, provider.Context.CurrentConnectionConfig.DbType, inserting: true);
+            Convert(provider.InsertBuilder.DbColumnInfoList, provider.EntityInfo, provider.Context.CurrentConnectionConfig.DbType, inserting: true);
         }
     }
 
@@ -135,7 +135,7 @@ internal static class TextParameters
         // 一行也要换：SqlSugar 对只有一行的列表同样拼字面量
         if (provider.UpdateObjs is { Length: > 0 } rows && IsWriting(rows[0]))
         {
-            Convert(provider.UpdateBuilder.DbColumnInfoList, provider.Context.CurrentConnectionConfig.DbType, inserting: false);
+            Convert(provider.UpdateBuilder.DbColumnInfoList, provider.EntityInfo, provider.Context.CurrentConnectionConfig.DbType, inserting: false);
         }
     }
 
@@ -170,13 +170,16 @@ internal static class TextParameters
     /// 逐列换上转换器
     /// </summary>
     /// <param name="columns">各行各列的值</param>
+    /// <param name="entity">实体的映射</param>
     /// <param name="dbType">写入所用连接的数据库类型</param>
     /// <param name="inserting">是否新增</param>
-    private static void Convert(List<DbColumnInfo> columns, DbType dbType, bool inserting)
+    private static void Convert(List<DbColumnInfo> columns, EntityInfo entity, DbType dbType, bool inserting)
     {
+        // 新增的列上没有标出主键，按实体的映射认
+        var keyTimes = entity.Columns.FindAll(static column => column.IsPrimarykey && column.UnderType == typeof(DateTime)).ConvertAll(static column => column.PropertyName);
         foreach (var column in columns)
         {
-            if (ConverterOf(column, dbType, inserting) is { } converter)
+            if (ConverterOf(column, keyTimes.Contains(column.PropertyName), dbType, inserting) is { } converter)
             {
                 column.SqlParameterDbType = converter;
             }
@@ -187,16 +190,17 @@ internal static class TextParameters
     /// 一列的值要换上的转换器
     /// </summary>
     /// <remarks>
-    /// 只管核对过的几种数据库。MySQL 不在内：SqlSugar 在它上面本来就把文本按参数传
+    /// 只管核对过的几种数据库
     /// </remarks>
     /// <param name="column">一行里的一列</param>
+    /// <param name="keyTime">是不是主键里的 <see cref="DateTime"/> 列</param>
     /// <param name="dbType">写入所用连接的数据库类型</param>
     /// <param name="inserting">是否新增</param>
     /// <returns>转换器类型，不用换时为空</returns>
-    private static Type? ConverterOf(DbColumnInfo column, DbType dbType, bool inserting)
+    private static Type? ConverterOf(DbColumnInfo column, bool keyTime, DbType dbType, bool inserting)
     {
-        // 不是文本、已有自己的转换器、按数组写的：不动
-        if (column.Value is not string text || column.SqlParameterDbType is Type || column.IsArray)
+        // 已有自己的转换器、按数组写的：不动
+        if (column.SqlParameterDbType is Type || column.IsArray)
         {
             return null;
         }
@@ -207,6 +211,39 @@ internal static class TextParameters
             return null;
         }
 
+        return column.Value switch
+        {
+            string text => TextConverterOf(column, text, dbType, inserting),
+            DateTime when keyTime => TimeConverterOf(dbType),
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// 主键里的时间要换上的转换器
+    /// </summary>
+    /// <param name="dbType">写入所用连接的数据库类型</param>
+    /// <returns>转换器类型，没有核对过的数据库为空</returns>
+    private static Type? TimeConverterOf(DbType dbType) => dbType switch
+    {
+        DbType.Sqlite or DbType.PostgreSQL or DbType.MySql or DbType.Oracle => typeof(TimeParameterConverter),
+        DbType.SqlServer => typeof(SqlServerTimeParameterConverter),
+        _ => null,
+    };
+
+    /// <summary>
+    /// 一列文本要换上的转换器
+    /// </summary>
+    /// <remarks>
+    /// MySQL 不在内：SqlSugar 在它上面本来就把文本按参数传
+    /// </remarks>
+    /// <param name="column">一行里的一列</param>
+    /// <param name="text">这一列的文本</param>
+    /// <param name="dbType">写入所用连接的数据库类型</param>
+    /// <param name="inserting">是否新增</param>
+    /// <returns>转换器类型，不用换时为空</returns>
+    private static Type? TextConverterOf(DbColumnInfo column, string text, DbType dbType, bool inserting)
+    {
         return dbType switch
         {
             DbType.Sqlite => typeof(TextParameterConverter),

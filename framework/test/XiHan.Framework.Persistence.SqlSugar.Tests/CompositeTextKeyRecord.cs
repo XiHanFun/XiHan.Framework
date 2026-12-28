@@ -3,7 +3,6 @@
 
 using System.ComponentModel.DataAnnotations;
 using SqlSugar;
-using XiHan.Framework.Domain.Entities;
 
 namespace XiHan.Framework.Persistence.SqlSugar.Tests;
 
@@ -14,7 +13,7 @@ namespace XiHan.Framework.Persistence.SqlSugar.Tests;
 /// 除标识外自己另标一列主键：按实体删除要比对两列
 /// </remarks>
 [SugarTable("composite_text_key_record")]
-public sealed class CompositeTextKeyRecord : IEntity<Guid>
+public sealed class CompositeTextKeyRecord : ICompositeKeyRecord
 {
     /// <inheritdoc />
     public Guid Id { get; set; }
@@ -25,4 +24,8 @@ public sealed class CompositeTextKeyRecord : IEntity<Guid>
     [SugarColumn(IsPrimaryKey = true)]
     [StringLength(64)]
     public string Scope { get; set; } = string.Empty;
+
+    /// <inheritdoc />
+    [StringLength(64)]
+    public string Name { get; set; } = "old";
 }

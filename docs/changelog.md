@@ -19,6 +19,11 @@
 - **修复** SqlSugar 仓储批量写入时悄悄改掉文本：值里同时有 `'`、`)` 与 `\'`（如 `x\')`）的多存反斜杠；Oracle 上邮箱、时间这类含 `@列名`、`:type` 字样的被改写，含 `{SugarSeq:=}` 的还能改写语句（SQL 注入）。MySQL 不受影响，已经写错的数据要自己核对。文本改为按参数传，批量写入会慢一些（ADR-0100）
 - **修复** MySQL 上写入刚建出的分表后（如每月的第一笔），同一事务里再读、再改就报错。登记了分表实体的应用，MySQL 上的事务改用读已提交，见[分表](/persistence/sqlsugar#分表)（ADR-0390）
 - **修复** SqlSugar 差异日志更新时漏行：文本主键两头有空白或值是 `null`、`[null]`，以及主键里有 `DateTime` 的，日志里没有这一行，或记成了别的行；主键里有 `DateTimeOffset` 的更新直接报错（ADR-0044）
+- **修复** SqlSugar 仓储写不对主键由几列组成的实体，见[协议约定](/persistence/sqlsugar#协议约定)（ADR-0100）：
+  - 物理删除：主键里有 `DateTime` 的一行也删不掉却返回成功，PostgreSQL 上主键里有 `Guid` 的直接报错
+  - 更新与软删除：主键里有 `DateTimeOffset` 的抛 `NullReferenceException`
+  - `FindManyAsync` 与批量方法：报「Only one primary key」
+- **修复** SqlSugar 仓储物理删除时少删了行（如被数据库的触发器拦下）也返回成功，现在抛出异常
 - **修复** SQL Server 上用 SqlSugar 仓储按汉字主键批量查找、更新与删除时漏行，唯一键含汉字的冲突报成未处理的异常（ADR-0100）
 
 ## v5.6.0（2026-12-27）

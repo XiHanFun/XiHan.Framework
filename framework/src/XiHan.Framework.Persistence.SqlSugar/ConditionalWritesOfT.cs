@@ -132,6 +132,10 @@ internal sealed class ConditionalWrites<T> : IConditionalWrites<T>
     }
 
     /// <inheritdoc />
+    public Task<int> UpdateRowAsync(ISqlSugarClient client, T row, SqlSugarDiffLogData? diffLog)
+        => UpdateRowAsync(client, _isSplitTable ? SplitTableCreation.TableOf(client.SplitHelper<T>(), typeof(T), row) : null, EntityExpressions.KeysOf<T>(client), row, diffLog);
+
+    /// <inheritdoc />
     public async Task<int> DeleteRowsAsync(ISqlSugarClient client, List<T> rows, SqlSugarDiffLogData? diffLog)
     {
         // 不分表：一条语句即可
@@ -184,7 +188,7 @@ internal sealed class ConditionalWrites<T> : IConditionalWrites<T>
     /// 按主键物理删除同一张表里的行
     /// </summary>
     /// <remarks>
-    /// SqlSugar 按实体删除时把主键拼成字面量：只有一列主键时只转义单引号，几列主键时什么都不转义。主键里有文本列就换成按参数传的条件（ADR-0100）；其余类型拼出来没有歧义，沿用它的
+    /// SqlSugar 按实体删除时把主键拼成字面量。只有一列主键时只转义单引号，文本要换成按参数传的条件；其余类型拼出来没有歧义，沿用它的。几列主键时一律换（ADR-0100）：它什么都不转义，时间截到毫秒或秒，PostgreSQL 上 Guid 拼成了文本，不是删不到就是报错
     /// </remarks>
     /// <param name="client">实体所在的连接</param>
     /// <param name="table">分表的表名；不分表时为 <see langword="null"/></param>
@@ -195,12 +199,22 @@ internal sealed class ConditionalWrites<T> : IConditionalWrites<T>
     {
         // 仍按实体建删除：应用的 DataExecuting 回调在这里触发，拿到要删的行
         var deleteable = client.Deleteable(rows).AS(table);
-        var keys = client.EntityMaintenance.GetEntityInfo<T>().Columns.FindAll(static column => column.IsPrimarykey).ConvertAll(static column => column.PropertyInfo);
-        if (keys.Exists(static key => key.PropertyType == typeof(string)))
+        var keys = EntityExpressions.KeysOf<T>(client);
+        if (keys.Count > 1 || keys[0].PropertyType == typeof(string))
         {
             // 去掉拼好的字面量条件，换成同样意思、值是参数的条件
-            deleteable.DeleteBuilder.WhereInfos.Clear();
-            deleteable.Where(EntityExpressions.SameKeys(keys, rows));
+            var conditions = deleteable.DeleteBuilder.WhereInfos;
+            conditions.Clear();
+            // 几列主键逐行翻译：几百行拼成一个表达式，层数太深，SqlSugar 翻译起来像卡死了一样
+            foreach (var part in keys.Count > 1 ? rows.ConvertAll(static row => new List<T> { row }) : [rows])
+            {
+                deleteable.Where(EntityExpressions.SameKeys(keys, part));
+            }
+
+            // 几个条件之间缺省是 AND：并成一个用 OR 接起来的
+            var any = string.Join(" OR ", conditions.ConvertAll(static condition => $"({condition})"));
+            conditions.Clear();
+            conditions.Add($"({any})");
         }
 
         return (diffLog is null ? deleteable : deleteable.EnableDiffLogEvent(diffLog)).ExecuteCommandAsync();

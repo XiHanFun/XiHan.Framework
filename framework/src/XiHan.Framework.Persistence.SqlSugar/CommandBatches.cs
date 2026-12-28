@@ -9,7 +9,7 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// 仓储一条命令能带的行数
 /// </summary>
 /// <remarks>
-/// SqlSugar 把一次多行写入拼成一条命令：转换器列（约定的 <see cref="DateTimeOffset"/> 列等）与文本列（<see cref="TextParameters"/>）每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键 <c>IN</c> 取行与删除时，文本主键一个值一个参数，其余主键内联成字面量列表；带差异日志的更新按主键逐行 <c>OR</c> 起来查写前值与写后值。行数一多就撞上数据库的限制：SQL Server 一次请求最多 2100 个参数（同一命令里的多条语句共用），Oracle 19c 及以前的 <c>IN</c> 列表最多 1000 项（ORA-01795），SQLite 的表达式深度最多 1000。仓储把批量写入与按主键取行按这里的行数分段，每段一条命令依次执行，都在工作单元的同一事务里。SqlSugar 自带的分页写入（<c>PageSize(n)</c>）不用：分表入口不认它、按对象删除没有它，开了差异日志时每页的业务数据被换成 SqlSugar 自己的模型，行数也要调用方按参数上限去算
+/// SqlSugar 把一次多行写入拼成一条命令：转换器列（约定的 <see cref="DateTimeOffset"/> 列等）与文本列、主键里的时间列（<see cref="TextParameters"/>）每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键 <c>IN</c> 取行与删除时，文本主键一个值一个参数，其余主键内联成字面量列表，几列主键的删除逐行 <c>OR</c> 起来、一列一个参数；带差异日志的更新按主键逐行 <c>OR</c> 起来查写前值与写后值。行数一多就撞上数据库的限制：SQL Server 一次请求最多 2100 个参数（同一命令里的多条语句共用），Oracle 19c 及以前的 <c>IN</c> 列表最多 1000 项（ORA-01795），SQLite 的表达式深度最多 1000。仓储把批量写入与按主键取行按这里的行数分段，每段一条命令依次执行，都在工作单元的同一事务里。SqlSugar 自带的分页写入（<c>PageSize(n)</c>）不用：分表入口不认它、按对象删除没有它，开了差异日志时每页的业务数据被换成 SqlSugar 自己的模型，行数也要调用方按参数上限去算
 /// </remarks>
 internal static class CommandBatches
 {
