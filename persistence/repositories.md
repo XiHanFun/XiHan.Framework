@@ -27,6 +27,8 @@
 | `RemoveAsync(entity, ct)` | `Result` | 删除；软删除实体只打标；不存在返回失败 |
 | `RemoveRangeAsync(entities, ct)` | `IReadOnlyList<Result>` | 批量删除，逐项结果 |
 
+读全、取第一行、按条件更新与删除、锁行读取是这些之外的扩展方法，见[常用方法与按条件写入](#常用方法与按条件写入)。
+
 所有方法都返回 `ValueTask`，直接 `await` 即可：同步完成的路径（内存实现、只读工作单元拒绝写入、空集合的批量）不分配任务对象。一个返回值只能消费一次：要交给 `Task.WhenAll`、`Func<Task>` 形参，或存起来稍后再等时，在调用点先 `.AsTask()`。仓储只在活动的工作单元里工作，在 Transaction 阶段之外调用任何方法都抛出携带 `PERSISTENCE_UNAVAILABLE_001` 的 `FrameworkException`。
 
 ## 最小示例
@@ -97,7 +99,7 @@ curl -X POST http://localhost:5000/orders:search -H "Authorization: ApiKey dev-a
 | `EntityQuery.All<T>()` | — | 无条件、缺省分页，按类型缓存同一实例 |
 | `Where(spec)` | 不过滤 | 过滤规约；多次调用按 And 组合 |
 | `OrderBy(key, descending)` | 不排序 | 追加一级排序，多次调用按声明顺序叠加 |
-| `Page(skip, take)` | `Skip` 0、`Take` 1000 | `take` 大于 `EntityQuery.DefaultMaxTake`（1000）抛出携带 `PERSISTENCE_VALIDATION_005` 的 `FrameworkException`，调用里由 Transaction 阶段转为同码的校验结果（HTTP 400）；`skip` 小于 0、`take` 小于 1 是编程错误，抛出 `ArgumentOutOfRangeException`。不截断；缺省 `Take` 就是这个上限，要更多行就分页 |
+| `Page(skip, take)` | `Skip` 0、`Take` 1000 | `take` 大于 `EntityQuery.DefaultMaxTake`（1000）抛出携带 `PERSISTENCE_VALIDATION_005` 的 `FrameworkException`，调用里由 Transaction 阶段转为同码的校验结果（HTTP 400）；`skip` 小于 0、`take` 小于 1 是编程错误，抛出 `ArgumentOutOfRangeException`。不截断；缺省 `Take` 就是这个上限，要更多行就分页，要全部就用 [`ListAllAsync`](#常用方法与按条件写入) |
 | `IncludeDeleted` | `false` | 为 `true` 时包含已软删除的实体 |
 | `Within(from, to)` | 不限定 | 时间范围提示，两端都含，`from` 晚于 `to` 抛出 `ArgumentOutOfRangeException`；只影响按时间分表的 Provider 扫描哪些表，不过滤行 |
 
@@ -259,7 +261,55 @@ public sealed class ImportOrders(IRepository<Order, Guid> orders, IIdGenerator<G
 }
 ```
 
-仓储不提供按查询条件的批量更新或删除（`UPDATE … WHERE`）：它绕过审计字段、并发戳与软删除协议。确实需要时，应用直接用 Provider 的客户端，并自己维护这些字段。
+按条件一次改一批行用 `UpdateWhereAsync` 与 `PurgeWhereAsync`，不必先读出来，见下一节。
+
+## 常用方法与按条件写入
+
+这些是 `IRepository<TEntity, TKey>` 上的扩展方法，引入 `XiHan.Framework.Persistence.Abstractions.Repositories` 就能用。
+
+| 方法 | 返回 | 语义 |
+| --- | --- | --- |
+| `ListAllAsync(条件或查询, ct)` | `IReadOnlyList<TEntity>` | 一次查询取回全部匹配的行，没有 1000 行的上限；末尾总按标识排，次序稳定 |
+| `FirstAsync(条件或查询, ct)` | `Maybe<TEntity>` | 按排序取第一行，没有写排序时按标识 |
+| `AnyAsync(条件或查询, ct)` | `bool` | 有没有匹配的行 |
+| `CountAsync(条件, ct)` | `long` | 直接用条件计数 |
+| `FindMapAsync(ids, ct)` | `IReadOnlyDictionary<TKey, TEntity>` | 按标识集合查找，结果按标识索引 |
+| `UpdateWhereAsync(条件或查询, set, [options], ct)` | `Result<long>` | 改满足条件的行，返回行数 |
+| `PurgeWhereAsync(条件或查询, ct)` | `Result<long>` | 物理删除满足条件的行，返回行数 |
+| `FindForUpdateAsync(id, ct)`、`FindManyForUpdateAsync(ids, ct)` | 同 `FindAsync`、`FindManyAsync` | 读取并锁住这些行，到事务结束才放开 |
+
+```csharp
+// 一次读全：条件要足够窄，结果都会放进内存
+var codes = await banks.ListAllAsync(b => b.Country == country, ct);
+
+// 三个月前的草稿全部作废：一条 UPDATE，不逐行读写
+var voided = await orders.UpdateWhereAsync(
+    o => o.State == OrderState.Draft && o.CreatedAt < before,
+    set => set.Set(o => o.State, OrderState.Void).Set(o => o.Attempts, o => o.Attempts + 1),
+    ct);
+
+// 过期的记录物理删除
+var purged = await logs.PurgeWhereAsync(l => l.CreatedAt < before, ct);
+
+// 先锁住再改：别的事务要改这一行就等着
+var stock = await stocks.FindForUpdateAsync(id, ct);
+```
+
+按条件写入与逐个写入的区别：
+
+- **条件**：租户与实体过滤器照常加上，查得到的行才改得到。更新只改未删除的行；删除不看软删除，已打标的行也一起删，而且总是物理删除，软删除实体要打标就用 `RemoveRangeAsync`。
+- **一行没有改到是成功**，返回 0。要「恰好改到一行」就判断行数，条件里带上旧状态便是一次抢占。
+- **维护的字段**：更新写入修改时间与新的并发戳，手里还拿着旧实例的调用方再更新会得到 `PERSISTENCE_CONFLICT_001`。同一条语句改到的行共用一个新戳。只改计数、心跳这类不算修改的列，传 `new UpdateWhereOptions { AsModification = false }`，两者都不动，也不记差异日志。
+- **不能设置的列**：标识、租户、创建与修改时间、并发戳、删除标记由仓储维护，设置它们抛出 `ArgumentException`；一列只能设置一次。
+- **表达式读到的是改之前的值**：`Set(o => o.Attempts, o => o.Attempts + 1)` 在一条语句里加一，不会丢失并发的更新。
+- **没有领域事件**：没有取出实体，也就没有聚合可以发事件。
+- **唯一键**：撞上唯一索引时数据库的异常原样抛出，不翻译成 `PERSISTENCE_CONFLICT_003`，工作单元随后只能回滚。
+- **已取出的实例不更新**：手里的实例还是旧值，要新值就重新读。
+- **查询**：能带时间范围提示与 `IncludeDeleted`（只对删除有意义），带排序、分页或对更新带 `IncludeDeleted` 抛出 `ArgumentException`。条件必须写，要改全部就明写恒真的条件。
+
+锁行读取只在写事务里有意义：调用即开事务，只读操作里以 `PERSISTENCE_UNEXPECTED_001` 失败。一次锁多行按标识的次序加锁，避免两个事务互相等待；数据库自己选了别的执行计划时次序可能不同。内存实现与 SQLite 没有行锁：内存实现提交时发现行被改过就以冲突失败，SQLite 靠数据库级的写锁。
+
+按条件写入与锁行读取是可选能力（`IConditionalRepository<TEntity>`、`ILockingRepository<TEntity, TKey>`），框架的三个 Provider 都支持；第三方 Provider 没有实现时，按条件写入返回 `PERSISTENCE_UNAVAILABLE_008`，锁行读取抛出携带它的 `FrameworkException`，不会退回成逐行读写。
 
 ## 软删除与租户过滤
 
@@ -442,19 +492,19 @@ public sealed class TicketAuditObserver : IEntityFilterBypassObserver
 - **避免 N+1**：一批标识的读取用 `FindManyAsync` 一次取回，不在循环里 `FindAsync`；写入同理用批量方法。架构测试守护框架自身的这一条，应用也照做。
 - **批量写入分批提交**：批量方法没有条数上限，但一次调用就是一个事务。几万行以上的导入拆成多次调用（或后台任务里多次 `UnitOfWorkScope.RunAsync`），每批几百到几千行，事务短、锁少、失败重来的代价小。
 - **热点聚合的并发**：同一行被频繁更新（库存、计数器）时，带并发戳的聚合会频繁冲突。把热点拆成独立的小聚合，或改用追加记录再汇总，比加重试更稳。
-- **按条件批量改**：「把三个月前的草稿全部作废」这类操作不要先读出再逐行更新上万行，直接用 Provider 客户端写 `UPDATE … WHERE`，并自己维护修改时间与并发戳。
+- **按条件批量改**：「把三个月前的草稿全部作废」这类操作用 `UpdateWhereAsync` 一条语句做完，不要先读出再逐行更新上万行，见[常用方法与按条件写入](#常用方法与按条件写入)。行数很多时按时间或标识切成几段，每段一个事务，锁少、失败重来的代价小。
 
 ## 扩展与二次开发
 
 - **行级数据范围**：实现 `IEntityFilter<TEntity>` 并登记，见上文[实体过滤器](#实体过滤器)；越过过滤器的审计实现 `IEntityFilterBypassObserver`。
 - **常用查询起名**：写注入仓储的服务类或起名的规约类，见[持久化与 Provider 的扩展与二次开发](/persistence/overview#扩展与二次开发)。
-- **写自己的 Provider 的仓储**：查找、查询、计数施加软删除、租户与 `EntityFilters.CriteriaAsync<TEntity>` 的条件；写入用 `PersistenceConventions` 维护协议字段；批量方法逐项返回结果；`ListAsync` 开头调用 `query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure()` 拒绝不认识的查询版本。完整清单见 [Persistence.Abstractions 的扩展点](/packages/persistence-abstractions#扩展点)，用 `RepositoryConformance` 验证，见[一致性套件与门禁](/testing/conformance)。
+- **写自己的 Provider 的仓储**：查找、查询、计数施加软删除、租户与 `EntityFilters.CriteriaAsync<TEntity>` 的条件；写入用 `PersistenceConventions` 维护协议字段；批量方法逐项返回结果；`ListAsync` 开头调用 `query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure()` 拒绝不认识的查询版本，`query.Unbounded` 为真时不分页。按条件写入与锁行读取另外实现 `IConditionalRepository<TEntity>` 与 `ILockingRepository<TEntity, TKey>`。完整清单见 [Persistence.Abstractions 的扩展点](/packages/persistence-abstractions#扩展点)，用 `RepositoryConformance` 验证，见[一致性套件与门禁](/testing/conformance)。
 
 ## 常见问题
 
 ### 为什么分页的 `take` 最多 1000
 
-这是对无界查询的保护：超过上限不是截断而是拒绝，防止一个漏写分页的查询拉回整张表。真正的全表导出用 Provider 的客户端流式读取。
+这是对无界查询的保护：超过上限不是截断而是拒绝，防止一个漏写分页的查询拉回整张表。确实要全部、行数又有限时用 `ListAllAsync`，它是明写的「读全」；几十万行的导出用 Provider 的客户端流式读取。
 
 ### `FindAsync` 找不到刚刚新增的实体
 

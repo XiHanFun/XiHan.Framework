@@ -25,7 +25,7 @@ SqlSugar 是一个 .NET ORM，以链式 API 写查询，原生支持多库、分
 | 一个客户端带多个连接，一次调用触及的连接在同一个工作单元里 | 跨库提交是顺序提交，不是两阶段提交 |
 | 分表、读写分离、差异日志、运行时数据源开箱可用 | 没有变更跟踪，更新与删除先加锁读一遍当前行 |
 | 覆盖的数据库多，部分唯一索引在 MySQL 与 Oracle 上也能建 | 表结构演进没有迁移工具，`InitTables` 只建缺表、加缺列 |
-| 实体不用继承基类，原有 SqlSugar 实体只要实现 `IEntity<TKey>` | 有几处上游缺陷要绕开（见[MySQL 的已知限制](#mysql-的已知限制)）；不兼容 Native AOT |
+| 实体不用继承基类，原有 SqlSugar 实体只要实现 `IEntity<TKey>` | 有几处上游缺陷要绕开（见[直接用客户端时的已知限制](#直接用客户端时的已知限制)）；不兼容 Native AOT |
 
 ### 两种创建客户端的方式
 
@@ -116,6 +116,7 @@ builder.AddXiHan(x => x.UseStandardProfile().UseFeature(new SqlSugarPersistenceF
 
 `SqlSugarConventions.Apply` 在连接配置上登记的约定（保留配置里已有的实体服务与表服务回调，先执行它们）：
 
+- 主键可以由几列组成：另外的列标 `[SugarColumn(IsPrimaryKey = true)]`。`Id` 仍要在表内唯一，仓储只按它查找；更新与物理删除按全部主键列写，更新时改了别的主键列返回 `PERSISTENCE_CONFLICT_001`。
 - 名为 `Id` 的属性是主键，缺省不自增；`ConcurrencyStamp` 长度 32；`[StringLength(n)]` 映射为长度 n，`[LongText]` 映射为长文本类型，实体自己的 `[SugarColumn]` 已给长度或类型时不动。
 - `DateTimeOffset` 经转换器按 UTC 时刻往返；可空类型的列可空；没有公开 setter 的属性与集合属性不映射。
 - `[EntityIndex]` 经表服务回调转成 `SugarIndexAttribute`；软删除实体的唯一索引由 `InitTables` 建表后补建成部分唯一索引（MySQL 与 Oracle 上是函数索引）。
@@ -182,7 +183,7 @@ public sealed class AuditTrail : IEntity<Guid>
 
 ### 跨库事务
 
-一次调用触及的连接都在同一个工作单元里：第一次写入时开事务，此后首次取用的连接再补开，提交逐连接提交，回滚逐连接回滚。事务用数据库的缺省隔离级别。
+一次调用触及的连接都在同一个工作单元里：第一次写入时开事务，此后首次取用的连接再补开，提交逐连接提交，回滚逐连接回滚。事务用数据库的缺省隔离级别；应用登记了分表实体时，MySQL 连接上的事务改用读已提交，原因见[分表](#分表)。
 
 ::: warning 跨库提交是顺序提交，不是两阶段提交
 一次调用写了多个连接时，提交逐连接进行；后一个连接提交失败时，先提交的已经生效。需要严格原子性的写入放在同一个库。时序见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#写入与事务)。
@@ -229,6 +230,10 @@ var logs = await loginLogs.ListAsync(query, cancellationToken);
 
 写入按 `[SplitField]` 的值落表，缺少的分表在写入前建出，不用提前建。PostgreSQL、SQL Server、MySQL、Oracle 上用独立连接建表并立即提交，写入的事务回滚后空表会留下；其他数据库由 SqlSugar 在写入的事务里建。分表实体的更新与删除先跨分表找到行，再到它所在的表上加行锁重读，防并发的效果与不分表的实体相同；分表字段改到别的周期时更新返回并发冲突。分表实体不用 `[EntityIndex]`，直接用 `[SugarIndex]` 与 `{split_table}` 占位符。
 
+::: warning MySQL 上用分表时，binlog 格式不能是 STATEMENT
+分表由另一个连接建出，MySQL 缺省的可重复读看不到事务开始之后才有的表：新月份的第一笔写得进去，同一事务里再读、再改就报错。所以登记了分表实体的应用，MySQL 连接上的事务一律用读已提交，与 PostgreSQL、SQL Server、Oracle 的缺省级别相同：同一事务里读两次，中间别人提交的改动第二次会看到。读已提交下 `binlog_format` 设成 `STATEMENT` 的 MySQL 拒绝写入（错误 1665），要改成 `ROW`（缺省）或 `MIXED`。应用不经仓储、自己开事务写分表的，也要用读已提交开。
+:::
+
 ::: warning 连接池要大于并发的写事务数
 SqlSugar 每次插入分表都另开一个连接核对表，写事务自己还占着一个。并发的写事务数到连接池上限时会互等到连接超时，按峰值调大连接池（连接串的 `Maximum Pool Size`，缺省 100），数据库的最大连接数要大于所有实例的连接池之和。
 :::
@@ -269,16 +274,16 @@ new SqlSugarPersistenceFeature((binding, config) =>
 
 ## 批量写入分段
 
-SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）与 `TimeOnly`、`DateOnly` 等列每行生成一个参数，其余值内联成字面量；按主键取行把主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
+SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）、`TimeOnly`、`DateOnly` 等列、文本列与 `DateTime` 列每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键取行时文本主键一个值一个参数，其余主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
 
 所以仓储的批量方法分段执行，对调用方透明：
 
 - 按主键取行（`FindManyAsync`、批量方法的标识预查与加锁取回）每段最多 500 个主键。
-- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他数据库按 2000；按列数算是上界，SqlSugar 每列最多生成一个参数。
+- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 500，其他数据库按 2000；按列数算是上界，每列最多一个参数。SQLite 取得小，是因为它的驱动绑定参数的开销随一条命令的参数个数增长，多发几条命令反而快。
 - 各段在同一连接、同一事务里依次执行。逐项结果与读己之写不变；任何一段写入失败时，标识重复与唯一键重复按这次写入的全部项核对与报告，工作单元只能回滚，前面几段写入的行一起撤销。
 - 分表实体每段再按分表字段落表；开了差异日志的实体每段各自触发回调，前后值只含这一段的行。
 
-行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段。
+行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段，文本与时间也拼成字面量，有些值会被改掉，见[拼字面量的已知限制](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 差异日志
 
@@ -307,7 +312,7 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 };
 ```
 
-`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。行多的批量写入分成几条命令（见[批量写入分段](#批量写入分段)），每条命令各自触发回调，按行合并，不要假设一次批量只有一条事件。差异日志与读写分离的 API 是 Experimental。审计子系统本身见[审计](/common/auditing)。
+`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。行多的批量写入分成几条命令（见[批量写入分段](#批量写入分段)），每条命令各自触发回调；主键里有时间，或文本主键两头有空白、值是 `null` 或 `[null]` 的行逐行更新，每行各触发一次。按行合并，不要假设一次批量只有一条事件。差异日志与读写分离的 API 是 Experimental。审计子系统本身见[审计](/common/auditing)。
 
 ## 命令超时
 
@@ -315,7 +320,7 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 
 ## 可空值类型判空
 
-规约在交给 SqlSugar 前先改写：可空值类型与 `null` 的 `==` 改写成 `SqlFunc.EqualsNull(x, null)`，`!=` 改写成 `HasValue`，避免译成 `= NULL` 后静默返回错误的结果；逻辑非下推到叶子（德摩根律展开、`!(a < b)` 换成 `a >= b`），因为 SqlSugar 在 `A && (!x.HasValue || B)` 这类位置会漏写 `OR` / `AND`。应用直接用客户端写查询时没有这层改写，判空要自己写 `SqlFunc.EqualsNull` 或 `HasValue`。
+规约在交给 SqlSugar 前先改写：可空值类型与 `null` 的 `==` 改写成 `SqlFunc.EqualsNull(x, null)`，`!=` 改写成 `HasValue` 或取反的 `EqualsNull`，避免译成 `= NULL` 后静默返回错误的结果，也避免 SQL Server 上把 0、`false` 当成没有值；逻辑非下推到叶子（德摩根律展开、`!(a < b)` 换成 `a >= b`），因为 SqlSugar 在 `A && (!x.HasValue || B)` 这类位置会漏写 `OR` / `AND`。应用直接用客户端写查询时没有这层改写，判空要自己写 `SqlFunc.EqualsNull`；SQL Server 上整数、布尔与枚举列不要写 `HasValue`，SqlSugar 会多比一次空文本，漏掉值是 0 或 `false` 的行，写 `!SqlFunc.EqualsNull(x, null)`。
 
 ## PostgreSQL 注意事项
 
@@ -331,9 +336,14 @@ SqlSugar 在多行插入、批量更新、按实体删除、`In`、集合 `Conta
 
 SqlSugar 的 PostgreSQL 提供器自己打开 Npgsql 的 legacy 时间戳模式，`timestamptz` 列读出来是换算成本地时间、`Kind = Local` 的 `DateTime`。约定的 `DateTimeOffset` 转换器按 Kind 处理：`Local` 先换回 UTC，`Unspecified` 按写入时的 UTC 解释，最终都交出偏移为零的 `DateTimeOffset`。应用直接用客户端读 `DateTime` 列时没有这层转换，要自己看 Kind：把 `Local` 值直接当 UTC 会多出本地时区偏移，经实体回写后逐次累加。
 
-## MySQL 的已知限制
+## 直接用客户端时的已知限制
 
-MySQL 上 SqlSugar 对两个及以上值的 `In(…)` 与按实体删除把字符串内联成只转义单引号的字面量，缺省 sql_mode 下含反斜杠的字符串主键会静默漏行（开了 `NO_BACKSLASH_ESCAPES` 时集合 `Contains` 反过来漏行）。仓储里受影响的是 `FindManyAsync`、批量方法的标识预查与加锁取回、物理删除；Guid 与整数主键不受影响。应用的字符串主键首选不含反斜杠（写入前按 `^[A-Za-z0-9][A-Za-z0-9._-]*$` 这类规则校验），做不到时改用参数化写法（逐个 `==` 比较、`FindAsync`）。这是 SqlSugar 上游缺陷，待上游修复；受影响的全部写法与参数化的代码见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#mysql-上的已知限制)。
+仓储写入的文本与文本主键都按参数传，可以有引号、反斜杠与汉字。应用直接用 `ISqlSugarClient` 时没有这层保护，下面几条是 SqlSugar 的上游缺陷：
+
+- `In(…)`（两个及以上值）、`Deleteable(实体)`、`Deleteable<T>().In(…)` 把字符串拼进语句。MySQL 上来自用户输入的字符串可以借反斜杠改写语句，这是 SQL 注入；SQL Server 上汉字查不到。改用 `Where(d => SqlFunc.ContainsArrayUseSqlParameters(ids, d.Id))` 与 `Deleteable<T>().Where(d => d.Id == id)`。
+- 集合 `Contains` 也拼进语句：SQL Server 上汉字查不到，MySQL 开了 `NO_BACKSLASH_ESCAPES` 时带反斜杠的查不到。仓储规约里的集合 `Contains` 同样。
+
+直接用 `Insertable(列表)`、`Updateable(列表)` 写入时，几种文本与 `DateTime` 列的值还会被悄悄改掉。详见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 配置
 
@@ -404,9 +414,17 @@ MySQL 上 SqlSugar 对两个及以上值的 `In(…)` 与按实体删除把字�
 
 仓储在事务内加行锁取回当前行、比对并发戳后把调用方的实例整行写入，保证读取与写入之间别人改不了这一行，创建时间、租户与删除标记不被调用方的值覆盖。哪些情况不加行锁、冲突时返回什么见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#写入与事务)。
 
-### 为什么没有按条件批量更新、删除
+### 按条件更新、删除用哪个
 
-`Updateable().SetColumns().Where()` 这类按条件的批量写入绕过审计、并发戳与软删除协议，仓储不提供。确实需要时直接用客户端，先调 `EnsureTransactionAsync`，并自己维护这些字段。
+用仓储的 `UpdateWhereAsync` 与 `PurgeWhereAsync`，见[常用方法与按条件写入](/persistence/repositories#常用方法与按条件写入)。直接写 `Updateable().SetColumns().Where()` 会绕过租户、审计字段与并发戳，它的取值也有几处翻译不对（带逗号的分支、可空列的 `.Value`、列上的转换器）。
+
+在 SqlSugar 上还要知道：
+
+- 应用在 `AopEvents.DataExecuting` 里填的修改人照常写入：每次更新触发一次，回调拿到的是一个空实体，不是被改的行。`AsModification = false` 时不触发。
+- 分表实体逐张表各发一条语句，给了时间范围就只到范围内的表。分表字段不能设置。
+- 开了差异日志的实体先锁行取出主键，再按主键分段写，日志里正好是写到的那些行；没有开的只有一条语句。
+- 几列互相读对方的值（如交换两列）在 MySQL 上做不到，它从左到右逐列赋值，仓储抛出 `NotSupportedException`，拆成几次更新。
+- 实体要有公开的无参构造函数。
 
 ### 回调里配了从库，租户的读跑到了平台库
 

@@ -235,7 +235,7 @@ public async Task Flush_MakesEventsQueryable()
 
 **与业务库隔离。** 审计写入是持续的批量插入，量大时与业务事务争锁、争连接池。把审计表放在单独的库或单独的表空间；SqlSugar 的多库落点见 [SqlSugar Provider](/persistence/sqlsugar#多库落点)，连接串写法见[资源绑定](/configuration/bindings)。
 
-**保留与归档。** 框架只追加、不删除，也没有内置的过期清理；仓储也不提供按条件批量删除。按合规要求定保留期，用定时作业（见[作业与计划](/scheduling/jobs)）执行数据库自己的 SQL：先把 `Timestamp` 早于保留期的行导出到冷存储，再按 `Timestamp` 删除（`IX_AuditRecord_Ti` 支撑这个范围）。量大的库按月分区，到期直接删除整个分区；SqlSugar 应用可以用它的[直查入口](/persistence/sqlsugar#直查入口)执行这些语句。
+**保留与归档。** 框架只追加、不删除，也没有内置的过期清理。按合规要求定保留期，用定时作业（见[作业与计划](/scheduling/jobs)）先把 `Timestamp` 早于保留期的行导出到冷存储，再用仓储的 [`PurgeWhereAsync`](/persistence/repositories#常用方法与按条件写入) 按 `Timestamp` 删除（`IX_AuditRecord_Ti` 支撑这个范围），行数多时按时间切成几段。量大的库按月分区，到期直接删除整个分区。
 
 **补索引。** 内置索引覆盖按序号、时间、trace-id、租户、资源的查询。按主体查询多的应用自己加 `(PrincipalId, Sequence)`；按动作统计多的加 `(Action, Sequence)`。索引越多写入越慢，只加真正用到的。
 

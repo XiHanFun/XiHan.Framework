@@ -591,6 +591,7 @@ Wasm 插件宿主在 Windows 上要求宿主可执行项目设置 `CETCompat=fal
 | 12 月 19 日 | 5.4.0 | 钉在规范 `v1.4.0` 上；内核释放它装配过的特性，以及一大批修复 |
 | 12 月 27 日 | 5.5.0 | 钉在规范 `v1.6.0` 上；新包 `AI.Mcp`，模型可以调用别人的 MCP 服务里的工具 |
 | 12 月 27 日 | 5.6.0 | 钉在规范 `v1.6.0` 上；`xihan plugin verify` 核对任何语言写的进程外插件 |
+| 12 月 29 日 | 5.7.0 | 钉在规范 `v1.7.0` 上；仓储可以一次读全、按条件更新与删除、锁行读取，修复 SqlSugar 仓储的 SQL 注入 |
 
 ## 现在
 
@@ -15609,6 +15610,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 - **读己之写**：每次写入立即 `SaveChanges`，在本事务内可见，提交前对其他连接不可见。批量方法用一次 `IN` 查询取回目标行、逐项校验后一次 `SaveChanges`。
 - **过滤**：软删除与租户过滤由仓储用 `EF.Property` 显式施加在每个查询上；应用直接用 `DbContext` 查询时只有租户查询过滤器，见下文[直接使用 DbContext](#直接使用-dbcontext)。
 - **受保护的字段**：创建时间、租户与删除标记只由仓储写入。游离实例更新先比对并发戳，通过后把值复制到跟踪实例上，再把这几个字段恢复为原值。
+- **按条件写入**：`UpdateWhereAsync`、`PurgeWhereAsync` 译成 `ExecuteUpdateAsync` / `ExecuteDeleteAsync`，一条语句写完；变更跟踪器里还没保存的改动先写入。它不经 `SaveChanges`，应用登记的 `SaveChangesInterceptor` 不触发，靠它填的修改人要在 `set` 里自己写。
+- **锁行读取**：`FindForUpdateAsync`、`FindManyForUpdateAsync` 先发一条不改值的更新把行锁住，再重新读取；没有别的数据库专属写法。
 - **提交与回滚**：提交时若还有绕过仓储改了而未保存的跟踪实体，先保存再提交；回滚即回滚事务并清空变更跟踪器。作用域结束时事务仍未提交，释放即回滚。
 - **冲突**：并发戳冲突（`PERSISTENCE_CONFLICT_001`）、标识重复（`PERSISTENCE_CONFLICT_002`）、唯一键重复（`PERSISTENCE_CONFLICT_003`）与只读工作单元里的写入（`PERSISTENCE_UNEXPECTED_001`）各在什么情况下返回、之后工作单元处于什么状态，见 [Persistence.EntityFrameworkCore](/packages/persistence-entityframeworkcore#行为与限制)。
 
@@ -15634,7 +15637,7 @@ public sealed class OrderReports(AppDbContext db)
 用 `builder.Services.AddScoped<OrderReports>()` 注册后在操作里注入。
 
 ::: warning 直接写入前先开事务
-直接用 `DbContext` 写入之前，先调用本作用域 `EntityFrameworkCoreUnitOfWork` 的 `EnsureTransactionAsync`：写入这才在事务里，只读工作单元里也才会被拒绝。EF Core 的 `ExecuteUpdateAsync` / `ExecuteDeleteAsync` 同样绕过仓储：不维护修改时间与并发戳，`ExecuteDeleteAsync` 是物理删除。在管道外使用时要先开工作单元，见[在管道外开工作单元](/persistence/unit-of-work#在管道外开工作单元)。
+直接用 `DbContext` 写入之前，先调用本作用域 `EntityFrameworkCoreUnitOfWork` 的 `EnsureTransactionAsync`：写入这才在事务里，只读工作单元里也才会被拒绝。EF Core 的 `ExecuteUpdateAsync` / `ExecuteDeleteAsync` 同样绕过仓储：不维护修改时间与并发戳，`ExecuteDeleteAsync` 是物理删除；要按条件写入用仓储的 [`UpdateWhereAsync` 与 `PurgeWhereAsync`](/persistence/repositories#常用方法与按条件写入)。在管道外使用时要先开工作单元，见[在管道外开工作单元](/persistence/unit-of-work#在管道外开工作单元)。
 :::
 
 应用自己 `new` 出来、不在工作单元里的上下文不过滤租户；在工作单元里有意跨租户查询时，用 `IgnoreQueryFilters([ModelBuilderExtensions.TenantQueryFilter])` 只忽略这一个过滤器。
@@ -16150,7 +16153,7 @@ JavaScript 把超过 2^53 的整数解析成了 `number`。按上文[前端精�
 
 | | 仓储 | Provider 客户端 |
 | --- | --- | --- |
-| 适合 | 按聚合的增删改查、分页列表 | 多表连接、统计、投影、流式导出、按条件批量更新 |
+| 适合 | 按聚合的增删改查、分页列表 | 多表连接、统计、投影、流式导出 |
 | 换 Provider | 不改 | 要改 |
 | 协议字段、软删除、租户、实体过滤器 | 自动维护与施加 | 要自己加（生成的 `<实体>Filters` 规约、直查入口可以帮忙） |
 | 测试 | 内存实现即可 | 要真实数据库 |
@@ -16526,6 +16529,8 @@ Degraded 时应用仍在服务。健康项的汇总见[生命周期与健康](/s
 | `RemoveAsync(entity, ct)` | `Result` | 删除；软删除实体只打标；不存在返回失败 |
 | `RemoveRangeAsync(entities, ct)` | `IReadOnlyList<Result>` | 批量删除，逐项结果 |
 
+读全、取第一行、按条件更新与删除、锁行读取是这些之外的扩展方法，见[常用方法与按条件写入](#常用方法与按条件写入)。
+
 所有方法都返回 `ValueTask`，直接 `await` 即可：同步完成的路径（内存实现、只读工作单元拒绝写入、空集合的批量）不分配任务对象。一个返回值只能消费一次：要交给 `Task.WhenAll`、`Func<Task>` 形参，或存起来稍后再等时，在调用点先 `.AsTask()`。仓储只在活动的工作单元里工作，在 Transaction 阶段之外调用任何方法都抛出携带 `PERSISTENCE_UNAVAILABLE_001` 的 `FrameworkException`。
 
 ## 最小示例
@@ -16596,7 +16601,7 @@ curl -X POST http://localhost:5000/orders:search -H "Authorization: ApiKey dev-a
 | `EntityQuery.All<T>()` | — | 无条件、缺省分页，按类型缓存同一实例 |
 | `Where(spec)` | 不过滤 | 过滤规约；多次调用按 And 组合 |
 | `OrderBy(key, descending)` | 不排序 | 追加一级排序，多次调用按声明顺序叠加 |
-| `Page(skip, take)` | `Skip` 0、`Take` 1000 | `take` 大于 `EntityQuery.DefaultMaxTake`（1000）抛出携带 `PERSISTENCE_VALIDATION_005` 的 `FrameworkException`，调用里由 Transaction 阶段转为同码的校验结果（HTTP 400）；`skip` 小于 0、`take` 小于 1 是编程错误，抛出 `ArgumentOutOfRangeException`。不截断；缺省 `Take` 就是这个上限，要更多行就分页 |
+| `Page(skip, take)` | `Skip` 0、`Take` 1000 | `take` 大于 `EntityQuery.DefaultMaxTake`（1000）抛出携带 `PERSISTENCE_VALIDATION_005` 的 `FrameworkException`，调用里由 Transaction 阶段转为同码的校验结果（HTTP 400）；`skip` 小于 0、`take` 小于 1 是编程错误，抛出 `ArgumentOutOfRangeException`。不截断；缺省 `Take` 就是这个上限，要更多行就分页，要全部就用 [`ListAllAsync`](#常用方法与按条件写入) |
 | `IncludeDeleted` | `false` | 为 `true` 时包含已软删除的实体 |
 | `Within(from, to)` | 不限定 | 时间范围提示，两端都含，`from` 晚于 `to` 抛出 `ArgumentOutOfRangeException`；只影响按时间分表的 Provider 扫描哪些表，不过滤行 |
 
@@ -16758,7 +16763,55 @@ public sealed class ImportOrders(IRepository<Order, Guid> orders, IIdGenerator<G
 }
 ```
 
-仓储不提供按查询条件的批量更新或删除（`UPDATE … WHERE`）：它绕过审计字段、并发戳与软删除协议。确实需要时，应用直接用 Provider 的客户端，并自己维护这些字段。
+按条件一次改一批行用 `UpdateWhereAsync` 与 `PurgeWhereAsync`，不必先读出来，见下一节。
+
+## 常用方法与按条件写入
+
+这些是 `IRepository<TEntity, TKey>` 上的扩展方法，引入 `XiHan.Framework.Persistence.Abstractions.Repositories` 就能用。
+
+| 方法 | 返回 | 语义 |
+| --- | --- | --- |
+| `ListAllAsync(条件或查询, ct)` | `IReadOnlyList<TEntity>` | 一次查询取回全部匹配的行，没有 1000 行的上限；末尾总按标识排，次序稳定 |
+| `FirstAsync(条件或查询, ct)` | `Maybe<TEntity>` | 按排序取第一行，没有写排序时按标识 |
+| `AnyAsync(条件或查询, ct)` | `bool` | 有没有匹配的行 |
+| `CountAsync(条件, ct)` | `long` | 直接用条件计数 |
+| `FindMapAsync(ids, ct)` | `IReadOnlyDictionary<TKey, TEntity>` | 按标识集合查找，结果按标识索引 |
+| `UpdateWhereAsync(条件或查询, set, [options], ct)` | `Result<long>` | 改满足条件的行，返回行数 |
+| `PurgeWhereAsync(条件或查询, ct)` | `Result<long>` | 物理删除满足条件的行，返回行数 |
+| `FindForUpdateAsync(id, ct)`、`FindManyForUpdateAsync(ids, ct)` | 同 `FindAsync`、`FindManyAsync` | 读取并锁住这些行，到事务结束才放开 |
+
+```csharp
+// 一次读全：条件要足够窄，结果都会放进内存
+var codes = await banks.ListAllAsync(b => b.Country == country, ct);
+
+// 三个月前的草稿全部作废：一条 UPDATE，不逐行读写
+var voided = await orders.UpdateWhereAsync(
+    o => o.State == OrderState.Draft && o.CreatedAt < before,
+    set => set.Set(o => o.State, OrderState.Void).Set(o => o.Attempts, o => o.Attempts + 1),
+    ct);
+
+// 过期的记录物理删除
+var purged = await logs.PurgeWhereAsync(l => l.CreatedAt < before, ct);
+
+// 先锁住再改：别的事务要改这一行就等着
+var stock = await stocks.FindForUpdateAsync(id, ct);
+```
+
+按条件写入与逐个写入的区别：
+
+- **条件**：租户与实体过滤器照常加上，查得到的行才改得到。更新只改未删除的行；删除不看软删除，已打标的行也一起删，而且总是物理删除，软删除实体要打标就用 `RemoveRangeAsync`。
+- **一行没有改到是成功**，返回 0。要「恰好改到一行」就判断行数，条件里带上旧状态便是一次抢占。
+- **维护的字段**：更新写入修改时间与新的并发戳，手里还拿着旧实例的调用方再更新会得到 `PERSISTENCE_CONFLICT_001`。同一条语句改到的行共用一个新戳。只改计数、心跳这类不算修改的列，传 `new UpdateWhereOptions { AsModification = false }`，两者都不动，也不记差异日志。
+- **不能设置的列**：标识、租户、创建与修改时间、并发戳、删除标记由仓储维护，设置它们抛出 `ArgumentException`；一列只能设置一次。
+- **表达式读到的是改之前的值**：`Set(o => o.Attempts, o => o.Attempts + 1)` 在一条语句里加一，不会丢失并发的更新。
+- **没有领域事件**：没有取出实体，也就没有聚合可以发事件。
+- **唯一键**：撞上唯一索引时数据库的异常原样抛出，不翻译成 `PERSISTENCE_CONFLICT_003`，工作单元随后只能回滚。
+- **已取出的实例不更新**：手里的实例还是旧值，要新值就重新读。
+- **查询**：能带时间范围提示与 `IncludeDeleted`（只对删除有意义），带排序、分页或对更新带 `IncludeDeleted` 抛出 `ArgumentException`。条件必须写，要改全部就明写恒真的条件。
+
+锁行读取只在写事务里有意义：调用即开事务，只读操作里以 `PERSISTENCE_UNEXPECTED_001` 失败。一次锁多行按标识的次序加锁，避免两个事务互相等待；数据库自己选了别的执行计划时次序可能不同。内存实现与 SQLite 没有行锁：内存实现提交时发现行被改过就以冲突失败，SQLite 靠数据库级的写锁。
+
+按条件写入与锁行读取是可选能力（`IConditionalRepository<TEntity>`、`ILockingRepository<TEntity, TKey>`），框架的三个 Provider 都支持；第三方 Provider 没有实现时，按条件写入返回 `PERSISTENCE_UNAVAILABLE_008`，锁行读取抛出携带它的 `FrameworkException`，不会退回成逐行读写。
 
 ## 软删除与租户过滤
 
@@ -16941,19 +16994,19 @@ public sealed class TicketAuditObserver : IEntityFilterBypassObserver
 - **避免 N+1**：一批标识的读取用 `FindManyAsync` 一次取回，不在循环里 `FindAsync`；写入同理用批量方法。架构测试守护框架自身的这一条，应用也照做。
 - **批量写入分批提交**：批量方法没有条数上限，但一次调用就是一个事务。几万行以上的导入拆成多次调用（或后台任务里多次 `UnitOfWorkScope.RunAsync`），每批几百到几千行，事务短、锁少、失败重来的代价小。
 - **热点聚合的并发**：同一行被频繁更新（库存、计数器）时，带并发戳的聚合会频繁冲突。把热点拆成独立的小聚合，或改用追加记录再汇总，比加重试更稳。
-- **按条件批量改**：「把三个月前的草稿全部作废」这类操作不要先读出再逐行更新上万行，直接用 Provider 客户端写 `UPDATE … WHERE`，并自己维护修改时间与并发戳。
+- **按条件批量改**：「把三个月前的草稿全部作废」这类操作用 `UpdateWhereAsync` 一条语句做完，不要先读出再逐行更新上万行，见[常用方法与按条件写入](#常用方法与按条件写入)。行数很多时按时间或标识切成几段，每段一个事务，锁少、失败重来的代价小。
 
 ## 扩展与二次开发
 
 - **行级数据范围**：实现 `IEntityFilter<TEntity>` 并登记，见上文[实体过滤器](#实体过滤器)；越过过滤器的审计实现 `IEntityFilterBypassObserver`。
 - **常用查询起名**：写注入仓储的服务类或起名的规约类，见[持久化与 Provider 的扩展与二次开发](/persistence/overview#扩展与二次开发)。
-- **写自己的 Provider 的仓储**：查找、查询、计数施加软删除、租户与 `EntityFilters.CriteriaAsync<TEntity>` 的条件；写入用 `PersistenceConventions` 维护协议字段；批量方法逐项返回结果；`ListAsync` 开头调用 `query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure()` 拒绝不认识的查询版本。完整清单见 [Persistence.Abstractions 的扩展点](/packages/persistence-abstractions#扩展点)，用 `RepositoryConformance` 验证，见[一致性套件与门禁](/testing/conformance)。
+- **写自己的 Provider 的仓储**：查找、查询、计数施加软删除、租户与 `EntityFilters.CriteriaAsync<TEntity>` 的条件；写入用 `PersistenceConventions` 维护协议字段；批量方法逐项返回结果；`ListAsync` 开头调用 `query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure()` 拒绝不认识的查询版本，`query.Unbounded` 为真时不分页。按条件写入与锁行读取另外实现 `IConditionalRepository<TEntity>` 与 `ILockingRepository<TEntity, TKey>`。完整清单见 [Persistence.Abstractions 的扩展点](/packages/persistence-abstractions#扩展点)，用 `RepositoryConformance` 验证，见[一致性套件与门禁](/testing/conformance)。
 
 ## 常见问题
 
 ### 为什么分页的 `take` 最多 1000
 
-这是对无界查询的保护：超过上限不是截断而是拒绝，防止一个漏写分页的查询拉回整张表。真正的全表导出用 Provider 的客户端流式读取。
+这是对无界查询的保护：超过上限不是截断而是拒绝，防止一个漏写分页的查询拉回整张表。确实要全部、行数又有限时用 `ListAllAsync`，它是明写的「读全」；几十万行的导出用 Provider 的客户端流式读取。
 
 ### `FindAsync` 找不到刚刚新增的实体
 
@@ -17228,7 +17281,7 @@ SqlSugar 是一个 .NET ORM，以链式 API 写查询，原生支持多库、分
 | 一个客户端带多个连接，一次调用触及的连接在同一个工作单元里 | 跨库提交是顺序提交，不是两阶段提交 |
 | 分表、读写分离、差异日志、运行时数据源开箱可用 | 没有变更跟踪，更新与删除先加锁读一遍当前行 |
 | 覆盖的数据库多，部分唯一索引在 MySQL 与 Oracle 上也能建 | 表结构演进没有迁移工具，`InitTables` 只建缺表、加缺列 |
-| 实体不用继承基类，原有 SqlSugar 实体只要实现 `IEntity<TKey>` | 有几处上游缺陷要绕开（见[MySQL 的已知限制](#mysql-的已知限制)）；不兼容 Native AOT |
+| 实体不用继承基类，原有 SqlSugar 实体只要实现 `IEntity<TKey>` | 有几处上游缺陷要绕开（见[直接用客户端时的已知限制](#直接用客户端时的已知限制)）；不兼容 Native AOT |
 
 ### 两种创建客户端的方式
 
@@ -17319,6 +17372,7 @@ builder.AddXiHan(x => x.UseStandardProfile().UseFeature(new SqlSugarPersistenceF
 
 `SqlSugarConventions.Apply` 在连接配置上登记的约定（保留配置里已有的实体服务与表服务回调，先执行它们）：
 
+- 主键可以由几列组成：另外的列标 `[SugarColumn(IsPrimaryKey = true)]`。`Id` 仍要在表内唯一，仓储只按它查找；更新与物理删除按全部主键列写，更新时改了别的主键列返回 `PERSISTENCE_CONFLICT_001`。
 - 名为 `Id` 的属性是主键，缺省不自增；`ConcurrencyStamp` 长度 32；`[StringLength(n)]` 映射为长度 n，`[LongText]` 映射为长文本类型，实体自己的 `[SugarColumn]` 已给长度或类型时不动。
 - `DateTimeOffset` 经转换器按 UTC 时刻往返；可空类型的列可空；没有公开 setter 的属性与集合属性不映射。
 - `[EntityIndex]` 经表服务回调转成 `SugarIndexAttribute`；软删除实体的唯一索引由 `InitTables` 建表后补建成部分唯一索引（MySQL 与 Oracle 上是函数索引）。
@@ -17385,7 +17439,7 @@ public sealed class AuditTrail : IEntity<Guid>
 
 ### 跨库事务
 
-一次调用触及的连接都在同一个工作单元里：第一次写入时开事务，此后首次取用的连接再补开，提交逐连接提交，回滚逐连接回滚。事务用数据库的缺省隔离级别。
+一次调用触及的连接都在同一个工作单元里：第一次写入时开事务，此后首次取用的连接再补开，提交逐连接提交，回滚逐连接回滚。事务用数据库的缺省隔离级别；应用登记了分表实体时，MySQL 连接上的事务改用读已提交，原因见[分表](#分表)。
 
 ::: warning 跨库提交是顺序提交，不是两阶段提交
 一次调用写了多个连接时，提交逐连接进行；后一个连接提交失败时，先提交的已经生效。需要严格原子性的写入放在同一个库。时序见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#写入与事务)。
@@ -17432,6 +17486,10 @@ var logs = await loginLogs.ListAsync(query, cancellationToken);
 
 写入按 `[SplitField]` 的值落表，缺少的分表在写入前建出，不用提前建。PostgreSQL、SQL Server、MySQL、Oracle 上用独立连接建表并立即提交，写入的事务回滚后空表会留下；其他数据库由 SqlSugar 在写入的事务里建。分表实体的更新与删除先跨分表找到行，再到它所在的表上加行锁重读，防并发的效果与不分表的实体相同；分表字段改到别的周期时更新返回并发冲突。分表实体不用 `[EntityIndex]`，直接用 `[SugarIndex]` 与 `{split_table}` 占位符。
 
+::: warning MySQL 上用分表时，binlog 格式不能是 STATEMENT
+分表由另一个连接建出，MySQL 缺省的可重复读看不到事务开始之后才有的表：新月份的第一笔写得进去，同一事务里再读、再改就报错。所以登记了分表实体的应用，MySQL 连接上的事务一律用读已提交，与 PostgreSQL、SQL Server、Oracle 的缺省级别相同：同一事务里读两次，中间别人提交的改动第二次会看到。读已提交下 `binlog_format` 设成 `STATEMENT` 的 MySQL 拒绝写入（错误 1665），要改成 `ROW`（缺省）或 `MIXED`。应用不经仓储、自己开事务写分表的，也要用读已提交开。
+:::
+
 ::: warning 连接池要大于并发的写事务数
 SqlSugar 每次插入分表都另开一个连接核对表，写事务自己还占着一个。并发的写事务数到连接池上限时会互等到连接超时，按峰值调大连接池（连接串的 `Maximum Pool Size`，缺省 100），数据库的最大连接数要大于所有实例的连接池之和。
 :::
@@ -17472,16 +17530,16 @@ new SqlSugarPersistenceFeature((binding, config) =>
 
 ## 批量写入分段
 
-SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）与 `TimeOnly`、`DateOnly` 等列每行生成一个参数，其余值内联成字面量；按主键取行把主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
+SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）、`TimeOnly`、`DateOnly` 等列、文本列与 `DateTime` 列每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键取行时文本主键一个值一个参数，其余主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
 
 所以仓储的批量方法分段执行，对调用方透明：
 
 - 按主键取行（`FindManyAsync`、批量方法的标识预查与加锁取回）每段最多 500 个主键。
-- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他数据库按 2000；按列数算是上界，SqlSugar 每列最多生成一个参数。
+- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 500，其他数据库按 2000；按列数算是上界，每列最多一个参数。SQLite 取得小，是因为它的驱动绑定参数的开销随一条命令的参数个数增长，多发几条命令反而快。
 - 各段在同一连接、同一事务里依次执行。逐项结果与读己之写不变；任何一段写入失败时，标识重复与唯一键重复按这次写入的全部项核对与报告，工作单元只能回滚，前面几段写入的行一起撤销。
 - 分表实体每段再按分表字段落表；开了差异日志的实体每段各自触发回调，前后值只含这一段的行。
 
-行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段。
+行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段，文本与时间也拼成字面量，有些值会被改掉，见[拼字面量的已知限制](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 差异日志
 
@@ -17510,7 +17568,7 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 };
 ```
 
-`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。行多的批量写入分成几条命令（见[批量写入分段](#批量写入分段)），每条命令各自触发回调，按行合并，不要假设一次批量只有一条事件。差异日志与读写分离的 API 是 Experimental。审计子系统本身见[审计](/common/auditing)。
+`ChangeBuffer` 是应用自己的作用域服务（`builder.Services.AddScoped<ChangeBuffer>()`）；`feature` 照常 `UseFeature`。缺省一个实体都不开；开启的实体必须有公开的无参构造函数。回调在写入执行后同步触发、不等提交，事务回滚由应用按调用缓冲后再落库。分表实体同样支持，但回调里不要保存 `DiffLogModel` 的引用（分表插入的各组之间复用同一个）。行多的批量写入分成几条命令（见[批量写入分段](#批量写入分段)），每条命令各自触发回调；主键里有时间，或文本主键两头有空白、值是 `null` 或 `[null]` 的行逐行更新，每行各触发一次。按行合并，不要假设一次批量只有一条事件。差异日志与读写分离的 API 是 Experimental。审计子系统本身见[审计](/common/auditing)。
 
 ## 命令超时
 
@@ -17518,7 +17576,7 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 
 ## 可空值类型判空
 
-规约在交给 SqlSugar 前先改写：可空值类型与 `null` 的 `==` 改写成 `SqlFunc.EqualsNull(x, null)`，`!=` 改写成 `HasValue`，避免译成 `= NULL` 后静默返回错误的结果；逻辑非下推到叶子（德摩根律展开、`!(a < b)` 换成 `a >= b`），因为 SqlSugar 在 `A && (!x.HasValue || B)` 这类位置会漏写 `OR` / `AND`。应用直接用客户端写查询时没有这层改写，判空要自己写 `SqlFunc.EqualsNull` 或 `HasValue`。
+规约在交给 SqlSugar 前先改写：可空值类型与 `null` 的 `==` 改写成 `SqlFunc.EqualsNull(x, null)`，`!=` 改写成 `HasValue` 或取反的 `EqualsNull`，避免译成 `= NULL` 后静默返回错误的结果，也避免 SQL Server 上把 0、`false` 当成没有值；逻辑非下推到叶子（德摩根律展开、`!(a < b)` 换成 `a >= b`），因为 SqlSugar 在 `A && (!x.HasValue || B)` 这类位置会漏写 `OR` / `AND`。应用直接用客户端写查询时没有这层改写，判空要自己写 `SqlFunc.EqualsNull`；SQL Server 上整数、布尔与枚举列不要写 `HasValue`，SqlSugar 会多比一次空文本，漏掉值是 0 或 `false` 的行，写 `!SqlFunc.EqualsNull(x, null)`。
 
 ## PostgreSQL 注意事项
 
@@ -17534,9 +17592,14 @@ SqlSugar 在多行插入、批量更新、按实体删除、`In`、集合 `Conta
 
 SqlSugar 的 PostgreSQL 提供器自己打开 Npgsql 的 legacy 时间戳模式，`timestamptz` 列读出来是换算成本地时间、`Kind = Local` 的 `DateTime`。约定的 `DateTimeOffset` 转换器按 Kind 处理：`Local` 先换回 UTC，`Unspecified` 按写入时的 UTC 解释，最终都交出偏移为零的 `DateTimeOffset`。应用直接用客户端读 `DateTime` 列时没有这层转换，要自己看 Kind：把 `Local` 值直接当 UTC 会多出本地时区偏移，经实体回写后逐次累加。
 
-## MySQL 的已知限制
+## 直接用客户端时的已知限制
 
-MySQL 上 SqlSugar 对两个及以上值的 `In(…)` 与按实体删除把字符串内联成只转义单引号的字面量，缺省 sql_mode 下含反斜杠的字符串主键会静默漏行（开了 `NO_BACKSLASH_ESCAPES` 时集合 `Contains` 反过来漏行）。仓储里受影响的是 `FindManyAsync`、批量方法的标识预查与加锁取回、物理删除；Guid 与整数主键不受影响。应用的字符串主键首选不含反斜杠（写入前按 `^[A-Za-z0-9][A-Za-z0-9._-]*$` 这类规则校验），做不到时改用参数化写法（逐个 `==` 比较、`FindAsync`）。这是 SqlSugar 上游缺陷，待上游修复；受影响的全部写法与参数化的代码见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#mysql-上的已知限制)。
+仓储写入的文本与文本主键都按参数传，可以有引号、反斜杠与汉字。应用直接用 `ISqlSugarClient` 时没有这层保护，下面几条是 SqlSugar 的上游缺陷：
+
+- `In(…)`（两个及以上值）、`Deleteable(实体)`、`Deleteable<T>().In(…)` 把字符串拼进语句。MySQL 上来自用户输入的字符串可以借反斜杠改写语句，这是 SQL 注入；SQL Server 上汉字查不到。改用 `Where(d => SqlFunc.ContainsArrayUseSqlParameters(ids, d.Id))` 与 `Deleteable<T>().Where(d => d.Id == id)`。
+- 集合 `Contains` 也拼进语句：SQL Server 上汉字查不到，MySQL 开了 `NO_BACKSLASH_ESCAPES` 时带反斜杠的查不到。仓储规约里的集合 `Contains` 同样。
+
+直接用 `Insertable(列表)`、`Updateable(列表)` 写入时，几种文本与 `DateTime` 列的值还会被悄悄改掉。详见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 配置
 
@@ -17607,9 +17670,17 @@ MySQL 上 SqlSugar 对两个及以上值的 `In(…)` 与按实体删除把字�
 
 仓储在事务内加行锁取回当前行、比对并发戳后把调用方的实例整行写入，保证读取与写入之间别人改不了这一行，创建时间、租户与删除标记不被调用方的值覆盖。哪些情况不加行锁、冲突时返回什么见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#写入与事务)。
 
-### 为什么没有按条件批量更新、删除
+### 按条件更新、删除用哪个
 
-`Updateable().SetColumns().Where()` 这类按条件的批量写入绕过审计、并发戳与软删除协议，仓储不提供。确实需要时直接用客户端，先调 `EnsureTransactionAsync`，并自己维护这些字段。
+用仓储的 `UpdateWhereAsync` 与 `PurgeWhereAsync`，见[常用方法与按条件写入](/persistence/repositories#常用方法与按条件写入)。直接写 `Updateable().SetColumns().Where()` 会绕过租户、审计字段与并发戳，它的取值也有几处翻译不对（带逗号的分支、可空列的 `.Value`、列上的转换器）。
+
+在 SqlSugar 上还要知道：
+
+- 应用在 `AopEvents.DataExecuting` 里填的修改人照常写入：每次更新触发一次，回调拿到的是一个空实体，不是被改的行。`AsModification = false` 时不触发。
+- 分表实体逐张表各发一条语句，给了时间范围就只到范围内的表。分表字段不能设置。
+- 开了差异日志的实体先锁行取出主键，再按主键分段写，日志里正好是写到的那些行；没有开的只有一条语句。
+- 几列互相读对方的值（如交换两列）在 MySQL 上做不到，它从左到右逐列赋值，仓储抛出 `NotSupportedException`，拆成几次更新。
+- 实体要有公开的无参构造函数。
 
 ### 回调里配了从库，租户的读跑到了平台库
 
@@ -17778,7 +17849,7 @@ EF Core 与 SqlSugar Provider 在第一次写入时才开事务，只读过数�
 - EF Core：第一次写入时 `BeginTransaction`，每次写入立即 `SaveChanges`，同一事务内可见；提交先保存残余变更再提交事务，回滚同时清空变更跟踪器；一个 `DbContext` 一个连接。
 - SqlSugar：第一次写入时经 `AsTenant()` 在客户端的连接上开事务，此后首次取用的连接再补开，每次写入立即执行；提交逐连接顺序提交，回滚逐连接回滚。每个连接各自原子，跨连接是顺序提交，不是两阶段提交：后一个连接提交失败时前一个已经提交，需要严格原子性的写入放在同一个库。
 
-两个关系型 Provider 都用数据库的缺省隔离级别开事务，选项里不能指定。作用域结束时事务仍未提交（中间件之外直接使用），释放即回滚。
+两个关系型 Provider 都用数据库的缺省隔离级别开事务，选项里不能指定；例外是 SqlSugar Provider 登记了分表实体时，MySQL 上用读已提交，见[分表](/persistence/sqlsugar#分表)。作用域结束时事务仍未提交（中间件之外直接使用），释放即回滚。
 
 ### 领域事件在提交前派发
 

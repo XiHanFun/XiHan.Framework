@@ -126,7 +126,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 | 并发戳 | `ConcurrencyStamp` 长度 32 |
 | 字符串长度 | `[StringLength(n)]` 或 `[MaxLength(n)]` → 长度 n；`[LongText]` 或无参 `[MaxLength]` → 长文本类型；实体自己的 `[SugarColumn]` 已给长度或类型时不动；没有注解的沿用 SqlSugar 缺省（PostgreSQL 为 `varchar(255)`） |
 | `DateTimeOffset` | 经转换器按 UTC 时刻往返；读取按驱动交出的 `DateTime.Kind` 还原；PostgreSQL 的会话时区固定为 UTC，写入的时刻不随服务器时区变化 |
-| 日期时间精度 | `DateTimeOffset` 与 `DateTime` 在 MySQL 上建成 `datetime(6)`、在 Oracle 上建成 `timestamp(6)`，SQL Server 的 `DateTime` 建成 `datetime2(6)`，都到微秒；实体自己给了列类型的不动，已经建成的列不改 |
+| 日期时间精度 | `DateTimeOffset` 与 `DateTime` 在 MySQL 上建成 `datetime(6)`、在 Oracle 上建成 `timestamp(6)`，SQL Server 的 `DateTime` 建成 `datetime2(6)`，都到微秒；实体自己给了列类型的不动，已经建成的列不改。没有赋过值的 `DateTime` 写成 SqlSugar 的最小日期（缺省 1900-01-01），只有 SQL Server 逐个写入与 PostgreSQL 批量写入时存成 0001-01-01；连接开了 `MoreSettings.DisableMillisecond` 时，批量写入的时间仍由 SqlSugar 拼成字面量，SQLite 与 Oracle 上不带小数秒 |
 | SQL Server 与 Oracle 字符串 | 有长度的字符串列建成 SQL Server `nvarchar(n)`、Oracle `nvarchar2(n)`，存 Unicode、按字符计长；Oracle 最长 2000，更长的用 `[LongText]` |
 | 可空 | 可空值类型与可空引用类型的列可空 |
 | 忽略 | 没有公开 setter 的属性与集合属性（字符串、字节数组除外）不映射 |
@@ -146,13 +146,15 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 - 部分唯一索引：特性开着 `InitTables` 时经 `SqlSugarConventions.InitTables` 补建；应用自己建表（租户独立库、迁移工具）也要调它，直接调 `CodeFirst.InitTables` 建不出。键含可空列时，含 NULL 的键不受约束，各数据库一致。已有同名的不改不删：库里已有同名的带 `IsDeleted` 列的唯一索引时会被跳过，要先手动删掉那个索引。MySQL 的函数索引要求 8.0.13 及以上，更早的版本与 MariaDB 上语句失败、`InitTables` 报错。
 - 不支持部分唯一索引的数据库：MySQL 的兼容库（TiDB、OceanBase、Doris、GoldenDB、TDSQL，以及 `DbType.MySqlConnector`）、Oracle 的兼容库（达梦、OceanBase Oracle 模式）、ClickHouse、QuestDB、TDengine、DuckDB、Access、DB2、HANA，以及源自 PostgreSQL 而没有验证过的人大金仓、openGauss、GaussDB、瀚高、Vastbase、PolarDB。已登记的软删除实体声明了唯一索引（列里没有 `IsDeleted`）而它落的连接是这些数据库时，启动即失败，一次列出全部实体，不论是否开着 `InitTables`；`InitTables(client, …)` 在建任何表之前同样抛出。
 - 事务：`SqlSugarConventions.InitTables` 在连接上没有事务时，每个实体的表先开事务再建、建完提交；连接上已有事务时在其中建，由事务的持有者提交。SqlSugar 自己的建表入口先进进程级的建表锁再开事务，与分表首写（写事务里按需建当月的表）次序相反，SQLite 上同一个库两边会互等到忙等超时，所以应用自己建表也经 `SqlSugarConventions.InitTables`。
+- 写入的文本按参数传：`SqlSugarConventions.Apply` 还装上 `StaticConfig.CompleteInsertableFunc` 与 `StaticConfig.CompleteUpdateableFunc` 两个进程级的扩展点，只对仓储发起的写入生效。应用自己也设时用 `+=`，用 `=` 会覆盖掉，文本退回拼成字面量。
 - 分表按需建表：`SqlSugarConventions.Apply` 给 SqlSugar 装上进程级的扩展点 `StaticConfig.CompleteInsertableFunc` 与 `StaticConfig.SplitTableCreateTableFunc`，`Insertable(…).SplitTable()` 缺少的表先用独立连接（不取自连接池、只连主库）建好再写入。应用自己也设这两个扩展点时用 `+=`，用 `=` 会覆盖掉。SQLite 等其他数据库、自定义分表规则（`SplitTableService`）、`SplitTable(SplitType)` 与 `Fastest<T>().SplitTable()` 仍由 SqlSugar 在写入的事务里建。
+- MySQL 事务的隔离级别：登记了分表实体时，工作单元在 `DbType.MySql` 与 `DbType.MySqlConnector` 的连接上用读已提交开事务，含事务开着之后才首次取用的连接；没有登记分表实体的应用与其他数据库照旧用缺省级别。应用先在连接上自己开了事务的，级别以应用的为准。
 
 ### 实体落点、读写分离与差异日志
 
 - 实体落点（规则见 [SqlSugar Provider](/persistence/sqlsugar#多库落点)）：落点不成立时抛出的是携带 `PERSISTENCE_VALIDATION_004` 的 `FrameworkException`。用缺省落点规则时，带 `[Tenant]` 或登记到命名连接的已登记实体在启动时就校验，不成立即中断启动；`shard` 只在带分片的调用里存在，不在启动时校验。带分片的调用交给回调的分片绑定，主值是租户连接串，属性含 `tenant`、`provider` 与透传属性。
 - 读写分离（读写怎样路由与从库怎样配置见 [SqlSugar Provider](/persistence/sqlsugar#读写分离)）：提交之后同一作用域的读也在主库上。作用域的配置副本上只有此刻能读的从库。默认连接与命名连接的从库周期探测，健康项是 `SqlSugarPersistenceFeature.ReplicaHealthName`（`persistence.sqlsugar.replicas`）；分片连接的从库由回调按分片绑定给出，不探测。没配从库时没有探测与健康条目。
-- 差异日志（开启方式与注意事项见 [SqlSugar Provider](/persistence/sqlsugar#差异日志)）：开启的实体走 SqlSugar 的泛型构建器。回调里调用方的 AsyncLocal 可读，当前调用经 `SqlSugarDiffLogData.Services` 里的 `IInvocationAccessor` 取；缓冲时在回调里复制值。
+- 差异日志（开启方式与注意事项见 [SqlSugar Provider](/persistence/sqlsugar#差异日志)）：开启的实体走 SqlSugar 的泛型构建器。回调里调用方的 AsyncLocal 可读，当前调用经 `SqlSugarDiffLogData.Services` 里的 `IInvocationAccessor` 取；缓冲时在回调里复制值。更新时，SqlSugar 按主键查前后值会把主键先转成文本：两头的空白裁掉，`null` 当成空值，`DateTime` 只留到毫秒，`DateTimeOffset` 转不回来。这几种主键的行改成一行一条按条件的更新，前后值用更新语句自己的条件查。
 
 ### 写入与事务
 
@@ -163,9 +165,13 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 - 游离实例更新：并发戳与当前行不同返回 `PERSISTENCE_CONFLICT_001`；通过后把调用方的实例整行写入，创建时间、租户与删除标记取当前行的值，调用方实例上的这几个值不生效，写入后调用方实例拿到它们。按主键更新影响 0 行（行在加锁前已被删除）也返回 `PERSISTENCE_CONFLICT_001`。
 - 并发新增同一标识：检查之后别的事务提交了同一标识，插入撞上主键约束。PostgreSQL 系语句失败后整个事务进入中止状态，所以仓储另开一个不在事务里的连接核对这些标识：确已存在就返回 `PERSISTENCE_CONFLICT_002`，批量时这次写入的项统一报告；否则异常原样抛出。之后工作单元只能回滚：处理器忽略失败返回成功时，提交回滚并返回同一错误，不会对一个已中止的事务执行 `COMMIT`。
 - 唯一键重复：新增、更新、软删除的写入失败又不是标识重复时，同样另开连接核对实体的唯一索引（这次写入里两项同键，或已提交的另一行同键；软删除实体的部分唯一索引只比较未删除的行；实体自己的唯一 `[SugarIndex]` 也核对，分表实体不核对），撞上返回 `PERSISTENCE_CONFLICT_003`（参数 `index` 是索引名），这次写入的项统一报告，工作单元随后只能回滚；核对不到的（与本工作单元先前未提交的行冲突、大小写不敏感排序规则下只差大小写、键含空值）异常原样抛出。
-- 批量分段（规则见 [SqlSugar Provider](/persistence/sqlsugar#批量写入分段)）：按主键取行每段最多 500 个主键；写入每条命令的行数是参数预算（SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他按 2000）除以实体的列数、最多 500 行；各段在同一事务里依次执行，任何一段失败按这次写入的全部项报告并整体回滚；开了差异日志的实体每段各自触发回调。
+- 批量分段（规则见 [SqlSugar Provider](/persistence/sqlsugar#批量写入分段)）：按主键取行每段最多 500 个主键；写入每条命令的行数是参数预算（SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 500，其他按 2000）除以实体的列数、最多 500 行；各段在同一事务里依次执行，任何一段失败按这次写入的全部项报告并整体回滚；开了差异日志的实体每段各自触发回调。
+- 几列主键：更新与删除按全部主键列找行。批量更新时别的主键列与当前行不同，那一项返回 `PERSISTENCE_CONFLICT_001`；主键里的时间只差不到一微秒（.NET 到 100 纳秒，库里只到微秒）算同一个值，写入前换成库里的。
+- 物理删除：要删的行都已加锁取到，语句却少删了（多半是数据库的触发器拦下了），抛出 `InvalidOperationException`，不当成删掉了；数据库不报行数时（SQL Server 开了 `NOCOUNT`）不核对。
 - 软删除：在取回的当前行上打标并整行写回，调用方实例随后拿到删除标记，以及当前行的修改时间与并发戳。
-- 实体类型没有 `new()` 约束（开了差异日志的实体除外）。不提供按查询条件的批量更新 / 删除（`Updateable().SetColumns().Where()`）：它绕过审计、并发戳与软删除协议；需要时应用直接用客户端。
+- 实体类型没有 `new()` 约束（开了差异日志的实体与按条件写入除外）。
+- 按条件写入（`UpdateWhereAsync`、`PurgeWhereAsync`）：一条语句写完，条件里带上租户、软删除与实体过滤器；分表实体按表名的次序逐张表各发一条；开了差异日志的先锁行取主键，再按每段最多 500 个主键写。用法见 [SqlSugar Provider](/persistence/sqlsugar#按条件更新、删除用哪个)。
+- 锁行读取（`FindForUpdateAsync`、`FindManyForUpdateAsync`）：与更新、删除同一条加锁取行路径，按标识排序取。
 - 只读工作单元不开事务、拒绝写入（`PERSISTENCE_UNEXPECTED_001`，仓储写入的通用规则见 [Persistence.Abstractions](./persistence-abstractions)）。直接用客户端写入（`Insertable` / `Updateable` / `Deleteable`）之前先调 `EnsureTransactionAsync`，它在只读工作单元里抛出携带这个码的 `FrameworkException`（Transaction 阶段转为同码结果）；不经它直接执行的写入不受守卫，也不在事务里。
 - 作用域结束时事务仍未提交（中间件之外直接使用），释放即回滚。
 - 跨库提交是顺序提交，不是两阶段提交：一次调用写了多个连接时，后一个连接提交失败，前一个已经提交；需要严格原子性的写入放在同一个库。
@@ -177,23 +183,25 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 - 运行时数据源（用法见[连接与运行时数据源](/persistence/connections)）：数据库类型是 SqlSugar `DbType` 的名字（不区分大小写，`Custom` 与数字不认）；登记时由驱动解析连接串，格式错即 `PERSISTENCE_VALIDATION_006`。客户端是每个数据源一个的 `SqlSugarScope`，不施加协议约定、不挂过滤器与 AOP、不进工作单元，PostgreSQL 上不自动转小写、Oracle 上不自动转大写；不加进作用域客户端，`default` / `shard` 与实体落点不受影响。清单的配置节因此写 `XiHan:Persistence`（读 `XiHan:Persistence:SqlSugar` 与 `XiHan:Persistence:DataSources`）。
 - 库结构读取与实体目录（规则见[连接与运行时数据源](/persistence/connections)）：缺省连接另开不在事务里的连接读，运行时数据源按定义登记后另建客户端；分表按已登记实体的模板折叠（模板里 `{year}` 四位，`{month}`、`{day}` 两位，不区分大小写）；驱动与 SqlSugar 的异常翻译为 `PERSISTENCE_UNAVAILABLE_006`，其余异常原样抛出。在 SQLite、PostgreSQL、MySQL、SQL Server 与 Oracle 上验证过：SQLite 没有注释，`INTEGER PRIMARY KEY` 报告可空（按主键改为不可空）；缺省值是数据库报告的原文（MySQL `x`、SQL Server `('x')`、Oracle `'x'`）；Oracle 读的是连接用户自己的数据字典，要 12c 及以上，11g 及更早的版本读列以 `PERSISTENCE_UNAVAILABLE_006` 失败。达梦、OceanBase Oracle 模式等 Oracle 兼容库走 SqlSugar 自己的读列（类型名可能是 CLR 类型名，identity、缺省值、大小写混合的表名可能读不对），没有验证，读到的结构不作保证。
 
-### MySQL 上的已知限制
+### 拼字面量的已知限制
 
-SqlSugar 上游缺陷（上游编号 DotNetNext/SqlSugar#1460，待上游修复）：两个及以上值的 `In(…)`、按实体删除（单个实体也是）与 `Deleteable<T>().In(…)` 把字符串内联成只转义单引号的字面量，集合 `Contains` 则把反斜杠写成两个。MySQL 缺省 sql_mode 下前一组对含反斜杠的值静默漏行（值里有 `\'` 时报语法错误），开了 `NO_BACKSLASH_ESCAPES` 时后一组静默漏行；逐个 `==`、只有一个值的 `In`、单行写入与多行插入用参数，两种模式都对。
+SqlSugar 在一些路径上把字符串拼成字面量，只把单引号写成两个（上游编号 DotNetNext/SqlSugar#1460，待上游修复）。仓储已经避开（ADR-0100）：写入的文本与 `DateTime` 按参数传；按主键的几条，即 `FindManyAsync`、`FindManyForUpdateAsync`、批量方法的标识核对与加锁取回、物理删除，文本主键一个值一个参数；主键由几列组成时，物理删除按全部主键列比对，每个值都是参数。
 
-仓储里受影响的是 `FindManyAsync`（两个及以上标识）、`AddRangeAsync` 的标识预查、`UpdateRangeAsync` / `RemoveRangeAsync` 的加锁取回、物理删除的 `RemoveAsync` / `RemoveRangeAsync`（缺省模式），以及规约里的集合 `Contains`（`NO_BACKSLASH_ESCAPES`）。框架自己的字符串主键（租户、调度、工作流定义）是不含反斜杠与引号的受限标识符，Guid 与整数主键也不受影响；框架不在仓储里绕开。应用的字符串主键首选不含反斜杠（写入前按 `^[A-Za-z0-9][A-Za-z0-9._-]*$` 这类规则校验）；做不到时改用参数化的写法：
+不经仓储、直接用客户端的仍受影响：
+
+| 写法 | 影响 | 改用 |
+| --- | --- | --- |
+| `Queryable<T>().In(ids)`（两个及以上值） | MySQL 上带反斜杠的字符串可以改写语句（SQL 注入）；SQL Server 上汉字查不到 | `Where(d => SqlFunc.ContainsArrayUseSqlParameters(ids, d.Id))` |
+| `Deleteable(实体)`、`Deleteable<T>().In(ids)` | 同上；主键由几列组成时，各数据库上一个单引号就能改写语句 | `Deleteable<T>().Where(d => d.Id == id)` |
+| `Insertable(列表)`、`Updateable(列表)` | 值里同时有 `'`、`)` 与 `\'` 时（如 `x\')`）多存反斜杠，不报错；Oracle 上文本里的 `@列名`、`:type` 等被改写，新增时含 `{SugarSeq:=}` 的可以改写语句（SQL 注入） | 仓储的 `AddRangeAsync`、`UpdateRangeAsync` |
+| 同上，`DateTime` 列 | SQLite、MySQL、SQL Server 上只留到毫秒，SQLite 上整秒的多出 `.000`、按相等查不到；除 PostgreSQL 外早于 1900 年的变成 1900-01-01 | 同上 |
+| 集合 `Contains`（仓储的规约里也是） | SQL Server 上汉字查不到；MySQL 开了 `NO_BACKSLASH_ESCAPES` 时带反斜杠的查不到 | `SqlFunc.ContainsArrayUseSqlParameters` |
 
 ```csharp
-// db：本作用域的 ISqlSugarClient；documents：IRepository<Doc, string>；unitOfWork：本作用域的 SqlSugarUnitOfWork
-// 多个标识的查找：缺省 sql_mode 下用集合 Contains（SqlSugar 对 MySQL 把反斜杠写成两个），不用 In / FindManyAsync
-var docs = await db.Queryable<Doc>().Where(d => ids.Contains(d.Id)).ToListAsync();
-var viaRepository = await documents.ListAsync(EntityQuery.All<Doc>().Where(new Specification<Doc>(d => ids.Contains(d.Id))), ct);
-// 开了 NO_BACKSLASH_ESCAPES 的反过来：用 db.Queryable<Doc>().In(ids)，不用集合 Contains
-
-// 两种模式都对的写法：逐个按 == 比较（参数）
-var one = await documents.FindAsync(id, ct);
+// db：本作用域的 ISqlSugarClient；unitOfWork：本作用域的 SqlSugarUnitOfWork
+var docs = await db.Queryable<Doc>().Where(d => SqlFunc.ContainsArrayUseSqlParameters(ids, d.Id)).ToListAsync();
 await unitOfWork.EnsureTransactionAsync(ct); // 在调用的工作单元里直接用客户端写入之前
-await db.Deleteable<Doc>().Where(d => d.Id == id).ExecuteCommandAsync(); // 代替 RemoveAsync 的物理删除与 Deleteable(entity)
+await db.Deleteable<Doc>().Where(d => d.Id == id).ExecuteCommandAsync();
 ```
 
 ## 扩展点

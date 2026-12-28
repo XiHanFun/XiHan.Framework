@@ -4,9 +4,33 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
-## 未发布
+## v5.7.0（2026-12-29）
 
+::: tip 升级须知
+- 自己写了 Provider 的：`EntityQuery<T>.Revision` 升到 2，`query.Unbounded` 为真时不要分页；没有认识它之前，`ListAllAsync` 与框架里改用它的几处存储会以 `KERNEL_VALIDATION_007` 失败
+- MySQL 上用 SqlSugar 分表的：事务改用读已提交，`binlog_format` 是 `STATEMENT` 的数据库会拒绝写入（错误 1665），升级前改成 `ROW`（缺省）或 `MIXED`
+:::
+
+- **新增** 仓储的常用方法：`ListAllAsync` 一次读全、`FirstAsync`、`AnyAsync`、直接用条件的 `CountAsync` 与 `FindMapAsync`，见[常用方法与按条件写入](/persistence/repositories#常用方法与按条件写入)（ADR-0406）
+- **新增** 仓储按条件更新与物理删除：`UpdateWhereAsync`、`PurgeWhereAsync` 一条语句改一批行，租户、软删除与实体过滤器照常生效，修改时间与并发戳照常维护（ADR-0406）
+- **新增** 仓储的锁行读取：`FindForUpdateAsync`、`FindManyForUpdateAsync` 读取时就锁住行，到事务结束才放开（ADR-0406）
+- **新增** `ResultExtensions.FirstFailure`：把批量写入的逐项结果收成第一个失败
 - **调整** `xihan pack` 生成的 Kubernetes Role 去掉领导选举用不到的 `patch` 权限
+- **修复** SQL Server 上用 SqlSugar 按 `!= null` 或 `HasValue` 过滤可空的整数、布尔与枚举列时，漏掉值是 0 或 `false` 的行（ADR-0035）
+- **修复** SqlSugar 仓储的 SQL 注入：MySQL 上带反斜杠的文本主键能在批量查找、批量写入与物理删除里改写语句；主键由几列组成且有文本列时，各数据库上的物理删除都会。文本主键改为按参数传，受影响的应用请尽快升级（ADR-0100）
+- **修复** SqlSugar 仓储批量写入时悄悄改掉文本：值里同时有 `'`、`)` 与 `\'`（如 `x\')`）的多存反斜杠；Oracle 上邮箱、时间这类含 `@列名`、`:type` 字样的被改写，含 `{SugarSeq:=}` 的还能改写语句（SQL 注入）。MySQL 不受影响，已经写错的数据要自己核对。文本改为按参数传，批量写入会慢一些（ADR-0100）
+- **修复** MySQL 上写入刚建出的分表后（如每月的第一笔），同一事务里再读、再改就报错。登记了分表实体的应用，MySQL 上的事务改用读已提交，见[分表](/persistence/sqlsugar#分表)（ADR-0390）
+- **修复** SqlSugar 差异日志更新时漏行：文本主键两头有空白或值是 `null`、`[null]`，以及主键里有 `DateTime` 的，日志里没有这一行，或记成了别的行；主键里有 `DateTimeOffset` 的更新直接报错（ADR-0044）
+- **修复** SqlSugar 仓储写不对主键由几列组成的实体，见[协议约定](/persistence/sqlsugar#协议约定)（ADR-0100）：
+  - 物理删除：主键里有 `DateTime` 的一行也删不掉却返回成功，PostgreSQL 上主键里有 `Guid` 的直接报错
+  - 更新与软删除：主键里有 `DateTimeOffset` 的抛 `NullReferenceException`
+  - `FindManyAsync` 与批量方法：报「Only one primary key」
+- **修复** SqlSugar 仓储物理删除时少删了行（如被数据库的触发器拦下）也返回成功，现在抛出异常
+- **修复** SqlSugar 仓储批量写入时改掉 `DateTime` 列的值，现在与逐个写入一样原样存下（ADR-0231）。已经写错的数据不会自动改回来：
+  - SQLite、MySQL、SQL Server 上只留到毫秒，批量更新还会截掉库里原有的微秒
+  - SQLite 上整秒的时间多存了 `.000`，按相等的条件查不到，要重新写一遍才查得到
+  - 除 PostgreSQL 外，早于 1900 年的都变成 1900-01-01
+- **修复** SQL Server 上用 SqlSugar 仓储按汉字主键批量查找、更新与删除时漏行，唯一键含汉字的冲突报成未处理的异常（ADR-0100）
 
 ## v5.6.0（2026-12-27）
 
