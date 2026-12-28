@@ -22,18 +22,18 @@ public sealed record EntityQuery<T>
     /// 本版查询条件的修订号
     /// </summary>
     /// <remarks>
-    /// Provider 在入口以 <c>Validate(EntityQuery&lt;T&gt;.Revision)</c> 传入，常量在编译时写进 Provider，遇到更新的条件即失败；以后新增条件时加 1，新条件记在新修订号下（RFC-0001「Provider 契约的演进」，ADR-0228）。修订 1：5.0 的全部条件
+    /// Provider 在入口以 <c>Validate(EntityQuery&lt;T&gt;.Revision)</c> 传入，常量在编译时写进 Provider，遇到更新的条件即失败；以后新增条件时加 1，新条件记在新修订号下（RFC-0001「Provider 契约的演进」，ADR-0228）。修订 1：<see cref="Unbounded"/> 以外的全部条件；修订 2：<see cref="Unbounded"/>
     /// </remarks>
-    public const int Revision = 1;
+    public const int Revision = 2;
 
     /// <summary>
     /// 这次查询用到的条件里最高的修订号
     /// </summary>
     /// <remarks>
-    /// 没有用到新条件时不变，旧 Provider 照常服务。5.0 的条件都属于修订 1；以后新增条件时改为实例方法，按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
+    /// 没有用到新条件时不变，旧 Provider 照常服务。以后新增条件时按设置了的条件取其中最高的修订号，不要直接返回 <see cref="Revision"/>
     /// </remarks>
     /// <returns>修订号，Provider 认识的低于它就拒绝这次查询</returns>
-    private static int RequiredRevision() => 1;
+    private int RequiredRevision() => Unbounded ? 2 : 1;
 
     /// <summary>
     /// 核对这次用到的条件 Provider 是否都认识
@@ -61,7 +61,13 @@ public sealed record EntityQuery<T>
     public int Skip
     {
         get => field;
-        init => field = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "'Skip' must not be negative.");
+        // 负数构不成查询；不限条数的查询没有「跳过几行」可言
+        init => field = value switch
+        {
+            < 0 => throw new ArgumentOutOfRangeException(nameof(value), value, "'Skip' must not be negative."),
+            > 0 when Unbounded => throw new ArgumentException("'Skip' cannot be combined with 'Unbounded'.", nameof(value)),
+            _ => value,
+        };
     }
 
     /// <summary>
@@ -78,9 +84,25 @@ public sealed record EntityQuery<T>
         {
             < 1 => throw new ArgumentOutOfRangeException(nameof(value), value, "'Take' must be at least 1."),
             > EntityQuery.DefaultMaxTake => throw new TakeExceededException(value),
+            < EntityQuery.DefaultMaxTake when Unbounded => throw new ArgumentException("'Take' cannot be combined with 'Unbounded'.", nameof(value)),
             _ => value,
         };
     } = EntityQuery.DefaultMaxTake;
+
+    /// <summary>
+    /// 是否不限条数，取出全部匹配的行
+    /// </summary>
+    /// <remarks>
+    /// 由 <see cref="Repositories.RepositoryExtensions"/> 的 <c>ListAllAsync</c> 设置，平时不用自己写。不能与 <see cref="Skip"/>、<see cref="Take"/> 同时用，先后设置都抛出 <see cref="ArgumentException"/>。属于修订 2：不认识它的 Provider 以 <c>KERNEL_VALIDATION_007</c> 拒绝，不会悄悄只给前 <see cref="EntityQuery.DefaultMaxTake"/> 行
+    /// </remarks>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public bool Unbounded
+    {
+        get => field;
+        init => field = !value || (Skip == 0 && Take == EntityQuery.DefaultMaxTake)
+            ? value
+            : throw new ArgumentException("'Unbounded' cannot be combined with 'Skip' or 'Take'.", nameof(value));
+    }
 
     /// <summary>
     /// 是否包含已软删除的实体
@@ -106,6 +128,14 @@ public sealed record EntityQuery<T>
         // 已有过滤时与新条件取 And；先把已有的 ISpecification 包成 Specification 才能使用组合方法
         return this with { Filter = Filter is null ? filter : new Specification<T>(Filter.Criteria).And(filter) };
     }
+
+    /// <summary>
+    /// 派生带过滤的查询，条件直接写成 lambda
+    /// </summary>
+    /// <param name="criteria">要追加的过滤条件</param>
+    /// <returns>派生出的新查询；原查询不变</returns>
+    [ApiLevel(Stability.Preview, "5.0")]
+    public EntityQuery<T> Where(Expression<Func<T, bool>> criteria) => Where(new Specification<T>(criteria));
 
     /// <summary>
     /// 派生追加排序的查询

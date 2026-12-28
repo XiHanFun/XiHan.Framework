@@ -178,7 +178,7 @@ internal sealed class BookmarkRows<TRow, TInstance>(IRepository<TRow, string> re
             var query = EntityQuery.All<TRow>()
                 .Where(new Specification<TRow>(record => batch.Contains(record.InstanceId)))
                 .OrderBy(static record => record.Id);
-            var rows = await RecordQueries.ListAllAsync(repository, query, null, cancellationToken).ConfigureAwait(false);
+            var rows = await repository.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
             var stale = new List<TRow>();
             // 只挑出与实例不一致的行，一致的不写
             foreach (var row in rows)
@@ -263,7 +263,7 @@ internal sealed class BookmarkRows<TRow, TInstance>(IRepository<TRow, string> re
             var query = EntityQuery.All<TRow>()
                 .Where(new Specification<TRow>(record => batch.Contains(record.InstanceId)))
                 .OrderBy(static record => record.Id);
-            var owned = await RecordQueries.ListAllAsync(repository, query, null, cancellationToken).ConfigureAwait(false);
+            var owned = await repository.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
             var removed = await RecordQueries.RemoveManyAsync(repository, owned, cancellationToken).ConfigureAwait(false);
             // 有一批没删成：整体失败，由调用方回滚
             if (removed.IsFailure)
@@ -351,14 +351,16 @@ internal sealed class BookmarkRows<TRow, TInstance>(IRepository<TRow, string> re
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>书签，次序与查询一致</returns>
     private async ValueTask<Result<IReadOnlyList<WorkflowBookmark>>> ListAsync(EntityQuery<TRow> query, int? limit, CancellationToken cancellationToken)
-        => ToBookmarks(await RecordQueries.ListAllAsync(repository, query, limit, cancellationToken).ConfigureAwait(false));
+        => ToBookmarks(limit is { } max
+            ? await RecordQueries.ListUpToAsync(repository, query, max, cancellationToken).ConfigureAwait(false)
+            : await repository.ListAllAsync(query, cancellationToken).ConfigureAwait(false));
 
     /// <summary>
     /// 多行 → 书签
     /// </summary>
     /// <param name="records">书签行</param>
     /// <returns>书签，次序与入参一致</returns>
-    private static Result<IReadOnlyList<WorkflowBookmark>> ToBookmarks(List<TRow> records)
+    private static Result<IReadOnlyList<WorkflowBookmark>> ToBookmarks(IReadOnlyList<TRow> records)
         => Result.Success<IReadOnlyList<WorkflowBookmark>>(records.Select(static record => WorkflowJson.DeserializeBookmark(record.Document)).ToList());
 
     /// <summary>

@@ -216,7 +216,7 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 
 | 基类 | 实现 | 可覆写 |
 | --- | --- | --- |
-| `RepositoryConformance` | `CreateFeature()` 返回提供 `persistence.relational@1` 的特性 | `Configuration`、`ConfigureServices`、`ConfigureApp`；`EnsureTransaction`（Provider 的直接写入入口）与 `NamedConnection`（套件可用的命名连接，配置里要声明它），不覆写这两个的用例跳过 |
+| `RepositoryConformance` | `CreateFeature()` 返回提供 `persistence.relational@1` 的特性 | `Configuration`、`ConfigureServices`、`ConfigureApp`；`EnsureTransaction`（Provider 的直接写入入口）与 `NamedConnection`（套件可用的命名连接，配置里要声明它），不覆写这两个的用例跳过；`SupportsConditionalWrites`、`SupportsLockingReads`（缺省为真，没有实现这两项可选能力的返回假，相关用例跳过）；`LockingReadsWait`（两个工作单元锁同一行时后到的是否等待，缺省为真，没有锁的 Provider 返回假） |
 | `DataSourceConformance` | `CreateFeature()`；`CreateDefinition(name)`（连得上的运行时数据源，连接串末尾加分号仍连得上）与 `CreateUnreachableDefinition(name)`（连不上、带口令）；不支持运行时数据源的 Provider 两个都返回 `null` | `Configuration`、`ConfigureServices` |
 | `SchemaConformance` | `CreateFeature()`；`ReadsSchema`（是否读库结构）；`CreateDefinition(name)`（指向应用自己库的运行时数据源，不支持时 `null`） | `Configuration`、`ConfigureServices` |
 | `IdGeneratorConformance<TKey>` | `CreateGenerator(TimeProvider clock)` 返回 `IIdGenerator<TKey>`（`TKey : IComparable<TKey>`） | — |
@@ -225,6 +225,8 @@ public sealed class InMemoryMessageBrokerConformanceTests : MessageBrokerConform
 读己之写与提交可见性、回滚不留痕迹、标识重复（含两个工作单元并发新增同一标识，只有一个成功）、审计字段与并发戳、更新沿用存储的创建时间、租户与删除标记、软删除与物理删除、租户必填与隔离。
 
 过滤排序分页与计数：可空值类型与 null 的相等 / 不等按 `IS NULL` 语义，判空与取反嵌套在与 / 或条件里照常过滤；规约里字符串的 `Contains` / `StartsWith` / `EndsWith` 按字面匹配，实参里的 `%`、`_`、`[`、反斜杠、`!` 与单引号不是通配符或转义符，不断言大小写；三个方法与闭包变量、常量、列三种实参在 ASCII 字母的大小写上一致，全都区分或全都不区分；一次最多取 1000 条，更大的取出条数以 `PERSISTENCE_VALIDATION_005` 拒绝，调用里是校验结果、已做的写入回滚。
+
+读全超过 1000 行且次序稳定、按条件更新与清除（范围、受保护的列、审计字段、并发戳、`AsModification = false`、只读拒绝、回滚）、锁行读取（两个工作单元锁同一行不丢更新、次序与缺失、只读拒绝）。
 
 失败结果与异常回滚、Transaction 阶段之外使用仓储抛错、只读操作拒绝全部写入（单条与批量，忽略拒绝的调用仍以 `PERSISTENCE_UNEXPECTED_001` 结束）、只读操作在新作用域里调用写操作照常提交、同一作用域的嵌套调用以 `PERSISTENCE_VALIDATION_002` 结束。
 

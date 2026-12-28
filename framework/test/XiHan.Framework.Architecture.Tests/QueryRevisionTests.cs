@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using XiHan.Framework.Architecture.Tests.Model;
 using XiHan.Framework.Kernel;
+using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Primitives;
 
 namespace XiHan.Framework.Architecture.Tests;
@@ -36,6 +37,17 @@ public sealed class QueryRevisionTests
     /// </remarks>
     private const int ExpectedQueryTypes = 12;
 
+    /// <summary>
+    /// 修订号大于 1 的查询：设置了最新条件的样例
+    /// </summary>
+    /// <remarks>
+    /// 所需修订号按设置了的条件给出，没设置新条件的实例旧 Provider 照常接受，看不出新条件有没有登记修订号
+    /// </remarks>
+    private static readonly Dictionary<Type, object> _latest = new()
+    {
+        [typeof(EntityQuery<>)] = EntityQuery.All<object>() with { Unbounded = true },
+    };
+
     [Fact]
     public void QueryTypes_RejectProvidersCompiledAgainstAnOlderRevision()
     {
@@ -52,8 +64,14 @@ public sealed class QueryRevisionTests
             Assert.NotNull(validate);
             var revision = Assert.IsType<int>(field.GetRawConstantValue());
 
-            // 修订号先于其余校验核对，未初始化的实例走不到读其余字段那一步
-            var instance = RuntimeHelpers.GetUninitializedObject(closed);
+            // 只有修订 1 的查询，未初始化的实例就够：修订号先于其余校验核对，走不到读其余字段那一步。
+            // 有更新修订的，要用设置了最新条件的实例核对，没有登记样例的视为漏写
+            if (!_latest.TryGetValue(query, out var instance))
+            {
+                Assert.True(revision == 1, $"'{query.FullName}' is at revision {revision}; add a query that uses its newest condition to '{nameof(_latest)}'.");
+                instance = RuntimeHelpers.GetUninitializedObject(closed);
+            }
+
             var older = Assert.IsType<Result>(validate.Invoke(instance, [revision - 1]));
             if (older.Error?.Code != KernelErrors.QueryRevisionUnsupported)
             {

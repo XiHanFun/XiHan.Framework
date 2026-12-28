@@ -155,6 +155,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 - **读己之写**：每次写入立即 `SaveChanges`，在本事务内可见，提交前对其他连接不可见。批量方法用一次 `IN` 查询取回目标行、逐项校验后一次 `SaveChanges`。
 - **过滤**：软删除与租户过滤由仓储用 `EF.Property` 显式施加在每个查询上；应用直接用 `DbContext` 查询时只有租户查询过滤器，见下文[直接使用 DbContext](#直接使用-dbcontext)。
 - **受保护的字段**：创建时间、租户与删除标记只由仓储写入。游离实例更新先比对并发戳，通过后把值复制到跟踪实例上，再把这几个字段恢复为原值。
+- **按条件写入**：`UpdateWhereAsync`、`PurgeWhereAsync` 译成 `ExecuteUpdateAsync` / `ExecuteDeleteAsync`，一条语句写完；变更跟踪器里还没保存的改动先写入。它不经 `SaveChanges`，应用登记的 `SaveChangesInterceptor` 不触发，靠它填的修改人要在 `set` 里自己写。
+- **锁行读取**：`FindForUpdateAsync`、`FindManyForUpdateAsync` 先发一条不改值的更新把行锁住，再重新读取；没有别的数据库专属写法。
 - **提交与回滚**：提交时若还有绕过仓储改了而未保存的跟踪实体，先保存再提交；回滚即回滚事务并清空变更跟踪器。作用域结束时事务仍未提交，释放即回滚。
 - **冲突**：并发戳冲突（`PERSISTENCE_CONFLICT_001`）、标识重复（`PERSISTENCE_CONFLICT_002`）、唯一键重复（`PERSISTENCE_CONFLICT_003`）与只读工作单元里的写入（`PERSISTENCE_UNEXPECTED_001`）各在什么情况下返回、之后工作单元处于什么状态，见 [Persistence.EntityFrameworkCore](/packages/persistence-entityframeworkcore#行为与限制)。
 
@@ -180,7 +182,7 @@ public sealed class OrderReports(AppDbContext db)
 用 `builder.Services.AddScoped<OrderReports>()` 注册后在操作里注入。
 
 ::: warning 直接写入前先开事务
-直接用 `DbContext` 写入之前，先调用本作用域 `EntityFrameworkCoreUnitOfWork` 的 `EnsureTransactionAsync`：写入这才在事务里，只读工作单元里也才会被拒绝。EF Core 的 `ExecuteUpdateAsync` / `ExecuteDeleteAsync` 同样绕过仓储：不维护修改时间与并发戳，`ExecuteDeleteAsync` 是物理删除。在管道外使用时要先开工作单元，见[在管道外开工作单元](/persistence/unit-of-work#在管道外开工作单元)。
+直接用 `DbContext` 写入之前，先调用本作用域 `EntityFrameworkCoreUnitOfWork` 的 `EnsureTransactionAsync`：写入这才在事务里，只读工作单元里也才会被拒绝。EF Core 的 `ExecuteUpdateAsync` / `ExecuteDeleteAsync` 同样绕过仓储：不维护修改时间与并发戳，`ExecuteDeleteAsync` 是物理删除；要按条件写入用仓储的 [`UpdateWhereAsync` 与 `PurgeWhereAsync`](/persistence/repositories#常用方法与按条件写入)。在管道外使用时要先开工作单元，见[在管道外开工作单元](/persistence/unit-of-work#在管道外开工作单元)。
 :::
 
 应用自己 `new` 出来、不在工作单元里的上下文不过滤租户；在工作单元里有意跨租户查询时，用 `IgnoreQueryFilters([ModelBuilderExtensions.TenantQueryFilter])` 只忽略这一个过滤器。

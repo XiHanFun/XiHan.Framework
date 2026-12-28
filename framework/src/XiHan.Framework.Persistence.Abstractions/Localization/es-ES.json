@@ -13,6 +13,7 @@
   "persistence.entity.unique_key_conflict": "La entidad '{entity}' ya tiene un elemento con la misma clave en el índice único '{index}'.",
   "persistence.query.take_exceeded": "La consulta solicita {take} filas, más de las {max} que se pueden leer a la vez; pagine los resultados con un máximo de {max} filas por página.",
   "persistence.replica.unavailable": "La réplica {index} de la conexión {connection} no atiende lecturas: {reason}",
+  "persistence.repository.not_supported": "El repositorio de la entidad '{entity}' no implementa '{capability}'.",
   "persistence.schema.list_page_invalid": "La página de la lista de tablas está fuera de rango: skip {skip} no puede ser negativo y take {take} debe ser al menos 1.",
   "persistence.schema.not_supported": "El proveedor de persistencia en uso no puede leer el esquema de la base de datos.",
   "persistence.schema.read_failed": "No se pudo leer el esquema del origen de datos '{name}': {reason}",

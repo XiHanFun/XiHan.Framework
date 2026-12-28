@@ -229,7 +229,7 @@ public sealed partial class MessageTranslationStore : IAsyncDisposable, IDisposa
     /// 按自然键集合查询已有的行
     /// </summary>
     /// <remarks>
-    /// 键与区域各取集合做 <c>IN</c> 过滤，再在内存里按 (键, 区域) 精确匹配，不逐键查询。键每 <see cref="EntityQuery.DefaultMaxTake"/> 个一批，每批的结果按标识分页读完
+    /// 键与区域各取集合做 <c>IN</c> 过滤，再在内存里按 (键, 区域) 精确匹配，不逐键查询。键每 <see cref="EntityQuery.DefaultMaxTake"/> 个一批，每批的结果一次读全
     /// </remarks>
     /// <param name="keys">要查询的键与区域，可以重复</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -239,32 +239,19 @@ public sealed partial class MessageTranslationStore : IAsyncDisposable, IDisposa
         var locales = keys.Select(static k => k.Locale).Distinct(StringComparer.Ordinal).ToList();
         var wanted = new HashSet<MessageTranslationKey>(keys);
         var found = new Dictionary<MessageTranslationKey, MessageTranslation>();
-        // 键太多时分批查询，每批的 IN 不超过一页的条数
+        // 键太多时分批查询，每批的 IN 不超过 DefaultMaxTake 个
         foreach (var chunk in keys.Select(static k => k.Key).Distinct(StringComparer.Ordinal).Chunk(EntityQuery.DefaultMaxTake))
         {
             var names = chunk.ToList();
             // 两个 IN 的笛卡尔积可能多取回一些行（键 A 的区域 x 与键 B 的区域 y 都在集合里），精确匹配在内存里完成
-            // 结果必须分页读完：只读第一页时，超出一页的已有行被当成新行再插一遍——表上没有唯一索引时就是同一键与区域的第二行
-            var query = EntityQuery.All<MessageTranslation>()
-                .Where(new Specification<MessageTranslation>(t => names.Contains(t.Key) && locales.Contains(t.Locale)))
-                .OrderBy(static t => t.Id);
-            for (var skip = 0; ; skip += EntityQuery.DefaultMaxTake)
+            // 结果必须读全：漏读的已有行被当成新行再插一遍，表上没有唯一索引时就是同一键与区域的第二行
+            foreach (var row in await _repository.ListAllAsync(t => names.Contains(t.Key) && locales.Contains(t.Locale), cancellationToken).ConfigureAwait(false))
             {
-                var page = await _repository.ListAsync(query.Page(skip, EntityQuery.DefaultMaxTake), cancellationToken).ConfigureAwait(false);
-                foreach (var row in page)
+                var key = new MessageTranslationKey(row.Key, row.Locale);
+                // 只留下真正要找的键与区域
+                if (wanted.Contains(key))
                 {
-                    var key = new MessageTranslationKey(row.Key, row.Locale);
-                    // 只留下真正要找的键与区域
-                    if (wanted.Contains(key))
-                    {
-                        found[key] = row;
-                    }
-                }
-
-                // 不足一页：这一批读完了
-                if (page.Count < EntityQuery.DefaultMaxTake)
-                {
-                    break;
+                    found[key] = row;
                 }
             }
         }

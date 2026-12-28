@@ -11,12 +11,13 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// 把规约改写成 SqlSugar 能正确翻译的等价形式
 /// </summary>
 /// <remarks>
-/// 再交给 SqlSugar 翻译，处理它的两个翻译缺陷：
+/// 再交给 SqlSugar 翻译，处理它的三个翻译缺陷：
 /// <list type="number">
 /// <item>C# 把 <c>x.RevokedAt == null</c>（<c>DateTimeOffset?</c>）编译成带 <c>op_Equality</c> 方法的提升比较，SqlSugar 据此生成 <c>WHERE revoked_at = NULL</c>——永假、静默返回空集（ADR-0035）；<c>string?</c> 的 <c>== null</c> 正确译成 <c>IS NULL</c></item>
 /// <item>逻辑非（<c>!x.HasValue</c>、<c>!(a == b)</c>、<c>!(p &amp;&amp; q)</c>）作为 <c>&amp;&amp;</c> / <c>||</c> 的左操作数、又处在另一个与 / 或条件的右侧时，SqlSugar 漏写这个运算符：<c>A &amp;&amp; (!x.HasValue || B)</c> 译成 <c>(A) AND (NOT(x IS NOT NULL )(B))</c>，数据库报语法错误。根因在 SqlSugar 的 <c>BinaryExpressionResolve.Left</c>：左操作数是一元表达式时，只在整段结果里没有任何运算符占位符时才补写运算符，而外层与条件的占位符此时还没替换，于是被当成「已写过」（ADR-0035 修订）。布尔字段的取反与方法调用的取反自己写占位符，不受影响</item>
+/// <item>SQL Server 上 <c>x.HasValue</c> 除 <c>Guid</c>、<c>decimal</c>、<c>double</c> 与时间以外译成 <c>(x&lt;&gt;'' AND x IS NOT NULL)</c>，空文本换算成 0，值是 0、<c>false</c> 或枚举首项的行被当成没有值（ADR-0035 修订）</item>
 /// </list>
-/// 改写规则：可空值类型与 null 的 <c>==</c> 改写成 <c>SqlFunc.EqualsNull(x, null)</c>（译成 <c>(x is null)</c>，是方法调用而不是一元表达式，处在任何位置都译对），<c>!=</c> 改写成 <c>x.HasValue</c>（译成 <c>(x IS NOT NULL )</c>）；逻辑非一律下推到叶子：<c>!!p</c> → <c>p</c>，<c>!(p &amp;&amp; q)</c> → <c>!p || !q</c>，<c>!(p || q)</c> → <c>!p &amp;&amp; !q</c>，<c>!(a == b)</c> → <c>a != b</c>，<c>!(a &lt; b)</c> → <c>a &gt;= b</c>（其余比较同理），<c>!x.HasValue</c> → <c>SqlFunc.EqualsNull(x, null)</c>；留下的只有布尔字段与方法调用等叶子上的取反。这些等价在 SQL 的三值逻辑下成立（含 NULL 时两边同为未知），改写只用于翻译，内存判定仍用原规约。null 一侧可以是字面量，也可以是闭包捕获的变量或静态成员（求值为 null 时同样改写；值非 null 时不动，由 SqlSugar 作为参数翻译）
+/// 改写规则：可空值类型与 null 的 <c>==</c> 改写成 <c>SqlFunc.EqualsNull(x, null)</c>（译成 <c>(x is null)</c>，是方法调用而不是一元表达式，处在任何位置都译对），<c>!=</c> 改写成 <c>x.HasValue</c>（译成 <c>(x IS NOT NULL )</c>），在 SQL Server 上会多比一次空文本的类型改写成 <c>!SqlFunc.EqualsNull(x, null)</c>（译成 <c>NOT (x is null)</c>）；逻辑非一律下推到叶子：<c>!!p</c> → <c>p</c>，<c>!(p &amp;&amp; q)</c> → <c>!p || !q</c>，<c>!(p || q)</c> → <c>!p &amp;&amp; !q</c>，<c>!(a == b)</c> → <c>a != b</c>，<c>!(a &lt; b)</c> → <c>a &gt;= b</c>（其余比较同理），<c>!x.HasValue</c> → <c>SqlFunc.EqualsNull(x, null)</c>；留下的只有布尔字段与方法调用等叶子上的取反。这些等价在 SQL 的三值逻辑下成立（含 NULL 时两边同为未知），改写只用于翻译，内存判定仍用原规约。null 一侧可以是字面量，也可以是闭包捕获的变量或静态成员（求值为 null 时同样改写；值非 null 时不动，由 SqlSugar 作为参数翻译）
 /// </remarks>
 internal sealed class NullableComparisonRewriter : ExpressionVisitor
 {
@@ -48,6 +49,17 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
         return (Expression<Func<TEntity, bool>>)_instance.Visit(criteria);
     }
 
+    /// <summary>
+    /// 改写按条件更新里算新值的表达式
+    /// </summary>
+    /// <param name="value">以实体为参数的表达式</param>
+    /// <returns>改写后的等价表达式；没有要改的为原来的实例</returns>
+    public static LambdaExpression Rewrite(LambdaExpression value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return (LambdaExpression)_instance.Visit(value);
+    }
+
     /// <inheritdoc />
     protected override Expression VisitBinary(BinaryExpression node)
     {
@@ -62,6 +74,13 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
         }
 
         return base.VisitBinary(node);
+    }
+
+    /// <inheritdoc />
+    protected override Expression VisitMember(MemberExpression node)
+    {
+        // 直接写的 HasValue 与 != null 走同一处
+        return IsHasValue(node, out var value) ? HasValueOf(Visit(value)) : base.VisitMember(node);
     }
 
     /// <inheritdoc />
@@ -165,6 +184,23 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
     }
 
     /// <summary>
+    /// 非空：<c>value.HasValue</c>，或取反的判空
+    /// </summary>
+    /// <remarks>
+    /// 取反落在方法调用上，SqlSugar 自己写占位符，嵌在与 / 或条件的哪一侧都译对
+    /// </remarks>
+    /// <param name="value">被判空的值表达式，类型是可空值类型</param>
+    /// <returns>译成 <c>IS NOT NULL</c> 的表达式</returns>
+    private static Expression HasValueOf(Expression value)
+    {
+        var type = Nullable.GetUnderlyingType(value.Type)!;
+        // 这几种在各数据库上都只写 IS NOT NULL，其余的 SQL Server 会多比一次空文本
+        return type == typeof(Guid) || type == typeof(decimal) || type == typeof(double) || type == typeof(DateTime) || type == typeof(DateTimeOffset)
+            ? Expression.Property(value, nameof(Nullable<>.HasValue))
+            : Expression.Not(IsNullCall(value));
+    }
+
+    /// <summary>
     /// 判空：<c>SqlFunc.EqualsNull(value, null)</c>
     /// </summary>
     /// <param name="value">被判空的值表达式</param>
@@ -256,7 +292,7 @@ internal sealed class NullableComparisonRewriter : ExpressionVisitor
 
         // 相等改成判空，不等改成 HasValue；操作数自身也先改写一遍
         var visited = Visit(operand);
-        rewritten = equal ? IsNullCall(visited) : Expression.Property(visited, nameof(Nullable<int>.HasValue));
+        rewritten = equal ? IsNullCall(visited) : HasValueOf(visited);
         return true;
     }
 

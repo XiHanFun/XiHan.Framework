@@ -12,7 +12,7 @@ namespace XiHan.Framework.Workflow.Database.Storage;
 /// 存储共用的仓储读写
 /// </summary>
 /// <remarks>
-/// 按标识批量查找与查询都以 <see cref="EntityQuery.DefaultMaxTake"/> 为一批，超过的分批或分页循环；批量写入把逐项结果汇总成一个结果
+/// 按标识批量查找、<c>IN</c> 条件与带上限的查询以 <see cref="EntityQuery.DefaultMaxTake"/> 为一批，超过的分批或分页循环；批量写入把逐项结果汇总成一个结果
 /// </remarks>
 internal static class RecordQueries
 {
@@ -54,18 +54,18 @@ internal static class RecordQueries
     }
 
     /// <summary>
-    /// 按查询的过滤与排序分页读完
+    /// 按查询的过滤与排序分页读到上限
     /// </summary>
     /// <remarks>
-    /// 每页 <see cref="EntityQuery.DefaultMaxTake"/> 条，直到不足一页或达到 <paramref name="limit"/>。查询的排序必须是全序，分页才不重不漏
+    /// 每页 <see cref="EntityQuery.DefaultMaxTake"/> 条，直到不足一页或达到 <paramref name="limit"/>；上限由调用方给，可以比一页多。查询的排序必须是全序，分页才不重不漏
     /// </remarks>
     /// <typeparam name="TEntity">实体类型</typeparam>
     /// <param name="repository">仓储</param>
     /// <param name="query">带过滤与排序的查询，分页由本方法加</param>
-    /// <param name="limit">最多读几条；为 <see langword="null"/> 时读完</param>
+    /// <param name="limit">最多读几条</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>符合条件的行，次序与查询一致</returns>
-    public static async Task<List<TEntity>> ListAllAsync<TEntity>(IRepository<TEntity, string> repository, EntityQuery<TEntity> query, int? limit, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<TEntity>> ListUpToAsync<TEntity>(IRepository<TEntity, string> repository, EntityQuery<TEntity> query, int limit, CancellationToken cancellationToken)
         where TEntity : class, IEntity<string>
     {
         var rows = new List<TEntity>();
@@ -73,7 +73,7 @@ internal static class RecordQueries
         // 一页一页往下读
         while (true)
         {
-            var take = limit is { } max ? Math.Min(EntityQuery.DefaultMaxTake, max - rows.Count) : EntityQuery.DefaultMaxTake;
+            var take = Math.Min(EntityQuery.DefaultMaxTake, limit - rows.Count);
             // 已经读到上限
             if (take <= 0)
             {

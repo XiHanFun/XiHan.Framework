@@ -455,7 +455,7 @@ internal sealed class PartitionBackfill<TDefinition, TInstance, TNode, TBookmark
             .OrderBy(static record => record.Id);
         var changed = new List<TBookmark>();
         // 读出全部书签，逐条重算查询列
-        foreach (var row in await RecordQueries.ListAllAsync(bookmarks, query, null, cancellationToken).ConfigureAwait(false))
+        foreach (var row in await bookmarks.ListAllAsync(query, cancellationToken).ConfigureAwait(false))
         {
             // 只收下确实变了的行
             if (BookmarkRows<TBookmark, TInstance>.RefreshQueryColumns(row, WorkflowJson.DeserializeBookmark(row.Document), owner, apply: true))

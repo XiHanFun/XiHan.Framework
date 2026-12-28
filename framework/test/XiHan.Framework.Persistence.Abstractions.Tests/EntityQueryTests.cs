@@ -1,7 +1,9 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Linq.Expressions;
 using XiHan.Framework.Domain.Specifications;
+using XiHan.Framework.Kernel;
 using XiHan.Framework.Persistence.Abstractions.Queries;
 using XiHan.Framework.Primitives;
 
@@ -65,7 +67,39 @@ public sealed class EntityQueryTests
         Assert.Equal(EntityQuery.DefaultMaxTake, EntityQuery.All<Widget>().Page(0, EntityQuery.DefaultMaxTake).Take);
         Assert.Equal(PersistenceErrors.TakeExceeded, Assert.ThrowsAny<FrameworkException>(static () => EntityQuery.All<Widget>().Page(0, EntityQuery.DefaultMaxTake + 1)).Code);
         Assert.Equal(PersistenceErrors.TakeExceeded, Assert.ThrowsAny<FrameworkException>(static () => EntityQuery.All<Widget>() with { Take = int.MaxValue }).Code);
-        Assert.Throws<ArgumentNullException>(static () => EntityQuery.All<Widget>().Where(null!));
+        Assert.Throws<ArgumentNullException>(static () => EntityQuery.All<Widget>().Where((ISpecification<Widget>)null!));
+        Assert.Throws<ArgumentNullException>(static () => EntityQuery.All<Widget>().Where((Expression<Func<Widget, bool>>)null!));
         Assert.Throws<ArgumentNullException>(static () => EntityQuery.All<Widget>().OrderBy(null!));
+    }
+
+    [Fact]
+    public void Where_TakesALambda_AndComposesItWithEarlierFilters()
+    {
+        var query = EntityQuery.All<Widget>().Where(static w => w.Rank > 1).Where(static w => w.Name == "abc");
+
+        Assert.NotNull(query.Filter);
+        Assert.True(query.Filter.IsSatisfiedBy(new Widget { Name = "abc", Rank = 2 }));
+        Assert.False(query.Filter.IsSatisfiedBy(new Widget { Name = "abc", Rank = 1 }));
+        Assert.False(query.Filter.IsSatisfiedBy(new Widget { Name = "xyz", Rank = 2 }));
+    }
+
+    [Fact]
+    public void Unbounded_RequiresRevisionTwo_AndRejectsPaging()
+    {
+        var bounded = EntityQuery.All<Widget>();
+        var unbounded = bounded with { Unbounded = true };
+
+        // 只有用到不限条数的查询才要求修订 2，其余查询旧 Provider 照常服务
+        Assert.True(bounded.Validate(1).IsSuccess);
+        Assert.Equal(KernelErrors.QueryRevisionUnsupported, unbounded.Validate(1).Error?.Code);
+        Assert.True(unbounded.Validate(EntityQuery<Widget>.Revision).IsSuccess);
+
+        // 与分页先后设置都不行
+        Assert.Throws<ArgumentException>(() => unbounded with { Skip = 1 });
+        Assert.Throws<ArgumentException>(() => unbounded with { Take = 10 });
+        Assert.Throws<ArgumentException>(() => bounded.Page(0, 10) with { Unbounded = true });
+        Assert.Throws<ArgumentException>(() => bounded.Page(5, EntityQuery.DefaultMaxTake) with { Unbounded = true });
+        // 关掉之后可以照常分页
+        Assert.Equal(10, (unbounded with { Unbounded = false, Take = 10 }).Take);
     }
 }

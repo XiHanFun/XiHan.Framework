@@ -69,6 +69,14 @@ public static class PersistenceMessages
     public const string ReadOnly = "persistence.unit_of_work.read_only";
 
     /// <summary>
+    /// 仓储没有实现按条件写入或锁行读取
+    /// </summary>
+    /// <remarks>
+    /// 参数：<c>entity</c>、<c>capability</c>（没有实现的接口名）。与 <see cref="PersistenceErrors.NotSupported"/> 搭配
+    /// </remarks>
+    public const string RepositoryCapabilityNotSupported = "persistence.repository.not_supported";
+
+    /// <summary>
     /// 查询的取出条数超过上限
     /// </summary>
     /// <remarks>

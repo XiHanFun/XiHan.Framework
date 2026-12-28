@@ -1,8 +1,11 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Query;
 using XiHan.Framework.Domain.Entities;
 using XiHan.Framework.Domain.Specifications;
 using XiHan.Framework.Persistence.Abstractions;
@@ -18,14 +21,14 @@ namespace XiHan.Framework.Persistence.EntityFrameworkCore;
 /// EF Core 仓储
 /// </summary>
 /// <remarks>
-/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即保存（读己之写），按协议维护审计字段、租户与软删除。更新与删除时创建时间、租户与删除标记回到跟踪实例的原值（调用方改了也不生效）。新增撞上主键约束（检查之后别的事务提交了同一标识）时，<c>SaveChanges</c> 已回到自动建的保存点，在同一事务里核对标识确已存在就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或模型里别的唯一索引）时同样在保存点之后核对，按唯一键重复报告；两种情况工作单元随后都只能回滚。批量方法用一次 <c>IN</c> 查询取回目标行、逐项校验后一次 <c>SaveChanges</c>。实体过滤器（ADR-0367）在查询上翻译成 SQL，对已跟踪的实体在内存里判定：读取看当前值，写入路径看存储的原值
+/// 读在活动工作单元内进行，首次写入开启事务，每次写入立即保存（读己之写），按协议维护审计字段、租户与软删除。更新与删除时创建时间、租户与删除标记回到跟踪实例的原值（调用方改了也不生效）。新增撞上主键约束（检查之后别的事务提交了同一标识）时，<c>SaveChanges</c> 已回到自动建的保存点，在同一事务里核对标识确已存在就按标识重复报告；新增、更新与软删除撞上唯一索引（实体声明的 <c>[EntityIndex(IsUnique = true)]</c> 或模型里别的唯一索引）时同样在保存点之后核对，按唯一键重复报告；两种情况工作单元随后都只能回滚。批量方法用一次 <c>IN</c> 查询取回目标行、逐项校验后一次 <c>SaveChanges</c>。实体过滤器（ADR-0367）在查询上翻译成 SQL，对已跟踪的实体在内存里判定：读取看当前值，写入路径看存储的原值。按条件写入用 <c>ExecuteUpdate</c> 与 <c>ExecuteDelete</c>，锁行读取先用一条不改值的更新占住行再读（ADR-0406）
 /// </remarks>
 /// <typeparam name="TEntity">实体类型</typeparam>
 /// <typeparam name="TKey">标识类型</typeparam>
 /// <param name="unitOfWork">本作用域的工作单元</param>
 /// <param name="timeProvider">审计字段使用的时间源</param>
 /// <param name="filters">本作用域的实体过滤器；应用没有登记过滤器时为 <see langword="null"/></param>
-internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFrameworkCoreUnitOfWork unitOfWork, TimeProvider timeProvider, EntityFilters? filters = null) : IRepository<TEntity, TKey>
+internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFrameworkCoreUnitOfWork unitOfWork, TimeProvider timeProvider, EntityFilters? filters = null) : IRepository<TEntity, TKey>, IConditionalRepository<TEntity>, ILockingRepository<TEntity, TKey>
     where TEntity : class, IEntity<TKey>
     where TKey : notnull, IEquatable<TKey>
 {
@@ -52,6 +55,27 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
     /// 按闭合泛型只判断一次，更新时据此决定是否把创建时间恢复为原值
     /// </remarks>
     private static readonly bool _hasCreationTime = typeof(IHasCreationTime).IsAssignableFrom(typeof(TEntity));
+
+    /// <summary>
+    /// 实体是否实现 <see cref="IHasModificationTime"/>
+    /// </summary>
+    /// <remarks>
+    /// 按闭合泛型只判断一次，按条件更新时据此决定是否写修改时间
+    /// </remarks>
+    private static readonly bool _hasModificationTime = typeof(IHasModificationTime).IsAssignableFrom(typeof(TEntity));
+
+    /// <summary>
+    /// 实体是否实现 <see cref="IHasConcurrencyStamp"/>
+    /// </summary>
+    /// <remarks>
+    /// 按闭合泛型只判断一次，按条件更新时据此决定是否换戳，锁行时据此选列
+    /// </remarks>
+    private static readonly bool _hasConcurrencyStamp = typeof(IHasConcurrencyStamp).IsAssignableFrom(typeof(TEntity));
+
+    /// <summary>
+    /// <see cref="KeepValue{TProperty}"/> 的泛型定义
+    /// </summary>
+    private static readonly MethodInfo _keepValue = ((Action<UpdateSettersBuilder<TEntity>, string>)KeepValue<object>).Method.GetGenericMethodDefinition();
 
     /// <summary>
     /// 本作用域的工作单元
@@ -125,7 +149,9 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
                 : (ordering.Descending ? ordered.ThenByDescending(ordering.KeySelector) : ordered.ThenBy(ordering.KeySelector));
         }
 
-        return await (ordered ?? source).Skip(query.Skip).Take(query.Take).ToListAsync(cancellationToken).ConfigureAwait(false);
+        IQueryable<TEntity> rows = ordered ?? source;
+        // 不限条数时不加分页，一次取回全部
+        return await (query.Unbounded ? rows : rows.Skip(query.Skip).Take(query.Take)).ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -452,6 +478,182 @@ internal sealed class EntityFrameworkCoreRepository<TEntity, TKey>(EntityFramewo
 
         return results;
     }
+
+    /// <inheritdoc />
+    public async ValueTask<Result<long>> UpdateWhereAsync(EntityQuery<TEntity> query, EntityUpdate<TEntity> update, UpdateWhereOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(update);
+        ArgumentNullException.ThrowIfNull(options);
+        // 用到了本实现不认识的条件即失败：放宽了条件会多改行（ADR-0228）
+        query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
+        // 写入前置条件不满足（只读工作单元）：原样返回错误，不碰数据库
+        if (await PrepareWriteAsync(cancellationToken).ConfigureAwait(false) is { } rejected)
+        {
+            return rejected;
+        }
+
+        // 语句绕过跟踪器直接发给数据库：先把跟踪器里还没保存的改动写进去，条件才看得到它们
+        if (await FlushAsync(cancellationToken).ConfigureAwait(false) is { } failed)
+        {
+            return failed;
+        }
+
+        var target = Filtered(query, await FilterAsync(cancellationToken).ConfigureAwait(false));
+        var now = _timeProvider.GetUtcNow();
+        var changed = await target.ExecuteUpdateAsync(setters =>
+        {
+            update.Accept(new EntityUpdateSetters<TEntity>(setters));
+            // 算修改：同一条语句里写修改时间、换并发戳，这批行共用一个新戳
+            if (options.AsModification && _hasModificationTime)
+            {
+                setters.SetProperty(static e => EF.Property<DateTimeOffset?>(e, nameof(IHasModificationTime.ModifiedAt)), _ => now);
+            }
+
+            if (options.AsModification && _hasConcurrencyStamp)
+            {
+                var stamp = PersistenceConventions.NewStamp();
+                setters.SetProperty(static e => EF.Property<string>(e, nameof(IHasConcurrencyStamp.ConcurrencyStamp)), _ => stamp);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        Forget(changed);
+        return (long)changed;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<Result<long>> PurgeWhereAsync(EntityQuery<TEntity> query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        // 用到了本实现不认识的条件即失败：放宽了条件会多删行（ADR-0228）
+        query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
+        // 写入前置条件不满足（只读工作单元）：原样返回错误，不碰数据库
+        if (await PrepareWriteAsync(cancellationToken).ConfigureAwait(false) is { } rejected)
+        {
+            return rejected;
+        }
+
+        // 同按条件更新：先保存跟踪器里的改动
+        if (await FlushAsync(cancellationToken).ConfigureAwait(false) is { } failed)
+        {
+            return failed;
+        }
+
+        // 清除不看软删除：已打标的行也算匹配
+        var target = Filtered(query with { IncludeDeleted = true }, await FilterAsync(cancellationToken).ConfigureAwait(false));
+        var purged = await target.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        Forget(purged);
+        return (long)purged;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<TEntity>> FindManyForUpdateAsync(IReadOnlyList<TKey> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        _ = Context;
+        // 没有要锁的：不开事务，只读工作单元里也不拒绝
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        // 只读工作单元：读取没有结果可返回错误，抛出后由 Transaction 阶段转为同码结果
+        if (await PrepareWriteAsync(cancellationToken).ConfigureAwait(false) is { } rejected)
+        {
+            throw new FrameworkException(rejected.Code, rejected.Message);
+        }
+
+        // 跟踪器里的改动保存时撞上了别人的写入：同样只能抛出
+        if (await FlushAsync(cancellationToken).ConfigureAwait(false) is { } failed)
+        {
+            throw new FrameworkException(failed.Code, failed.Message);
+        }
+
+        var distinct = Distinct(ids);
+        var target = Visible(includeDeleted: false, await FilterAsync(cancellationToken).ConfigureAwait(false)).Where(e => distinct.Contains(EF.Property<TKey>(e, nameof(IEntity<TKey>.Id))));
+        // 第一步：把一列设成它自己。各数据库的锁行写法不同，更新占住行直到事务结束却是都一样的；别的工作单元占着时在这里等
+        var locked = await target.ExecuteUpdateAsync(LockColumn, cancellationToken).ConfigureAwait(false);
+        // 第二步：移出跟踪再查，读到的才是锁住之后的值，而不是跟踪器里先前读出的
+        Forget(locked);
+        var rows = locked == 0 ? [] : await target.ToDictionaryAsync(static e => e.Id, cancellationToken).ConfigureAwait(false);
+        var found = new List<TEntity>(rows.Count);
+        // 按入参顺序收集，不存在或不可见的省略
+        foreach (var id in distinct)
+        {
+            if (rows.TryGetValue(id, out var entity))
+            {
+                found.Add(entity);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// 把跟踪器里还没保存的改动写进数据库
+    /// </summary>
+    /// <remarks>
+    /// 仓储每次写入都已保存，剩下的只有调用方直接改在跟踪实例上的；提交时本来也会写入，这里提前
+    /// </remarks>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>没有要保存的或保存成功时为 <see langword="null"/>；并发冲突或唯一键重复时为对应的错误</returns>
+    private async ValueTask<Error?> FlushAsync(CancellationToken cancellationToken)
+    {
+        // 没有残余改动是常态：不必保存
+        if (!_unitOfWork.StageLeftovers())
+        {
+            return null;
+        }
+
+        var written = Context.ChangeTracker.Entries<TEntity>().Where(static entry => entry.State is not EntityState.Unchanged).Select(static entry => entry.Entity).ToList();
+        return (await SaveAsync(written, cancellationToken).ConfigureAwait(false)).Error;
+    }
+
+    /// <summary>
+    /// 语句改过或删过行之后，把这种实体全部移出跟踪
+    /// </summary>
+    /// <remarks>
+    /// 语句绕过跟踪器，跟踪器不知道哪些行变了：留着的话之后的查找拿到的还是旧值。调用方手里的实例随之成为游离实例，再更新时按并发戳核对
+    /// </remarks>
+    /// <param name="affected">语句影响的行数；一行都没影响时跟踪器里的仍是最新值，不动</param>
+    private void Forget(int affected)
+    {
+        if (affected > 0)
+        {
+            Detach([.. Context.ChangeTracker.Entries<TEntity>().Select(static entry => entry.Entity)]);
+        }
+    }
+
+    /// <summary>
+    /// 锁行用的赋值：一列设成它自己
+    /// </summary>
+    /// <remarks>
+    /// 有并发戳的用并发戳；没有的取第一个不由数据库生成的普通列；只有主键的实体用主键
+    /// </remarks>
+    /// <param name="setters">正在拼的更新</param>
+    private void LockColumn(UpdateSettersBuilder<TEntity> setters)
+    {
+        // 常见情形不走反射
+        if (_hasConcurrencyStamp)
+        {
+            KeepValue<string>(setters, nameof(IHasConcurrencyStamp.ConcurrencyStamp));
+            return;
+        }
+
+        // 列的类型只有模型知道，按它闭合泛型方法
+        var entityType = Set.EntityType;
+        var property = entityType.GetProperties().FirstOrDefault(static p => !p.IsPrimaryKey() && p.ValueGenerated == ValueGenerated.Never && p.GetComputedColumnSql() is null)
+            ?? entityType.FindProperty(nameof(IEntity<TKey>.Id))!;
+        _keepValue.MakeGenericMethod(property.ClrType).Invoke(null, [setters, property.Name]);
+    }
+
+    /// <summary>
+    /// 把一列设成它自己
+    /// </summary>
+    /// <typeparam name="TProperty">列的类型</typeparam>
+    /// <param name="setters">正在拼的更新</param>
+    /// <param name="name">属性名</param>
+    private static void KeepValue<TProperty>(UpdateSettersBuilder<TEntity> setters, string name)
+        => setters.SetProperty(e => EF.Property<TProperty>(e, name), e => EF.Property<TProperty>(e, name));
 
     /// <summary>
     /// 活动工作单元的 DbContext

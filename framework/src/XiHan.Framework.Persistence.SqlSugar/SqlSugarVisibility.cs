@@ -1,6 +1,7 @@
 // Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
 // See the LICENSE file in the project root for full license text.
 
+using System.Linq.Expressions;
 using SqlSugar;
 using XiHan.Framework.Domain.Entities;
 using XiHan.Framework.Domain.Specifications;
@@ -61,23 +62,60 @@ public static class SqlSugarVisibility
     internal static ISugarQueryable<TEntity> Apply<TEntity>(ISugarQueryable<TEntity> source, string? tenantId, bool includeDeleted, ISpecification<TEntity>? criteria)
         where TEntity : class
     {
+        // 什么都看不到：给一个永远不成立的条件
+        if (Conditions(tenantId, includeDeleted, criteria) is not { } conditions)
+        {
+            return source.Where("1 = 0", (object?)null);
+        }
+
+        foreach (var condition in conditions)
+        {
+            source = source.Where(condition);
+        }
+
+        return source;
+    }
+
+    /// <summary>
+    /// 当前调用看得到的行要满足的条件
+    /// </summary>
+    /// <remarks>
+    /// 查询与按条件写入共用，改得到的行与查得到的行因此一致
+    /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="tenantId">当前租户；为 <see langword="null"/> 时看不到任何多租户实体</param>
+    /// <param name="includeDeleted">为真时不排除已软删除的行</param>
+    /// <param name="criteria">实体过滤器合并后的条件；不限制时为 <see langword="null"/></param>
+    /// <returns>全部要满足的条件，没有限制时为空列表；什么都看不到时为 <see langword="null"/></returns>
+    internal static List<Expression<Func<TEntity, bool>>>? Conditions<TEntity>(string? tenantId, bool includeDeleted, ISpecification<TEntity>? criteria)
+        where TEntity : class
+    {
+        var conditions = new List<Expression<Func<TEntity, bool>>>(3);
         // 软删除实体且没有要求包含已删除的：排除打了删除标记的行
         if (Protocols<TEntity>.IsSoftDeletable && !includeDeleted)
         {
-            source = source.Where(EntityExpressions.NotDeleted<TEntity>());
+            conditions.Add(EntityExpressions.NotDeleted<TEntity>());
         }
 
         // 多租户实体：只看当前租户的行
         if (Protocols<TEntity>.IsMultiTenant)
         {
             // 无租户（null）的调用匹配不到任何多租户实体
-            source = tenantId is not null
-                ? source.Where(EntityExpressions.TenantIs<TEntity>(tenantId))
-                : source.Where("1 = 0", (object?)null);
+            if (tenantId is null)
+            {
+                return null;
+            }
+
+            conditions.Add(EntityExpressions.TenantIs<TEntity>(tenantId));
         }
 
-        // 最后加上实体过滤器的条件；没有时原样返回
-        return criteria is null ? source : source.Where(NullableComparisonRewriter.Rewrite(criteria.Criteria));
+        // 最后加上实体过滤器的条件
+        if (criteria is not null)
+        {
+            conditions.Add(NullableComparisonRewriter.Rewrite(criteria.Criteria));
+        }
+
+        return conditions;
     }
 
     /// <summary>

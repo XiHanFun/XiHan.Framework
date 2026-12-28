@@ -4,6 +4,7 @@
 using Microsoft.Extensions.Logging;
 using XiHan.Framework.Caching.Abstractions.Caches;
 using XiHan.Framework.Persistence.Abstractions.Queries;
+using XiHan.Framework.Persistence.Abstractions.Repositories;
 using XiHan.Framework.Primitives;
 using XiHan.Framework.Security.Abstractions;
 using XiHan.Framework.Security.Abstractions.Permissions;
@@ -158,9 +159,9 @@ public sealed class DatabasePermissionGrantStore : IPermissionGrantStore
             subjects.Add(subject);
         }
 
-        // 一次查回全部主体生效的行；按 ID 排序让分页读取不重不漏
+        // 一次查回全部主体生效的行
         var query = EntityQuery.All<PermissionGrantRecord>().Where(GrantRows.EffectiveForAny(subjects, tenant)).OrderBy(static r => r.Id);
-        var read = await _invocation.ReadAsync((repository, ct) => GrantRows.ListAllAsync(repository, query, ct), cancellationToken).ConfigureAwait(false);
+        var read = await _invocation.ReadAsync((repository, ct) => repository.ListAllAsync(query, ct).AsTask(), cancellationToken).ConfigureAwait(false);
         // 数据库故障：原样返回存储不可达
         if (!read.TryGetValue(out var rows))
         {

@@ -48,7 +48,7 @@
 | 仓储返回 `Result`，不抛业务异常 | 并发冲突、标识重复这类可预期的失败在类型上可见，调用方必须处理 | 每次写入都要判断结果 |
 | 不暴露 `IQueryable` | 查询在三个 Provider 上语义一致，换 Provider 不改代码；不会把 N+1 与客户端求值带进业务层 | 复杂报表要直接用 Provider 的客户端（`DbContext`、`ISqlSugarClient`） |
 | 批量方法逐项返回结果 | 部分成功可见，调用方自己决定接受还是整体回滚 | 结果要按下标对应 |
-| 不提供按条件的批量更新 / 删除、跨 Provider 的分布式事务 | 协议字段、过滤器、领域事件不会被绕过 | 大批量清理要分批调用，或直接用客户端 |
+| 按条件写入不取出实体，不提供跨 Provider 的分布式事务 | 一条语句改一批行，租户、过滤器、修改时间与并发戳照常 | 按条件写入不产生领域事件，要发事件就取出聚合逐个写 |
 
 ## 何时使用
 
@@ -114,10 +114,13 @@ builder.AddXiHan(x => x.UseStandardProfile().UseFeature<SnowflakeIdFeature>());
 | 类型 | 命名空间 | 说明 |
 | --- | --- | --- |
 | `IRepository<TEntity, TKey>` | `…Abstractions.Repositories` | `FindAsync`、`FindManyAsync`、`ListAsync`、`CountAsync`、`AddAsync` / `AddRangeAsync`、`UpdateAsync` / `UpdateRangeAsync`、`RemoveAsync` / `RemoveRangeAsync`，都返回 `ValueTask`（ADR-0265） |
+| `RepositoryExtensions` | `…Abstractions.Repositories` | 仓储上的常用方法：`ListAllAsync`、`FirstAsync`、`AnyAsync`、`CountAsync`、`FindMapAsync`、`UpdateWhereAsync`、`PurgeWhereAsync`、`FindForUpdateAsync`、`FindManyForUpdateAsync`，见[常用方法与按条件写入](/persistence/repositories#常用方法与按条件写入) |
+| `IConditionalRepository<TEntity>`、`ILockingRepository<TEntity, TKey>` | `…Abstractions.Repositories` | Provider 的可选能力：按条件写入、锁行读取；仓储同时实现它们，应用经上面的扩展方法用 |
+| `EntityUpdate<TEntity>`、`UpdateWhereOptions`、`IEntityUpdateVisitor<TEntity>` | `…Abstractions.Repositories` | 按条件更新要改的列、是否算修改，以及 Provider 逐列读取它的访问者 |
 | `RepositoryServiceCollectionExtensions` | `…Abstractions.Repositories` | `AddRepository<TEntity, TKey>(connection)`（`connection` 可选：登记到命名连接）、`GetRepositoryRegistrations()` |
 | `IRepositoryRegistrar`、`RepositoryRegistrations` | `…Abstractions.Repositories` | Provider 注册闭合泛型仓储的入口（`Register<TEntity, TKey>(services)`）与登记集合（`ApplyTo(services, registrar)` 回放已登记的实体，此后登记的立即注册；`ConnectionOf(type)` 取实体登记的命名连接） |
 | `RegisteredEntity` | `…Abstractions.Repositories` | `RepositoryRegistrations.Entities` 的一项：实体类型、标识类型与登记的命名连接（`Connection`） |
-| `EntityQuery<T>`、`EntityQuery` | `…Abstractions.Queries` | 不可变查询：`Where`、`OrderBy`、`Page`、`Within`，初始化属性 `IncludeDeleted`；`EntityQuery.All<T>()`、`DefaultMaxTake`（1000）；`Revision` 与 `Validate(supportedRevision)` 供 Provider 在入口核对条件 |
+| `EntityQuery<T>`、`EntityQuery` | `…Abstractions.Queries` | 不可变查询：`Where`、`OrderBy`、`Page`、`Within`，初始化属性 `IncludeDeleted` 与 `Unbounded`（不分页，由 `ListAllAsync` 设）；`EntityQuery.All<T>()`、`DefaultMaxTake`（1000）；`Revision` 与 `Validate(supportedRevision)` 供 Provider 在入口核对条件 |
 | `Ordering<T>`、`TimeRange` | `…Abstractions.Queries` | 一项排序；时间范围提示（两端都含，`From` 不能晚于 `To`） |
 | `IUnitOfWork`、`UnitOfWorkState`、`UnitOfWorkOptions` | `…Abstractions.UnitOfWork` | 事务边界（`BeginAsync`、`CommitAsync`、`RollbackAsync` 返回 `ValueTask`）、状态、是否已开数据库事务（`HasTransaction`）、开启时的选项（`Options`）；选项是初始化器记录（`TenantId`、`IsReadOnly`、`ReadsPrimary`：只读但读主库；`Connection`：绑定一个命名连接；`Default`：无租户、可写、不绑定连接） |
 | `UnitOfWorkMiddleware` | `…Abstractions.UnitOfWork` | Transaction 阶段的中间件，由 Provider 登记 |
@@ -311,9 +314,11 @@ public sealed class OrderCatalog(IRepository<Order, Guid> orders)
    - 查询入口调用 `query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure()`，不认识的新条件不被悄悄忽略；
    - 读取施加租户、软删除（`PersistenceConventions.IsVisibleTo`、`IsDeleted`）与 `EntityFilters.CriteriaAsync<TEntity>` 给出的条件；
    - 写入经 `ApplyOnAdd`、`ApplyOnUpdate`、`TrySoftDelete` 维护协议字段，成功后 `unitOfWork.DomainEvents.Track(entity)`；
-   - 只读工作单元里拒绝写入、返回 `PERSISTENCE_UNEXPECTED_001` 并把工作单元记为失败。
+   - 只读工作单元里拒绝写入、返回 `PERSISTENCE_UNEXPECTED_001` 并把工作单元记为失败；
+   - `query.Unbounded` 为真时不加分页；
+   - 仓储同时实现 `IConditionalRepository<TEntity>`（按条件写入）与 `ILockingRepository<TEntity, TKey>`（锁行读取）。这两项是可选能力，没有实现时扩展方法报 `PERSISTENCE_UNAVAILABLE_008`，一致性套件把 `SupportsConditionalWrites`、`SupportsLockingReads` 覆写成假来跳过相关用例。
 5. **工作单元**：事务延迟到第一次写入；`HasTransaction` 如实报告；提交失败以 `Result` 返回，不抛异常；回滚丢弃全部写入。
-6. **一致性套件**：继承 `RepositoryConformance`（必要时覆写 `EnsureTransaction`、`NamedConnection`），再按支持的能力继承 `SchemaConformance`、`DataSourceConformance`：
+6. **一致性套件**：继承 `RepositoryConformance`（必要时覆写 `EnsureTransaction`、`NamedConnection`、`LockingReadsWait`），再按支持的能力继承 `SchemaConformance`、`DataSourceConformance`：
 
 ```csharp
 using XiHan.Framework.Kernel.Hosting;

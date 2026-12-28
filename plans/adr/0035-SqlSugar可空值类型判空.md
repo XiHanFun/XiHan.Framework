@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳（`spec/rfcs/0005-persistence.md` 修订）。2026-11-01 修订：判空改写成 `SqlFunc.EqualsNull`，逻辑非下推到叶子，见文末「修订」。
+已采纳（`spec/rfcs/0005-persistence.md` 修订）。2026-11-01 修订：判空改写成 `SqlFunc.EqualsNull`，逻辑非下推到叶子，见文末「修订」。2026-12-28 修订：SQL Server 上译错的非空判断改写成取反的 `SqlFunc.EqualsNull`，见文末。
 
 ## 日期
 
@@ -88,3 +88,11 @@ BasicApp 6.0 的 N1 第一批发现：规约 `s.RevokedAt == null`（`DateTimeOf
 - 发件箱为绕开缺陷而先写或条件的写法不再需要，直观写法照常翻译。
 - 生成的 SQL 形态变化：判空从 `NOT(x IS NOT NULL )` 变成 `(x is null)`，取反的比较变成反运算。查询结果不变。
 - 公开 API 不变；`NullableComparisonRewriter` 是内部类型。
+
+## 修订（2026-12-28）：SQL Server 上的非空判断
+
+实现按条件写入（ADR-0406）时发现：SqlSugar 在 SQL Server 上把 `x.HasValue` 译成 `( [x]<>'' AND [x] IS NOT NULL )`，只有 `Guid`、`decimal`、`double`、`DateTime` 与 `DateTimeOffset` 例外。空文本换算成整数是 0、换算成布尔是 `false`，所以值是 0、`false` 或枚举首项的行被当成没有值。本 ADR 把 `x != null` 改写成 `x.HasValue`，正好落进去；手写 `x.HasValue` 同样出错。别的数据库只译成 `IS NOT NULL`。
+
+- 上面五种类型仍用 `HasValue`，其余改写成 `!SqlFunc.EqualsNull(x, null)`，译成 `NOT (x is null)`。取反落在方法调用上，处在与 / 或条件的哪一侧都译对（见上一次修订）。直接写的 `HasValue` 也一并改写。
+- 改写不看数据库类型：两种写法在各数据库上等价。
+- 用例 `NullChecks_CountZeroAndFalseAsValues` 在 SQLite、PostgreSQL、MySQL、SQL Server 与 Oracle 上各跑：不等、`HasValue`、嵌在与 / 或条件两侧、取反。

@@ -13,7 +13,7 @@ namespace XiHan.Framework.Scheduling.Database.Storage;
 /// 存储共用的仓储读写
 /// </summary>
 /// <remarks>
-/// 按标识批量查找与查询都以 <see cref="EntityQuery.DefaultMaxTake"/> 为一批，超过的分批或分页循环；批量写入把逐项结果汇总成一个结果，与别的节点撞上的项按调用方要求重试或跳过
+/// 按标识批量查找与 <c>IN</c> 条件以 <see cref="EntityQuery.DefaultMaxTake"/> 个标识为一批，超过的分批；批量写入把逐项结果汇总成一个结果，与别的节点撞上的项按调用方要求重试或跳过
 /// </remarks>
 internal static class RecordQueries
 {
@@ -64,37 +64,6 @@ internal static class RecordQueries
         for (var offset = 0; offset < distinct.Count; offset += EntityQuery.DefaultMaxTake)
         {
             yield return distinct.GetRange(offset, Math.Min(EntityQuery.DefaultMaxTake, distinct.Count - offset));
-        }
-    }
-
-    /// <summary>
-    /// 按查询的过滤与排序分页读完
-    /// </summary>
-    /// <remarks>
-    /// 每页 <see cref="EntityQuery.DefaultMaxTake"/> 条，直到不足一页。查询的排序必须是全序，分页才不重不漏
-    /// </remarks>
-    /// <typeparam name="TEntity">实体类型</typeparam>
-    /// <param name="repository">仓储</param>
-    /// <param name="query">过滤与排序，分页由本方法加</param>
-    /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>全部符合条件的行</returns>
-    public static async Task<List<TEntity>> ListAllAsync<TEntity>(IRepository<TEntity, string> repository, EntityQuery<TEntity> query, CancellationToken cancellationToken)
-        where TEntity : class, IEntity<string>
-    {
-        var rows = new List<TEntity>();
-        var skip = 0;
-        // 一页一页往下读
-        while (true)
-        {
-            var page = await repository.ListAsync(query.Page(skip, EntityQuery.DefaultMaxTake), cancellationToken).ConfigureAwait(false);
-            rows.AddRange(page);
-            // 不足一页：后面没有了
-            if (page.Count < EntityQuery.DefaultMaxTake)
-            {
-                return rows;
-            }
-
-            skip += page.Count;
         }
     }
 

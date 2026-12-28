@@ -163,7 +163,9 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 - 唯一键重复：新增、更新、软删除的写入失败又不是标识重复时，同样另开连接核对实体的唯一索引（这次写入里两项同键，或已提交的另一行同键；软删除实体的部分唯一索引只比较未删除的行；实体自己的唯一 `[SugarIndex]` 也核对，分表实体不核对），撞上返回 `PERSISTENCE_CONFLICT_003`（参数 `index` 是索引名），这次写入的项统一报告，工作单元随后只能回滚；核对不到的（与本工作单元先前未提交的行冲突、大小写不敏感排序规则下只差大小写、键含空值）异常原样抛出。
 - 批量分段（规则见 [SqlSugar Provider](/persistence/sqlsugar#批量写入分段)）：按主键取行每段最多 500 个主键；写入每条命令的行数是参数预算（SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他按 2000）除以实体的列数、最多 500 行；各段在同一事务里依次执行，任何一段失败按这次写入的全部项报告并整体回滚；开了差异日志的实体每段各自触发回调。
 - 软删除：在取回的当前行上打标并整行写回，调用方实例随后拿到删除标记，以及当前行的修改时间与并发戳。
-- 实体类型没有 `new()` 约束（开了差异日志的实体除外）。不提供按查询条件的批量更新 / 删除（`Updateable().SetColumns().Where()`）：它绕过审计、并发戳与软删除协议；需要时应用直接用客户端。
+- 实体类型没有 `new()` 约束（开了差异日志的实体与按条件写入除外）。
+- 按条件写入（`UpdateWhereAsync`、`PurgeWhereAsync`）：一条语句写完，条件里带上租户、软删除与实体过滤器；分表实体按表名的次序逐张表各发一条；开了差异日志的先锁行取主键，再按每段最多 500 个主键写。用法见 [SqlSugar Provider](/persistence/sqlsugar#按条件更新、删除用哪个)。
+- 锁行读取（`FindForUpdateAsync`、`FindManyForUpdateAsync`）：与更新、删除同一条加锁取行路径，按标识排序取。
 - 只读工作单元不开事务、拒绝写入（`PERSISTENCE_UNEXPECTED_001`，仓储写入的通用规则见 [Persistence.Abstractions](./persistence-abstractions)）。直接用客户端写入（`Insertable` / `Updateable` / `Deleteable`）之前先调 `EnsureTransactionAsync`，它在只读工作单元里抛出携带这个码的 `FrameworkException`（Transaction 阶段转为同码结果）；不经它直接执行的写入不受守卫，也不在事务里。
 - 作用域结束时事务仍未提交（中间件之外直接使用），释放即回滚。
 - 跨库提交是顺序提交，不是两阶段提交：一次调用写了多个连接时，后一个连接提交失败，前一个已经提交；需要严格原子性的写入放在同一个库。

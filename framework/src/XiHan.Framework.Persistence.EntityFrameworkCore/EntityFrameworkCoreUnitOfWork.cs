@@ -257,9 +257,8 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
         try
         {
             // 仓储每次写入都已保存；这里只处理调用方直接修改跟踪实体而未经仓储的残余变更，并保证它们落在事务内
-            if (Context.ChangeTracker.HasChanges())
+            if (StageLeftovers())
             {
-                KeepStored(Context.ChangeTracker);
                 await EnsureTransactionAsync(cancellationToken).ConfigureAwait(false);
                 await Context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -309,6 +308,25 @@ public sealed class EntityFrameworkCoreUnitOfWork : IUnitOfWork, IAsyncDisposabl
             await _transaction.DisposeAsync().ConfigureAwait(false);
             _transaction = null;
         }
+    }
+
+    /// <summary>
+    /// 准备好调用方直接改在跟踪实例上、还没保存的变更
+    /// </summary>
+    /// <remarks>
+    /// 创建时间与租户先回到原值，保存由调用方做。提交时用它，仓储按条件写入之前也用它
+    /// </remarks>
+    /// <returns>有要保存的变更为真</returns>
+    internal bool StageLeftovers()
+    {
+        // 仓储每次写入都已保存，通常没有残余
+        if (!Context.ChangeTracker.HasChanges())
+        {
+            return false;
+        }
+
+        KeepStored(Context.ChangeTracker);
+        return true;
     }
 
     /// <summary>

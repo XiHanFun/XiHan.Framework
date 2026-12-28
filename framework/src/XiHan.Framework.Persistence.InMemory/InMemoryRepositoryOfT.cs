@@ -16,7 +16,7 @@ namespace XiHan.Framework.Persistence.InMemory;
 /// 内存仓储
 /// </summary>
 /// <remarks>
-/// 在活动工作单元的覆盖层上读写，按协议维护审计字段、租户与软删除。读写都复制：查找与查询交出的是副本，写入存的是调用方实例的副本，调用方在读出的实例上的修改不经仓储写回就碰不到表与覆盖层。更新沿用当前行的创建时间、租户与删除标记，软删除在当前行的副本上打标。批量方法在同一次调用里逐项进入覆盖层，提交时由工作单元校验后原子应用。只读工作单元里的写入在进入覆盖层之前以 <see cref="PersistenceErrors.ReadOnly"/> 拒绝（批量逐项都是它，空集合仍返回空列表），并把工作单元记为失败。实体过滤器（ADR-0367）在查找、查询、计数与更新、删除取行时内存判定，不满足的行视为不存在
+/// 在活动工作单元的覆盖层上读写，按协议维护审计字段、租户与软删除。读写都复制：查找与查询交出的是副本，写入存的是调用方实例的副本，调用方在读出的实例上的修改不经仓储写回就碰不到表与覆盖层。更新沿用当前行的创建时间、租户与删除标记，软删除在当前行的副本上打标。批量方法在同一次调用里逐项进入覆盖层，提交时由工作单元校验后原子应用。只读工作单元里的写入在进入覆盖层之前以 <see cref="PersistenceErrors.ReadOnly"/> 拒绝（批量逐项都是它，空集合仍返回空列表），并把工作单元记为失败。实体过滤器（ADR-0367）在查找、查询、计数与更新、删除取行时内存判定，不满足的行视为不存在。按条件写入逐行进覆盖层，锁行读取与按条件写入都记下所依据的行对象，提交时那一行被别的工作单元换过即以 <see cref="PersistenceErrors.Concurrency"/> 失败（ADR-0406）
 /// </remarks>
 /// <typeparam name="TEntity">实体类型</typeparam>
 /// <typeparam name="TKey">标识类型</typeparam>
@@ -24,7 +24,7 @@ namespace XiHan.Framework.Persistence.InMemory;
 /// <param name="unitOfWork">本作用域的工作单元</param>
 /// <param name="timeProvider">审计字段使用的时间源</param>
 /// <param name="filters">本作用域的实体过滤器；应用没有登记过滤器时为 <see langword="null"/></param>
-internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InMemoryUnitOfWork unitOfWork, TimeProvider timeProvider, EntityFilters? filters = null) : IRepository<TEntity, TKey>
+internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InMemoryUnitOfWork unitOfWork, TimeProvider timeProvider, EntityFilters? filters = null) : IRepository<TEntity, TKey>, IConditionalRepository<TEntity>, ILockingRepository<TEntity, TKey>
     where TEntity : class, IEntity<TKey>
     where TKey : notnull, IEquatable<TKey>
 {
@@ -99,8 +99,8 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
                 : (ordering.Descending ? items.OrderByDescending(key) : items.OrderBy(key));
         }
 
-        // 过滤、排序、分页都在表与覆盖层自己的对象上做，只复制最终交出的那一页
-        return items.Skip(query.Skip).Take(query.Take).Select(EntityCopy.Of).ToList();
+        // 过滤、排序、分页都在表与覆盖层自己的对象上做，只复制最终交出的那一页；不限条数时没有分页
+        return (query.Unbounded ? items : items.Skip(query.Skip).Take(query.Take)).Select(EntityCopy.Of).ToList();
     }
 
     /// <inheritdoc />
@@ -221,6 +221,123 @@ internal sealed class InMemoryRepository<TEntity, TKey>(InMemoryStore store, InM
         }
 
         return results;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<Result<long>> UpdateWhereAsync(EntityQuery<TEntity> query, EntityUpdate<TEntity> update, UpdateWhereOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(update);
+        ArgumentNullException.ThrowIfNull(options);
+        query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
+        var changes = Active.Changes<TEntity, TKey>();
+        // 写入前置条件不满足（只读工作单元）：原样返回错误，覆盖层不变
+        if (PrepareWrite() is { } rejected)
+        {
+            return rejected;
+        }
+
+        // 先取全匹配的行再改：边改边枚举会把改过的行又算一遍
+        var rows = Visible(query, await FilterAsync(cancellationToken).ConfigureAwait(false)).ToList();
+        var assignments = new InMemoryAssignments<TEntity>(update);
+        // 同一批行共用一个修改时间与一个新戳，与关系型 Provider 的一条语句一致
+        var now = _timeProvider.GetUtcNow();
+        var stamp = PersistenceConventions.NewStamp();
+        foreach (var row in rows)
+        {
+            var next = EntityCopy.Of(row);
+            // 取值一律看改之前的行，写到副本上
+            assignments.Apply(row, next);
+            // 算修改：写修改时间、换并发戳；没有这些字段的实体跳过
+            if (options.AsModification && next is IHasModificationTime modification)
+            {
+                modification.ModifiedAt = now;
+            }
+
+            if (options.AsModification && next is IHasConcurrencyStamp stamped)
+            {
+                stamped.ConcurrencyStamp = stamp;
+            }
+
+            Hold(changes, row);
+            changes.Upsert(next, row);
+        }
+
+        return (long)rows.Count;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<Result<long>> PurgeWhereAsync(EntityQuery<TEntity> query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Validate(EntityQuery<TEntity>.Revision).ThrowIfFailure();
+        var changes = Active.Changes<TEntity, TKey>();
+        // 写入前置条件不满足（只读工作单元）：原样返回错误，覆盖层不变
+        if (PrepareWrite() is { } rejected)
+        {
+            return rejected;
+        }
+
+        // 清除不看软删除：已打标的行也算匹配；先取全再删，枚举期间覆盖层不变
+        var rows = Visible(query with { IncludeDeleted = true }, await FilterAsync(cancellationToken).ConfigureAwait(false)).ToList();
+        foreach (var row in rows)
+        {
+            Hold(changes, row);
+            changes.Remove(row.Id, row);
+        }
+
+        return (long)rows.Count;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<TEntity>> FindManyForUpdateAsync(IReadOnlyList<TKey> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var changes = Active.Changes<TEntity, TKey>();
+        // 没有要锁的：不开事务，只读工作单元里也不拒绝
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        // 只读工作单元：读取没有结果可返回错误，抛出后由 Transaction 阶段转为同码结果
+        if (PrepareWrite() is { } rejected)
+        {
+            throw new FrameworkException(rejected.Code, rejected.Message);
+        }
+
+        var filter = await FilterAsync(cancellationToken).ConfigureAwait(false);
+        var found = new List<TEntity>(ids.Count);
+        var seen = new HashSet<TKey>();
+        foreach (var id in ids)
+        {
+            ArgumentNullException.ThrowIfNull(id);
+            // 重复标识只返回一次，顺序按入参；不可见的省略，也不锁
+            if (seen.Add(id) && Lookup(changes, id, out _).TryGetValue(out var entity) && IsVisible(entity, includeDeleted: false, filter))
+            {
+                Hold(changes, entity);
+                found.Add(EntityCopy.Of(entity));
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// 记下这次读写所依据的行，提交时它必须还是表里的那一行
+    /// </summary>
+    /// <remarks>
+    /// 内存实现没有行锁，用提交时的核对代替：表里的行提交时整行换成新对象，对象变了就说明别的工作单元写过。已在覆盖层里的行依据的是首次写入时读到的状态，不再另记
+    /// </remarks>
+    /// <param name="changes">本工作单元对该实体的覆盖层</param>
+    /// <param name="row">读到的行：表里的行本身，或覆盖层自己的对象</param>
+    private static void Hold(InMemoryUnitOfWork.PendingChanges<TEntity, TKey> changes, TEntity row)
+    {
+        // 本工作单元写过的标识，读到的是覆盖层里的对象，不是表里的行
+        if (!changes.Lookup(row.Id).Found)
+        {
+            changes.Hold(row);
+        }
     }
 
     /// <summary>

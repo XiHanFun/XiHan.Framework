@@ -16,4 +16,10 @@ public sealed class InMemoryRepositoryConformanceTests : RepositoryConformance
 {
     /// <inheritdoc />
     protected override IFeature CreateFeature() => new InMemoryPersistenceFeature();
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// 内存实现没有行锁，后提交的一方以并发冲突结束
+    /// </remarks>
+    protected override bool LockingReadsWait => false;
 }

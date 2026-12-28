@@ -93,6 +93,30 @@ public abstract class RepositoryConformance
     protected virtual string? NamedConnection => null;
 
     /// <summary>
+    /// 被测 Provider 是否支持按条件写入
+    /// </summary>
+    /// <remarks>
+    /// 可选能力，缺省为 <see langword="true"/>。仓储没有实现 <see cref="IConditionalRepository{TEntity}"/> 的 Provider 返回 <see langword="false"/>，相关用例跳过
+    /// </remarks>
+    protected virtual bool SupportsConditionalWrites => true;
+
+    /// <summary>
+    /// 被测 Provider 是否支持锁行读取
+    /// </summary>
+    /// <remarks>
+    /// 可选能力，缺省为 <see langword="true"/>。仓储没有实现 <see cref="ILockingRepository{TEntity, TKey}"/> 的 Provider 返回 <see langword="false"/>，相关用例跳过
+    /// </remarks>
+    protected virtual bool SupportsLockingReads => true;
+
+    /// <summary>
+    /// 两个工作单元锁同一行时，后到的是不是等着
+    /// </summary>
+    /// <remarks>
+    /// 关系型 Provider 靠数据库的行锁排队，后到的等前一个结束再读到最新值，缺省为 <see langword="true"/>。没有锁、由后提交的一方以 <see cref="PersistenceErrors.Concurrency"/> 结束的 Provider 返回 <see langword="false"/>；两种都不允许丢掉更新
+    /// </remarks>
+    protected virtual bool LockingReadsWait => true;
+
+    /// <summary>
     /// 用例 1：新增在同一工作单元内可读，提交后对新调用可见，并写入创建时间与并发戳
     /// </summary>
     [Fact]
@@ -1813,6 +1837,499 @@ public abstract class RepositoryConformance
             (await unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false)).ThrowIfFailure();
             observed.Add(unitOfWork.HasTransaction);
         }
+    }
+
+    /// <summary>
+    /// 用例 37：读全不受一次查询的条数上限，按标识排
+    /// </summary>
+    /// <remarks>
+    /// 比上限多一条数据：<c>ListAllAsync</c> 一次给出全部，自带排序时末尾仍按标识排。<c>FirstAsync</c> 没有排序时取标识最小的一行，<c>AnyAsync</c>、<c>FindMapAsync</c> 与逐项查找看到的一致
+    /// </remarks>
+    [Fact]
+    public async Task ListAll_ReturnsEveryRow_AndTheOtherReadsAgree()
+    {
+        await using var host = await StartAsync().ConfigureAwait(false);
+        const int total = EntityQuery.DefaultMaxTake + 1;
+        // 倒着写入：结果的次序不能靠写入的先后
+        (await RunAsync(host, async context => Fold(await Repository<ConformanceItem, int>(context).AddRangeAsync(
+            [.. Enumerable.Range(1, total).Reverse().Select(static id => new ConformanceItem { Id = id, Label = id % 2 == 0 ? "even" : "odd" })],
+            context.CancellationToken).ConfigureAwait(false))).ConfigureAwait(false)).ThrowIfFailure();
+
+        (await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceItem, int>(context);
+            var cancellationToken = context.CancellationToken;
+            Assert.Equal(Enumerable.Range(1, total), (await repository.ListAllAsync(static i => i.Id > 0, cancellationToken).ConfigureAwait(false)).Select(static i => i.Id));
+            var grouped = await repository.ListAllAsync(EntityQuery.All<ConformanceItem>().OrderBy(static i => i.Label, descending: true), cancellationToken).ConfigureAwait(false);
+            Assert.Equal(Enumerable.Range(1, total).Where(static id => id % 2 == 1).Concat(Enumerable.Range(1, total).Where(static id => id % 2 == 0)), grouped.Select(static i => i.Id));
+            Assert.Equal(Enumerable.Range(1, total).Reverse(), (await repository.ListAllAsync(EntityQuery.All<ConformanceItem>().OrderBy(static i => i.Id, descending: true), cancellationToken).ConfigureAwait(false)).Select(static i => i.Id));
+            Assert.Empty(await repository.ListAllAsync(static i => i.Id < 0, cancellationToken).ConfigureAwait(false));
+
+            Assert.Equal(2, (await repository.FirstAsync(static i => i.Label == "even", cancellationToken).ConfigureAwait(false)).ValueOrThrow().Id);
+            Assert.Equal(total, (await repository.FirstAsync(EntityQuery.All<ConformanceItem>().OrderBy(static i => i.Id, descending: true), cancellationToken).ConfigureAwait(false)).ValueOrThrow().Id);
+            Assert.False((await repository.FirstAsync(static i => i.Id < 0, cancellationToken).ConfigureAwait(false)).HasValue);
+            Assert.True(await repository.AnyAsync(static i => i.Label == "odd", cancellationToken).ConfigureAwait(false));
+            Assert.False(await repository.AnyAsync(static i => i.Label == "none", cancellationToken).ConfigureAwait(false));
+            Assert.Equal(total, await repository.CountAsync(static i => i.Id > 0, cancellationToken).ConfigureAwait(false));
+            Assert.Equal([1, 3], (await repository.FindMapAsync([3, 1, 3, total + 1], cancellationToken).ConfigureAwait(false)).Keys.Order());
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+    }
+
+    /// <summary>
+    /// 用例 38：按条件更新一次改掉匹配的行，算一次修改
+    /// </summary>
+    /// <remarks>
+    /// 返回改到的行数。表达式读到的都是改之前的值，和各列设置的先后无关。写修改时间，同一批行共用一个新戳，拿着旧戳的更新随后以 <see cref="PersistenceErrors.Concurrency"/> 失败；没有匹配的行时成功、为 0，不匹配的行不动
+    /// </remarks>
+    [Fact]
+    public async Task UpdateWhere_ChangesMatchingRows_AsOneModification()
+    {
+        SkipUnlessConditionalWritesSupported();
+        await using var host = await StartAsync().ConfigureAwait(false);
+        var (first, second, other) = await SeedConditionalAsync(host).ConfigureAwait(false);
+        var before = await FindManyAsync<ConformanceOrder, Guid>(host, [first, second, other]).ConfigureAwait(false);
+        Clock.Advance(TimeSpan.FromHours(1));
+
+        long changed = -1;
+        long none = -1;
+        (await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            changed = (await repository.UpdateWhereAsync(
+                static o => o.Name == "pending",
+                static set => set.Set(static o => o.Amount, static o => o.Amount + 1).Set(static o => o.Name, static o => o.Amount > 10 ? "large" : "small"),
+                context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            none = (await repository.UpdateWhereAsync(static o => o.Name == "missing", static set => set.Set(static o => o.Amount, 0), context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+
+        Assert.Equal(2, changed);
+        Assert.Equal(0, none);
+        var after = await FindManyAsync<ConformanceOrder, Guid>(host, [first, second, other]).ConfigureAwait(false);
+        // 第一张改之前正好是 10：名称若按改之后的 11 算就成了 large
+        Assert.Equal([("small", 11), ("large", 21), ("done", 30)], after.Select(static o => (o.Name, o.Amount)));
+        Assert.Equal([Clock.GetUtcNow(), Clock.GetUtcNow(), null], after.Select(static o => o.ModifiedAt));
+        Assert.All(after, static o => Assert.Equal(Epoch, o.CreatedAt));
+        Assert.Equal(after[0].ConcurrencyStamp, after[1].ConcurrencyStamp);
+        Assert.NotEqual(before[0].ConcurrencyStamp, after[0].ConcurrencyStamp);
+        Assert.False(string.IsNullOrEmpty(after[0].ConcurrencyStamp));
+        Assert.Equal(before[2].ConcurrencyStamp, after[2].ConcurrencyStamp);
+
+        // 改之前读出的实例不能再盖回去
+        var stale = await RunAsync(host, context => Repository<ConformanceOrder, Guid>(context).UpdateAsync(before[0], context.CancellationToken)).ConfigureAwait(false);
+        Assert.Equal(PersistenceErrors.Concurrency, stale.Error?.Code);
+    }
+
+    /// <summary>
+    /// 用例 39：不算修改的按条件更新不动修改时间与并发戳
+    /// </summary>
+    /// <remarks>
+    /// 改之前读出的实例随后照常更新成功；没有这些字段的实体照样能按条件更新
+    /// </remarks>
+    [Fact]
+    public async Task UpdateWhere_NotAsModification_KeepsModificationTimeAndStamp()
+    {
+        SkipUnlessConditionalWritesSupported();
+        await using var host = await StartAsync().ConfigureAwait(false);
+        var (first, _, _) = await SeedConditionalAsync(host).ConfigureAwait(false);
+        var before = (await FindAsync<ConformanceOrder, Guid>(host, first).ConfigureAwait(false)).ValueOrThrow();
+        Clock.Advance(TimeSpan.FromHours(1));
+
+        (await RunAsync(host, async context =>
+        {
+            Assert.Equal(1, (await Repository<ConformanceOrder, Guid>(context).UpdateWhereAsync(o => o.Id == first, static set => set.Set(static o => o.Amount, static o => o.Amount + 5), new UpdateWhereOptions { AsModification = false }, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow());
+            var items = Repository<ConformanceItem, int>(context);
+            (await items.AddAsync(new ConformanceItem { Id = 39, Label = "before" }, context.CancellationToken).ConfigureAwait(false)).ThrowIfFailure();
+            Assert.Equal(1, (await items.UpdateWhereAsync(static i => i.Id == 39, static set => set.Set(static i => i.Label, "after"), context.CancellationToken).ConfigureAwait(false)).ValueOrThrow());
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+
+        var after = (await FindAsync<ConformanceOrder, Guid>(host, first).ConfigureAwait(false)).ValueOrThrow();
+        Assert.Equal((15, null, before.ConcurrencyStamp), (after.Amount, after.ModifiedAt, after.ConcurrencyStamp));
+        Assert.Equal("after", (await FindAsync<ConformanceItem, int>(host, 39).ConfigureAwait(false)).ValueOrThrow().Label);
+        (await RunAsync(host, context => Repository<ConformanceOrder, Guid>(context).UpdateAsync(before, context.CancellationToken)).ConfigureAwait(false)).ThrowIfFailure();
+    }
+
+    /// <summary>
+    /// 用例 40：按条件写入改不到、删不掉不可见的行
+    /// </summary>
+    /// <remarks>
+    /// 别的租户的行、实体过滤器范围外的行都不动；没有当前租户时一行都不动。更新不碰已软删除的行，清除把它们一起删
+    /// </remarks>
+    [Fact]
+    public async Task ConditionalWrites_TouchOnlyVisibleRows()
+    {
+        SkipUnlessConditionalWritesSupported();
+        var settings = new ConformanceFilterSettings();
+        await using var host = await StartAsync(services => AddFilters(services, settings)).ConfigureAwait(false);
+        var mine = Guid.CreateVersion7();
+        var theirs = Guid.CreateVersion7();
+        (await RunAsync(host, context => Repository<ConformanceNote, Guid>(context).AddAsync(new ConformanceNote { Id = mine, Text = "same" }, context.CancellationToken), tenantId: "t1").ConfigureAwait(false)).ThrowIfFailure();
+        (await RunAsync(host, context => Repository<ConformanceNote, Guid>(context).AddAsync(new ConformanceNote { Id = theirs, Text = "same" }, context.CancellationToken), tenantId: "t2").ConfigureAwait(false)).ThrowIfFailure();
+
+        // 租户：没有租户时改到 0 行，有租户时只改自己的
+        long withoutTenant = -1;
+        long updated = -1;
+        (await RunAsync(host, async context =>
+        {
+            withoutTenant = (await Repository<ConformanceNote, Guid>(context).UpdateWhereAsync(static n => n.Text == "same", static set => set.Set(static n => n.Text, "changed"), context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            withoutTenant += (await Repository<ConformanceNote, Guid>(context).PurgeWhereAsync(static n => n.Text == "same", context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+        (await RunAsync(host, async context =>
+        {
+            updated = (await Repository<ConformanceNote, Guid>(context).UpdateWhereAsync(static n => n.Text == "same", static set => set.Set(static n => n.Text, "changed"), context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            return Result.Success();
+        }, tenantId: "t1").ConfigureAwait(false)).ThrowIfFailure();
+        Assert.Equal(0, withoutTenant);
+        Assert.Equal(1, updated);
+        Assert.Equal("changed", (await FindAsync<ConformanceNote, Guid>(host, mine, tenantId: "t1").ConfigureAwait(false)).ValueOrThrow().Text);
+        Assert.Equal("same", (await FindAsync<ConformanceNote, Guid>(host, theirs, tenantId: "t2").ConfigureAwait(false)).ValueOrThrow().Text);
+
+        // 软删除一张金额 5 的，再写两张：金额 5 与 50
+        var (deleted, _) = await SeedFilteredAsync(host).ConfigureAwait(false);
+        (await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            return await repository.RemoveAsync((await repository.FindAsync(deleted, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow(), context.CancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false)).ThrowIfFailure();
+        var (small, _) = await SeedFilteredAsync(host).ConfigureAwait(false);
+
+        // 过滤器只放行金额 10 以内：没删除的里只有一张；清除连已软删除的一起，两张
+        settings.Amount = ConformanceFilterMode.MaxAmount;
+        settings.MaxAmount = 10;
+        long filteredUpdate = -1;
+        long filteredPurge = -1;
+        (await RunAsync(host, async context =>
+        {
+            filteredUpdate = (await Repository<ConformanceOrder, Guid>(context).UpdateWhereAsync(static o => o.Amount > 0, static set => set.Set(static o => o.Name, "seen"), context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+        Assert.Equal(1, filteredUpdate);
+        Assert.Equal("seen", (await FindAsync<ConformanceOrder, Guid>(host, small).ConfigureAwait(false)).ValueOrThrow().Name);
+        (await RunAsync(host, async context =>
+        {
+            filteredPurge = (await Repository<ConformanceOrder, Guid>(context).PurgeWhereAsync(static o => o.Amount > 0, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+        Assert.Equal(2, filteredPurge);
+
+        settings.Amount = ConformanceFilterMode.Unrestricted;
+        var left = await ListAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>() with { IncludeDeleted = true }).ConfigureAwait(false);
+        Assert.Equal([("large", 50), ("large", 50)], left.Select(static o => (o.Name, o.Amount)));
+    }
+
+    /// <summary>
+    /// 用例 41：按条件写入与同一工作单元里的读写互相看得见，回滚后不留痕迹
+    /// </summary>
+    /// <remarks>
+    /// 还没提交的新增与更新算在匹配里；按条件更新之后再查找、再更新用的是新值，按条件清除之后查不到。以失败结束时全部撤销
+    /// </remarks>
+    [Fact]
+    public async Task ConditionalWrites_SeeAndAreSeenByTheSameUnitOfWork_AndRollBack()
+    {
+        SkipUnlessConditionalWritesSupported();
+        await using var host = await StartAsync().ConfigureAwait(false);
+        var (first, second, other) = await SeedConditionalAsync(host).ConfigureAwait(false);
+        var before = await FindManyAsync<ConformanceOrder, Guid>(host, [first, second, other]).ConfigureAwait(false);
+        var rejection = Error.Literal("CONFORMANCE_VALIDATION_001", "Rejected by the business rule.");
+
+        await RunMixedAsync(rejection).ConfigureAwait(false);
+        var untouched = await FindManyAsync<ConformanceOrder, Guid>(host, [first, second, other]).ConfigureAwait(false);
+        Assert.Equal(before.Select(static o => (o.Name, o.Amount, o.ConcurrencyStamp)), untouched.Select(static o => (o.Name, o.Amount, o.ConcurrencyStamp)));
+        Assert.Equal(3, await CountAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>()).ConfigureAwait(false));
+
+        await RunMixedAsync(null).ConfigureAwait(false);
+        var left = await ListAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>().OrderBy(static o => o.Amount)).ConfigureAwait(false);
+        Assert.Equal([("renamed", 110), ("done", 120), ("done", 107)], left.Select(static o => (o.Name, o.Amount)).OrderByDescending(static o => o.Name).ThenByDescending(static o => o.Amount));
+
+        // 混着用单条与按条件的写入，最后按 failure 决定提交还是回滚
+        async Task RunMixedAsync(Error? failure)
+        {
+            var outcome = await RunAsync(host, async context =>
+            {
+                var repository = Repository<ConformanceOrder, Guid>(context);
+                var cancellationToken = context.CancellationToken;
+                var fresh = Guid.CreateVersion7();
+                // 先读出一张并改名、再新增一张，都还没提交
+                var tracked = (await repository.FindAsync(second, cancellationToken).ConfigureAwait(false)).ValueOrThrow();
+                tracked.Name = "done";
+                (await repository.UpdateAsync(tracked, cancellationToken).ConfigureAwait(false)).ThrowIfFailure();
+                (await repository.AddAsync(new ConformanceOrder { Id = fresh, Name = "done", Amount = 7 }, cancellationToken).ConfigureAwait(false)).ThrowIfFailure();
+
+                // 匹配到原来的一张、刚改名的一张、刚新增的一张
+                Assert.Equal(3, (await repository.UpdateWhereAsync(static o => o.Name == "done", static set => set.Set(static o => o.Amount, static o => o.Amount + 100), cancellationToken).ConfigureAwait(false)).ValueOrThrow());
+                Assert.Equal(120, (await repository.FindAsync(second, cancellationToken).ConfigureAwait(false)).ValueOrThrow().Amount);
+                Assert.Equal(107, (await repository.FindAsync(fresh, cancellationToken).ConfigureAwait(false)).ValueOrThrow().Amount);
+
+                // 按条件更新之后读出的实例带着新戳，可以接着更新
+                Assert.Equal(1, (await repository.UpdateWhereAsync(o => o.Id == first, static set => set.Set(static o => o.Amount, 110), cancellationToken).ConfigureAwait(false)).ValueOrThrow());
+                var again = (await repository.FindAsync(first, cancellationToken).ConfigureAwait(false)).ValueOrThrow();
+                Assert.Equal(110, again.Amount);
+                again.Name = "renamed";
+                (await repository.UpdateAsync(again, cancellationToken).ConfigureAwait(false)).ThrowIfFailure();
+
+                // 清除之后查不到
+                Assert.Equal(1, (await repository.PurgeWhereAsync(static o => o.Amount == 130, cancellationToken).ConfigureAwait(false)).ValueOrThrow());
+                Assert.False((await repository.FindAsync(other, cancellationToken).ConfigureAwait(false)).HasValue);
+                Assert.Equal(3, await repository.CountAsync(EntityQuery.All<ConformanceOrder>(), cancellationToken).ConfigureAwait(false));
+                return failure is null ? Result.Success() : failure;
+            }).ConfigureAwait(false);
+            Assert.Equal(failure, outcome.Error);
+        }
+    }
+
+    /// <summary>
+    /// 用例 42：按条件清除是物理删除
+    /// </summary>
+    /// <remarks>
+    /// 支持软删除的实体也一样：连同已软删除的都从表里消失，返回删掉的行数，没有匹配的行时为 0
+    /// </remarks>
+    [Fact]
+    public async Task PurgeWhere_DeletesPhysically()
+    {
+        SkipUnlessConditionalWritesSupported();
+        await using var host = await StartAsync().ConfigureAwait(false);
+        var (first, _, _) = await SeedConditionalAsync(host).ConfigureAwait(false);
+        (await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            return await repository.RemoveAsync((await repository.FindAsync(first, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow(), context.CancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false)).ThrowIfFailure();
+
+        long purged = -1;
+        long none = -1;
+        (await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            purged = (await repository.PurgeWhereAsync(static o => o.Name == "pending", context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            none = (await repository.PurgeWhereAsync(static o => o.Name == "pending", context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            return Result.Success();
+        }).ConfigureAwait(false)).ThrowIfFailure();
+
+        Assert.Equal(2, purged);
+        Assert.Equal(0, none);
+        Assert.Equal("done", Assert.Single(await ListAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>() with { IncludeDeleted = true }).ConfigureAwait(false)).Name);
+    }
+
+    /// <summary>
+    /// 用例 43：按条件写入与锁行读取一经调用即开启事务
+    /// </summary>
+    /// <remarks>
+    /// 不论有没有匹配的行；锁行读取的标识集合为空时不开
+    /// </remarks>
+    [Fact]
+    public async Task ConditionalWritesAndLockingReads_OpenTheTransaction()
+    {
+        SkipUnlessConditionalWritesSupported();
+        SkipUnlessLockingReadsSupported();
+        await using var host = await StartAsync().ConfigureAwait(false);
+        Func<IRepository<ConformanceOrder, Guid>, ValueTask>[] opening =
+        [
+            static async repository => Assert.Equal(0, (await repository.UpdateWhereAsync(static o => o.Name == "missing", static set => set.Set(static o => o.Amount, 1), CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()),
+            static async repository => Assert.Equal(0, (await repository.PurgeWhereAsync(static o => o.Name == "missing", CancellationToken.None).ConfigureAwait(false)).ValueOrThrow()),
+            static async repository => Assert.False((await repository.FindForUpdateAsync(Guid.CreateVersion7(), CancellationToken.None).ConfigureAwait(false)).HasValue),
+        ];
+
+        foreach (var action in opening)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None).ConfigureAwait(false);
+            var repository = scope.ServiceProvider.GetRequiredService<IRepository<ConformanceOrder, Guid>>();
+            Assert.Empty(await repository.FindManyForUpdateAsync([], CancellationToken.None).ConfigureAwait(false));
+            Assert.False(unitOfWork.HasTransaction);
+            await action(repository).ConfigureAwait(false);
+            Assert.True(unitOfWork.HasTransaction);
+            await unitOfWork.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.False(unitOfWork.HasTransaction);
+        }
+    }
+
+    /// <summary>
+    /// 用例 44：只读操作里的按条件写入与锁行读取都被拒绝
+    /// </summary>
+    /// <remarks>
+    /// 按条件写入返回 <see cref="PersistenceErrors.ReadOnly"/>，处理器忽略它而返回成功时调用仍以它结束；锁行读取抛出带同一错误码的异常，调用同样以它结束。存储不变
+    /// </remarks>
+    [Fact]
+    public async Task ReadOnlyOperation_RejectsConditionalWritesAndLockingReads()
+    {
+        SkipUnlessConditionalWritesSupported();
+        SkipUnlessLockingReadsSupported();
+        await using var host = await StartAsync().ConfigureAwait(false);
+        var (first, _, _) = await SeedConditionalAsync(host).ConfigureAwait(false);
+        var codes = new List<string?>();
+
+        var ignored = await InvokeScriptAsync(host, ReadScriptOperation.Id, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            codes.Add((await repository.UpdateWhereAsync(static o => o.Amount > 0, static set => set.Set(static o => o.Amount, 0), context.CancellationToken).ConfigureAwait(false)).Error?.Code);
+            codes.Add((await repository.PurgeWhereAsync(static o => o.Amount > 0, context.CancellationToken).ConfigureAwait(false)).Error?.Code);
+            return Result.Success();
+        }).ConfigureAwait(false);
+        var locked = await InvokeScriptAsync(host, ReadScriptOperation.Id, async context =>
+        {
+            _ = await Repository<ConformanceOrder, Guid>(context).FindForUpdateAsync(first, context.CancellationToken).ConfigureAwait(false);
+            return Result.Success();
+        }).ConfigureAwait(false);
+
+        Assert.Equal([PersistenceErrors.ReadOnly, PersistenceErrors.ReadOnly], codes);
+        Assert.Equal(PersistenceErrors.ReadOnly, ignored.Error?.Code);
+        Assert.Equal(PersistenceErrors.ReadOnly, locked.Error?.Code);
+        Assert.Equal([10, 20, 30], (await ListAsync<ConformanceOrder, Guid>(host, EntityQuery.All<ConformanceOrder>().OrderBy(static o => o.Amount)).ConfigureAwait(false)).Select(static o => o.Amount));
+    }
+
+    /// <summary>
+    /// 用例 45：锁行读取的次序、缺失与可见性同按标识集合查找
+    /// </summary>
+    /// <remarks>
+    /// 顺序按入参，重复的只返回一次，不存在、已软删除、别的租户与过滤器范围外的省略。锁住的行随后照常更新，锁住本身不改任何字段
+    /// </remarks>
+    [Fact]
+    public async Task FindForUpdate_ReturnsWhatFindManyReturns()
+    {
+        SkipUnlessLockingReadsSupported();
+        var settings = new ConformanceFilterSettings();
+        await using var host = await StartAsync(services => AddFilters(services, settings)).ConfigureAwait(false);
+        var (first, second, removed) = await SeedConditionalAsync(host).ConfigureAwait(false);
+        var before = await FindManyAsync<ConformanceOrder, Guid>(host, [first, second]).ConfigureAwait(false);
+        (await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            return await repository.RemoveAsync((await repository.FindAsync(removed, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow(), context.CancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false)).ThrowIfFailure();
+        var note = Guid.CreateVersion7();
+        (await RunAsync(host, context => Repository<ConformanceNote, Guid>(context).AddAsync(new ConformanceNote { Id = note, Text = "mine" }, context.CancellationToken), tenantId: "t1").ConfigureAwait(false)).ThrowIfFailure();
+
+        IReadOnlyList<Guid> locked = [];
+        (await RunAsync(host, async context =>
+        {
+            locked = [.. (await Repository<ConformanceOrder, Guid>(context).FindManyForUpdateAsync([second, Guid.CreateVersion7(), first, second, removed], context.CancellationToken).ConfigureAwait(false)).Select(static o => o.Id)];
+            Assert.False((await Repository<ConformanceNote, Guid>(context).FindForUpdateAsync(note, context.CancellationToken).ConfigureAwait(false)).HasValue);
+            return Result.Success();
+        }, tenantId: "t2").ConfigureAwait(false)).ThrowIfFailure();
+        Assert.Equal([second, first], locked);
+        // 只锁不改：各字段原样
+        Assert.Equal(before.Select(static o => (o.Name, o.ModifiedAt, o.ConcurrencyStamp)), (await FindManyAsync<ConformanceOrder, Guid>(host, [first, second]).ConfigureAwait(false)).Select(static o => (o.Name, o.ModifiedAt, o.ConcurrencyStamp)));
+
+        settings.Amount = ConformanceFilterMode.MaxAmount;
+        settings.MaxAmount = 10;
+        (await RunAsync(host, async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            Assert.False((await repository.FindForUpdateAsync(second, context.CancellationToken).ConfigureAwait(false)).HasValue);
+            var order = (await repository.FindForUpdateAsync(first, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            order.Name = "locked";
+            return await repository.UpdateAsync(order, context.CancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false)).ThrowIfFailure();
+        Assert.Equal("locked", (await FindAsync<ConformanceOrder, Guid>(host, first).ConfigureAwait(false)).ValueOrThrow().Name);
+    }
+
+    /// <summary>
+    /// 用例 46：两个工作单元锁同一行再改，不丢更新
+    /// </summary>
+    /// <remarks>
+    /// 第一个调用锁住之后停在提交之前，第二个调用此时去锁同一行。会等的 Provider（<see cref="LockingReadsWait"/>）两个都成功，第二个读到第一个改过的值；不等的 Provider 里后提交的以 <see cref="PersistenceErrors.Concurrency"/> 结束。有并发戳与没有并发戳的实体都是
+    /// </remarks>
+    [Fact]
+    public async Task ConcurrentFindForUpdate_OfTheSameRow_LosesNoUpdate()
+    {
+        SkipUnlessLockingReadsSupported();
+        await using var host = await StartAsync().ConfigureAwait(false);
+        var id = Guid.CreateVersion7();
+        (await RunAsync(host, async context =>
+        {
+            (await Repository<ConformanceItem, int>(context).AddAsync(new ConformanceItem { Id = 46, Label = "0" }, context.CancellationToken).ConfigureAwait(false)).ThrowIfFailure();
+            return await Repository<ConformanceOrder, Guid>(context).AddAsync(new ConformanceOrder { Id = id, Name = "counter" }, context.CancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false)).ThrowIfFailure();
+
+        var orders = await ContendAsync(async context =>
+        {
+            var repository = Repository<ConformanceOrder, Guid>(context);
+            var order = (await repository.FindForUpdateAsync(id, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            order.Amount++;
+            return () => repository.UpdateAsync(order, context.CancellationToken);
+        }).ConfigureAwait(false);
+        Assert.Equal(orders, (await FindAsync<ConformanceOrder, Guid>(host, id).ConfigureAwait(false)).ValueOrThrow().Amount);
+
+        var items = await ContendAsync(async context =>
+        {
+            var repository = Repository<ConformanceItem, int>(context);
+            var item = (await repository.FindForUpdateAsync(46, context.CancellationToken).ConfigureAwait(false)).ValueOrThrow();
+            item.Label = (int.Parse(item.Label, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return () => repository.UpdateAsync(item, context.CancellationToken);
+        }).ConfigureAwait(false);
+        Assert.Equal(items.ToString(System.Globalization.CultureInfo.InvariantCulture), (await FindAsync<ConformanceItem, int>(host, 46).ConfigureAwait(false)).ValueOrThrow().Label);
+
+        // 两个调用先锁后写；返回成功的个数
+        async Task<int> ContendAsync(Func<InvocationContext, Task<Func<ValueTask<Result>>>> read)
+        {
+            var firstLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var first = RunAsync(host, async context =>
+            {
+                var write = await read(context).ConfigureAwait(false);
+                firstLocked.SetResult();
+                await releaseFirst.Task.ConfigureAwait(false);
+                return await write().ConfigureAwait(false);
+            });
+            // 第一个中途失败时不会放行，直接等它把失败抛出来
+            await Task.WhenAny(firstLocked.Task, first).ConfigureAwait(false);
+            var secondRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var second = Task.Run(() => RunAsync(host, async context =>
+            {
+                var write = await read(context).ConfigureAwait(false);
+                secondRead.TrySetResult();
+                return await write().ConfigureAwait(false);
+            }));
+            if (LockingReadsWait)
+            {
+                // 给第二个调用一点时间去锁：它应当等着，还没有读到
+                await Task.WhenAny(secondRead.Task, second, Task.Delay(TimeSpan.FromMilliseconds(300))).ConfigureAwait(false);
+                Assert.False(secondRead.Task.IsCompleted, "The second unit of work read the row while the first one still held it.");
+            }
+            else
+            {
+                // 不等的 Provider：让第二个先读到旧值，两边才真的冲突
+                await Task.WhenAny(secondRead.Task, second).ConfigureAwait(false);
+            }
+
+            releaseFirst.SetResult();
+            var results = await Task.WhenAll(first, second).ConfigureAwait(false);
+
+            // 会等的两个都成功；不等的只允许以并发冲突失败
+            Assert.All(results, result => Assert.True(result.IsSuccess || (!LockingReadsWait && result.Error?.Code == PersistenceErrors.Concurrency), result.ToString()));
+            Assert.Contains(results, static result => result.IsSuccess);
+            return results.Count(static result => result.IsSuccess);
+        }
+    }
+
+    /// <summary>
+    /// 被测 Provider 不支持按条件写入时跳过当前用例
+    /// </summary>
+    private void SkipUnlessConditionalWritesSupported() => Assert.SkipUnless(SupportsConditionalWrites, "The provider does not implement IConditionalRepository.");
+
+    /// <summary>
+    /// 被测 Provider 不支持锁行读取时跳过当前用例
+    /// </summary>
+    private void SkipUnlessLockingReadsSupported() => Assert.SkipUnless(SupportsLockingReads, "The provider does not implement ILockingRepository.");
+
+    /// <summary>
+    /// 写入三张订单：两张 <c>pending</c>，一张 <c>done</c>
+    /// </summary>
+    /// <param name="host">已启动的宿主</param>
+    /// <returns>三张订单的标识，金额依次为 10、20、30</returns>
+    private static async Task<(Guid First, Guid Second, Guid Other)> SeedConditionalAsync(TestHost host)
+    {
+        var first = Guid.CreateVersion7();
+        var second = Guid.CreateVersion7();
+        var other = Guid.CreateVersion7();
+        (await RunAsync(host, async context => Fold(await Repository<ConformanceOrder, Guid>(context).AddRangeAsync(
+            [new ConformanceOrder { Id = first, Name = "pending", Amount = 10 }, new ConformanceOrder { Id = second, Name = "pending", Amount = 20 }, new ConformanceOrder { Id = other, Name = "done", Amount = 30 }],
+            context.CancellationToken).ConfigureAwait(false))).ConfigureAwait(false)).ThrowIfFailure();
+        return (first, second, other);
     }
 
     /// <summary>

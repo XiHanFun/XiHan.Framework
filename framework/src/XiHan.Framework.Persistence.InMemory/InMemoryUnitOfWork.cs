@@ -291,8 +291,29 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         /// </remarks>
         private readonly Dictionary<TKey, (bool Existed, string? Stamp)> _bases = [];
 
+        /// <summary>
+        /// 锁行读取与按条件写入所依据的行，按标识索引
+        /// </summary>
+        /// <remarks>
+        /// 存的是表里的行对象本身，提交时按引用核对：没有并发戳的实体也看得出别的工作单元改过
+        /// </remarks>
+        private readonly Dictionary<TKey, TEntity> _held = [];
+
         /// <inheritdoc />
-        public bool HasChanges => _upserts.Count > 0 || _removals.Count > 0;
+        /// <remarks>
+        /// 只锁不改的表也算：提交时要核对锁住的行有没有被换掉
+        /// </remarks>
+        public bool HasChanges => _upserts.Count > 0 || _removals.Count > 0 || _held.Count > 0;
+
+        /// <summary>
+        /// 记下所依据的行
+        /// </summary>
+        /// <param name="row">表里的行本身；同一标识只记第一次读到的</param>
+        public void Hold(TEntity row)
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            _held.TryAdd(row.Id, row);
+        }
 
         /// <summary>
         /// 新增或更新
@@ -379,7 +400,7 @@ internal sealed class InMemoryUnitOfWork(InMemoryStore store) : IUnitOfWork
         public Result Validate(InMemoryStore store)
         {
             ArgumentNullException.ThrowIfNull(store);
-            return store.Table<TEntity, TKey>().Validate(_upserts, _removals, _bases);
+            return store.Table<TEntity, TKey>().Validate(_upserts, _removals, _bases, _held);
         }
 
         /// <inheritdoc />

@@ -98,7 +98,7 @@ public sealed class DatabaseJobStore : IJobStore
         var query = EntityQuery.All<JobEntity>().OrderBy(static job => job.Id);
         return StoreInvocation.OrUnavailable(await _invocation.RunAsync<IReadOnlyList<JobRecord>>(async ctx =>
         {
-            var rows = await RecordQueries.ListAllAsync(StoreInvocation.Repository<JobEntity>(ctx), query, ctx.CancellationToken).ConfigureAwait(false);
+            var rows = await StoreInvocation.Repository<JobEntity>(ctx).ListAllAsync(query, ctx.CancellationToken).ConfigureAwait(false);
             return Result.Success<IReadOnlyList<JobRecord>>(rows.Select(static row => RecordMapping.ToRecord(row)).ToList());
         }, cancellationToken).ConfigureAwait(false));
     }
@@ -133,7 +133,7 @@ public sealed class DatabaseJobStore : IJobStore
                 var query = EntityQuery.All<TriggerEntity>()
                     .Where(new Specification<TriggerEntity>(trigger => batch.Contains(trigger.Job)))
                     .OrderBy(static trigger => trigger.Id);
-                var owned = await RecordQueries.ListAllAsync(triggers, query, ctx.CancellationToken).ConfigureAwait(false);
+                var owned = await triggers.ListAllAsync(query, ctx.CancellationToken).ConfigureAwait(false);
                 var removed = await RecordQueries.RemoveManyAsync(triggers, owned, ctx.CancellationToken).ConfigureAwait(false);
                 // 触发器没删成：整个事务回滚，作业也不删
                 if (removed.IsFailure)
@@ -163,7 +163,7 @@ public sealed class DatabaseJobStore : IJobStore
         query = query.OrderBy(static trigger => trigger.Job).OrderBy(static trigger => trigger.Name);
         return StoreInvocation.OrUnavailable(await _invocation.RunAsync<IReadOnlyList<TriggerRecord>>(async ctx =>
         {
-            var rows = await RecordQueries.ListAllAsync(StoreInvocation.Repository<TriggerEntity>(ctx), query, ctx.CancellationToken).ConfigureAwait(false);
+            var rows = await StoreInvocation.Repository<TriggerEntity>(ctx).ListAllAsync(query, ctx.CancellationToken).ConfigureAwait(false);
             return Result.Success<IReadOnlyList<TriggerRecord>>(rows.Select(static row => RecordMapping.ToRecord(row)).ToList());
         }, cancellationToken).ConfigureAwait(false));
     }
@@ -381,7 +381,7 @@ public sealed class DatabaseJobStore : IJobStore
         query = query.OrderBy(static run => run.StartedAt).OrderBy(static run => run.Sequence).OrderBy(static run => run.Id);
         return StoreInvocation.OrUnavailable(await _invocation.RunAsync<IReadOnlyList<JobRunRecord>>(async ctx =>
         {
-            var rows = await RecordQueries.ListAllAsync(StoreInvocation.Repository<JobRunEntity>(ctx), query, ctx.CancellationToken).ConfigureAwait(false);
+            var rows = await StoreInvocation.Repository<JobRunEntity>(ctx).ListAllAsync(query, ctx.CancellationToken).ConfigureAwait(false);
             return Result.Success<IReadOnlyList<JobRunRecord>>(rows.Select(static row => RecordMapping.ToRecord(row)).ToList());
         }, cancellationToken).ConfigureAwait(false));
     }
@@ -464,7 +464,7 @@ public sealed class DatabaseJobStore : IJobStore
             .OrderBy(static run => run.Id);
         return StoreInvocation.OrUnavailable(await _invocation.RunAsync<IReadOnlyList<string>>(async ctx =>
         {
-            var rows = await RecordQueries.ListAllAsync(StoreInvocation.Repository<JobRunEntity>(ctx), query, ctx.CancellationToken).ConfigureAwait(false);
+            var rows = await StoreInvocation.Repository<JobRunEntity>(ctx).ListAllAsync(query, ctx.CancellationToken).ConfigureAwait(false);
             return Result.Success<IReadOnlyList<string>>(rows.Select(static row => row.Id).ToList());
         }, cancellationToken).ConfigureAwait(false));
     }
@@ -523,7 +523,7 @@ public sealed class DatabaseJobStore : IJobStore
         var query = EntityQuery.All<SchedulerNodeEntity>().OrderBy(static node => node.Id);
         return StoreInvocation.OrUnavailable(await _invocation.RunAsync<IReadOnlyList<SchedulerNodeRecord>>(async ctx =>
         {
-            var rows = await RecordQueries.ListAllAsync(StoreInvocation.Repository<SchedulerNodeEntity>(ctx), query, ctx.CancellationToken).ConfigureAwait(false);
+            var rows = await StoreInvocation.Repository<SchedulerNodeEntity>(ctx).ListAllAsync(query, ctx.CancellationToken).ConfigureAwait(false);
             return Result.Success<IReadOnlyList<SchedulerNodeRecord>>(rows.Select(static row => RecordMapping.ToRecord(row)).ToList());
         }, cancellationToken).ConfigureAwait(false));
     }
@@ -770,7 +770,7 @@ public sealed class DatabaseJobStore : IJobStore
         var query = EntityQuery.All<TriggerEntity>()
             .Where(new Specification<TriggerEntity>(trigger => trigger.Job == job && trigger.State == BlockedTrigger))
             .OrderBy(static trigger => trigger.Id);
-        var blocked = await RecordQueries.ListAllAsync(triggers, query, cancellationToken).ConfigureAwait(false);
+        var blocked = await triggers.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
         foreach (var trigger in blocked)
         {
             trigger.State = WaitingTrigger;
@@ -801,7 +801,7 @@ public sealed class DatabaseJobStore : IJobStore
                 .OrderBy(static run => run.Id);
             for (var attempt = 0; ; attempt++)
             {
-                var rows = await RecordQueries.ListAllAsync(runs, query, cancellationToken).ConfigureAwait(false);
+                var rows = await runs.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
                 // 从运行中转为丢失，以现在作为结束时刻
                 foreach (var row in rows)
                 {
@@ -851,7 +851,7 @@ public sealed class DatabaseJobStore : IJobStore
             var query = EntityQuery.All<TriggerEntity>()
                 .Where(new Specification<TriggerEntity>(trigger => trigger.State == AcquiredTrigger && holders.Contains(trigger.AcquiredBy)))
                 .OrderBy(static trigger => trigger.Id);
-            var rows = await RecordQueries.ListAllAsync(triggers, query, cancellationToken).ConfigureAwait(false);
+            var rows = await triggers.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
             foreach (var row in rows)
             {
                 row.State = WaitingTrigger;
@@ -886,7 +886,7 @@ public sealed class DatabaseJobStore : IJobStore
         var query = EntityQuery.All<TriggerEntity>()
             .Where(new Specification<TriggerEntity>(trigger => trigger.State == BlockedTrigger))
             .OrderBy(static trigger => trigger.Id);
-        var blocked = await RecordQueries.ListAllAsync(triggers, query, cancellationToken).ConfigureAwait(false);
+        var blocked = await triggers.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
         var free = new Dictionary<string, bool>(StringComparer.Ordinal);
         var waiting = new List<TriggerEntity>(blocked.Count);
         // 逐条判断它等的作业是否已经空闲

@@ -4,7 +4,16 @@
 
 ## 未发布
 
+::: tip 升级须知
+- 自己写了 Provider 的：`EntityQuery<T>.Revision` 升到 2，`query.Unbounded` 为真时不要分页；没有认识它之前，`ListAllAsync` 与框架里改用它的几处存储会以 `KERNEL_VALIDATION_007` 失败
+:::
+
+- **新增** 仓储的常用方法：`ListAllAsync` 一次读全、`FirstAsync`、`AnyAsync`、直接用条件的 `CountAsync` 与 `FindMapAsync`，见[常用方法与按条件写入](/persistence/repositories#常用方法与按条件写入)（ADR-0406）
+- **新增** 仓储按条件更新与物理删除：`UpdateWhereAsync`、`PurgeWhereAsync` 一条语句改一批行，租户、软删除与实体过滤器照常生效，修改时间与并发戳照常维护（ADR-0406）
+- **新增** 仓储的锁行读取：`FindForUpdateAsync`、`FindManyForUpdateAsync` 读取时就锁住行，到事务结束才放开（ADR-0406）
+- **新增** `ResultExtensions.FirstFailure`：把批量写入的逐项结果收成第一个失败
 - **调整** `xihan pack` 生成的 Kubernetes Role 去掉领导选举用不到的 `patch` 权限
+- **修复** SQL Server 上用 SqlSugar 按 `!= null` 或 `HasValue` 过滤可空的整数、布尔与枚举列时，漏掉值是 0 或 `false` 的行（ADR-0035）
 
 ## v5.6.0（2026-12-27）
 

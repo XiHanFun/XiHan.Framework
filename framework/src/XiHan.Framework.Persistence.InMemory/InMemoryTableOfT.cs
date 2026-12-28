@@ -120,13 +120,14 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
     /// 校验一批变更能否应用
     /// </summary>
     /// <remarks>
-    /// 调用方持有 <see cref="IInMemoryTable.Gate"/>。<paramref name="bases"/> 是每个写过的标识首次读到的已提交状态：当时不存在、如今已有行 → <see cref="PersistenceErrors.Duplicate"/>（并发新增同一标识，后提交者失败）；当时存在、如今已不在 → <see cref="PersistenceErrors.Concurrency"/>；带并发戳的行戳已变 → <see cref="PersistenceErrors.Concurrency"/>。之后按应用后的条数校验容量（<see cref="PersistenceErrors.CapacityExceeded"/>）
+    /// 调用方持有 <see cref="IInMemoryTable.Gate"/>。<paramref name="bases"/> 是每个写过的标识首次读到的已提交状态：当时不存在、如今已有行 → <see cref="PersistenceErrors.Duplicate"/>（并发新增同一标识，后提交者失败）；当时存在、如今已不在 → <see cref="PersistenceErrors.Concurrency"/>；带并发戳的行戳已变 → <see cref="PersistenceErrors.Concurrency"/>。<paramref name="held"/> 里的行已不是表里的那个对象 → <see cref="PersistenceErrors.Concurrency"/>。之后按应用后的条数校验容量（<see cref="PersistenceErrors.CapacityExceeded"/>）
     /// </remarks>
     /// <param name="upserts">要新增或更新的实体，按标识索引</param>
     /// <param name="removals">要物理删除的标识</param>
     /// <param name="bases">每个写过的标识首次读到的状态：当时是否有行、行上的并发戳</param>
+    /// <param name="held">锁行读取与按条件写入所依据的行</param>
     /// <returns>可以应用为成功；标识重复、并发冲突或超出容量时为对应的错误，表没有改动</returns>
-    internal Result Validate(IReadOnlyDictionary<TKey, TEntity> upserts, IReadOnlySet<TKey> removals, IReadOnlyDictionary<TKey, (bool Existed, string? Stamp)> bases)
+    internal Result Validate(IReadOnlyDictionary<TKey, TEntity> upserts, IReadOnlySet<TKey> removals, IReadOnlyDictionary<TKey, (bool Existed, string? Stamp)> bases, IReadOnlyDictionary<TKey, TEntity> held)
     {
         // 逐个写过的标识：现在的状态要与当初读到的一致
         foreach (var (key, basis) in bases)
@@ -154,6 +155,15 @@ internal sealed class InMemoryTable<TEntity, TKey>(int capacity) : IInMemoryTabl
             if (basis.Stamp is not null && current is IHasConcurrencyStamp stamped && !string.Equals(stamped.ConcurrencyStamp, basis.Stamp, StringComparison.Ordinal))
             {
                 return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.StaleStamp, MessageArguments.Of(("entity", typeof(TEntity).Name), ("id", key)));
+            }
+        }
+
+        // 锁住的行与按条件写入依据的行：表里的行只会整行换掉，不是同一个对象就是别的工作单元写过或删掉了
+        foreach (var (key, row) in held)
+        {
+            if (!ReferenceEquals(_rows.GetValueOrDefault(key), row))
+            {
+                return Error.Conflict(PersistenceErrors.Concurrency, PersistenceMessages.ConcurrencyConflict, MessageArguments.Of(("entity", typeof(TEntity).Name), ("reason", "the row was changed or removed by another unit of work after it was locked")));
             }
         }
 

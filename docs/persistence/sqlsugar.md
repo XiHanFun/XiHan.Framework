@@ -313,7 +313,7 @@ var feature = new SqlSugarPersistenceFeature(static (binding, config) =>
 
 ## 可空值类型判空
 
-规约在交给 SqlSugar 前先改写：可空值类型与 `null` 的 `==` 改写成 `SqlFunc.EqualsNull(x, null)`，`!=` 改写成 `HasValue`，避免译成 `= NULL` 后静默返回错误的结果；逻辑非下推到叶子（德摩根律展开、`!(a < b)` 换成 `a >= b`），因为 SqlSugar 在 `A && (!x.HasValue || B)` 这类位置会漏写 `OR` / `AND`。应用直接用客户端写查询时没有这层改写，判空要自己写 `SqlFunc.EqualsNull` 或 `HasValue`。
+规约在交给 SqlSugar 前先改写：可空值类型与 `null` 的 `==` 改写成 `SqlFunc.EqualsNull(x, null)`，`!=` 改写成 `HasValue` 或取反的 `EqualsNull`，避免译成 `= NULL` 后静默返回错误的结果，也避免 SQL Server 上把 0、`false` 当成没有值；逻辑非下推到叶子（德摩根律展开、`!(a < b)` 换成 `a >= b`），因为 SqlSugar 在 `A && (!x.HasValue || B)` 这类位置会漏写 `OR` / `AND`。应用直接用客户端写查询时没有这层改写，判空要自己写 `SqlFunc.EqualsNull`；SQL Server 上整数、布尔与枚举列不要写 `HasValue`，SqlSugar 会多比一次空文本，漏掉值是 0 或 `false` 的行，写 `!SqlFunc.EqualsNull(x, null)`。
 
 ## PostgreSQL 注意事项
 
@@ -402,9 +402,17 @@ MySQL 上 SqlSugar 对两个及以上值的 `In(…)` 与按实体删除把字�
 
 仓储在事务内加行锁取回当前行、比对并发戳后把调用方的实例整行写入，保证读取与写入之间别人改不了这一行，创建时间、租户与删除标记不被调用方的值覆盖。哪些情况不加行锁、冲突时返回什么见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#写入与事务)。
 
-### 为什么没有按条件批量更新、删除
+### 按条件更新、删除用哪个
 
-`Updateable().SetColumns().Where()` 这类按条件的批量写入绕过审计、并发戳与软删除协议，仓储不提供。确实需要时直接用客户端，先调 `EnsureTransactionAsync`，并自己维护这些字段。
+用仓储的 `UpdateWhereAsync` 与 `PurgeWhereAsync`，见[常用方法与按条件写入](/persistence/repositories#常用方法与按条件写入)。直接写 `Updateable().SetColumns().Where()` 会绕过租户、审计字段与并发戳，它的取值也有几处翻译不对（带逗号的分支、可空列的 `.Value`、列上的转换器）。
+
+在 SqlSugar 上还要知道：
+
+- 应用在 `AopEvents.DataExecuting` 里填的修改人照常写入：每次更新触发一次，回调拿到的是一个空实体，不是被改的行。`AsModification = false` 时不触发。
+- 分表实体逐张表各发一条语句，给了时间范围就只到范围内的表。分表字段不能设置。
+- 开了差异日志的实体先锁行取出主键，再按主键分段写，日志里正好是写到的那些行；没有开的只有一条语句。
+- 几列互相读对方的值（如交换两列）在 MySQL 上做不到，它从左到右逐列赋值，仓储抛出 `NotSupportedException`，拆成几次更新。
+- 实体要有公开的无参构造函数。
 
 ### 回调里配了从库，租户的读跑到了平台库
 

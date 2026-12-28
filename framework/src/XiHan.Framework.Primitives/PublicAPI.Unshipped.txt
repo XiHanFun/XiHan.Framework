@@ -1,1 +1,4 @@
 #nullable enable
+XiHan.Framework.Primitives.ResultExtensions
+static XiHan.Framework.Primitives.ResultExtensions.FirstFailure(this System.Collections.Generic.IEnumerable<XiHan.Framework.Primitives.Result>! results) -> XiHan.Framework.Primitives.Result
+static XiHan.Framework.Primitives.ResultExtensions.FirstFailure<T>(this System.Collections.Generic.IEnumerable<XiHan.Framework.Primitives.Result<T>>! results) -> XiHan.Framework.Primitives.Result

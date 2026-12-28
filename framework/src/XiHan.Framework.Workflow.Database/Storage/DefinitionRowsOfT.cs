@@ -118,7 +118,7 @@ internal sealed class DefinitionRows<TRow>(IRepository<TRow, string> repository)
 
         // 名字升序、版本降序；再按 ID 把排序补成全序，分页才稳定
         query = query.OrderBy(static record => record.Name).OrderBy(static record => record.Version, descending: true).OrderBy(static record => record.Id);
-        return ToDefinitions(await RecordQueries.ListAllAsync(repository, query, null, cancellationToken).ConfigureAwait(false));
+        return ToDefinitions(await repository.ListAllAsync(query, cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>
@@ -383,7 +383,7 @@ internal sealed class DefinitionRows<TRow>(IRepository<TRow, string> repository)
     /// </summary>
     /// <param name="records">定义行</param>
     /// <returns>定义，次序与入参一致；任一行的文档不合法时为失败</returns>
-    private static Result<IReadOnlyList<WorkflowDefinition>> ToDefinitions(List<TRow> records)
+    private static Result<IReadOnlyList<WorkflowDefinition>> ToDefinitions(IReadOnlyList<TRow> records)
     {
         var definitions = new List<WorkflowDefinition>(records.Count);
         // 逐行从文档还原定义

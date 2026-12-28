@@ -12,7 +12,7 @@ namespace XiHan.Framework.Security.Database.Grants;
 /// 两个存储共用的授予行查询
 /// </summary>
 /// <remarks>
-/// 按一组主体取有效授予的规约、按自然键集合取回已有行、按全序分页读完
+/// 按一组主体取有效授予的规约、按自然键集合取回已有行
 /// </remarks>
 internal static class GrantRows
 {
@@ -39,7 +39,7 @@ internal static class GrantRows
     /// 按自然键集合一次查询
     /// </summary>
     /// <remarks>
-    /// 主体种类、主体 ID、权限码与租户各取集合做 <c>IN</c> 过滤，再在内存里按完整的授予精确匹配，不逐项查询。四个 <c>IN</c> 的笛卡尔积可能多取回一些行，所以分页读完后再精确匹配
+    /// 主体种类、主体 ID、权限码与租户各取集合做 <c>IN</c> 过滤，再在内存里按完整的授予精确匹配，不逐项查询。四个 <c>IN</c> 的笛卡尔积可能多取回一些行，所以读全后再精确匹配
     /// </remarks>
     /// <param name="repository">授予仓储</param>
     /// <param name="grants">要查的授予</param>
@@ -58,7 +58,7 @@ internal static class GrantRows
         var wanted = new HashSet<PermissionGrant>(grants);
         var found = new Dictionary<PermissionGrant, PermissionGrantRecord>();
         // 候选行读全之后，只留下与入参完整匹配的
-        foreach (var row in await ListAllAsync(repository, query, cancellationToken).ConfigureAwait(false))
+        foreach (var row in await repository.ListAllAsync(query, cancellationToken).ConfigureAwait(false))
         {
             var grant = row.ToGrant();
             if (wanted.Contains(grant))
@@ -68,34 +68,5 @@ internal static class GrantRows
         }
 
         return found;
-    }
-
-    /// <summary>
-    /// 按查询的过滤与排序分页读完
-    /// </summary>
-    /// <remarks>
-    /// 每页 <see cref="EntityQuery.DefaultMaxTake"/> 条，直到不足一页。查询的排序必须是全序，分页才不重不漏
-    /// </remarks>
-    /// <param name="repository">授予仓储</param>
-    /// <param name="query">过滤与排序，分页由本方法设定</param>
-    /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>满足条件的全部行</returns>
-    public static async Task<List<PermissionGrantRecord>> ListAllAsync(IRepository<PermissionGrantRecord, Guid> repository, EntityQuery<PermissionGrantRecord> query, CancellationToken cancellationToken)
-    {
-        var rows = new List<PermissionGrantRecord>();
-        var skip = 0;
-        // 一页一页往后读
-        while (true)
-        {
-            var page = await repository.ListAsync(query.Page(skip, EntityQuery.DefaultMaxTake), cancellationToken).ConfigureAwait(false);
-            rows.AddRange(page);
-            // 不满一页：已经读完
-            if (page.Count < EntityQuery.DefaultMaxTake)
-            {
-                return rows;
-            }
-
-            skip += page.Count;
-        }
     }
 }

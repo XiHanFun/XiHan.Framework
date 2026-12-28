@@ -123,7 +123,7 @@ internal sealed class InstanceRows<TInstance, TNode>(IRepository<TInstance, stri
             var query = EntityQuery.All<TNode>()
                 .Where(new Specification<TNode>(record => batch.Contains(record.InstanceId)))
                 .OrderBy(static record => record.Id);
-            var owned = await RecordQueries.ListAllAsync(nodes, query, null, cancellationToken).ConfigureAwait(false);
+            var owned = await nodes.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
             var removedNodes = await RecordQueries.RemoveManyAsync(nodes, owned, cancellationToken).ConfigureAwait(false);
             // 节点实例没删成：不再删实例，由调用方回滚
             if (removedNodes.IsFailure)
@@ -165,7 +165,7 @@ internal sealed class InstanceRows<TInstance, TNode>(IRepository<TInstance, stri
             .OrderBy(static record => record.StartedAt)
             .OrderBy(static record => record.Sequence)
             .OrderBy(static record => record.Id);
-        var records = await RecordQueries.ListAllAsync(nodes, query, null, cancellationToken).ConfigureAwait(false);
+        var records = await nodes.ListAllAsync(query, cancellationToken).ConfigureAwait(false);
         return Result.Success<IReadOnlyList<WorkflowNodeInstance>>(records.Select(static record => WorkflowJson.DeserializeNodeInstance(record.Document)).ToList());
     }
 
