@@ -5,6 +5,7 @@ using SqlSugar;
 using XiHan.Framework.Persistence.Abstractions;
 using XiHan.Framework.Persistence.Abstractions.UnitOfWork;
 using XiHan.Framework.Primitives;
+using IsolationLevel = System.Data.IsolationLevel;
 
 namespace XiHan.Framework.Persistence.SqlSugar;
 
@@ -12,7 +13,7 @@ namespace XiHan.Framework.Persistence.SqlSugar;
 /// 事务型工作单元
 /// </summary>
 /// <remarks>
-/// 首次写入时经 <see cref="ITenant"/> 在默认连接与已经取用过的连接上开启数据库事务、此后首次取用的连接再补开（只读调用不开事务；开没开见 <see cref="HasTransaction"/>），提交即逐连接提交，回滚即逐连接回滚。客户端可以带多个连接（默认连接与租户分片连接），每种实体由 <see cref="IEntityConnectionSelector"/> 决定落在哪个连接；跨连接的提交是顺序提交，不是两阶段提交。延迟开启让多个只读调用与一个写入调用能在 SQLite 这类单写者数据库上并存。SqlSugar 没有变更跟踪，仓储的每次写入都立即执行。仓储在写入阶段发现并发新增撞上同一标识后把工作单元标为失败（PostgreSQL 系此时事务已中止），此后提交只回滚并返回那个错误，不会提交一个已中止的事务。只读工作单元从不开事务：仓储写入返回 <see cref="PersistenceErrors.ReadOnly"/> 并同样把工作单元标为失败，<see cref="EnsureTransactionAsync"/> 抛出携带它的异常。以 <see cref="UnitOfWorkOptions.Connection"/> 绑定命名连接时只用客户端里那个 <c>ConfigId</c> 的连接：实体必须落在它上面，事务只开在它上面，默认连接不被触及（RFC-0005「命名连接」）。连接配了从库时，只读工作单元读从库（设了 <see cref="UnitOfWorkOptions.ReadsPrimary"/> 的除外），其余工作单元读写都走主库（RFC-0005「读写分离」）
+/// 首次写入时经 <see cref="ITenant"/> 在默认连接与已经取用过的连接上开启数据库事务、此后首次取用的连接再补开（只读调用不开事务；开没开见 <see cref="HasTransaction"/>），提交即逐连接提交，回滚即逐连接回滚。客户端可以带多个连接（默认连接与租户分片连接），每种实体由 <see cref="IEntityConnectionSelector"/> 决定落在哪个连接；跨连接的提交是顺序提交，不是两阶段提交。延迟开启让多个只读调用与一个写入调用能在 SQLite 这类单写者数据库上并存。SqlSugar 没有变更跟踪，仓储的每次写入都立即执行。仓储在写入阶段发现并发新增撞上同一标识后把工作单元标为失败（PostgreSQL 系此时事务已中止），此后提交只回滚并返回那个错误，不会提交一个已中止的事务。只读工作单元从不开事务：仓储写入返回 <see cref="PersistenceErrors.ReadOnly"/> 并同样把工作单元标为失败，<see cref="EnsureTransactionAsync"/> 抛出携带它的异常。以 <see cref="UnitOfWorkOptions.Connection"/> 绑定命名连接时只用客户端里那个 <c>ConfigId</c> 的连接：实体必须落在它上面，事务只开在它上面，默认连接不被触及（RFC-0005「命名连接」）。连接配了从库时，只读工作单元读从库（设了 <see cref="UnitOfWorkOptions.ReadsPrimary"/> 的除外），其余工作单元读写都走主库（RFC-0005「读写分离」）。事务用数据库的缺省隔离级别，应用登记了分表实体时 MySQL 连接改用读已提交（ADR-0390）
 /// </remarks>
 [ApiLevel(Stability.Stable, "5.0")]
 public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
@@ -47,6 +48,14 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     private bool _readsPrimary;
 
     /// <summary>
+    /// 事务开启之前取用过的 MySQL 连接
+    /// </summary>
+    /// <remarks>
+    /// 只在 <see cref="ReadCommittedOnMySql"/> 为真时记，第一次写入时逐个按读已提交开事务
+    /// </remarks>
+    private readonly HashSet<IAdo> _mySqlConnections = [];
+
+    /// <summary>
     /// 创建
     /// </summary>
     /// <param name="client">本作用域的客户端</param>
@@ -64,6 +73,14 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
     /// 特性登记的工作单元带上它；为空或没有绑定时不核对
     /// </remarks>
     internal SqlSugarShardTenant? Shard { get; init; }
+
+    /// <summary>
+    /// MySQL 连接上的事务是否用读已提交
+    /// </summary>
+    /// <remarks>
+    /// 登记了分表实体时由特性置真。写入时缺少的分表由另一个连接建出（<see cref="SplitTableCreation"/>），MySQL 缺省的可重复读只认取快照时已有的表：新表写得进去，同一事务里再读、再改都报表定义已变
+    /// </remarks>
+    internal bool ReadCommittedOnMySql { get; init; }
 
     /// <summary>
     /// 本作用域的 SqlSugar 客户端
@@ -112,9 +129,10 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
         // 按落点规则选连接；会写或要求读主库的工作单元顺带把它钉在主库上
         var connection = _selector.ConnectionFor(entityType, Client);
         PinToPrimary(connection);
-        // 没有绑定命名连接：规则选到哪个就用哪个
+        // 没有绑定命名连接：规则选到哪个就用哪个，它的事务由 ITenant 一并开启
         if (_bound is null)
         {
+            UseReadCommitted(connection);
             return connection;
         }
 
@@ -195,10 +213,17 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
             // 绑定了命名连接：事务只开在它上面。经 ITenant 开会连默认连接一起开，SQLite 上就要等业务事务释放默认库的写锁——等的可能正是同一请求里的业务事务
             if (_bound is not null)
             {
-                await _bound.Ado.BeginTranAsync().ConfigureAwait(false);
+                await (NeedsReadCommitted(_bound) ? _bound.Ado.BeginTranAsync(IsolationLevel.ReadCommitted) : _bound.Ado.BeginTranAsync()).ConfigureAwait(false);
             }
             else
             {
+                UseReadCommitted(Client);
+                // MySQL 连接先按读已提交开：随后按缺省级别开启时，跳过已有事务的连接
+                foreach (var connection in _mySqlConnections)
+                {
+                    await connection.BeginTranAsync(IsolationLevel.ReadCommitted).ConfigureAwait(false);
+                }
+
                 await Client.AsTenant().BeginTranAsync().ConfigureAwait(false);
             }
 
@@ -277,6 +302,44 @@ public sealed class SqlSugarUnitOfWork : IUnitOfWork, IAsyncDisposable
         if ((!IsReadOnly || _readsPrimary) && SqlSugarReplicaRules.HasReplicas(connection.CurrentConnectionConfig))
         {
             connection.Ado.IsDisableMasterSlaveSeparation = true;
+        }
+    }
+
+    /// <summary>
+    /// 这个连接上的事务是否要用读已提交
+    /// </summary>
+    /// <param name="connection">本工作单元要用到的连接</param>
+    /// <returns>应用登记了分表实体、连接是 MySQL 为真</returns>
+    private bool NeedsReadCommitted(ISqlSugarClient connection)
+        => ReadCommittedOnMySql && connection.CurrentConnectionConfig.DbType is DbType.MySql or DbType.MySqlConnector;
+
+    /// <summary>
+    /// 让连接上的事务用读已提交，不需要的连接不处理
+    /// </summary>
+    /// <remarks>
+    /// 只用在没有绑定命名连接时：绑定的连接在开事务时直接指定级别
+    /// </remarks>
+    /// <param name="connection">本工作单元要用到的连接</param>
+    private void UseReadCommitted(ISqlSugarClient connection)
+    {
+        if (!NeedsReadCommitted(connection))
+        {
+            return;
+        }
+
+        var ado = connection.Ado;
+        // 事务还没开：先记下，第一次写入时按读已提交开
+        if (!HasTransaction)
+        {
+            _mySqlConnections.Add(ado);
+            return;
+        }
+
+        // 事务开着时才首次取用的连接，SqlSugar 在取连接时已按缺省级别补开。隔离级别只能在开启时定，趁还没执行过语句重开；应用自己指定过级别的不动
+        if (ado.Transaction?.IsolationLevel == IsolationLevel.Unspecified && ado.SqlExecutionTime == TimeSpan.Zero)
+        {
+            ado.RollbackTran();
+            ado.BeginTran(IsolationLevel.ReadCommitted);
         }
     }
 

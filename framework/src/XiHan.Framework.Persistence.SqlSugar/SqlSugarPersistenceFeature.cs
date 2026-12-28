@@ -72,6 +72,14 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
     private readonly List<Type> _entityTypes = [];
 
     /// <summary>
+    /// 登记的实体里有没有分表的
+    /// </summary>
+    /// <remarks>
+    /// 有的话 MySQL 连接上的事务用读已提交，见 <see cref="SqlSugarUnitOfWork.ReadCommittedOnMySql"/>
+    /// </remarks>
+    private bool _hasSplitTables;
+
+    /// <summary>
     /// 配置阶段读取的选项
     /// </summary>
     /// <remarks>
@@ -230,7 +238,11 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
         context.Services.TryAddSingleton<IEntityConnectionSelector, SqlSugarConnectionSelector>();
         context.Services.TryAddScoped<SqlSugarShardTenant>();
         // 先取客户端：建出带分片的客户端时才写入分片的租户，工作单元开始时核对
-        context.Services.TryAddScoped(static sp => new SqlSugarUnitOfWork(sp.GetRequiredService<ISqlSugarClient>(), sp.GetRequiredService<IEntityConnectionSelector>()) { Shard = sp.GetRequiredService<SqlSugarShardTenant>() });
+        context.Services.TryAddScoped(sp => new SqlSugarUnitOfWork(sp.GetRequiredService<ISqlSugarClient>(), sp.GetRequiredService<IEntityConnectionSelector>())
+        {
+            Shard = sp.GetRequiredService<SqlSugarShardTenant>(),
+            ReadCommittedOnMySql = _hasSplitTables,
+        });
         context.Services.TryAddScoped<IUnitOfWork>(static sp => sp.GetRequiredService<SqlSugarUnitOfWork>());
         context.Services.TryAddSingleton<IIdGenerator<Guid>, GuidV7IdGenerator>();
         // 运行时数据源：按应用记录里的定义连外部库，与上面的作用域客户端互不相干（RFC-0005「运行时数据源」）
@@ -506,5 +518,6 @@ public sealed class SqlSugarPersistenceFeature : IHostedFeature, IRepositoryRegi
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddScoped<IRepository<TEntity, TKey>, SqlSugarRepository<TEntity, TKey>>();
         _entityTypes.Add(typeof(TEntity));
+        _hasSplitTables |= typeof(TEntity).IsDefined(typeof(SplitTableAttribute), inherit: false);
     }
 }

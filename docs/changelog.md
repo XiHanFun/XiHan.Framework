@@ -6,6 +6,7 @@
 
 ::: tip 升级须知
 - 自己写了 Provider 的：`EntityQuery<T>.Revision` 升到 2，`query.Unbounded` 为真时不要分页；没有认识它之前，`ListAllAsync` 与框架里改用它的几处存储会以 `KERNEL_VALIDATION_007` 失败
+- MySQL 上用 SqlSugar 分表的：事务改用读已提交，`binlog_format` 是 `STATEMENT` 的数据库会拒绝写入（错误 1665），升级前改成 `ROW`（缺省）或 `MIXED`
 :::
 
 - **新增** 仓储的常用方法：`ListAllAsync` 一次读全、`FirstAsync`、`AnyAsync`、直接用条件的 `CountAsync` 与 `FindMapAsync`，见[常用方法与按条件写入](/persistence/repositories#常用方法与按条件写入)（ADR-0406）
@@ -16,6 +17,7 @@
 - **修复** SQL Server 上用 SqlSugar 按 `!= null` 或 `HasValue` 过滤可空的整数、布尔与枚举列时，漏掉值是 0 或 `false` 的行（ADR-0035）
 - **修复** SqlSugar 仓储的 SQL 注入：MySQL 上带反斜杠的文本主键能在批量查找、批量写入与物理删除里改写语句；主键由几列组成且有文本列时，各数据库上的物理删除都会。文本主键改为按参数传，受影响的应用请尽快升级（ADR-0100）
 - **修复** SqlSugar 仓储批量写入时悄悄改掉文本：值里同时有 `'`、`)` 与 `\'`（如 `x\')`）的多存反斜杠；Oracle 上邮箱、时间这类含 `@列名`、`:type` 字样的被改写，含 `{SugarSeq:=}` 的还能改写语句（SQL 注入）。MySQL 不受影响，已经写错的数据要自己核对。文本改为按参数传，批量写入会慢一些（ADR-0100）
+- **修复** MySQL 上写入刚建出的分表后（如每月的第一笔），同一事务里再读、再改就报错。登记了分表实体的应用，MySQL 上的事务改用读已提交，见[分表](/persistence/sqlsugar#分表)（ADR-0390）
 - **修复** SQL Server 上用 SqlSugar 仓储按汉字主键批量查找、更新与删除时漏行，唯一键含汉字的冲突报成未处理的异常（ADR-0100）
 
 ## v5.6.0（2026-12-27）

@@ -146,6 +146,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 - 事务：`SqlSugarConventions.InitTables` 在连接上没有事务时，每个实体的表先开事务再建、建完提交；连接上已有事务时在其中建，由事务的持有者提交。SqlSugar 自己的建表入口先进进程级的建表锁再开事务，与分表首写（写事务里按需建当月的表）次序相反，SQLite 上同一个库两边会互等到忙等超时，所以应用自己建表也经 `SqlSugarConventions.InitTables`。
 - 写入的文本按参数传：`SqlSugarConventions.Apply` 还装上 `StaticConfig.CompleteInsertableFunc` 与 `StaticConfig.CompleteUpdateableFunc` 两个进程级的扩展点，只对仓储发起的写入生效。应用自己也设时用 `+=`，用 `=` 会覆盖掉，文本退回拼成字面量。
 - 分表按需建表：`SqlSugarConventions.Apply` 给 SqlSugar 装上进程级的扩展点 `StaticConfig.CompleteInsertableFunc` 与 `StaticConfig.SplitTableCreateTableFunc`，`Insertable(…).SplitTable()` 缺少的表先用独立连接（不取自连接池、只连主库）建好再写入。应用自己也设这两个扩展点时用 `+=`，用 `=` 会覆盖掉。SQLite 等其他数据库、自定义分表规则（`SplitTableService`）、`SplitTable(SplitType)` 与 `Fastest<T>().SplitTable()` 仍由 SqlSugar 在写入的事务里建。
+- MySQL 事务的隔离级别：登记了分表实体时，工作单元在 `DbType.MySql` 与 `DbType.MySqlConnector` 的连接上用读已提交开事务，含事务开着之后才首次取用的连接；没有登记分表实体的应用与其他数据库照旧用缺省级别。应用先在连接上自己开了事务的，级别以应用的为准。
 
 ### 实体落点、读写分离与差异日志
 

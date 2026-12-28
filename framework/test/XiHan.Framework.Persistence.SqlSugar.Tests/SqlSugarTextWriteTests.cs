@@ -171,13 +171,12 @@ public sealed partial class SqlSugarTextWriteTests : SqlSugarEveryDatabaseTests
             where TEntity : class, IEntity<TKey>
             where TKey : notnull, IEquatable<TKey>
         {
-            // 分开提交：分表由另一个连接建出，MySQL 的事务看不到它开始之后才有的表
-            await RunAsync(host, async context => context.SetOutcome((await Rows<TEntity, TKey>(context).AddRangeAsync(rows, context.CancellationToken)).FirstFailure()));
             await RunAsync(host, async context =>
             {
                 var repository = Rows<TEntity, TKey>(context);
                 context.SetOutcome(((Result[])
                 [
+                    .. await repository.AddRangeAsync(rows, context.CancellationToken),
                     .. await repository.UpdateRangeAsync(rows, context.CancellationToken),
                     .. await repository.UpdateRangeAsync([rows[0]], context.CancellationToken),
                     await repository.UpdateAsync(rows[1], context.CancellationToken),
