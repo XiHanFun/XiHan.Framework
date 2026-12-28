@@ -46,3 +46,19 @@ SqlSugar 的约束（对照 5.1.4.207 源码与实测）：
 - 公开 API：`SqlSugarPersistenceFeature.DiffLog`、`SqlSugarPersistenceOptions.DiffLog`、`SqlSugarDiffLogData`；`SqlSugarRepository` 构造函数增加 `SqlSugarPersistenceOptions` 与 `IServiceProvider`（由容器注入，尚未发布）。
 - 行为：只影响开启的实体，每次写入多一次读并触发回调；没装回调时只多一次读。
 - 测试：`SqlSugarDiffLogTests`（SQLite 与 PostgreSQL）：插入 / 更新 / 软删除的前后值、主键标记、业务数据与作用域、AsyncLocal；批量插入 / 更新 / 物理删除各一条事件；没开启的实体不触发；分表实体跨月插入、按表更新与分表删除。
+
+> 修订（2026-12-29）：更新时按语句自己的条件查前后值，不再漏掉几种主键的行。
+>
+> 按实体更新时，SqlSugar 不用更新语句的条件，另按主键查写前写后的行，主键先转成文本再转回来。转的过程会改掉值：
+>
+> - 文本裁掉两头的空白，`null` 当成空值，`[null]` 当成文本 `null`。日志里没有这一行；库里恰好另有裁剪后同名的一行时，记下的是那一行的值。
+> - `DateTime` 只留到毫秒，带微秒的查不到；SQL Server 上整毫秒的也查不到。
+> - `DateTimeOffset` 转不回来，抛 `NullReferenceException`，更新本身也没有执行。
+>
+> 库里的数据一直是对的，错的只是日志（`DateTimeOffset` 除外）。新增用实体自己的值，物理删除用语句的条件，都不受影响。
+>
+> 改法：这几种主键的行改成一行一条按条件的更新（列值仍由 SqlSugar 按实体换算，`DataExecuting` 回调照常触发），SqlSugar 就用同一个条件与同一份参数查前后值。其余的行照旧一条命令写一批。代价是这样的行每行一条事件、三条语句。
+>
+> 没有采用的：临时换掉 `OnDiffLogEvent`、自己查前后值再补进去（要照 SqlSugar 的内部实现拼出整个 `DiffLogModel`）；全部改成逐行更新（绝大多数主键没有这个问题，批量会慢很多）。
+>
+> 验证：`SqlSugarTextWriteTests` 的差异日志用例加上两头有空白、只差空白的一对、`null` 与 `[null]` 这些主键，批量与逐个更新、分表与不分表都核对写前写后的行；`SqlSugarDiffLogKeyTests` 核对主键里有 `DateTime` 与 `DateTimeOffset` 的更新。五种数据库上改之前都失败，改之后都通过。

@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Linq.Expressions;
+using System.Reflection;
 using SqlSugar;
 using SqlSugar.DbConvert;
 using XiHan.Framework.Domain.Entities;
@@ -148,6 +149,35 @@ internal sealed class ConditionalWrites<T> : IConditionalWrites<T>
         }
 
         return deleted;
+    }
+
+    /// <summary>
+    /// 按主键整行更新指定的表里的一行，主键写成条件
+    /// </summary>
+    /// <remarks>
+    /// 按实体更新时，SqlSugar 自己拼主键条件、差异日志另按主键查写前写后的值，两处都可能走样；写成按条件更新，它们用同一个条件与同一份参数
+    /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="table">分表的表名；不分表时为 <see langword="null"/></param>
+    /// <param name="keys">主键列对应的属性</param>
+    /// <param name="row">要更新的行</param>
+    /// <param name="diffLog">差异日志的业务数据；没有开启时为 <see langword="null"/></param>
+    /// <returns>影响的行数</returns>
+    internal static Task<int> UpdateRowAsync(ISqlSugarClient client, string? table, List<PropertyInfo> keys, T row, SqlSugarDiffLogData? diffLog)
+    {
+        // 仍按实体建更新：应用的 DataExecuting 回调在这里触发，各列的值也在这里换算好
+        var updateable = client.Updateable(row);
+        updateable.UpdateParameterIsNull = true;
+        // 按条件更新时主键也会进 SET，去掉
+        var builder = updateable.UpdateBuilder;
+        builder.DbColumnInfoList = builder.DbColumnInfoList.FindAll(static column => !column.IsPrimarykey);
+        if (table is not null)
+        {
+            updateable.AS(table);
+        }
+
+        updateable.Where(EntityExpressions.SameKeys(keys, [row]));
+        return (diffLog is null ? updateable : updateable.EnableDiffLogEvent(diffLog)).ExecuteCommandAsync();
     }
 
     /// <summary>

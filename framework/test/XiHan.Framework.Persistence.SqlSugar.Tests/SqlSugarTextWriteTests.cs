@@ -152,8 +152,9 @@ public sealed partial class SqlSugarTextWriteTests : SqlSugarEveryDatabaseTests
             static type => type == typeof(TextKeyRecord));
         var month = new DateTime(2026, 3, 10, 0, 0, 0, DateTimeKind.Utc);
         var values = Enumerable.Range(0, 3).Select(static index => Value($"{Marker}{index}")).ToList();
-        var keys = Enumerable.Range(0, 3).Select(static index => new TextKeyRecord { Id = $"{Marker}{index}", Name = $"{Marker}{index}" }).ToList();
-        var splits = Enumerable.Range(0, 3).Select(index => new SplitTextKeyRecord { Id = $"{Marker}{index}", Name = $"{Marker}{index}", RecordedAt = month.AddMonths(index % 2) }).ToList();
+        // 主键以空白开头的更新走另一条语句
+        var keys = Enumerable.Range(0, 4).Select(static index => new TextKeyRecord { Id = $"{(index > 1 ? " " : null)}{Marker}{index}", Name = $"{Marker}{index}" }).ToList();
+        var splits = Enumerable.Range(0, 4).Select(index => new SplitTextKeyRecord { Id = $"{(index > 1 ? " " : null)}{Marker}{index}", Name = $"{Marker}{index}", RecordedAt = month.AddMonths(index % 2) }).ToList();
 
         recording = true;
         await WriteAsync<TextValueRecord, Guid>(values);
@@ -208,8 +209,8 @@ public sealed partial class SqlSugarTextWriteTests : SqlSugarEveryDatabaseTests
             events => events.OnDiffLogEvent = sink.Record,
             static _ => true);
         var month = new DateTime(2026, 3, 10, 0, 0, 0, DateTimeKind.Utc);
-        // SqlSugar 按主键查写前写后的行时裁掉主键两头的空白，这样的主键不在这里验证
-        var texts = _texts.Where(static text => text == text.Trim()).ToList();
+        // 前两个只差开头的空白：SqlSugar 按主键查写前写后的行时裁掉两头的空白，找到的会是另一行
+        string[] texts = ["lead", " lead", "trail ", "\t", "　全角　", "null", "[null]", " null ", .. _texts];
         var keys = texts.Select(static text => new TextKeyRecord { Id = text, Name = "old" }).ToList();
         var splits = texts.Select((text, index) => new SplitTextKeyRecord { Id = text, Name = "old", RecordedAt = month.AddMonths(index % 2) }).ToList();
 
@@ -224,10 +225,31 @@ public sealed partial class SqlSugarTextWriteTests : SqlSugarEveryDatabaseTests
         await RunAsync(host, async context => context.SetOutcome((await Splits(context).UpdateRangeAsync(splits, context.CancellationToken)).FirstFailure()));
         AssertReported();
 
+        // 逐个更新：每次一条日志，正好是这一行
+        for (var index = 0; index < texts.Length; index++)
+        {
+            (keys[index].Name, splits[index].Name) = ("one", "one");
+            await RunAsync(host, async context => context.SetOutcome(await Keys(context).UpdateAsync(keys[index], context.CancellationToken)));
+            AssertSingle(texts[index]);
+            await RunAsync(host, async context => context.SetOutcome(await Splits(context).UpdateAsync(splits[index], context.CancellationToken)));
+            AssertSingle(texts[index]);
+        }
+
+        // 只有一条日志，写前写后都是这一行
+        void AssertSingle(string text)
+        {
+            Assert.Single(sink.Events);
+            Assert.Equal([(text, text)], Rows(static model => model.BeforeData));
+            Assert.Equal([(text, "one")], Rows(static model => model.AfterData));
+            sink.Clear();
+        }
+
         // 写前值是旧名字，写后值与主键一致，每行一次
         void AssertReported()
         {
             var expected = texts.Order(StringComparer.Ordinal).ToList();
+            // 每条日志的写前值与写后值是同样的行
+            Assert.All(sink.Events, static e => Assert.Equal(Ids(e.Model.BeforeData), Ids(e.Model.AfterData)));
             Assert.Equal(expected, Rows(static model => model.BeforeData).Select(static row => row.Id));
             Assert.All(Rows(static model => model.BeforeData), static row => Assert.Equal("old", row.Name));
             Assert.Equal(expected.Select(static text => (text, text)), Rows(static model => model.AfterData));
@@ -242,6 +264,9 @@ public sealed partial class SqlSugarTextWriteTests : SqlSugarEveryDatabaseTests
                 .Select(static row => (Id: Column(row, nameof(TextKeyRecord.Id)), Name: Column(row, nameof(TextKeyRecord.Name))))
                 .OrderBy(static row => row.Id, StringComparer.Ordinal),
         ];
+
+        // 日志里各行的主键，按序数排序
+        static List<string> Ids(List<DiffLogTableInfo> rows) => [.. rows.Select(static row => Column(row, nameof(TextKeyRecord.Id))).Order(StringComparer.Ordinal)];
 
         // 一行里某一列的值
         static string Column(DiffLogTableInfo row, string name) => row.Columns.Single(column => string.Equals(column.ColumnName, name, StringComparison.OrdinalIgnoreCase)).Value.ToString()!;

@@ -88,20 +88,30 @@ internal static class EntityExpressions
         => Expression.Call(typeof(SqlFunc), nameof(SqlFunc.ContainsArrayUseSqlParameters), [typeof(string)], Expression.Constant(values), Expression.Convert(column, typeof(object)));
 
     /// <summary>
+    /// 主键列对应的属性
+    /// </summary>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="client">实体所在的连接</param>
+    /// <returns>按映射的次序，至少有标识这一列</returns>
+    public static List<PropertyInfo> KeysOf<TEntity>(ISqlSugarClient client)
+        where TEntity : class
+        => client.EntityMaintenance.GetEntityInfo<TEntity>().Columns.FindAll(static column => column.IsPrimarykey).ConvertAll(static column => column.PropertyInfo);
+
+    /// <summary>
     /// 主键与这些行中的某一行相同
     /// </summary>
     /// <remarks>
-    /// 值都是参数。只有一列文本主键时是一个 <c>IN</c>，几列主键时逐行比对全部主键列
+    /// 值都是参数。只有一列文本主键时是一个 <c>IN</c>，否则逐行比对全部主键列
     /// </remarks>
     /// <typeparam name="TEntity">实体类型</typeparam>
-    /// <param name="keys">主键列对应的属性，其中有文本列</param>
+    /// <param name="keys">主键列对应的属性</param>
     /// <param name="rows">要匹配的行，至少一行</param>
     /// <returns>匹配这些行的条件表达式</returns>
     public static Expression<Func<TEntity, bool>> SameKeys<TEntity>(List<PropertyInfo> keys, List<TEntity> rows)
         where TEntity : class
     {
         var entity = Expression.Parameter(typeof(TEntity), "entity");
-        var condition = keys.Count == 1
+        var condition = keys is [{ } only] && only.PropertyType == typeof(string)
             ? TextIn(Expression.Property(entity, keys[0]), rows.ConvertAll(row => (string)keys[0].GetValue(row)!))
             : rows.Select(row => keys.Select(key => (Expression)Expression.Equal(Expression.Property(entity, key), Expression.Constant(key.GetValue(row), key.PropertyType))).Aggregate(Expression.AndAlso)).Aggregate(Expression.OrElse);
         return Expression.Lambda<Func<TEntity, bool>>(condition, entity);
