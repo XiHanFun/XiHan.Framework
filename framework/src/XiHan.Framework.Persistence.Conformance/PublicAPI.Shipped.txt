@@ -84,6 +84,10 @@ XiHan.Framework.Persistence.Conformance.RepositoryConformance.Add_IsReadableInSa
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.BatchMethods_EmptyInputReturnsEmpty_AndRequireUnitOfWork() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Clock.get -> XiHan.Framework.Persistence.Conformance.Fixtures.ConformanceClock!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConcurrentAdds_OfSameId_OneSucceeds_OtherReturnsDuplicate() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConcurrentFindForUpdate_OfTheSameRow_LosesNoUpdate() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConditionalWritesAndLockingReads_OpenTheTransaction() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConditionalWrites_SeeAndAreSeenByTheSameUnitOfWork_AndRollBack() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConditionalWrites_TouchOnlyVisibleRows() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.DomainEvents_AreDispatchedOnCommit_AndCleared() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.DomainEvents_DispatchFailureRollsBack_AndMissingDispatcherIsRejected() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.EntityFilterFailure_EndsTheInvocation_AndRollsBack() -> System.Threading.Tasks.Task!
@@ -92,10 +96,12 @@ XiHan.Framework.Persistence.Conformance.RepositoryConformance.EntityFilter_Restr
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.EntityFilters_Combine_AndCanBeSuspendedWithAReason() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Exception_RollsBack_AndBecomesUnexpectedOutcome() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.FailureOutcome_RollsBack() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.FindForUpdate_ReturnsWhatFindManyReturns() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.HasTransaction_InAUnitOfWorkBoundToANamedConnection_ReportsOnlyThatConnection() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.HasTransaction_IsAlwaysFalse_InAReadOnlyUnitOfWork() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.HasTransaction_OpensOnTheDirectWriteEntry() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.HasTransaction_OpensOnTheFirstWrite_AndResetsAfterCommitAndRollback() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.ListAll_ReturnsEveryRow_AndTheOtherReadsAgree() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.List_AppliesFilterOrderingAndPaging_CountIgnoresPaging() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.List_NullChecksAndNegationsNestedInAndOr_FilterAsWritten() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.List_NullableValueTypeComparedWithNull_FiltersByPresence() -> System.Threading.Tasks.Task!
@@ -106,6 +112,8 @@ XiHan.Framework.Persistence.Conformance.RepositoryConformance.List_WithTimeRange
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.MultiTenant_RequiresTenant_AndIsolatesTenants() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.NestedInvocation_InTheSameScope_EndsWithInvalidState_WithoutRunningTheHandler() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Provider_RegistersIdGenerator_AndDeclaresCapability() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.PurgeWhere_DeletesPhysically() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.ReadOnlyOperation_RejectsConditionalWritesAndLockingReads() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.ReadOnlyOperation_RejectsEveryWrite_AndReadsAsUsual() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.RemoveRange_SoftDeletesOrDeletes_AndReportsMissingPerItem() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Remove_PlainEntity_DeletesPhysically() -> System.Threading.Tasks.Task!
@@ -116,6 +124,8 @@ XiHan.Framework.Persistence.Conformance.RepositoryConformance.RolledBackWrites_L
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.StartAsync(System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? extra = null) -> System.Threading.Tasks.Task<XiHan.Framework.Testing.TestHost!>!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.UncommittedWrite_IsInvisibleToOtherUnitOfWork() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.UpdateRange_RefreshesStamps_AndReportsStaleOrMissingPerItem() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.UpdateWhere_ChangesMatchingRows_AsOneModification() -> System.Threading.Tasks.Task!
+XiHan.Framework.Persistence.Conformance.RepositoryConformance.UpdateWhere_NotAsModification_KeepsModificationTimeAndStamp() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Update_And_Remove_KeepStoredCreationTimeAndDeletionMarker() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Update_And_Remove_Missing_ReturnNotFound() -> System.Threading.Tasks.Task!
 XiHan.Framework.Persistence.Conformance.RepositoryConformance.Update_KeepsStoredTenant() -> System.Threading.Tasks.Task!
@@ -157,6 +167,9 @@ virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.Configurat
 virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConfigureApp(XiHan.Framework.Kernel.Hosting.AppBuilder! builder) -> void
 virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConfigureServices(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
 virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.EnsureTransaction.get -> System.Func<XiHan.Framework.Persistence.Abstractions.UnitOfWork.IUnitOfWork!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>?
+virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.LockingReadsWait.get -> bool
 virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.NamedConnection.get -> string?
+virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.SupportsConditionalWrites.get -> bool
+virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.SupportsLockingReads.get -> bool
 virtual XiHan.Framework.Persistence.Conformance.SchemaConformance.Configuration.get -> System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>!
 virtual XiHan.Framework.Persistence.Conformance.SchemaConformance.ConfigureServices(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void

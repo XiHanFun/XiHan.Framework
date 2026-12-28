@@ -2,7 +2,7 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
-## 未发布
+## v5.7.0（2026-12-29）
 
 ::: tip 升级须知
 - 自己写了 Provider 的：`EntityQuery<T>.Revision` 升到 2，`query.Unbounded` 为真时不要分页；没有认识它之前，`ListAllAsync` 与框架里改用它的几处存储会以 `KERNEL_VALIDATION_007` 失败

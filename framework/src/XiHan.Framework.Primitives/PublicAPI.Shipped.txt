@@ -234,6 +234,7 @@ XiHan.Framework.Primitives.Result<T>.ToResult() -> XiHan.Framework.Primitives.Re
 XiHan.Framework.Primitives.Result<T>.TryGetValue(out T value) -> bool
 XiHan.Framework.Primitives.Result<T>.ValueOr(T fallback) -> T
 XiHan.Framework.Primitives.Result<T>.ValueOrThrow() -> T
+XiHan.Framework.Primitives.ResultExtensions
 XiHan.Framework.Primitives.ResultMessages
 XiHan.Framework.Primitives.Stability
 XiHan.Framework.Primitives.Stability.Deprecated = 4 -> XiHan.Framework.Primitives.Stability
@@ -417,6 +418,8 @@ static XiHan.Framework.Primitives.Result<T>.implicit operator XiHan.Framework.Pr
 static XiHan.Framework.Primitives.Result<T>.implicit operator XiHan.Framework.Primitives.Result<T>(XiHan.Framework.Primitives.Error! error) -> XiHan.Framework.Primitives.Result<T>
 static XiHan.Framework.Primitives.Result<T>.operator !=(XiHan.Framework.Primitives.Result<T> left, XiHan.Framework.Primitives.Result<T> right) -> bool
 static XiHan.Framework.Primitives.Result<T>.operator ==(XiHan.Framework.Primitives.Result<T> left, XiHan.Framework.Primitives.Result<T> right) -> bool
+static XiHan.Framework.Primitives.ResultExtensions.FirstFailure(this System.Collections.Generic.IEnumerable<XiHan.Framework.Primitives.Result>! results) -> XiHan.Framework.Primitives.Result
+static XiHan.Framework.Primitives.ResultExtensions.FirstFailure<T>(this System.Collections.Generic.IEnumerable<XiHan.Framework.Primitives.Result<T>>! results) -> XiHan.Framework.Primitives.Result
 static XiHan.Framework.Primitives.TimestampText.TryParse(string? text, out System.DateTimeOffset timestamp) -> bool
 static XiHan.Framework.Primitives.TraceParent.TryParse(string? text, out XiHan.Framework.Primitives.TraceParent value) -> bool
 static XiHan.Framework.Primitives.TraceParent.operator !=(XiHan.Framework.Primitives.TraceParent left, XiHan.Framework.Primitives.TraceParent right) -> bool

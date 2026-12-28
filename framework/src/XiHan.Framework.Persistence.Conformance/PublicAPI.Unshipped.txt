@@ -1,14 +1,1 @@
 #nullable enable
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConcurrentFindForUpdate_OfTheSameRow_LosesNoUpdate() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConditionalWritesAndLockingReads_OpenTheTransaction() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConditionalWrites_SeeAndAreSeenByTheSameUnitOfWork_AndRollBack() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.ConditionalWrites_TouchOnlyVisibleRows() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.FindForUpdate_ReturnsWhatFindManyReturns() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.ListAll_ReturnsEveryRow_AndTheOtherReadsAgree() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.PurgeWhere_DeletesPhysically() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.ReadOnlyOperation_RejectsConditionalWritesAndLockingReads() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.UpdateWhere_ChangesMatchingRows_AsOneModification() -> System.Threading.Tasks.Task!
-XiHan.Framework.Persistence.Conformance.RepositoryConformance.UpdateWhere_NotAsModification_KeepsModificationTimeAndStamp() -> System.Threading.Tasks.Task!
-virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.LockingReadsWait.get -> bool
-virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.SupportsConditionalWrites.get -> bool
-virtual XiHan.Framework.Persistence.Conformance.RepositoryConformance.SupportsLockingReads.get -> bool

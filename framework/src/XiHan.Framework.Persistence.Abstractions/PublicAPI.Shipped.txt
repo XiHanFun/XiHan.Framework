@@ -160,7 +160,10 @@ XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Take.get -> int
 XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Take.init -> void
 XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.TimeRange.get -> XiHan.Framework.Persistence.Abstractions.Queries.TimeRange?
 XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.TimeRange.init -> void
+XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Unbounded.get -> bool
+XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Unbounded.init -> void
 XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Validate(int supportedRevision) -> XiHan.Framework.Primitives.Result
+XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Where(System.Linq.Expressions.Expression<System.Func<T, bool>!>! criteria) -> XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>!
 XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Where(XiHan.Framework.Domain.Specifications.ISpecification<T>! filter) -> XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>!
 XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Within(System.DateTimeOffset from, System.DateTimeOffset to) -> XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>!
 XiHan.Framework.Persistence.Abstractions.Queries.Ordering<T>
@@ -179,6 +182,20 @@ XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.Equals(XiHan.Framewor
 XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.From.get -> System.DateTimeOffset
 XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.TimeRange(System.DateTimeOffset from, System.DateTimeOffset to) -> void
 XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.To.get -> System.DateTimeOffset
+XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity>
+XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity>.Accept(XiHan.Framework.Persistence.Abstractions.Repositories.IEntityUpdateVisitor<TEntity!>! visitor) -> void
+XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity>.EntityUpdate() -> void
+XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity>.Properties.get -> System.Collections.Generic.IReadOnlyList<string!>!
+XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity>.Set<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity!, TProperty>!>! property, System.Linq.Expressions.Expression<System.Func<TEntity!, TProperty>!>! value) -> XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity!>!
+XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity>.Set<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity!, TProperty>!>! property, TProperty value) -> XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity!>!
+XiHan.Framework.Persistence.Abstractions.Repositories.IConditionalRepository<TEntity>
+XiHan.Framework.Persistence.Abstractions.Repositories.IConditionalRepository<TEntity>.PurgeWhereAsync(XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
+XiHan.Framework.Persistence.Abstractions.Repositories.IConditionalRepository<TEntity>.UpdateWhereAsync(XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity!>! update, XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
+XiHan.Framework.Persistence.Abstractions.Repositories.IEntityUpdateVisitor<TEntity>
+XiHan.Framework.Persistence.Abstractions.Repositories.IEntityUpdateVisitor<TEntity>.SetExpression<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity!, TProperty>!>! selector, System.Linq.Expressions.Expression<System.Func<TEntity!, TProperty>!>! value) -> void
+XiHan.Framework.Persistence.Abstractions.Repositories.IEntityUpdateVisitor<TEntity>.SetValue<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity!, TProperty>!>! selector, TProperty value) -> void
+XiHan.Framework.Persistence.Abstractions.Repositories.ILockingRepository<TEntity, TKey>
+XiHan.Framework.Persistence.Abstractions.Repositories.ILockingRepository<TEntity, TKey>.FindManyForUpdateAsync(System.Collections.Generic.IReadOnlyList<TKey>! ids, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<TEntity!>!>
 XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity, TKey>
 XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity, TKey>.AddAsync(TEntity! entity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result>
 XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity, TKey>.AddRangeAsync(System.Collections.Generic.IReadOnlyList<TEntity!>! entities, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<XiHan.Framework.Primitives.Result>!>
@@ -198,6 +215,7 @@ XiHan.Framework.Persistence.Abstractions.Repositories.RegisteredEntity.EntityTyp
 XiHan.Framework.Persistence.Abstractions.Repositories.RegisteredEntity.KeyType.get -> System.Type!
 XiHan.Framework.Persistence.Abstractions.Repositories.RegisteredEntity.RegisteredEntity(System.Type! entityType, System.Type! keyType) -> void
 XiHan.Framework.Persistence.Abstractions.Repositories.RegisteredEntity.RegisteredEntity(System.Type! entityType, System.Type! keyType, string? connection) -> void
+XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions
 XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryRegistrations
 XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryRegistrations.Add<TEntity, TKey>() -> void
 XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryRegistrations.Add<TEntity, TKey>(string? connection) -> void
@@ -206,6 +224,12 @@ XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryRegistrations.Co
 XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryRegistrations.Entities.get -> System.Collections.Generic.IReadOnlyList<XiHan.Framework.Persistence.Abstractions.Repositories.RegisteredEntity!>!
 XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryRegistrations.RepositoryRegistrations() -> void
 XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryServiceCollectionExtensions
+XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions
+XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.<Clone>$() -> XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions!
+XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.AsModification.get -> bool
+XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.AsModification.init -> void
+XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.Equals(XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions? other) -> bool
+XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.UpdateWhereOptions() -> void
 XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo
 XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo.<Clone>$() -> XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo!
 XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo.ColumnInfo() -> void
@@ -416,6 +440,7 @@ const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.NestedInvocat
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.NotFound = "persistence.entity.not_found" -> string!
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.ReadOnly = "persistence.unit_of_work.read_only" -> string!
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.ReplicaUnavailable = "persistence.replica.unavailable" -> string!
+const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.RepositoryCapabilityNotSupported = "persistence.repository.not_supported" -> string!
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.SchemaNotSupported = "persistence.schema.not_supported" -> string!
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.SchemaReadFailed = "persistence.schema.read_failed" -> string!
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.ShardTimestampFormatMismatch = "persistence.schema.shard_timestamp_format_mismatch" -> string!
@@ -429,7 +454,7 @@ const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.TooManyTables
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.UniqueKeyConflict = "persistence.entity.unique_key_conflict" -> string!
 const XiHan.Framework.Persistence.Abstractions.PersistenceMessages.WorkerIdUnavailable = "persistence.snowflake.worker_unavailable" -> string!
 const XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery.DefaultMaxTake = 1000 -> int
-const XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Revision = 1 -> int
+const XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<T>.Revision = 2 -> int
 const XiHan.Framework.Persistence.Abstractions.Schema.SchemaLimits.MaxTablesPerRead = 100 -> int
 const XiHan.Framework.Persistence.Abstractions.Schema.TableListQuery.Revision = 1 -> int
 override XiHan.Framework.Persistence.Abstractions.DataSources.DataSourceDefinition.ToString() -> string!
@@ -455,6 +480,9 @@ override XiHan.Framework.Persistence.Abstractions.Queries.Ordering<T>.ToString()
 override XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.Equals(object? obj) -> bool
 override XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.GetHashCode() -> int
 override XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.ToString() -> string!
+override XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.Equals(object? obj) -> bool
+override XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.GetHashCode() -> int
+override XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.ToString() -> string!
 override XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo.Equals(object? obj) -> bool
 override XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo.GetHashCode() -> int
 override XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo.ToString() -> string!
@@ -520,9 +548,28 @@ static XiHan.Framework.Persistence.Abstractions.Queries.Ordering<T>.operator !=(
 static XiHan.Framework.Persistence.Abstractions.Queries.Ordering<T>.operator ==(XiHan.Framework.Persistence.Abstractions.Queries.Ordering<T>? left, XiHan.Framework.Persistence.Abstractions.Queries.Ordering<T>? right) -> bool
 static XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.operator !=(XiHan.Framework.Persistence.Abstractions.Queries.TimeRange? left, XiHan.Framework.Persistence.Abstractions.Queries.TimeRange? right) -> bool
 static XiHan.Framework.Persistence.Abstractions.Queries.TimeRange.operator ==(XiHan.Framework.Persistence.Abstractions.Queries.TimeRange? left, XiHan.Framework.Persistence.Abstractions.Queries.TimeRange? right) -> bool
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.AnyAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.AnyAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.CountAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<long>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.FindForUpdateAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, TKey id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Maybe<TEntity!>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.FindManyForUpdateAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Collections.Generic.IReadOnlyList<TKey>! ids, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<TEntity!>!>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.FindMapAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Collections.Generic.IReadOnlyList<TKey>! ids, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyDictionary<TKey, TEntity!>!>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.FirstAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Maybe<TEntity!>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.FirstAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Maybe<TEntity!>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.ListAllAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<TEntity!>!>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.ListAllAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<TEntity!>!>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.PurgeWhereAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.PurgeWhereAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.UpdateWhereAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria, System.Action<XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity!>!>! set, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.UpdateWhereAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, System.Linq.Expressions.Expression<System.Func<TEntity!, bool>!>! criteria, System.Action<XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity!>!>! set, XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.UpdateWhereAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, System.Action<XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity!>!>! set, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
+static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryExtensions.UpdateWhereAsync<TEntity, TKey>(this XiHan.Framework.Persistence.Abstractions.Repositories.IRepository<TEntity!, TKey>! repository, XiHan.Framework.Persistence.Abstractions.Queries.EntityQuery<TEntity!>! query, System.Action<XiHan.Framework.Persistence.Abstractions.Repositories.EntityUpdate<TEntity!>!>! set, XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<XiHan.Framework.Primitives.Result<long>>
 static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryServiceCollectionExtensions.AddRepository<TEntity, TKey>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryServiceCollectionExtensions.AddRepository<TEntity, TKey>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string? connection) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryServiceCollectionExtensions.GetRepositoryRegistrations(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> XiHan.Framework.Persistence.Abstractions.Repositories.RepositoryRegistrations!
+static XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.Default.get -> XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions!
+static XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.operator !=(XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions? left, XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions? right) -> bool
+static XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions.operator ==(XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions? left, XiHan.Framework.Persistence.Abstractions.Repositories.UpdateWhereOptions? right) -> bool
 static XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo.operator !=(XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo? left, XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo? right) -> bool
 static XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo.operator ==(XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo? left, XiHan.Framework.Persistence.Abstractions.Schema.ColumnInfo? right) -> bool
 static XiHan.Framework.Persistence.Abstractions.Schema.EntityColumnMapping.operator !=(XiHan.Framework.Persistence.Abstractions.Schema.EntityColumnMapping? left, XiHan.Framework.Persistence.Abstractions.Schema.EntityColumnMapping? right) -> bool
