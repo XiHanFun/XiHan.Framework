@@ -58,3 +58,48 @@
   3. PostgreSQL 系其他 `DbType` 是否也加这个启动参数，要在真实库上验证。
 
 > 修订（2026-11-02）：待定 1 已定——MySQL 上两个及以上值的 `In`、按实体删除（单个也是）与 `Deleteable.In` 在缺省 sql_mode 下对含反斜杠的值漏行或报语法错误，集合 `Contains` 在 `NO_BACKSLASH_ESCAPES` 下漏行，定为 SqlSugar 的上游缺陷：已报上游（[DotNetNext/SqlSugar#1460](https://github.com/DotNetNext/SqlSugar/issues/1460)，待上游修复），框架不在仓储里绕开。RFC-0005 的 SqlSugar 一行、本包 README 与 docs 包页写明受影响的路径与仓储方法、框架自己的受限标识符主键不受影响、应用的替代写法（主键不含反斜杠；缺省模式用集合 `Contains` 代替 `In`，`NO_BACKSLASH_ESCAPES` 下反过来；两种模式都对的逐个 `==` 与 `Deleteable<T>().Where(x => x.Id == id)`）。上游复现（只用 SqlSugar 与 MySqlConnector，`mysql:9.7` 两种模式实跑）见共享笔记 `o-upstream-mysql.md`。待定 2、3 不变。
+
+> 修订（2026-12-28）：上一条修订里「框架不在仓储里绕开」作废，仓储对文本主键改为按参数传。原来当成漏行与语法错误，查明其实是 SQL 注入：
+>
+> - 只有一列主键时，SqlSugar 只把单引号写成两个（值里同时有 `)` 与 `\'`、且都不在开头，才另把反斜杠加倍）。MySQL 缺省 sql_mode 下，`FindManyAsync(["x\\", "); DELETE FROM t; -- "])` 删光整张表（MySqlConnector 一条命令可以带几条语句）；单独一个以 `\')` 开头的主键也能逃出引号，按实体删除一行即可中招。
+> - 几列主键时，SqlSugar 按实体删除什么都不转义，五种数据库上主键里有一个单引号就改写了语句。
+> - SQL Server 的字面量没有 `N` 前缀，汉字主键查不到，也就更新、删除不了；写入失败后按唯一键核对用的集合 `Contains` 同样，撞上唯一索引时报成未处理的异常。
+>
+> 改法：
+>
+> - 按主键取行、新增前的标识核对、加锁取回、分表的加锁重读、写入失败后的核对，文本主键自己写 `IN (…)`，一个值一个参数。分表实体的参数在合并各张表之后才挂上，各张表共用一份：由 SqlSugar 逐表复制的话，500 个主键跨六张表就超过 SQL Server 一次请求 2100 个参数的上限。
+> - 物理删除仍按实体建出删除（`DataExecuting` 回调照常拿到要删的行），再把拼好的条件换成按参数传的；主键里只要有文本列就换，几列主键时比对全部主键列。普通、分表、差异日志三条路径合成一处。
+> - 唯一键核对的文本列按参数传。
+> - 整数、Guid 等主键拼成字面量没有歧义，照旧用 SqlSugar 的入口。
+>
+> 验证：`SqlSugarTextKeyTests` 在 SQLite、PostgreSQL、MySQL（缺省与 `NO_BACKSLASH_ESCAPES`）、SQL Server、Oracle 上跑同一组用例，改之前 MySQL 上整张表被删空、五种库上几列主键的删除都报语法错误，改之后全部通过。
+>
+> 仍然没有解决的：
+>
+> 1. 应用直接用客户端的 `In(…)`、`Deleteable(实体)`、`Deleteable.In(…)` 不经仓储，照旧受影响，等上游（DotNetNext/SqlSugar#1460）。
+> 2. 规约里的集合 `Contains` 仍由 SqlSugar 拼字面量。`DbType.MySql` 上它自己加倍反斜杠，逃不出引号，但 `NO_BACKSLASH_ESCAPES` 下漏行，SQL Server 上漏掉汉字；下一条那种文本反斜杠被多写一个，各数据库上都对不上原值。`DbType` 是 MySqlConnector 等其他 MySQL 系的，按源码不加倍，没有实测。
+> 3. 成批写入会改掉几种文本：见下一条修订，已改为按参数传。
+
+> 修订（2026-12-28，成批写入）：仓储写入的文本也改为按参数传。上一条修订里「两行及以上、Oracle 的新增除外、只有一种文本」不全，查明范围是：
+>
+> - SqlSugar 把多行新增与按列表更新的文本拼成字面量。只有一行的列表更新也算，分表实体更新一个实体也算。SQLite、PostgreSQL、SQL Server、Oracle 都这样，MySQL 本来就按参数传。
+> - 值里同时有 `'`、`)` 与 `\'`（`)` 与 `\'` 都不在开头，如 `x\')`）时，反斜杠全部多存一个。Oracle 新增时只有 `nvarchar2` 列不受影响，长文本、JSON 与 `varchar2` 列照样受影响。
+> - Oracle 上文本里碰巧有 `@列名`，或 `:type`、`:date`、`:user` 这类 SqlSugar 当成关键字的参数名时被改写：`bob@name.com 12:type` 存成 `bob:Name.com 12:KWType_01`。
+> - Oracle 新增时，文本里有 `{SugarSeq:=}` 的去掉这个标记后不加引号放进语句，是 SQL 注入（`nvarchar2` 列除外）。
+> - SQLite 上文本里的空字符被换成 `\0` 两个字符，PostgreSQL 上一次更新多于 200 行时文本里的 `${0}` 被换成语句片段。这两条按源码判断，改之后的写法有用例。
+>
+> 改法：
+>
+> - 用 SqlSugar 的 `StaticConfig.CompleteInsertableFunc`、`CompleteUpdateableFunc` 两个扩展点，在语句拼出来之前给文本列换上写成参数的转换器（内部类型 `TextParameters`），由 `SqlSugarConventions.Apply` 安装，进程内一次。差异日志与分表走同一条路径。
+> - 只管仓储自己发起的写入。应用直接用客户端的不变：行数不分段，换成参数会超过数据库的上限；对列表再用 `IgnoreColumns(true)`、`WhereColumns(…)` 时 SqlSugar 按列名找参数，换了名字就报错。仓储写入过程中执行的回调（SQL 日志、差异日志）里应用自己的写入同样不变。
+> - 参数类型与原来的字面量对应：PostgreSQL 不标类型，`jsonb`、`uuid` 列照常能写；SQL Server 上声明为 `AnsiString` 的列按非 Unicode 传；Oracle 的 `nvarchar2`、`nclob` 列按国家字符集传。
+> - 数字、Guid、日期、布尔拼成字面量没有歧义，照旧。
+> - SQLite 每条命令的参数预算从 30000 降到 500（ADR-0371）：驱动执行每条语句都把命令的全部参数找一遍，参数越多每行越慢。
+>
+> 没有采用的：全局登记字符串转换器（查询读取也会经过它）；SqlSugar 的 `UseParameter()`（分表入口没有它，还要自己分页）；只对会走样的文本换参数（判断规则要跟着 SqlSugar 的内部实现走）。
+>
+> 验证：`SqlSugarTextWriteTests` 在 SQLite、PostgreSQL、MySQL（缺省与 `NO_BACKSLASH_ESCAPES`）、SQL Server、Oracle 上跑同一组用例，覆盖多行与单行、分表、差异日志、软删除、长文本、写满一段与各种列类型，并核对语句里不出现文本。改之前除 MySQL 外都失败，改之后全部通过。
+>
+> 代价：参数多，写入变慢。本机实测三千行、六个文本列的实体，SQLite 新增从约 40 毫秒到 130 毫秒、更新从约 100 毫秒到 310 毫秒，PostgreSQL 新增从约 80 毫秒到 110 毫秒、更新从约 100 毫秒到 140 毫秒，SQL Server 从约 0.4 秒到 1.2 秒，Oracle 新增不变、更新从约 2 秒到 3 秒。
+>
+> 仍然没有解决的：应用直接用客户端的 `Insertable(列表)`、`Updateable(列表)` 照旧拼字面量，受上面几条影响；要写任意文本就经仓储。

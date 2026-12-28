@@ -23,7 +23,7 @@ SqlSugar 是一个 .NET ORM，以链式 API 写查询，原生支持多库、分
 | 一个客户端带多个连接，一次调用触及的连接在同一个工作单元里 | 跨库提交是顺序提交，不是两阶段提交 |
 | 分表、读写分离、差异日志、运行时数据源开箱可用 | 没有变更跟踪，更新与删除先加锁读一遍当前行 |
 | 覆盖的数据库多，部分唯一索引在 MySQL 与 Oracle 上也能建 | 表结构演进没有迁移工具，`InitTables` 只建缺表、加缺列 |
-| 实体不用继承基类，原有 SqlSugar 实体只要实现 `IEntity<TKey>` | 有几处上游缺陷要绕开（见[MySQL 的已知限制](#mysql-的已知限制)）；不兼容 Native AOT |
+| 实体不用继承基类，原有 SqlSugar 实体只要实现 `IEntity<TKey>` | 有几处上游缺陷要绕开（见[直接用客户端时的已知限制](#直接用客户端时的已知限制)）；不兼容 Native AOT |
 
 ### 两种创建客户端的方式
 
@@ -267,16 +267,16 @@ new SqlSugarPersistenceFeature((binding, config) =>
 
 ## 批量写入分段
 
-SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）与 `TimeOnly`、`DateOnly` 等列每行生成一个参数，其余值内联成字面量；按主键取行把主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
+SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）、`TimeOnly`、`DateOnly` 等列与文本列每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键取行时文本主键一个值一个参数，其余主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
 
 所以仓储的批量方法分段执行，对调用方透明：
 
 - 按主键取行（`FindManyAsync`、批量方法的标识预查与加锁取回）每段最多 500 个主键。
-- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 30000，其他数据库按 2000；按列数算是上界，SqlSugar 每列最多生成一个参数。
+- 写入每条命令的行数是参数预算除以实体映射的列数，最多 500 行。预算 SQL Server 2000，PostgreSQL、MySQL、Oracle 60000，SQLite 500，其他数据库按 2000；按列数算是上界，每列最多一个参数。SQLite 取得小，是因为它的驱动绑定参数的开销随一条命令的参数个数增长，多发几条命令反而快。
 - 各段在同一连接、同一事务里依次执行。逐项结果与读己之写不变；任何一段写入失败时，标识重复与唯一键重复按这次写入的全部项核对与报告，工作单元只能回滚，前面几段写入的行一起撤销。
 - 分表实体每段再按分表字段落表；开了差异日志的实体每段各自触发回调，前后值只含这一段的行。
 
-行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段。
+行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段，文本也拼成字面量，几种文本会被改掉，见[拼字面量的已知限制](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 差异日志
 
@@ -329,9 +329,14 @@ SqlSugar 在多行插入、批量更新、按实体删除、`In`、集合 `Conta
 
 SqlSugar 的 PostgreSQL 提供器自己打开 Npgsql 的 legacy 时间戳模式，`timestamptz` 列读出来是换算成本地时间、`Kind = Local` 的 `DateTime`。约定的 `DateTimeOffset` 转换器按 Kind 处理：`Local` 先换回 UTC，`Unspecified` 按写入时的 UTC 解释，最终都交出偏移为零的 `DateTimeOffset`。应用直接用客户端读 `DateTime` 列时没有这层转换，要自己看 Kind：把 `Local` 值直接当 UTC 会多出本地时区偏移，经实体回写后逐次累加。
 
-## MySQL 的已知限制
+## 直接用客户端时的已知限制
 
-MySQL 上 SqlSugar 对两个及以上值的 `In(…)` 与按实体删除把字符串内联成只转义单引号的字面量，缺省 sql_mode 下含反斜杠的字符串主键会静默漏行（开了 `NO_BACKSLASH_ESCAPES` 时集合 `Contains` 反过来漏行）。仓储里受影响的是 `FindManyAsync`、批量方法的标识预查与加锁取回、物理删除；Guid 与整数主键不受影响。应用的字符串主键首选不含反斜杠（写入前按 `^[A-Za-z0-9][A-Za-z0-9._-]*$` 这类规则校验），做不到时改用参数化写法（逐个 `==` 比较、`FindAsync`）。这是 SqlSugar 上游缺陷，待上游修复；受影响的全部写法与参数化的代码见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#mysql-上的已知限制)。
+仓储写入的文本与文本主键都按参数传，可以有引号、反斜杠与汉字。应用直接用 `ISqlSugarClient` 时没有这层保护，下面几条是 SqlSugar 的上游缺陷：
+
+- `In(…)`（两个及以上值）、`Deleteable(实体)`、`Deleteable<T>().In(…)` 把字符串拼进语句。MySQL 上来自用户输入的字符串可以借反斜杠改写语句，这是 SQL 注入；SQL Server 上汉字查不到。改用 `Where(d => SqlFunc.ContainsArrayUseSqlParameters(ids, d.Id))` 与 `Deleteable<T>().Where(d => d.Id == id)`。
+- 集合 `Contains` 也拼进语句：SQL Server 上汉字查不到，MySQL 开了 `NO_BACKSLASH_ESCAPES` 时带反斜杠的查不到。仓储规约里的集合 `Contains` 同样。
+
+直接用 `Insertable(列表)`、`Updateable(列表)` 写入时，几种文本还会被悄悄改掉。详见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 配置
 

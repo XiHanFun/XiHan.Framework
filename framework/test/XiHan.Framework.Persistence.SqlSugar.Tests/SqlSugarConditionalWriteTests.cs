@@ -289,9 +289,8 @@ public sealed class SqlSugarConditionalWriteTests : IDisposable
         await using var host = await StartHostAsync(dbType, config => config.AopEvents = new AopEvents { OnDiffLogEvent = sink.Record }, static _ => true);
         // 多到要分两段写，主键里带引号、逗号、反斜杠与汉字
         var rows = Enumerable.Range(0, CommandBatches.MaxRows + 9).Select(static index => new TextKeyRecord { Id = $"订'{index:D4},", Name = index < CommandBatches.MaxRows + 4 ? "old" : "other" }).ToList();
+        rows.Add(new TextKeyRecord { Id = "a\\'", Name = "old" });
         await RunAsync(host, async context => context.SetOutcome((await Texts(context).AddRangeAsync(rows, context.CancellationToken)).FirstFailure()));
-        // 带反斜杠的单独加：批量添加的标识预查在 MySQL 上认不出它（ADR-0100）
-        await RunAsync(host, async context => context.SetOutcome(await Texts(context).AddAsync(new TextKeyRecord { Id = "a\\'", Name = "old" }, context.CancellationToken)));
         sink.Clear();
 
         // 条件里的列就是要改的列：写后按同一条件查不到，日志仍有写后值

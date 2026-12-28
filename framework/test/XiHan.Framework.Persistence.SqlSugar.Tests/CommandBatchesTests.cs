@@ -21,7 +21,8 @@ public sealed class CommandBatchesTests
     [InlineData(DbType.PostgreSQL, 200, 300)]
     [InlineData(DbType.MySql, 7, 500)]
     [InlineData(DbType.Oracle, 7, 500)]
-    [InlineData(DbType.Sqlite, 100, 300)]
+    [InlineData(DbType.Sqlite, 7, 71)]
+    [InlineData(DbType.Sqlite, 1, 500)]
     [InlineData(DbType.Dm, 7, 285)]
     public void RowsPerWrite_DividesTheParameterBudgetByTheColumns_WithinOneToMaxRows(DbType dbType, int columns, int expected)
         => Assert.Equal(expected, CommandBatches.RowsPerWrite(dbType, columns));

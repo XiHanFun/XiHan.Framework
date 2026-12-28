@@ -60,6 +60,36 @@ public sealed class SqlSugarUniqueKeyConflictTests
         await AddsTheSameKeyTwiceAsync(host);
     }
 
+    [Theory]
+    [InlineData(DbType.Sqlite)]
+    [InlineData(DbType.PostgreSQL)]
+    [InlineData(DbType.MySql)]
+    [InlineData(DbType.SqlServer)]
+    [InlineData(DbType.Oracle)]
+    public async Task Add_WhenAnotherRowHoldsAKeyWithSpecialCharacters_ReportsUniqueKeyConflict(DbType dbType)
+    {
+        // 核对时键值按参数传（ADR-0100）：拼成字面量的话 SQL Server 上汉字变成问号，查不到已有的那一行
+        (IFeature feature, IDisposable database, IEnumerable<KeyValuePair<string, string?>> configuration) = dbType switch
+        {
+            DbType.PostgreSQL when PostgresTestServer.CreateDatabase() is var postgres => (PostgresDatabase.CreateFeature(), (IDisposable)postgres, postgres.Configuration),
+            DbType.MySql when MySqlTestServer.CreateDatabase() is var mySql => (MySqlDatabase.CreateFeature(), mySql, mySql.Configuration),
+            DbType.SqlServer when SqlServerTestServer.CreateDatabase() is var sqlServer => (SqlServerDatabase.CreateFeature(), sqlServer, sqlServer.Configuration),
+            DbType.Oracle when OracleTestServer.CreateSchema() is var oracle => (OracleSchema.CreateFeature(), oracle, oracle.Configuration),
+            _ when new SqliteDatabase() is var sqlite => (SqliteDatabase.CreateFeature(), sqlite, sqlite.Configuration),
+            _ => throw new ArgumentOutOfRangeException(nameof(dbType)),
+        };
+        using (database)
+        {
+            await using var host = await StartAsync(feature, configuration);
+            foreach (var code in (string[])["订单", "o'k", "a\\", "x\\'y"])
+            {
+                (await host.InvokeAsync(async context => context.SetOutcome(await Records(context).AddAsync(Record("租户", code), context.CancellationToken)))).ThrowIfFailure();
+                var outcome = await host.InvokeAsync(async context => Assert.Equal(PersistenceErrors.UniqueKeyConflict, (await Records(context).AddAsync(Record("租户", code), context.CancellationToken)).Error?.Code));
+                Assert.Equal(PersistenceErrors.UniqueKeyConflict, outcome.Error?.Code);
+            }
+        }
+    }
+
     [Fact]
     public async Task Update_ToAKeyAnotherRowHolds_ReportsUniqueKeyConflict_OnSqlite()
     {

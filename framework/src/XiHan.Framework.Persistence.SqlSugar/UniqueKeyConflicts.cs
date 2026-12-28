@@ -125,15 +125,15 @@ internal static class UniqueKeyConflicts
             var conditions = new List<Expression>(properties.Count);
             foreach (var property in properties)
             {
-                // 每列一个 List<列类型>.Contains：SqlSugar 译成 IN
+                // 每列一个 IN。文本列的值按参数传：拼成字面量时 SQL Server 上汉字变成问号，撞上了也核对不出来（ADR-0100）；其余列是 List<列类型>.Contains
                 var values = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(property.PropertyType))!;
                 foreach (var value in chunk.Select(entity => property.GetValue(entity)).Distinct())
                 {
                     values.Add(value);
                 }
 
-                var contains = Expression.Call(Expression.Constant(values), values.GetType().GetMethod(nameof(List<object>.Contains))!, Expression.Property(parameter, property));
-                conditions.Add(contains);
+                var column = Expression.Property(parameter, property);
+                conditions.Add(values is List<string> texts ? EntityExpressions.TextIn(column, texts) : Expression.Call(Expression.Constant(values), values.GetType().GetMethod(nameof(List<object>.Contains))!, column));
             }
 
             // 取回候选行：不加可见性条件，别的租户与已删除的行也要看到

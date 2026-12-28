@@ -49,4 +49,16 @@ internal interface IConditionalWrites<TEntity>
     /// <param name="diffLog">差异日志的业务数据；没有开启时为 <see langword="null"/></param>
     /// <returns>影响的行数</returns>
     Task<int> DeleteAsync(ISqlSugarClient client, string? table, IReadOnlyList<Expression<Func<TEntity, bool>>> conditions, SqlSugarDiffLogData? diffLog);
+
+    /// <summary>
+    /// 按主键物理删除已经取到的行
+    /// </summary>
+    /// <remarks>
+    /// 分表实体按分表字段定位所在的表，每张表一条语句
+    /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="rows">要删除的行</param>
+    /// <param name="diffLog">差异日志的业务数据；没有开启时为 <see langword="null"/></param>
+    /// <returns>影响的行数；分表时为各张表之和</returns>
+    Task<int> DeleteRowsAsync(ISqlSugarClient client, List<TEntity> rows, SqlSugarDiffLogData? diffLog);
 }

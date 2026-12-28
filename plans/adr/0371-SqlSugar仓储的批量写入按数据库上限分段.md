@@ -33,7 +33,7 @@ BasicApp 的 CI 在 SQL Server 上报 `SqlException` 8003：「The incoming requ
 - 新增内部类型 `CommandBatches`（`Persistence.SqlSugar`）：
   - `MaxRows = 500`：一条命令最多带的行数或主键个数，低于 Oracle `IN` 列表与 SQLite 表达式深度的上限（都是 1000）并留出余量。
   - `RowsPerWrite(dbType, columns)`：写入每条命令的行数 = 参数预算 ÷ 实体映射的列数（每行最多每列一个参数，按列数算更保守），夹在 1 到 `MaxRows` 之间。
-  - 参数预算按库：SQL Server 2000（上限 2100，同一命令里的多条语句共用）；PostgreSQL、MySQL、Oracle 60000（一条语句 65535）；SQLite 30000（3.32 起缺省 32766）；其他 `DbType` 没有核对过，按最严的 2000。
+  - 参数预算按库：SQL Server 2000（上限 2100，同一命令里的多条语句共用）；PostgreSQL、MySQL、Oracle 60000（一条语句 65535）；SQLite 30000（3.32 起缺省 32766；2026-12-28 起为 500，见 ADR-0100 同日的修订）；其他 `DbType` 没有核对过，按最严的 2000。
 - `SqlSugarRepository`：
   - 列表写入（`AddRangeAsync`、`UpdateRangeAsync`、软删除与物理删除的 `RemoveRangeAsync`）按 `RowsPerWrite` 分段，每段一次 `InsertableByObject` / `UpdateableByObject` / `DeleteableByObject`（或差异日志的泛型构建器），在本工作单元的同一连接、同一事务里依次执行；单个实体的写入不变。行数按所用连接的数据库类型在首次批量写入时算出，同一仓储实例里复用。
   - 按主键 `In(...)` 的查询每段最多 `MaxRows` 个主键，合并结果；加锁取回各段的行锁都留到事务结束。

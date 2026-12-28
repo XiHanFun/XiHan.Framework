@@ -130,6 +130,52 @@ internal sealed class ConditionalWrites<T> : IConditionalWrites<T>
         return (diffLog is null ? deleteable : deleteable.EnableDiffLogEvent(diffLog)).ExecuteCommandAsync();
     }
 
+    /// <inheritdoc />
+    public async Task<int> DeleteRowsAsync(ISqlSugarClient client, List<T> rows, SqlSugarDiffLogData? diffLog)
+    {
+        // 不分表：一条语句即可
+        if (!_isSplitTable)
+        {
+            return await DeleteRowsAsync(client, table: null, rows, diffLog).ConfigureAwait(false);
+        }
+
+        // SqlSugar 的分表删除按表重建删除构建器、丢掉差异日志开关，所以自己按表分组
+        var tables = client.SplitHelper<T>();
+        var deleted = 0;
+        foreach (var table in rows.GroupBy(row => SplitTableCreation.TableOf(tables, typeof(T), row)))
+        {
+            deleted += await DeleteRowsAsync(client, table.Key, [.. table], diffLog).ConfigureAwait(false);
+        }
+
+        return deleted;
+    }
+
+    /// <summary>
+    /// 按主键物理删除同一张表里的行
+    /// </summary>
+    /// <remarks>
+    /// SqlSugar 按实体删除时把主键拼成字面量：只有一列主键时只转义单引号，几列主键时什么都不转义。主键里有文本列就换成按参数传的条件（ADR-0100）；其余类型拼出来没有歧义，沿用它的
+    /// </remarks>
+    /// <param name="client">实体所在的连接</param>
+    /// <param name="table">分表的表名；不分表时为 <see langword="null"/></param>
+    /// <param name="rows">要删除的行</param>
+    /// <param name="diffLog">差异日志的业务数据；没有开启时为 <see langword="null"/></param>
+    /// <returns>影响的行数</returns>
+    private static Task<int> DeleteRowsAsync(ISqlSugarClient client, string? table, List<T> rows, SqlSugarDiffLogData? diffLog)
+    {
+        // 仍按实体建删除：应用的 DataExecuting 回调在这里触发，拿到要删的行
+        var deleteable = client.Deleteable(rows).AS(table);
+        var keys = client.EntityMaintenance.GetEntityInfo<T>().Columns.FindAll(static column => column.IsPrimarykey).ConvertAll(static column => column.PropertyInfo);
+        if (keys.Exists(static key => key.PropertyType == typeof(string)))
+        {
+            // 去掉拼好的字面量条件，换成同样意思、值是参数的条件
+            deleteable.DeleteBuilder.WhereInfos.Clear();
+            deleteable.Where(EntityExpressions.SameKeys(keys, rows));
+        }
+
+        return (diffLog is null ? deleteable : deleteable.EnableDiffLogEvent(diffLog)).ExecuteCommandAsync();
+    }
+
     /// <summary>
     /// 把应用的 <c>DataExecuting</c> 回调会填的列加进来
     /// </summary>

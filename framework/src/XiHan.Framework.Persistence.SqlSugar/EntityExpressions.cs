@@ -2,6 +2,7 @@
 // See the LICENSE file in the project root for full license text.
 
 using System.Linq.Expressions;
+using System.Reflection;
 using SqlSugar;
 using XiHan.Framework.Domain.Entities;
 
@@ -62,7 +63,7 @@ internal static class EntityExpressions
     /// <c>entity => ids.Contains(entity.Id)</c>
     /// </summary>
     /// <remarks>
-    /// 文本标识一个值一个参数：SqlSugar 把集合 <c>Contains</c> 拼成字面量，SQL Server 上没有 <c>N</c> 前缀、汉字变成问号，MySQL 开了 <c>NO_BACKSLASH_ESCAPES</c> 时反斜杠变成两个，都会漏行。其余类型的字面量没有这些问题
+    /// 文本标识一个值一个参数（ADR-0100）：SqlSugar 把集合 <c>Contains</c> 拼成字面量，SQL Server 上没有 <c>N</c> 前缀、汉字变成问号，MySQL 开了 <c>NO_BACKSLASH_ESCAPES</c> 时反斜杠变成两个，都会漏行。其余类型的字面量没有这些问题
     /// </remarks>
     /// <typeparam name="TEntity">实体类型</typeparam>
     /// <typeparam name="TKey">标识类型</typeparam>
@@ -74,10 +75,36 @@ internal static class EntityExpressions
     {
         var entity = Expression.Parameter(typeof(TEntity), "entity");
         var id = Expression.Property(entity, nameof(IEntity<>.Id));
-        var contains = typeof(TKey) == typeof(string)
-            ? Expression.Call(typeof(SqlFunc), nameof(SqlFunc.ContainsArrayUseSqlParameters), [typeof(TKey)], Expression.Constant(ids), Expression.Convert(id, typeof(object)))
-            : Expression.Call(Expression.Constant(ids), nameof(List<>.Contains), null, id);
-        return Expression.Lambda<Func<TEntity, bool>>(contains, entity);
+        return Expression.Lambda<Func<TEntity, bool>>(ids is List<string> texts ? TextIn(id, texts) : Expression.Call(Expression.Constant(ids), nameof(List<>.Contains), null, id), entity);
+    }
+
+    /// <summary>
+    /// 文本列的值在其中，一个值一个参数
+    /// </summary>
+    /// <param name="column">实体上的文本属性</param>
+    /// <param name="values">要匹配的值</param>
+    /// <returns>可以并进条件里的表达式</returns>
+    public static Expression TextIn(MemberExpression column, List<string> values)
+        => Expression.Call(typeof(SqlFunc), nameof(SqlFunc.ContainsArrayUseSqlParameters), [typeof(string)], Expression.Constant(values), Expression.Convert(column, typeof(object)));
+
+    /// <summary>
+    /// 主键与这些行中的某一行相同
+    /// </summary>
+    /// <remarks>
+    /// 值都是参数。只有一列文本主键时是一个 <c>IN</c>，几列主键时逐行比对全部主键列
+    /// </remarks>
+    /// <typeparam name="TEntity">实体类型</typeparam>
+    /// <param name="keys">主键列对应的属性，其中有文本列</param>
+    /// <param name="rows">要匹配的行，至少一行</param>
+    /// <returns>匹配这些行的条件表达式</returns>
+    public static Expression<Func<TEntity, bool>> SameKeys<TEntity>(List<PropertyInfo> keys, List<TEntity> rows)
+        where TEntity : class
+    {
+        var entity = Expression.Parameter(typeof(TEntity), "entity");
+        var condition = keys.Count == 1
+            ? TextIn(Expression.Property(entity, keys[0]), rows.ConvertAll(row => (string)keys[0].GetValue(row)!))
+            : rows.Select(row => keys.Select(key => (Expression)Expression.Equal(Expression.Property(entity, key), Expression.Constant(key.GetValue(row), key.PropertyType))).Aggregate(Expression.AndAlso)).Aggregate(Expression.OrElse);
+        return Expression.Lambda<Func<TEntity, bool>>(condition, entity);
     }
 
     /// <summary>
