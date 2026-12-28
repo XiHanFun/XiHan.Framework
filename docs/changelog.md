@@ -24,6 +24,10 @@
   - 更新与软删除：主键里有 `DateTimeOffset` 的抛 `NullReferenceException`
   - `FindManyAsync` 与批量方法：报「Only one primary key」
 - **修复** SqlSugar 仓储物理删除时少删了行（如被数据库的触发器拦下）也返回成功，现在抛出异常
+- **修复** SqlSugar 仓储批量写入时改掉 `DateTime` 列的值，现在与逐个写入一样原样存下（ADR-0231）。已经写错的数据不会自动改回来：
+  - SQLite、MySQL、SQL Server 上只留到毫秒，批量更新还会截掉库里原有的微秒
+  - SQLite 上整秒的时间多存了 `.000`，按相等的条件查不到，要重新写一遍才查得到
+  - 除 PostgreSQL 外，早于 1900 年的都变成 1900-01-01
 - **修复** SQL Server 上用 SqlSugar 仓储按汉字主键批量查找、更新与删除时漏行，唯一键含汉字的冲突报成未处理的异常（ADR-0100）
 
 ## v5.6.0（2026-12-27）

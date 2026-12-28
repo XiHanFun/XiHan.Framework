@@ -124,4 +124,4 @@
 >
 > 验证：`SqlSugarCompositeKeyTests` 在 SQLite、PostgreSQL、MySQL（缺省与 `NO_BACKSLASH_ESCAPES`）、SQL Server、Oracle 上，对主键里带文本、时间、枚举、数字、日期与分表字段的实体各走一遍新增、查找、锁行读取、更新与删除，单个与超过一段的批量都有，另含软删除与差异日志。改之前全部失败，改之后全部通过。
 >
-> 仍然没有解决的：主键以外的 `DateTime` 列在成批写入时仍由 SqlSugar 拼成字面量，SQLite、MySQL、SQL Server 上只留到毫秒，与 ADR-0231 的微秒不符。
+> 主键以外的 `DateTime` 列在成批写入时同样丢精度，见 ADR-0231 的修订。

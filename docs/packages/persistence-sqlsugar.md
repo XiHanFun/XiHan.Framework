@@ -124,7 +124,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 | 并发戳 | `ConcurrencyStamp` 长度 32 |
 | 字符串长度 | `[StringLength(n)]` 或 `[MaxLength(n)]` → 长度 n；`[LongText]` 或无参 `[MaxLength]` → 长文本类型；实体自己的 `[SugarColumn]` 已给长度或类型时不动；没有注解的沿用 SqlSugar 缺省（PostgreSQL 为 `varchar(255)`） |
 | `DateTimeOffset` | 经转换器按 UTC 时刻往返；读取按驱动交出的 `DateTime.Kind` 还原；PostgreSQL 的会话时区固定为 UTC，写入的时刻不随服务器时区变化 |
-| 日期时间精度 | `DateTimeOffset` 与 `DateTime` 在 MySQL 上建成 `datetime(6)`、在 Oracle 上建成 `timestamp(6)`，SQL Server 的 `DateTime` 建成 `datetime2(6)`，都到微秒；实体自己给了列类型的不动，已经建成的列不改 |
+| 日期时间精度 | `DateTimeOffset` 与 `DateTime` 在 MySQL 上建成 `datetime(6)`、在 Oracle 上建成 `timestamp(6)`，SQL Server 的 `DateTime` 建成 `datetime2(6)`，都到微秒；实体自己给了列类型的不动，已经建成的列不改。没有赋过值的 `DateTime` 写成 SqlSugar 的最小日期（缺省 1900-01-01），只有 SQL Server 逐个写入与 PostgreSQL 批量写入时存成 0001-01-01；连接开了 `MoreSettings.DisableMillisecond` 时，批量写入的时间仍由 SqlSugar 拼成字面量，SQLite 与 Oracle 上不带小数秒 |
 | SQL Server 与 Oracle 字符串 | 有长度的字符串列建成 SQL Server `nvarchar(n)`、Oracle `nvarchar2(n)`，存 Unicode、按字符计长；Oracle 最长 2000，更长的用 `[LongText]` |
 | 可空 | 可空值类型与可空引用类型的列可空 |
 | 忽略 | 没有公开 setter 的属性与集合属性（字符串、字节数组除外）不映射 |
@@ -183,7 +183,7 @@ dotnet add package XiHan.Framework.Persistence.SqlSugar
 
 ### 拼字面量的已知限制
 
-SqlSugar 在一些路径上把字符串拼成字面量，只把单引号写成两个（上游编号 DotNetNext/SqlSugar#1460，待上游修复）。仓储已经避开（ADR-0100）：写入的文本按参数传；按主键的几条，即 `FindManyAsync`、`FindManyForUpdateAsync`、批量方法的标识核对与加锁取回、物理删除，文本主键一个值一个参数；主键由几列组成时，物理删除按全部主键列比对，每个值都是参数。
+SqlSugar 在一些路径上把字符串拼成字面量，只把单引号写成两个（上游编号 DotNetNext/SqlSugar#1460，待上游修复）。仓储已经避开（ADR-0100）：写入的文本与 `DateTime` 按参数传；按主键的几条，即 `FindManyAsync`、`FindManyForUpdateAsync`、批量方法的标识核对与加锁取回、物理删除，文本主键一个值一个参数；主键由几列组成时，物理删除按全部主键列比对，每个值都是参数。
 
 不经仓储、直接用客户端的仍受影响：
 
@@ -192,6 +192,7 @@ SqlSugar 在一些路径上把字符串拼成字面量，只把单引号写成�
 | `Queryable<T>().In(ids)`（两个及以上值） | MySQL 上带反斜杠的字符串可以改写语句（SQL 注入）；SQL Server 上汉字查不到 | `Where(d => SqlFunc.ContainsArrayUseSqlParameters(ids, d.Id))` |
 | `Deleteable(实体)`、`Deleteable<T>().In(ids)` | 同上；主键由几列组成时，各数据库上一个单引号就能改写语句 | `Deleteable<T>().Where(d => d.Id == id)` |
 | `Insertable(列表)`、`Updateable(列表)` | 值里同时有 `'`、`)` 与 `\'` 时（如 `x\')`）多存反斜杠，不报错；Oracle 上文本里的 `@列名`、`:type` 等被改写，新增时含 `{SugarSeq:=}` 的可以改写语句（SQL 注入） | 仓储的 `AddRangeAsync`、`UpdateRangeAsync` |
+| 同上，`DateTime` 列 | SQLite、MySQL、SQL Server 上只留到毫秒，SQLite 上整秒的多出 `.000`、按相等查不到；除 PostgreSQL 外早于 1900 年的变成 1900-01-01 | 同上 |
 | 集合 `Contains`（仓储的规约里也是） | SQL Server 上汉字查不到；MySQL 开了 `NO_BACKSLASH_ESCAPES` 时带反斜杠的查不到 | `SqlFunc.ContainsArrayUseSqlParameters` |
 
 ```csharp

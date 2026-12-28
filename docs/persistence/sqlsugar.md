@@ -272,7 +272,7 @@ new SqlSugarPersistenceFeature((binding, config) =>
 
 ## 批量写入分段
 
-SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）、`TimeOnly`、`DateOnly` 等列、文本列与主键里的 `DateTime` 列每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键取行时文本主键一个值一个参数，其余主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
+SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` 列（经转换器写入）、`TimeOnly`、`DateOnly` 等列、文本列与 `DateTime` 列每行生成一个参数，数字、Guid 等其余值内联成字面量；按主键取行时文本主键一个值一个参数，其余主键内联成 `IN` 列表；开了差异日志的更新按主键逐行 `OR` 起来查前后值。行一多就撞上数据库的上限：SQL Server 一次请求最多 2100 个参数，Oracle 19c 及以前的 `IN` 列表最多 1000 项，SQLite 的表达式深度最多 1000。
 
 所以仓储的批量方法分段执行，对调用方透明：
 
@@ -281,7 +281,7 @@ SqlSugar 把一次多行写入拼成一条命令：约定的 `DateTimeOffset` �
 - 各段在同一连接、同一事务里依次执行。逐项结果与读己之写不变；任何一段写入失败时，标识重复与唯一键重复按这次写入的全部项核对与报告，工作单元只能回滚，前面几段写入的行一起撤销。
 - 分表实体每段再按分表字段落表；开了差异日志的实体每段各自触发回调，前后值只含这一段的行。
 
-行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段，文本也拼成字面量，几种文本会被改掉，见[拼字面量的已知限制](/packages/persistence-sqlsugar#拼字面量的已知限制)。
+行数不超过这些值时与一条命令完全相同。应用自己用客户端写入（`Insertable(list)` 等）不经仓储，不分段，文本与时间也拼成字面量，有些值会被改掉，见[拼字面量的已知限制](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 差异日志
 
@@ -341,7 +341,7 @@ SqlSugar 的 PostgreSQL 提供器自己打开 Npgsql 的 legacy 时间戳模式�
 - `In(…)`（两个及以上值）、`Deleteable(实体)`、`Deleteable<T>().In(…)` 把字符串拼进语句。MySQL 上来自用户输入的字符串可以借反斜杠改写语句，这是 SQL 注入；SQL Server 上汉字查不到。改用 `Where(d => SqlFunc.ContainsArrayUseSqlParameters(ids, d.Id))` 与 `Deleteable<T>().Where(d => d.Id == id)`。
 - 集合 `Contains` 也拼进语句：SQL Server 上汉字查不到，MySQL 开了 `NO_BACKSLASH_ESCAPES` 时带反斜杠的查不到。仓储规约里的集合 `Contains` 同样。
 
-直接用 `Insertable(列表)`、`Updateable(列表)` 写入时，几种文本还会被悄悄改掉。详见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#拼字面量的已知限制)。
+直接用 `Insertable(列表)`、`Updateable(列表)` 写入时，几种文本与 `DateTime` 列的值还会被悄悄改掉。详见 [Persistence.SqlSugar](/packages/persistence-sqlsugar#拼字面量的已知限制)。
 
 ## 配置
 

@@ -7,7 +7,7 @@ using SqlSugar;
 namespace XiHan.Framework.Persistence.SqlSugar;
 
 /// <summary>
-/// 把主键里的 <see cref="DateTime"/> 写成语句的参数
+/// 把 <see cref="DateTime"/> 写成语句的参数
 /// </summary>
 /// <remarks>
 /// 只由 <see cref="TextParameters"/> 换到一次写入的列上，不登记到实体的映射，不参与读取

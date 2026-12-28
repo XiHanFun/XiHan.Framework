@@ -9,11 +9,11 @@ using SqlSugar;
 namespace XiHan.Framework.Persistence.SqlSugar;
 
 /// <summary>
-/// 仓储写入多行时，文本与主键里的时间按参数传给数据库
+/// 仓储写入多行时，文本与时间按参数传给数据库
 /// </summary>
 /// <remarks>
 /// SqlSugar 的多行新增与按列表更新（一行的列表也算，分表更新一律如此）把文本拼成只转义单引号的字面量，有几种文本会被悄悄改掉：同时有单引号、右括号与 <c>\'</c> 的，反斜杠全部加倍；Oracle 上含 <c>@列名</c>、<c>:type</c> 这类字样的（如邮箱、时间）被当成参数名改写；Oracle 新增时含 <c>{SugarSeq:=}</c> 的不加引号就成了语句的一部分。
-/// 这里用 SqlSugar 的两个扩展点（<c>StaticConfig.CompleteInsertableFunc</c>、<c>CompleteUpdateableFunc</c>）给文本列换上写成参数的转换器，仓储按 <see cref="CommandBatches"/> 分段，参数不会超过数据库的上限。主键里的 <see cref="DateTime"/> 也这样换：字面量只到毫秒，更新按它找不到带微秒的行，还不报错。只管仓储自己发起的写入：应用直接用客户端时行数不分段，换成参数会超限；对列表再用 <c>IgnoreColumns(true)</c>、<c>WhereColumns(…)</c> 的，SqlSugar 按列名找参数，换了名字就找不到（ADR-0100）
+/// 这里用 SqlSugar 的两个扩展点（<c>StaticConfig.CompleteInsertableFunc</c>、<c>CompleteUpdateableFunc</c>）给文本列换上写成参数的转换器，仓储按 <see cref="CommandBatches"/> 分段，参数不会超过数据库的上限。<see cref="DateTime"/> 列也这样换：拼成的字面量在 SQLite、MySQL、SQL Server 上只到毫秒，早于 1900 年的还会改成 1900-01-01；在主键里时，更新按它找不到带微秒的行，还不报错。只管仓储自己发起的写入：应用直接用客户端时行数不分段，换成参数会超限；对列表再用 <c>IgnoreColumns(true)</c>、<c>WhereColumns(…)</c> 的，SqlSugar 按列名找参数，换了名字就找不到（ADR-0100）
 /// </remarks>
 internal static class TextParameters
 {
@@ -29,6 +29,11 @@ internal static class TextParameters
     /// 新增的文本里只要有它，SqlSugar 就去掉标记、把剩下的原样放进语句
     /// </remarks>
     private const string OracleSequenceMark = "{SugarSeq:=}";
+
+    /// <summary>
+    /// 连接配置没有给最小日期时，SqlSugar 用的那一个
+    /// </summary>
+    private static readonly DateTime _defaultMinDate = new(1900, 1, 1);
 
     /// <summary>
     /// 安装扩展点时的锁
@@ -119,7 +124,7 @@ internal static class TextParameters
         // 只有一行时 SqlSugar 本来就逐列按参数传
         if (provider.InsertObjs is { Length: > 1 } rows && IsWriting(rows[0]))
         {
-            Convert(provider.InsertBuilder.DbColumnInfoList, provider.EntityInfo, provider.Context.CurrentConnectionConfig.DbType, inserting: true);
+            Convert(provider.InsertBuilder.DbColumnInfoList, provider.EntityInfo, provider.Context.CurrentConnectionConfig, inserting: true);
         }
     }
 
@@ -135,7 +140,7 @@ internal static class TextParameters
         // 一行也要换：SqlSugar 对只有一行的列表同样拼字面量
         if (provider.UpdateObjs is { Length: > 0 } rows && IsWriting(rows[0]))
         {
-            Convert(provider.UpdateBuilder.DbColumnInfoList, provider.EntityInfo, provider.Context.CurrentConnectionConfig.DbType, inserting: false);
+            Convert(provider.UpdateBuilder.DbColumnInfoList, provider.EntityInfo, provider.Context.CurrentConnectionConfig, inserting: false);
         }
     }
 
@@ -171,17 +176,25 @@ internal static class TextParameters
     /// </summary>
     /// <param name="columns">各行各列的值</param>
     /// <param name="entity">实体的映射</param>
-    /// <param name="dbType">写入所用连接的数据库类型</param>
+    /// <param name="config">写入所用连接的配置</param>
     /// <param name="inserting">是否新增</param>
-    private static void Convert(List<DbColumnInfo> columns, EntityInfo entity, DbType dbType, bool inserting)
+    private static void Convert(List<DbColumnInfo> columns, EntityInfo entity, ConnectionConfig config, bool inserting)
     {
         // 新增的列上没有标出主键，按实体的映射认
         var keyTimes = entity.Columns.FindAll(static column => column.IsPrimarykey && column.UnderType == typeof(DateTime)).ConvertAll(static column => column.PropertyName);
         foreach (var column in columns)
         {
-            if (ConverterOf(column, keyTimes.Contains(column.PropertyName), dbType, inserting) is { } converter)
+            var keyTime = keyTimes.Contains(column.PropertyName);
+            if (ConverterOf(column, keyTime, config, inserting) is not { } converter)
             {
-                column.SqlParameterDbType = converter;
+                continue;
+            }
+
+            column.SqlParameterDbType = converter;
+            // 没有赋过值的时间照旧写成最小日期，与拼字面量时一样。主键不改：它要与库里的值相同才找得到行
+            if (!keyTime && column.Value is DateTime time && time == DateTime.MinValue)
+            {
+                column.Value = config.MoreSettings?.DbMinDate ?? _defaultMinDate;
             }
         }
     }
@@ -194,10 +207,10 @@ internal static class TextParameters
     /// </remarks>
     /// <param name="column">一行里的一列</param>
     /// <param name="keyTime">是不是主键里的 <see cref="DateTime"/> 列</param>
-    /// <param name="dbType">写入所用连接的数据库类型</param>
+    /// <param name="config">写入所用连接的配置</param>
     /// <param name="inserting">是否新增</param>
     /// <returns>转换器类型，不用换时为空</returns>
-    private static Type? ConverterOf(DbColumnInfo column, bool keyTime, DbType dbType, bool inserting)
+    private static Type? ConverterOf(DbColumnInfo column, bool keyTime, ConnectionConfig config, bool inserting)
     {
         // 已有自己的转换器、按数组写的：不动
         if (column.SqlParameterDbType is Type || column.IsArray)
@@ -213,14 +226,17 @@ internal static class TextParameters
 
         return column.Value switch
         {
-            string text => TextConverterOf(column, text, dbType, inserting),
-            DateTime when keyTime => TimeConverterOf(dbType),
+            string text => TextConverterOf(column, text, config.DbType, inserting),
+            // 主键要与库里的值分毫不差，一律换
+            DateTime when keyTime => TimeConverterOf(config.DbType),
+            // PostgreSQL 上主键以外的时间本来就按参数传；DisableMillisecond 只对字面量起作用，应用开了它就不换
+            DateTime when config.DbType != DbType.PostgreSQL && config.MoreSettings?.DisableMillisecond != true => TimeConverterOf(config.DbType),
             _ => null,
         };
     }
 
     /// <summary>
-    /// 主键里的时间要换上的转换器
+    /// 时间要换上的转换器
     /// </summary>
     /// <param name="dbType">写入所用连接的数据库类型</param>
     /// <returns>转换器类型，没有核对过的数据库为空</returns>

@@ -4,7 +4,7 @@
 namespace XiHan.Framework.Persistence.SqlSugar;
 
 /// <summary>
-/// 把主键里的 <see cref="DateTime"/> 写成 <c>datetime2</c> 参数
+/// 把 <see cref="DateTime"/> 写成 <c>datetime2</c> 参数
 /// </summary>
 /// <remarks>
 /// SqlClient 把 <see cref="System.Data.DbType.DateTime"/> 的参数当 <c>datetime</c> 传，只剩 1/300 秒
