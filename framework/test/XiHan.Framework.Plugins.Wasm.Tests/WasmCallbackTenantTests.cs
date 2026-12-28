@@ -127,6 +127,7 @@ public sealed class WasmCallbackTenantTests
         {
             new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory),
             new("XiHan:Plugins:Wasm:EpochIntervalMilliseconds", "5"),
+            EchoWasmPluginHost.AmpleMiddlewareTimeout,
             new("XiHan:MultiTenancy:Tenants:acme:DisplayName", "Acme"),
             new("XiHan:MultiTenancy:Tenants:globex:DisplayName", "Globex"),
         };

@@ -92,7 +92,7 @@ public sealed class WasmBaggageSurrogateTests : IDisposable
     private Task<TestHost> StartAsync(WatPlugin plugin)
         => TestHost.StartAsync(
             static b => b.UseFeature<WasmPluginsFeature>(),
-            [new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory), new("XiHan:Plugins:Wasm:WorkDirectory", _work.FullName)]);
+            [new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory), new("XiHan:Plugins:Wasm:WorkDirectory", _work.FullName), EchoWasmPluginHost.AmpleMiddlewareTimeout]);
 
     /// <summary>
     /// 带着这组 Baggage 调用插件唯一的操作

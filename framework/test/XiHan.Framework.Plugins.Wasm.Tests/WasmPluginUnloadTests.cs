@@ -166,8 +166,8 @@ public sealed class WasmPluginUnloadTests
     [Fact]
     public async Task Unload_WhileCallsPassItsMiddleware_CallsStartedEarlierEndKnown_AndCallsStartedAfterwardsAllPass()
     {
-        // 中间件时限放宽：八个调用方排队等同一个实例，不让排队把钩子挤到超时、插件按崩溃重建
-        await using var host = await EchoWasmPluginHost.StartAsync(static b => b.UseFeature(PingFeature()), ("XiHan:Plugins:Wasm:MiddlewareTimeoutMilliseconds", "10000"));
+        // 八个调用方排队等同一个实例：靠夹具放宽的中间件时限，排队不会把钩子挤到超时、插件按崩溃重建
+        await using var host = await EchoWasmPluginHost.StartAsync(static b => b.UseFeature(PingFeature()));
         var plugins = host.Services.GetRequiredService<IPluginHost>();
         var earlier = new ConcurrentQueue<string>();
         var later = new ConcurrentQueue<string>();

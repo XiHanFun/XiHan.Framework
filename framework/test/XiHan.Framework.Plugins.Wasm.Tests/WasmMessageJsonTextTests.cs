@@ -172,6 +172,7 @@ public sealed class WasmMessageJsonTextTests : IDisposable
         {
             new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory),
             new("XiHan:Plugins:Wasm:WorkDirectory", _work.FullName),
+            EchoWasmPluginHost.AmpleMiddlewareTimeout,
         };
         if (grant is not null)
         {

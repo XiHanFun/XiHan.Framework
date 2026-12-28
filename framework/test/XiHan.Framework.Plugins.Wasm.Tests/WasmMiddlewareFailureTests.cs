@@ -99,6 +99,12 @@ public sealed class WasmMiddlewareFailureTests : IDisposable
             new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory),
             new("XiHan:Plugins:Wasm:WorkDirectory", _work.FullName),
         };
+        // 测超时的用例自己给时限，其余的用放宽的
+        if (!settings.Any(static setting => setting.Key == EchoWasmPluginHost.AmpleMiddlewareTimeout.Key))
+        {
+            configuration.Add(EchoWasmPluginHost.AmpleMiddlewareTimeout);
+        }
+
         configuration.AddRange(settings.Select(static setting => new KeyValuePair<string, string?>(setting.Key, setting.Value)));
         return TestHost.StartAsync(static b => b.UseFeature<WasmPluginsFeature>(), configuration);
     }

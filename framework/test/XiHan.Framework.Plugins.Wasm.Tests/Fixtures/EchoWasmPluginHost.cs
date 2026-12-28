@@ -30,7 +30,15 @@ internal static class EchoWasmPluginHost
     public static string Directory { get; } = Path.Combine(FrameworkWorkspace.Root, "samples", "EchoWasmPlugin", "plugin");
 
     /// <summary>
-    /// 宿主配置：插件目录、授予的权限、短健康轮询与细 epoch 粒度
+    /// 放宽到 10 秒的中间件时限
+    /// </summary>
+    /// <remarks>
+    /// 时限按真实时间算，排队与等线程都计入。缺省的 100 毫秒在 CPU 被别的测试占满时不够用，钩子会以 <c>KERNEL_TIMEOUT_001</c> 失败；不测超时的用例都用它
+    /// </remarks>
+    public static KeyValuePair<string, string?> AmpleMiddlewareTimeout { get; } = new("XiHan:Plugins:Wasm:MiddlewareTimeoutMilliseconds", "10000");
+
+    /// <summary>
+    /// 宿主配置：插件目录、授予的权限、短健康轮询、细 epoch 粒度与放宽的中间件时限
     /// </summary>
     public static IEnumerable<KeyValuePair<string, string?>> Configuration(params (string Key, string Value)[] extra)
     {
@@ -42,6 +50,7 @@ internal static class EchoWasmPluginHost
             new("XiHan:Plugins:Wasm:Grants:xihan.samples.echowasm:1", "config:XiHan:Echo"),
             new("XiHan:Plugins:Wasm:HealthIntervalSeconds", "1"),
             new("XiHan:Plugins:Wasm:EpochIntervalMilliseconds", "5"),
+            AmpleMiddlewareTimeout,
             new("XiHan:Echo:Greeting", "hello"),
         };
         values.AddRange(extra.Select(static e => new KeyValuePair<string, string?>(e.Key, e.Value)));

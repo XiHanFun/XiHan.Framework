@@ -65,6 +65,7 @@ public sealed class WasmErrorTextTests
         {
             new("XiHan:Plugins:Wasm:Directories:0", plugin.Directory),
             new("XiHan:Plugins:Wasm:EpochIntervalMilliseconds", "5"),
+            EchoWasmPluginHost.AmpleMiddlewareTimeout,
         };
         configuration.AddRange(grants.Select(static (grant, index) => new KeyValuePair<string, string?>($"XiHan:Plugins:Wasm:Grants:{WatPlugin.PluginId}:{index}", grant)));
         return TestHost.StartAsync(
