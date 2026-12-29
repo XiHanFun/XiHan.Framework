@@ -1,5 +1,5 @@
-// Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
-// See the LICENSE file in the project root for full license text.
+// Copyright (c) 2021-Present XiHanFun and contributors.
+// Licensed under the MIT License. See LICENSE in the project root for license information.
 
 using System.Text.RegularExpressions;
 using XiHan.Framework.Architecture.Tests.Model;
@@ -25,12 +25,12 @@ public sealed partial class SourceHygieneTests
     /// <summary>
     /// 标准版权头第一行
     /// </summary>
-    private const string HeaderLine1 = "// Copyright (c) XiHanFun Contributors. Licensed under the MIT License.";
+    private const string HeaderLine1 = "// Copyright (c) 2021-Present XiHanFun and contributors.";
 
     /// <summary>
     /// 标准版权头第二行
     /// </summary>
-    private const string HeaderLine2 = "// See the LICENSE file in the project root for full license text.";
+    private const string HeaderLine2 = "// Licensed under the MIT License. See LICENSE in the project root for license information.";
 
     /// <summary>
     /// 源码中出现即视为使用反射的文本片段

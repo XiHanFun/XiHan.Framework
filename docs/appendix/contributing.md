@@ -133,8 +133,8 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过，所以�
 - 新建源码文件加文件头：
 
 ```csharp
-// Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
-// See the LICENSE file in the project root for full license text.
+// Copyright (c) 2021-Present XiHanFun and contributors.
+// Licensed under the MIT License. See LICENSE in the project root for license information.
 ```
 
 ## 提交 Pull Request
