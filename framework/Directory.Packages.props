@@ -7,14 +7,14 @@
   <!-- Ring 0 / Ring 1 / Abstractions 允许的外部依赖：Microsoft.Extensions.* 抽象包，以及内核 Resilience 阶段用的 BCL 扩展包 System.Threading.RateLimiting（不在共享框架里，架构测试允许名单登记） -->
   <ItemGroup Label="Microsoft.Extensions">
     <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.Abstractions" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.16" />
     <PackageVersion Include="System.Threading.RateLimiting" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Caching.Abstractions" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.VectorData.Abstractions" Version="10.11.1" />
   </ItemGroup>
 
@@ -48,7 +48,7 @@
     <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.1" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
     <!-- 停在 2.4.x：2.5.0 起在 net10.0 上也依赖 .NET 11 的扩展包与 Extensions.AI 11，随目标框架一起升 -->
-    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.5.0" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.16" />
     <!-- 只有 AI.VectorData.Tests 的门控用例（XIHAN_TEST_QDRANT）引用，框架包不依赖具体连接器 -->
     <!-- 停在 1.0.1：1.0.2 依赖 Extensions.AI 11，随目标框架一起升 -->
