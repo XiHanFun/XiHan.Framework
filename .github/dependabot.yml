@@ -24,6 +24,13 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "System.*"
         update-types: ["version-update:semver-major"]
+      # 这几个包从下列版本起在 net10.0 上也依赖 .NET 11 的扩展包，随目标框架一起手工升级
+      - dependency-name: "ModelContextProtocol.Core"
+        versions: [">=2.5.0"]
+      - dependency-name: "CommunityToolkit.VectorData.Qdrant"
+        versions: [">=1.0.2"]
+      - dependency-name: "OpenTelemetry*"
+        versions: [">=1.21.0"]
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "dev"

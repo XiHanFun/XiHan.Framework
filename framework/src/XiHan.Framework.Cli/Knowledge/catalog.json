@@ -44,11 +44,11 @@
         },
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -141,11 +141,11 @@
       "dependencies": [
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -209,11 +209,11 @@
         },
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -251,7 +251,7 @@
       "dependencies": [
         {
           "id": "StackExchange.Redis",
-          "version": "3.4.31"
+          "version": "3.6.0"
         }
       ],
       "frameworkReferences": []
@@ -315,11 +315,11 @@
       "dependencies": [
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -480,11 +480,11 @@
       "dependencies": [
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -556,11 +556,11 @@
         },
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -603,7 +603,7 @@
       "dependencies": [
         {
           "id": "RabbitMQ.Client",
-          "version": "7.2.2"
+          "version": "7.3.1"
         }
       ],
       "frameworkReferences": []
@@ -619,7 +619,7 @@
       "dependencies": [
         {
           "id": "StackExchange.Redis",
-          "version": "3.4.31"
+          "version": "3.6.0"
         }
       ],
       "frameworkReferences": []
@@ -652,11 +652,11 @@
       "dependencies": [
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -717,11 +717,11 @@
       "dependencies": [
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -748,7 +748,7 @@
       "dependencies": [
         {
           "id": "AWSSDK.S3",
-          "version": "4.1.3.1"
+          "version": "4.1.100.3"
         }
       ],
       "frameworkReferences": []
@@ -833,11 +833,11 @@
       "dependencies": [
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -893,7 +893,7 @@
       "dependencies": [
         {
           "id": "SqlSugarCore",
-          "version": "5.1.4.221"
+          "version": "5.1.4.222"
         },
         {
           "id": "Microsoft.Data.Sqlite",
@@ -915,15 +915,15 @@
       "dependencies": [
         {
           "id": "Wasmtime",
-          "version": "48.0.2"
+          "version": "51.0.2"
         },
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -982,7 +982,7 @@
       "dependencies": [
         {
           "id": "Google.Protobuf",
-          "version": "3.36.2"
+          "version": "3.37.1"
         },
         {
           "id": "Grpc.Core.Api",
@@ -1005,7 +1005,7 @@
       "dependencies": [
         {
           "id": "Wasmtime",
-          "version": "48.0.2"
+          "version": "51.0.2"
         }
       ],
       "frameworkReferences": []
@@ -1206,11 +1206,11 @@
         },
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -1281,11 +1281,11 @@
       "dependencies": [
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
@@ -1345,7 +1345,7 @@
       "dependencies": [
         {
           "id": "Microsoft.IdentityModel.JsonWebTokens",
-          "version": "8.25.0"
+          "version": "8.26.0"
         }
       ],
       "frameworkReferences": []
@@ -1361,7 +1361,7 @@
       "dependencies": [
         {
           "id": "Microsoft.IdentityModel.JsonWebTokens",
-          "version": "8.25.0"
+          "version": "8.26.0"
         }
       ],
       "frameworkReferences": []
@@ -1453,11 +1453,11 @@
         },
         {
           "id": "xunit.v3.assert",
-          "version": "4.0.2"
+          "version": "4.0.4"
         },
         {
           "id": "xunit.v3.extensibility.core",
-          "version": "4.0.2"
+          "version": "4.0.4"
         }
       ],
       "frameworkReferences": []
