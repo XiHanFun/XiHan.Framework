@@ -10,6 +10,17 @@
 
 这里只列影响使用与升级的变更，用法见链接的章节。升级前先看对应版本的「升级须知」，没有这一栏的版本可以直接升级。
 
+## v5.7.1（2027-01-02）
+
+::: tip 升级须知
+- RabbitMQ 连接串用 `amqps://` 的：现在会核对证书的主机名，证书里没有连接串上那个主机名或 IP 的连不上，升级前换证书或改连接串
+:::
+
+- **修复** Wasm 插件能读写映射目录之外的文件（GHSA-f2pq-268w-886c、GHSA-m9f7-9w4p-gv38）：用 `Mounts` 给插件映射了目录的应用请尽快升级
+- **修复** RabbitMQ 用 `amqps://` 连接时不核对证书的主机名（GHSA-7xr9-fg47-hh5x）
+- **修复** 能往 RabbitMQ 队列发消息的人，用嵌套很深的消息头就能让消费它的进程崩溃（GHSA-qhmm-xgrg-q669）
+- **修复** Redis 连接偶尔再也发不出命令，之后的命令全部超时，直到连接重建
+
 ## v5.7.0（2026-12-29）
 
 ::: tip 升级须知
@@ -446,8 +457,8 @@ Provider 的实测用例靠环境变量门控，没有设置时跳过，所以�
 - 新建源码文件加文件头：
 
 ```csharp
-// Copyright (c) XiHanFun Contributors. Licensed under the MIT License.
-// See the LICENSE file in the project root for full license text.
+// Copyright (c) 2021-Present XiHanFun and contributors.
+// Licensed under the MIT License. See LICENSE in the project root for license information.
 ```
 
 ## 提交 Pull Request
@@ -45124,7 +45135,7 @@ builder.AddXiHan(xihan => xihan
 
 | 键 | 类型 | 缺省 | 说明 |
 | --- | --- | --- | --- |
-| `XiHan:Messaging:RabbitMQ:Configuration` | 字符串 | — | AMQP URI（`amqp://` 或 `amqps://`）；有绑定 `queue` 时被绑定的主值覆盖，两者都没有时装配失败；绑定的属性 `username` / `password` 覆盖 URI 里的用户名与密码（连接时设置，不改写 URI，特殊字符不必转义） |
+| `XiHan:Messaging:RabbitMQ:Configuration` | 字符串 | — | AMQP URI（`amqp://` 或 `amqps://`）；`amqps://` 会核对证书的主机名，证书里要有 URI 上的那个主机名或 IP；有绑定 `queue` 时被绑定的主值覆盖，两者都没有时装配失败；绑定的属性 `username` / `password` 覆盖 URI 里的用户名与密码（连接时设置，不改写 URI，特殊字符不必转义） |
 | `XiHan:Messaging:RabbitMQ:QueuePrefix` | 字符串 | `xihan.` | 队列名与路由键的前缀；有孤立的代理项时启动失败 |
 | `XiHan:Messaging:RabbitMQ:Exchange` | 字符串 | `xihan` | 发布用的 direct 交换机，不能为空、不能以 `amq.` 开头、不能有孤立的代理项 |
 | `XiHan:Messaging:RabbitMQ:PrefetchCount` | 1–65535 | 16 | 每个消费者的预取数 |
